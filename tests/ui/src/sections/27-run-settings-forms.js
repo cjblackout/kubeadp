@@ -18,13 +18,13 @@ async function runSection(page, h, ctx) {
     for (const t of ['Skills', 'MCP Servers', 'Instructions']) {
       h.assert(titles.includes(t), `Job form must have a ${t} section, got: ${titles.join(', ')}`);
     }
-    h.assert(!titles.includes('Sandbox Grants'), 'Sandbox Grants must stay hidden while the sandbox is off');
+    h.assert(titles.includes('Sandbox Grants'), 'Job form must always show the Sandbox Grants section');
 
-    // Enable the sandbox in the Job Options; the grants section appears.
-    await page.getByLabel('Sandbox', { exact: true }).click();
+    // The sandbox select stands in the Execution part of Model and Execution.
+    await page.getByLabel('Engine Sandbox', { exact: true }).click();
     await page.getByRole('option', { name: 'On', exact: true }).click();
     const titles2 = await sectionTitles(page);
-    h.assert(titles2.includes('Sandbox Grants'), 'Sandbox Grants section must appear when the sandbox is on');
+    h.assert(titles2.includes('Sandbox Grants'), 'Sandbox Grants section must stay visible when the sandbox is on');
 
     const grantsHeader = page.locator('form section > button[aria-expanded]', { hasText: 'Sandbox Grants' });
     if ((await grantsHeader.getAttribute('aria-expanded')) === 'false') {
@@ -39,7 +39,7 @@ async function runSection(page, h, ctx) {
     await gotoAndWaitReady(page, `${ctx.baseUrl}/cronjobs/create`);
     await expandAllSections(page);
     const titles = await sectionTitles(page);
-    for (const t of ['Skills', 'MCP Servers', 'Instructions']) {
+    for (const t of ['Skills', 'MCP Servers', 'Instructions', 'Sandbox Grants']) {
       h.assert(titles.includes(t), `Cron Job form must have a ${t} section, got: ${titles.join(', ')}`);
     }
   });

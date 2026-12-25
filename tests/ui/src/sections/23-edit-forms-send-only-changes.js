@@ -1,7 +1,7 @@
 // The cron job and config edit forms send only what the user changed.
 // Each patch is intercepted and answered with a conflict, so no fixture is mutated.
 
-const { gotoAndWaitReady, expandAllSections } = require('../lib');
+const { gotoAndWaitReady, expandAllSections, openAdvanced } = require('../lib');
 
 // Intercept PATCH to `pattern`, capture the JSON body, and answer with a 409.
 // Returns a Promise that resolves the first time the PATCH is observed.
@@ -52,6 +52,8 @@ async function runSection(page, h, ctx) {
       const settingsTab = page.getByRole('tab', { name: /Settings/i }).or(page.getByRole('button', { name: /Settings/i }));
       await settingsTab.first().waitFor({ state: 'visible', timeout: 15000 });
       await settingsTab.first().click();
+      // Cluster Domain stands in the Advanced part of the System section.
+      await openAdvanced(page, 'section-system-advanced', ['section-system']);
       const clusterDomain = page.getByLabel(/Cluster Domain/i);
       await clusterDomain.waitFor({ state: 'visible', timeout: 10000 });
       await clusterDomain.fill('example.internal');

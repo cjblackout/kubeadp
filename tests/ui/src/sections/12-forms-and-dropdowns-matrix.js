@@ -4,12 +4,12 @@ async function runSection(page, h, ctx) {
   await h.loginWithToken(page, ctx.baseUrl, ctx.token);
 
   const forms = [
-    ['agent', '/agents/new'],
-    ['template', '/templates/new'],
-    ['job', '/jobs/new'],
-    ['cronjob', '/cronjobs/new'],
-    ['project', '/projects/new'],
-    ['team', '/teams/new'],
+    ['agent', '/agents/create'],
+    ['template', '/templates/create'],
+    ['job', '/jobs/create'],
+    ['cronjob', '/cronjobs/create'],
+    ['project', '/projects/create'],
+    ['team', '/teams/create'],
   ];
 
   const checks = ['required_marked', 'defaults_prefilled', 'disabled_reason', 'schema_validation', 'namespace_explicit', 'dropdown_height', 'dropdown_border_radius'];

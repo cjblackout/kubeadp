@@ -1,4 +1,4 @@
-const { gotoAndWaitReady, expandAllSections } = require('../lib');
+const { gotoAndWaitReady, expandAllSections, openAdvanced } = require('../lib');
 
 async function runSection(page, h, ctx) {
   await h.loginWithToken(page, ctx.baseUrl, ctx.token);
@@ -34,8 +34,10 @@ async function runSection(page, h, ctx) {
     const body = await page.locator('body').innerText();
     h.assert(/Agent/i.test(body), 'Expected Agent picker on standalone /sessions/create form');
 
-    // The per-session remote control setting is shown (default On); it is
-    // hidden once an OpenCode agent is picked.
+    // The per-session remote control setting stands in the Advanced part of
+    // the Session section (default On); it is hidden once an OpenCode agent
+    // is picked.
+    await openAdvanced(page, 'section-session-advanced', ['section-session']);
     const rcLabel = page.getByText('Remote Control', { exact: true });
     await rcLabel.first().waitFor({ state: 'visible', timeout: 10000 });
     h.assert((await rcLabel.count()) > 0, 'Session form must offer the remote control setting');
