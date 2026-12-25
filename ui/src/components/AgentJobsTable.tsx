@@ -10,7 +10,8 @@ export interface AgentJobRow {
   crName?: string;
   displayName?: string;
   agentName?: string;
-  sessionName?: string;
+  /** The session that started the job, and the agent that hosts this session. */
+  startedBy?: { agent: string; name: string };
   localJobId?: string;
   status: string;
   engine?: string;
@@ -105,12 +106,13 @@ export default function AgentJobsTable({
                     >
                       <DisplayName name={row.crName} displayName={row.displayName} />
                     </Link>
-                    {row.sessionName && (
+                    {row.startedBy && (
                       <Link
-                        to={`/agents/${namespace}/${row.agentName ?? ''}?session=${row.sessionName}`}
+                        to={`/agents/${namespace}/${row.startedBy.agent}?session=${row.startedBy.name}`}
+                        title="Started by this session"
                         className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-stone-100 text-stone-600 hover:text-primary-600"
                       >
-                        {row.sessionName}
+                        {row.startedBy.name}
                       </Link>
                     )}
                   </div>

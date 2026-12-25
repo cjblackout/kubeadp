@@ -59,6 +59,19 @@ function TeamDetailPage() {
     { enabled: !!namespace && jobHostNames.length > 0, refetchInterval: 5000 },
   );
 
+  // Which session started a job is known to the team, not to the job.
+  const startedBy = useMemo(() => {
+    const byJob = new Map<string, { agent: string; name: string }>();
+    for (const member of team?.members ?? []) {
+      for (const session of member.sessions ?? []) {
+        for (const job of session.jobs ?? []) {
+          byJob.set(job.name, { agent: member.name, name: session.name });
+        }
+      }
+    }
+    return byJob;
+  }, [team]);
+
   const teamJobRows = useMemo(() => {
     const allowed = new Set(jobHostNames);
     return (jobsData ?? [])
@@ -73,7 +86,7 @@ function TeamDetailPage() {
         crName: j.name,
         displayName: j.displayName,
         agentName: j.agentRef?.name,
-        sessionName: j.labels?.['kubeadp.io/session'] || j.session?.title || j.session?.id,
+        startedBy: startedBy.get(j.name),
         localJobId: j.jobId,
         status: jobStateLabel(j),
         engine: j.worker?.engine,
@@ -81,7 +94,7 @@ function TeamDetailPage() {
         completedAt: j.completionTime,
         duration: j.duration,
       }));
-  }, [jobsData, jobHostNames]);
+  }, [jobsData, jobHostNames, startedBy]);
 
   useEffect(() => {
     if (team) {

@@ -105,7 +105,13 @@ describe('TeamDetailPage', () => {
           group: 'dev-team',
           namespace: 'test',
           members: [
-            { name: 'orch-a', hosts: ['sessions'], ready: true, activeJobs: 0 },
+            {
+              name: 'orch-a',
+              hosts: ['sessions'],
+              ready: true,
+              activeJobs: 0,
+              sessions: [{ name: 'sess-1', jobs: [{ name: 'job-b', state: 'running' }] }],
+            },
             { name: 'worker-b', hosts: ['jobs'], ready: true, activeJobs: 1 },
             { name: 'worker-c', hosts: ['jobs'], ready: true, activeJobs: 0 },
           ],
@@ -142,7 +148,7 @@ describe('TeamDetailPage', () => {
               namespace: 'test',
               phase: 'Running',
               agentRef: { name: 'worker-b' },
-              session: { id: 'sess-1', title: 'sess-1' },
+              session: { id: 'ses_engine', title: 'Engine conversation' },
               jobId: 'abc12345',
               createdAt: '2026-12-25T10:05:00Z',
             },
@@ -179,6 +185,13 @@ describe('TeamDetailPage', () => {
 
     const jobBLink = screen.getByRole('link', { name: 'job-b' });
     expect(jobBLink).toHaveAttribute('href', '/jobs/test/job-b');
+    // The badge names the session that started the job, on the agent that
+    // hosts it, and not the conversation of the engine.
+    const startedBy = screen
+      .getAllByRole('link', { name: /sess-1/ })
+      .filter((l) => l.getAttribute('href') === '/agents/test/orch-a?session=sess-1');
+    expect(startedBy).toHaveLength(1);
+    expect(screen.queryByText('Engine conversation')).not.toBeInTheDocument();
     const workerBLinks = screen.getAllByRole('link', { name: 'worker-b' });
     expect(workerBLinks.some((l) => l.getAttribute('href') === '/agents/test/worker-b')).toBe(true);
   });
