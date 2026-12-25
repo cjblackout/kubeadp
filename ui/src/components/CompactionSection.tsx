@@ -122,7 +122,7 @@ export function CompactionSection({
             id="compaction-threshold-tokens"
             label="Threshold Tokens"
             inherited={thresholdInherited}
-            hint={inherited.thresholdTokens?.toLocaleString()}
+            hint={inherited.thresholdTokens?.toString()}
           />
           <input
             id="compaction-threshold-tokens"
@@ -139,7 +139,7 @@ export function CompactionSection({
             id="compaction-keep-tokens"
             label="Keep Tokens"
             inherited={keepInherited}
-            hint={inherited.keepTokens?.toLocaleString()}
+            hint={inherited.keepTokens?.toString()}
           />
           <input
             id="compaction-keep-tokens"

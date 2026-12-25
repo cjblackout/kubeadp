@@ -211,6 +211,43 @@ pub fn assert_worktree_run_unwritable(dir: &Path) -> Result<()> {
     Ok(())
 }
 
+/// The job sandbox runs git with an empty config (`GIT_CONFIG_GLOBAL`/`SYSTEM`
+/// at /dev/null) and drops the pod's `GIT_AUTHOR_*`/`GIT_COMMITTER_*`/`GIT_CONFIG_*`
+/// environment, so `git commit` would find no identity. The worker resolves the
+/// identity itself, outside the sandbox, from its own environment and hands only
+/// the resulting `user.name`/`user.email` to the sandboxed commit command — never
+/// the whole `GIT_CONFIG_*` set, which can carry tokens. Each present non-empty
+/// value yields `["-c", "user.name=..."]` / `["-c", "user.email=..."]` argv entries
+/// to place after `git` (position 0) and before the subcommand.
+pub fn git_identity_args() -> Vec<String> {
+    let mut args = Vec::new();
+    for (env_name, config_key) in [
+        ("GIT_AUTHOR_NAME", "user.name"),
+        ("GIT_AUTHOR_EMAIL", "user.email"),
+    ] {
+        if let Some(value) = std::env::var(env_name).ok().map(|v| v.trim().to_string()) {
+            if !value.is_empty() {
+                args.push("-c".to_string());
+                args.push(format!("{config_key}={value}"));
+            }
+        }
+    }
+    if args.is_empty() {
+        for (env_name, config_key) in [
+            ("GIT_COMMITTER_NAME", "user.name"),
+            ("GIT_COMMITTER_EMAIL", "user.email"),
+        ] {
+            if let Some(value) = std::env::var(env_name).ok().map(|v| v.trim().to_string()) {
+                if !value.is_empty() {
+                    args.push("-c".to_string());
+                    args.push(format!("{config_key}={value}"));
+                }
+            }
+        }
+    }
+    args
+}
+
 /// The policy file the job with id `job_id` was launched with:
 /// `<state_root>/logs/<job_id>.policy.json`.
 pub fn job_policy_path(state_root: &Path, job_id: &str) -> PathBuf {
@@ -1806,6 +1843,9 @@ pub fn commit_uncommitted_changes(
     let commit_msg = format!("agent-run({}): {}", job_id, prompt_summary);
     let commit_out = crate::core::reaper::output_tracked(&mut {
         let mut c = worktree_git_command(policy, worktree_path)?;
+        for a in git_identity_args() {
+            c.arg(a);
+        }
         c.args(["commit", "-m", &commit_msg]);
         c
     })
@@ -2362,6 +2402,9 @@ pub fn commit_selected(
     let commit_msg = format!("agent-run({}): {}", job_id, message);
     let commit_out = crate::core::reaper::output_tracked(&mut {
         let mut c = worktree_git_command(policy, worktree_path)?;
+        for a in git_identity_args() {
+            c.arg(a);
+        }
         c.args(["commit", "-m", &commit_msg, "--"])
             .args(&literal_os);
         c
