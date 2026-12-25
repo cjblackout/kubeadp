@@ -373,21 +373,28 @@ async fn run_server_with_state(
         None
     };
 
-    let listener = tokio::net::TcpListener::bind(listen)
-        .await
+    let listeners = crate::server::bind::bind_listen(listen)
         .with_context(|| format!("failed to bind sessions HTTP API on {listen}"))?;
 
-    let res = axum::serve(
-        listener,
-        app.into_make_service_with_connect_info::<SocketAddr>(),
-    )
-    .with_graceful_shutdown(async move {
-        while !shutdown.load(Ordering::SeqCst) {
-            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-        }
-    })
-    .await
-    .context("sessions HTTP server error");
+    let mut server_tasks = Vec::new();
+    for listener in listeners {
+        let app = app.clone();
+        let shutdown = shutdown.clone();
+        server_tasks.push(async move {
+            axum::serve(
+                listener,
+                app.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .with_graceful_shutdown(async move {
+                while !shutdown.load(Ordering::SeqCst) {
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                }
+            })
+            .await
+            .context("sessions HTTP server error")
+        });
+    }
+    let res: Result<()> = crate::server::bind::run_join_set(server_tasks).await;
 
     if let Some(handle) = rc_supervisor_handle {
         handle.abort();

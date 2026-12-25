@@ -747,3 +747,210 @@ EOF
   }
   poll_until 90 3 "${sa} and its use right are gone" _sess_sa_gone || return 1
 }
+
+# The operator's job-create endpoint is self-authenticating: a user with the
+# create-jobs right is served (and records no starter), an unusable mesh
+# credential is refused, a session with the right starts a job from inside its
+# pod with both origin labels set, a session without the right gets 403 naming
+# the right, and a session without bind on a role in spec.access is refused by
+# the real access-policy ValidatingAdmissionPolicy.
+case_security_10_jobs_run_token_path() {
+  cleanup_init
+  trap cleanup_run RETURN
+  local sess_ok="stress-sess-runok"
+  local sess_no="stress-sess-runno"
+  local sess_nobind="stress-sess-nobind"
+  local role_name="stress-sess-runok-jobs"
+  local pol_name="stress-a2a-runok"
+  cleanup_k8s jobs.kubeadp.io stress-job-runpath "$STRESS_NS"
+  cleanup_k8s jobs.kubeadp.io stress-job-mesh-bad "$STRESS_NS"
+  cleanup_k8s jobs.kubeadp.io stress-job-runok "$STRESS_NS"
+  cleanup_k8s jobs.kubeadp.io stress-job-runno "$STRESS_NS"
+  cleanup_k8s jobs.kubeadp.io stress-job-nobind "$STRESS_NS"
+  cleanup_k8s agentsessions.kubeadp.io "$sess_ok" "$STRESS_NS"
+  cleanup_k8s agentsessions.kubeadp.io "$sess_no" "$STRESS_NS"
+  cleanup_k8s agentsessions.kubeadp.io "$sess_nobind" "$STRESS_NS"
+  cleanup_k8s rolebinding "$role_name" "$STRESS_NS"
+  cleanup_k8s rolebinding "${sess_nobind}-jobs" "$STRESS_NS"
+  cleanup_k8s role "$role_name" "$STRESS_NS"
+  cleanup_k8s a2apolicies.kubeadp.io "$pol_name" "$STRESS_NS"
+  ensure_orchestrator "stress-orch" "stress-team" || return $?
+  ensure_worker_agent "stress-worker" "opencode" || return $?
+
+  # A user with the create-jobs right is still served by the endpoint.
+  rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/jobs" \
+    '{"name":"stress-job-runpath","agentRef":{"name":"stress-worker"},"project":"stress-worker","description":"run path"}'
+  assert_http_status "201" "user with create-jobs starts a job" || return 1
+
+  # A user-started job records no starter in the origin labels.
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then
+    local labels
+    labels="$(kctl -n "$STRESS_NS" get job stress-job-runpath -o jsonpath='{.metadata.labels}' 2>/dev/null || true)"
+    if grep -q 'kubeadp.io/origin' <<<"$labels"; then
+      fail_case "user-started job has no starter label" "found an origin label" "$labels"
+      return 1
+    fi
+  fi
+
+  # A mesh credential that is not bound to a run pod cannot start a job.
+  local mesh_token
+  mesh_token="$(kctl -n "$STRESS_NS" create token stress-viewer --audience=kubeadp-mesh --duration=10m 2>/dev/null || true)"
+  if [[ -n "$mesh_token" && "$STRESS_DRY_RUN" != "1" ]]; then
+    rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/jobs" \
+      '{"name":"stress-job-mesh-bad","agentRef":{"name":"stress-worker"},"project":"stress-worker","description":"mesh path"}' \
+      "Authorization: Bearer ${mesh_token}"
+    assert_http_status "403" "unusable mesh credential cannot start a job" || return 1
+  fi
+
+  # Allow jobs:start from the orchestrator team to the worker team.
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: A2APolicy
+metadata:
+  name: ${pol_name}
+  namespace: ${STRESS_NS}
+spec:
+  rules:
+    - name: allow-runok-start
+      effect: Allow
+      from:
+        team: stress-team
+      to:
+        team: stress-team
+      actions:
+        - jobs:start
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ${role_name}
+  namespace: ${STRESS_NS}
+rules:
+  - apiGroups: ["kubeadp.io"]
+    resources: ["jobs"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ${role_name}
+  namespace: ${STRESS_NS}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ${role_name}
+subjects:
+  - kind: ServiceAccount
+    name: kubeadp-session-${sess_ok}
+    namespace: ${STRESS_NS}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ${sess_nobind}-jobs
+  namespace: ${STRESS_NS}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ${role_name}
+subjects:
+  - kind: ServiceAccount
+    name: kubeadp-session-${sess_nobind}
+    namespace: ${STRESS_NS}
+---
+apiVersion: kubeadp.io/v1alpha1
+kind: AgentSession
+metadata:
+  name: ${sess_ok}
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: stress-orch
+  project: stress-orch
+---
+apiVersion: kubeadp.io/v1alpha1
+kind: AgentSession
+metadata:
+  name: ${sess_no}
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: stress-orch
+  project: stress-orch
+---
+apiVersion: kubeadp.io/v1alpha1
+kind: AgentSession
+metadata:
+  name: ${sess_nobind}
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: stress-orch
+  project: stress-orch
+EOF
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+
+  _sess_token_ready() {
+    local s="$1"
+    [[ "$(kctl -n "$STRESS_NS" get agentsessions.kubeadp.io "$s" \
+      -o jsonpath='{.status.conditions[?(@.type=="AccessToken")].status}' 2>/dev/null)" == "True" ]]
+  }
+  poll_until 120 3 "${sess_ok} has a run token" _sess_token_ready "$sess_ok" || return 1
+  poll_until 120 3 "${sess_no} has a run token" _sess_token_ready "$sess_no" || return 1
+  poll_until 120 3 "${sess_nobind} has a run token" _sess_token_ready "$sess_nobind" || return 1
+
+  # Session with create-jobs and jobs:start starts a job from inside its pod.
+  local out_ok code_ok
+  out_ok="$(kctl -n "$STRESS_NS" exec deploy/stress-orch-server -c kubeadp-agent -- sh -c '
+    curl -sS -w "\n%{http_code}" -X POST -H "Content-Type: application/json" \
+      -H "Authorization: Bearer $(cat "$1/token")" \
+      -d "$2" "$3/api/v1/namespaces/$4/jobs"
+  ' sh "/run/kubeadp-agent/sessions/${sess_ok}" \
+    '{"name":"stress-job-runok","agentRef":{"name":"stress-worker"},"project":"stress-worker","description":"from session"}' \
+    "$STRESS_SERVER_URL" "$STRESS_NS" 2>&1)"
+  code_ok="$(tail -n1 <<<"$out_ok")"
+  if [[ "$code_ok" != "201" ]]; then
+    fail_case "session with right starts a job from its pod" "HTTP ${code_ok}" "$out_ok"
+    return 1
+  fi
+
+  local origin_lbl origin_sess_lbl
+  origin_lbl="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-job-runok -o jsonpath='{.metadata.labels.kubeadp\.io/origin}' 2>/dev/null || true)"
+  origin_sess_lbl="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-job-runok -o jsonpath='{.metadata.labels.kubeadp\.io/origin-session}' 2>/dev/null || true)"
+  assert_eq "$origin_lbl" "$sess_ok" "origin label matches starting session" || return 1
+  assert_eq "$origin_sess_lbl" "$sess_ok" "origin-session label matches starting session" || return 1
+
+  # Second session without create-jobs gets 403 naming the missing right.
+  local out_no code_no
+  out_no="$(kctl -n "$STRESS_NS" exec deploy/stress-orch-server -c kubeadp-agent -- sh -c '
+    curl -sS -w "\n%{http_code}" -X POST -H "Content-Type: application/json" \
+      -H "Authorization: Bearer $(cat "$1/token")" \
+      -d "$2" "$3/api/v1/namespaces/$4/jobs"
+  ' sh "/run/kubeadp-agent/sessions/${sess_no}" \
+    '{"name":"stress-job-runno","agentRef":{"name":"stress-worker"},"project":"stress-worker","description":"denied session"}' \
+    "$STRESS_SERVER_URL" "$STRESS_NS" 2>&1)"
+  code_no="$(tail -n1 <<<"$out_no")"
+  if [[ "$code_no" != "403" ]]; then
+    fail_case "session without right is refused" "HTTP ${code_no}" "$out_no"
+    return 1
+  fi
+  assert_contains "$out_no" "create on jobs" "403 body names the missing right" || return 1
+
+  # Session with create-jobs but without bind on a role in spec.access is
+  # refused by the real access-policy ValidatingAdmissionPolicy because the
+  # server impersonates the run's ServiceAccount.
+  local out_nb code_nb
+  out_nb="$(kctl -n "$STRESS_NS" exec deploy/stress-orch-server -c kubeadp-agent -- sh -c '
+    curl -sS -w "\n%{http_code}" -X POST -H "Content-Type: application/json" \
+      -H "Authorization: Bearer $(cat "$1/token")" \
+      -d "$2" "$3/api/v1/namespaces/$4/jobs"
+  ' sh "/run/kubeadp-agent/sessions/${sess_nobind}" \
+    '{"name":"stress-job-nobind","agentRef":{"name":"stress-worker"},"project":"stress-worker","description":"nobind session","access":{"roles":[{"kind":"ClusterRole","name":"view","namespace":"'"${STRESS_NS}"'"}]}}' \
+    "$STRESS_SERVER_URL" "$STRESS_NS" 2>&1)"
+  code_nb="$(tail -n1 <<<"$out_nb")"
+  if [[ "$code_nb" != "403" ]]; then
+    fail_case "session without bind on spec.access role is refused" "HTTP ${code_nb}" "$out_nb"
+    return 1
+  fi
+  assert_contains "$out_nb" "bind" "403 body mentions missing bind verb" || return 1
+}

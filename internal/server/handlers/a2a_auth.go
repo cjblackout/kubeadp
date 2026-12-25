@@ -17,10 +17,13 @@ import (
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	"github.com/cjblackout/kubeadp/internal/a2a"
+	"github.com/cjblackout/kubeadp/internal/controller"
 	"github.com/cjblackout/kubeadp/internal/server/types"
 )
 
-func extractBearerToken(authHeader string) string {
+// ExtractBearerToken returns the RFC 6750 bearer token of an Authorization
+// header, or "" when there is none.
+func ExtractBearerToken(authHeader string) string {
 	const prefix = "Bearer "
 	if !strings.HasPrefix(authHeader, prefix) {
 		return ""
@@ -152,4 +155,118 @@ func resolveMeshAgent(ctx context.Context, k8sClient client.Client, clientset ku
 	}
 
 	return &meshAgentIdentity{Namespace: saNS, Agent: agent.Name, Team: agentTeamName(&agent)}, http.StatusOK, nil
+}
+
+// meshRunCtxKey carries the authenticated run principal of a self-issued
+// request (a run that starts a job through the operator).
+type meshRunCtxKey struct{}
+
+// WithMeshRun returns a context carrying the authenticated run principal.
+func WithMeshRun(ctx context.Context, p *a2a.Principal) context.Context {
+	return context.WithValue(ctx, meshRunCtxKey{}, p)
+}
+
+// meshRunFromContext returns the authenticated run principal, if any.
+func meshRunFromContext(ctx context.Context) (*a2a.Principal, bool) {
+	p, ok := ctx.Value(meshRunCtxKey{}).(*a2a.Principal)
+	return p, ok
+}
+
+// resolveMeshRun is like resolveMeshAgent but resolves a kubeadp-mesh token to
+// any run principal (an Agent, an AgentSession or a Job) instead of only an
+// Agent. It authenticates a run that starts a job directly through the
+// operator: a session or a job presents its own operator-managed ServiceAccount
+// token (SPEC §7.3). The token is verified with a mesh-audience TokenReview,
+// must be bound to a Pod, and the Pod must belong to the resolved principal (or
+// its hosting Agent). The subject -> principal mapping comes from the compiled
+// bundle, so an unknown ServiceAccount is refused.
+//
+// Return conventions mirror resolveMeshAgent:
+//
+//   - (principal, http.StatusOK, nil) — a valid mesh credential;
+//   - (nil, http.StatusForbidden, nil) — a mesh token that does not resolve to
+//     a usable run (an "unknown_principal" denial is recorded, NO response is
+//     written);
+//   - (nil, 0, nil) — not a usable mesh credential; the caller falls through;
+//   - (nil-or-principal, 0, err) — a Kubernetes API failure.
+func resolveMeshRun(ctx context.Context, k8sClient client.Client, clientset kubernetes.Interface, loadBundle func(context.Context) (*a2a.PolicyBundle, error), token string) (*a2a.Principal, int, error) {
+	if token == "" || loadBundle == nil {
+		return nil, 0, nil
+	}
+
+	tr := &authv1.TokenReview{
+		Spec: authv1.TokenReviewSpec{
+			Token:     token,
+			Audiences: []string{a2a.DefaultMeshAudience},
+		},
+	}
+	res, err := clientset.AuthenticationV1().TokenReviews().Create(ctx, tr, metav1.CreateOptions{})
+	if err != nil {
+		return nil, 0, err
+	}
+	if !res.Status.Authenticated || !slices.Contains(res.Status.Audiences, a2a.DefaultMeshAudience) {
+		return nil, 0, nil
+	}
+
+	saNS, saName, ok := parseServiceAccountUsername(res.Status.User.Username)
+	if !ok || saNS == "" || saName == "" {
+		return nil, 0, nil
+	}
+
+	forbidden := func() (*a2a.Principal, int, error) {
+		a2a.RecordDenied("unknown_principal", saNS)
+		return nil, http.StatusForbidden, nil
+	}
+
+	// The token must be bound to the pod that presents it.
+	podName := firstExtra(res.Status.User.Extra, meshTokenPodNameKey)
+	if podName == "" {
+		return forbidden()
+	}
+	podUID := firstExtra(res.Status.User.Extra, meshTokenPodUIDKey)
+
+	var pod corev1.Pod
+	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: saNS, Name: podName}, &pod); err != nil {
+		if client.IgnoreNotFound(err) == nil {
+			return forbidden()
+		}
+		return nil, 0, err
+	}
+	if podUID != "" && string(pod.UID) != podUID {
+		return forbidden()
+	}
+
+	// Load the compiled policy bundle only after the token is confirmed to be a
+	// valid pod-bound kubeadp-mesh credential, so a broken policy store does not
+	// block regular user requests.
+	bundle, err := loadBundle(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+	if bundle == nil {
+		return nil, 0, nil
+	}
+
+	// The subject -> principal mapping is authoritative for which runs exist.
+	p, ok := bundle.Principals["system:serviceaccount:"+saNS+":"+saName]
+	if !ok || p.Namespace != saNS {
+		return forbidden()
+	}
+
+	// The presenting pod must belong to the resolved principal (or, for a job
+	// running inside its hosting Agent's pod, to that Agent).
+	switch p.Kind {
+	case a2a.PrincipalKindAgent, a2a.PrincipalKindSession:
+		if pod.Labels[agentLabelKey] != p.Agent {
+			return forbidden()
+		}
+	case a2a.PrincipalKindJob:
+		if pod.Labels[controller.JobLabelKey] != p.Name && pod.Labels[agentLabelKey] != p.Agent {
+			return forbidden()
+		}
+	default:
+		return forbidden()
+	}
+
+	return &p, http.StatusOK, nil
 }

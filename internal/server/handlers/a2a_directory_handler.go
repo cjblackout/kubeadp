@@ -150,7 +150,7 @@ func (h *A2ADirectoryHandler) GetDirectory(w http.ResponseWriter, r *http.Reques
 // directoryScope and the token that authenticated the caller (empty for
 // anonymous callers), or writes an error response and returns a non-nil error.
 func (h *A2ADirectoryHandler) authenticate(w http.ResponseWriter, r *http.Request) (*directoryScope, string, error) {
-	token := extractBearerToken(r.Header.Get("Authorization"))
+	token := ExtractBearerToken(r.Header.Get("Authorization"))
 
 	// First try the mesh credential: a kubeadp-mesh audience ServiceAccount
 	// token bound to an Agent pod.
