@@ -70,15 +70,6 @@ spec:
                   AgentDefaults are the settings of every Agent of the cluster that neither the Agent nor
                   its template sets, so that a template does not have to repeat them.
                 properties:
-                  engine:
-                    description: |-
-                      Engine is the cluster-wide default execution engine for Agents that set neither
-                      spec.engine nor a template engine (built-in default: opencode).
-                    enum:
-                    - opencode
-                    - antigravity
-                    - claude-code
-                    type: string
                   caBundle:
                     description: CABundle configures custom CA certificates for TLS
                       verification.
@@ -120,6 +111,20 @@ spec:
                       rule: has(self.configMapRef) || has(self.secretRef)
                     - message: only one of configMapRef or secretRef can be specified
                       rule: '!(has(self.configMapRef) && has(self.secretRef))'
+                  engine:
+                    allOf:
+                    - enum:
+                      - opencode
+                      - antigravity
+                      - claude-code
+                    - enum:
+                      - opencode
+                      - antigravity
+                      - claude-code
+                    description: |-
+                      Engine is the cluster-wide default execution engine for Agents that set neither
+                      spec.engine nor a template engine (built-in default: opencode).
+                    type: string
                   imagePullSecrets:
                     description: |-
                       ImagePullSecrets are added to the ones of the template and the Agent. The Secrets must

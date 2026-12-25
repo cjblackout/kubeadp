@@ -40,6 +40,8 @@ export default function SessionShareDialog({
     if (!shareToken) return;
     setAllowedIPs(shareToken.allowedIPs ?? []);
     setReadOnly(shareToken.readOnly ?? true);
+    // An enabled link keeps its expiry unless a new one is entered.
+    setExpiresIn(shareToken.enabled ? '' : '24h');
   }, [shareToken?.allowedIPs, shareToken?.readOnly, shareToken?.enabled]);
 
   if (!open) return null;
@@ -177,7 +179,7 @@ export default function SessionShareDialog({
                 type="text"
                 value={expiresIn}
                 onChange={(e) => setExpiresIn(e.target.value)}
-                placeholder="e.g. 1h, 24h"
+                placeholder={enabled ? 'Unchanged; 24h, or 0 for no expiry' : '24h; empty for no expiry'}
                 className="w-full text-xs font-mono px-2.5 py-1.5 border border-stone-200 rounded-lg"
               />
             </div>

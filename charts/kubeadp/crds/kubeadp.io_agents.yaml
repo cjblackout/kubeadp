@@ -664,7 +664,7 @@ spec:
                   from private registries. These are added to the Pod spec's imagePullSecrets field.
 
                   This is useful when kubeadpImage is hosted in private registries
-                  that require authentication (e.g., Harbor, AWS ECR, GCR). that require authentication (e.g., Harbor, AWS ECR, GCR).
+                  that require authentication (e.g., Harbor, AWS ECR, GCR).
 
                   The referenced Secrets must exist in the same namespace as the Agent and be
                   of type kubernetes.io/dockerconfigjson.

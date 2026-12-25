@@ -110,10 +110,18 @@ func (h *AgentSessionHandler) UpdateShare(w http.ResponseWriter, r *http.Request
 		ReadOnly:   &readOnly,
 	}
 
-	if req.ExpiresIn != "" {
+	// Without expiresIn an enabled link keeps its expiry, so that changing
+	// another setting does not move it; "0" removes the expiry.
+	switch req.ExpiresIn {
+	case "":
+		if session.Spec.Share != nil && session.Spec.Share.Enabled {
+			shareConfig.ExpiresAt = session.Spec.Share.ExpiresAt
+		}
+	case "0":
+	default:
 		d, err := time.ParseDuration(req.ExpiresIn)
 		if err != nil || d <= 0 {
-			writeError(w, http.StatusBadRequest, "Invalid expiresIn format", "expected a positive Go duration (e.g. 1h, 24h)")
+			writeError(w, http.StatusBadRequest, "Invalid expiresIn format", "expected a positive Go duration (e.g. 1h, 24h), or 0 for no expiry")
 			return
 		}
 		expiresAt := metav1.NewTime(time.Now().Add(d))

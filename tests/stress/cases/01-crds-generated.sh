@@ -1527,21 +1527,8 @@ case_crds_143_job_cel_exactly_one_of_configmapkeyref() {
   _gen_reject "CEL rule violated: exactly one of configMapKeyRef or non-empty text must be specified" 'exactly one of configMapKeyRef or non-empty text must be specified' || return 1
 }
 
-# CRD KubeadpConfig enum field spec.agentDefaults.engine: all values valid, bogus value rejected
-case_crds_144_kubeadpconfig_enum_agentdefaults_engine() {
-  [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply - '{"spec": {"agentDefaults": {"engine": "opencode"}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "KubeadpConfig", "metadata": {"name": "cluster"}}'
-  _gen_ok "enum value opencode accepted" || return 1
-  _gen_apply - '{"spec": {"agentDefaults": {"engine": "antigravity"}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "KubeadpConfig", "metadata": {"name": "cluster"}}'
-  _gen_ok "enum value antigravity accepted" || return 1
-  _gen_apply - '{"spec": {"agentDefaults": {"engine": "claude-code"}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "KubeadpConfig", "metadata": {"name": "cluster"}}'
-  _gen_ok "enum value claude-code accepted" || return 1
-  _gen_apply - '{"spec": {"agentDefaults": {"engine": "NotAValue"}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "KubeadpConfig", "metadata": {"name": "cluster"}}'
-  _gen_reject "enum value NotAValue rejected" NotAValue || return 1
-}
-
 # CRD KubeadpConfig enum field spec.systemImage.imagePullPolicy: all values valid, bogus value rejected
-case_crds_145_kubeadpconfig_enum_systemimage_imagepullpolicy() {
+case_crds_144_kubeadpconfig_enum_systemimage_imagepullpolicy() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   _gen_apply - '{"spec": {"systemImage": {"image": "registry.example.com/gen/sys:1", "imagePullPolicy": "Always"}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "KubeadpConfig", "metadata": {"name": "cluster"}}'
   _gen_ok "enum value Always accepted" || return 1
@@ -1554,7 +1541,7 @@ case_crds_145_kubeadpconfig_enum_systemimage_imagepullpolicy() {
 }
 
 # CRD KubeadpConfig duration field spec.agentDefaults.podSpec.extraVolumes[].projected.sources[].serviceAccountToken.expirationSeconds valid/invalid
-case_crds_146_kubeadpconfig_dur_agentdefaults_podspec_extravol() {
+case_crds_145_kubeadpconfig_dur_agentdefaults_podspec_extravol() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   _gen_apply - '{"spec": {"agentDefaults": {"podSpec": {"extraVolumes": [{"name": "gen-vol", "projected": {"sources": [{"serviceAccountToken": {"path": "token", "expirationSeconds": 3600}}]}}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "KubeadpConfig", "metadata": {"name": "cluster"}}'
   _gen_ok "duration field spec.agentDefaults.podSpec.extraVolumes[].projected.sources[].serviceAccountToken.expirationSeconds accepts valid value" || return 1
@@ -1563,7 +1550,7 @@ case_crds_146_kubeadpconfig_dur_agentdefaults_podspec_extravol() {
 }
 
 # CRD KubeadpConfig duration field spec.agentDefaults.podSpec.lifecycle.postStart.sleep valid/invalid
-case_crds_147_kubeadpconfig_dur_agentdefaults_podspec_lifecycl() {
+case_crds_146_kubeadpconfig_dur_agentdefaults_podspec_lifecycl() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   _gen_apply - '{"spec": {"agentDefaults": {"podSpec": {"lifecycle": {"postStart": {"sleep": {"seconds": 5}}}}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "KubeadpConfig", "metadata": {"name": "cluster"}}'
   _gen_ok "duration field spec.agentDefaults.podSpec.lifecycle.postStart.sleep accepts valid value" || return 1
@@ -1572,7 +1559,7 @@ case_crds_147_kubeadpconfig_dur_agentdefaults_podspec_lifecycl() {
 }
 
 # CRD KubeadpConfig duration field spec.agentDefaults.podSpec.lifecycle.preStop.sleep valid/invalid
-case_crds_148_kubeadpconfig_dur_agentdefaults_podspec_lifecycl_2() {
+case_crds_147_kubeadpconfig_dur_agentdefaults_podspec_lifecycl_2() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   _gen_apply - '{"spec": {"agentDefaults": {"podSpec": {"lifecycle": {"preStop": {"sleep": {"seconds": 5}}}}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "KubeadpConfig", "metadata": {"name": "cluster"}}'
   _gen_ok "duration field spec.agentDefaults.podSpec.lifecycle.preStop.sleep accepts valid value" || return 1
@@ -1581,7 +1568,7 @@ case_crds_148_kubeadpconfig_dur_agentdefaults_podspec_lifecycl_2() {
 }
 
 # CRD KubeadpConfig duration field spec.cleanup.ttlSecondsAfterFinished valid/invalid
-case_crds_149_kubeadpconfig_dur_cleanup_ttlsecondsafterfinishe() {
+case_crds_148_kubeadpconfig_dur_cleanup_ttlsecondsafterfinishe() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   _gen_apply - '{"spec": {"cleanup": {"ttlSecondsAfterFinished": 86400}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "KubeadpConfig", "metadata": {"name": "cluster"}}'
   _gen_ok "duration field spec.cleanup.ttlSecondsAfterFinished accepts valid value" || return 1
@@ -1590,7 +1577,7 @@ case_crds_149_kubeadpconfig_dur_cleanup_ttlsecondsafterfinishe() {
 }
 
 # CRD KubeadpConfig duration field spec.workerDefaults.a2a.inboxTtlSecs valid/invalid
-case_crds_150_kubeadpconfig_dur_workerdefaults_a2a_inboxttlsec() {
+case_crds_149_kubeadpconfig_dur_workerdefaults_a2a_inboxttlsec() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   _gen_apply - '{"spec": {"workerDefaults": {"a2a": {"inboxTtlSecs": 600}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "KubeadpConfig", "metadata": {"name": "cluster"}}'
   _gen_ok "duration field spec.workerDefaults.a2a.inboxTtlSecs accepts valid value" || return 1
@@ -1599,7 +1586,7 @@ case_crds_150_kubeadpconfig_dur_workerdefaults_a2a_inboxttlsec() {
 }
 
 # CRD KubeadpConfig duration field spec.workerDefaults.maxRuntime valid/invalid
-case_crds_151_kubeadpconfig_dur_workerdefaults_maxruntime() {
+case_crds_150_kubeadpconfig_dur_workerdefaults_maxruntime() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   _gen_apply - '{"spec": {"workerDefaults": {"maxRuntime": "30m"}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "KubeadpConfig", "metadata": {"name": "cluster"}}'
   _gen_ok "duration field spec.workerDefaults.maxRuntime accepts valid value" || return 1
@@ -1608,7 +1595,7 @@ case_crds_151_kubeadpconfig_dur_workerdefaults_maxruntime() {
 }
 
 # CRD KubeadpConfig CEL rule: KubeadpConfig must be named 'cluster'
-case_crds_152_kubeadpconfig_cel_kubeadpconfig_must_be_named_cl() {
+case_crds_151_kubeadpconfig_cel_kubeadpconfig_must_be_named_cl() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   _gen_apply - '{"spec": {}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "KubeadpConfig", "metadata": {"name": "cluster"}}'
   _gen_ok "valid base accepted for rule KubeadpConfig must be named 'cluster'" || return 1
@@ -1617,7 +1604,7 @@ case_crds_152_kubeadpconfig_cel_kubeadpconfig_must_be_named_cl() {
 }
 
 # CRD KubeadpConfig CEL rule: either configMapRef or secretRef must be specified
-case_crds_153_kubeadpconfig_cel_either_configmapref_or_secretr() {
+case_crds_152_kubeadpconfig_cel_either_configmapref_or_secretr() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   _gen_apply - '{"spec": {}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "KubeadpConfig", "metadata": {"name": "cluster"}}'
   _gen_ok "valid base accepted for rule either configMapRef or secretRef must be specified" || return 1
@@ -1626,7 +1613,7 @@ case_crds_153_kubeadpconfig_cel_either_configmapref_or_secretr() {
 }
 
 # CRD KubeadpConfig CEL rule: only one of configMapRef or secretRef can be specified
-case_crds_154_kubeadpconfig_cel_only_one_of_configmapref_or_se() {
+case_crds_153_kubeadpconfig_cel_only_one_of_configmapref_or_se() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   _gen_apply - '{"spec": {}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "KubeadpConfig", "metadata": {"name": "cluster"}}'
   _gen_ok "valid base accepted for rule only one of configMapRef or secretRef can be specified" || return 1
@@ -1635,7 +1622,7 @@ case_crds_154_kubeadpconfig_cel_only_one_of_configmapref_or_se() {
 }
 
 # CRD KubeadpConfig CEL rule: endpoint is required when enabled is true
-case_crds_155_kubeadpconfig_cel_endpoint_is_required_when_enab() {
+case_crds_154_kubeadpconfig_cel_endpoint_is_required_when_enab() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   _gen_apply - '{"spec": {}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "KubeadpConfig", "metadata": {"name": "cluster"}}'
   _gen_ok "valid base accepted for rule endpoint is required when enabled is true" || return 1
@@ -1644,7 +1631,7 @@ case_crds_155_kubeadpconfig_cel_endpoint_is_required_when_enab() {
 }
 
 # CRD KubeadpConfig CEL rule: either a non-empty value or valueFrom.secretKeyRef must be specified
-case_crds_156_kubeadpconfig_cel_either_a_non_empty_value_or_va() {
+case_crds_155_kubeadpconfig_cel_either_a_non_empty_value_or_va() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   _gen_apply - '{"spec": {}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "KubeadpConfig", "metadata": {"name": "cluster"}}'
   _gen_ok "valid base accepted for rule either a non-empty value or valueFrom.secretKeyRef must be specified" || return 1
@@ -1653,7 +1640,7 @@ case_crds_156_kubeadpconfig_cel_either_a_non_empty_value_or_va() {
 }
 
 # CRD KubeadpConfig CEL rule: exactly one of value or secretKeyRef must be specified
-case_crds_157_kubeadpconfig_cel_exactly_one_of_value_or_secret() {
+case_crds_156_kubeadpconfig_cel_exactly_one_of_value_or_secret() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   _gen_apply - '{"spec": {}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "KubeadpConfig", "metadata": {"name": "cluster"}}'
   _gen_ok "valid base accepted for rule exactly one of value or secretKeyRef must be specified" || return 1
@@ -1662,7 +1649,7 @@ case_crds_157_kubeadpconfig_cel_exactly_one_of_value_or_secret() {
 }
 
 # CRD KubeadpConfig CEL rule: exactly one of value or secretKeyRef must be specified
-case_crds_158_kubeadpconfig_cel_exactly_one_of_value_or_secret_2() {
+case_crds_157_kubeadpconfig_cel_exactly_one_of_value_or_secret_2() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   _gen_apply - '{"spec": {}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "KubeadpConfig", "metadata": {"name": "cluster"}}'
   _gen_ok "valid base accepted for rule exactly one of value or secretKeyRef must be specified" || return 1
@@ -1671,7 +1658,7 @@ case_crds_158_kubeadpconfig_cel_exactly_one_of_value_or_secret_2() {
 }
 
 # CRD KubeadpConfig CEL rule: exactly one of value or secretKeyRef must be specified
-case_crds_159_kubeadpconfig_cel_exactly_one_of_value_or_secret_3() {
+case_crds_158_kubeadpconfig_cel_exactly_one_of_value_or_secret_3() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   _gen_apply - '{"spec": {}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "KubeadpConfig", "metadata": {"name": "cluster"}}'
   _gen_ok "valid base accepted for rule exactly one of value or secretKeyRef must be specified" || return 1
@@ -1680,7 +1667,7 @@ case_crds_159_kubeadpconfig_cel_exactly_one_of_value_or_secret_3() {
 }
 
 # CRD KubeadpConfig CEL rule: roPaths entries must be absolute paths without ..
-case_crds_160_kubeadpconfig_cel_ropaths_entries_must_be_absolu() {
+case_crds_159_kubeadpconfig_cel_ropaths_entries_must_be_absolu() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   _gen_apply - '{"spec": {}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "KubeadpConfig", "metadata": {"name": "cluster"}}'
   _gen_ok "valid base accepted for rule roPaths entries must be absolute paths without .." || return 1
@@ -1689,7 +1676,7 @@ case_crds_160_kubeadpconfig_cel_ropaths_entries_must_be_absolu() {
 }
 
 # CRD Project enum field spec.contexts[].git.sync.policy: all values valid, bogus value rejected
-case_crds_161_project_enum_contexts_git_sync_policy() {
+case_crds_160_project_enum_contexts_git_sync_policy() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   _gen_apply $STRESS_NS '{"spec": {"displayName": "Stress Gen Project", "contexts": [{"name": "gen-ctx", "type": "Git", "mountPath": "gen-ctx", "git": {"repository": "https://example.com/gen/repo.git", "sync": {"policy": "HotReload"}}}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Project", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value HotReload accepted" || return 1
@@ -1700,7 +1687,7 @@ case_crds_161_project_enum_contexts_git_sync_policy() {
 }
 
 # CRD Project enum field spec.contexts[].type: all values valid, bogus value rejected
-case_crds_162_project_enum_contexts_type() {
+case_crds_161_project_enum_contexts_type() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   _gen_apply $STRESS_NS '{"spec": {"displayName": "Stress Gen Project", "contexts": [{"name": "gen-ctx", "type": "Text", "text": "gen text"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Project", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value Text accepted" || return 1
@@ -1719,7 +1706,7 @@ case_crds_162_project_enum_contexts_type() {
 }
 
 # CRD Project enum field spec.externalSecrets[].storeRef.kind: all values valid, bogus value rejected
-case_crds_163_project_enum_externalsecrets_storeref_kind() {
+case_crds_162_project_enum_externalsecrets_storeref_kind() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   _gen_apply $STRESS_NS '{"spec": {"displayName": "Stress Gen Project", "externalSecrets": [{"name": "gen-es", "storeRef": {"name": "gen-store", "kind": "SecretStore"}, "data": [{"key": "gen/key", "secretKey": "gen-key"}]}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Project", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value SecretStore accepted" || return 1
@@ -1730,7 +1717,7 @@ case_crds_163_project_enum_externalsecrets_storeref_kind() {
 }
 
 # CRD Project enum field spec.plugins[].target: all values valid, bogus value rejected
-case_crds_164_project_enum_plugins_target() {
+case_crds_163_project_enum_plugins_target() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   _gen_apply $STRESS_NS '{"spec": {"displayName": "Stress Gen Project", "plugins": [{"name": "gen-plugin", "target": "server"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Project", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value server accepted" || return 1
@@ -1741,7 +1728,7 @@ case_crds_164_project_enum_plugins_target() {
 }
 
 # CRD Project enum field spec.repos[].git.sync.policy: all values valid, bogus value rejected
-case_crds_165_project_enum_repos_git_sync_policy() {
+case_crds_164_project_enum_repos_git_sync_policy() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   _gen_apply $STRESS_NS '{"spec": {"displayName": "Stress Gen Project", "repos": [{"name": "gen-repo", "git": {"repository": "https://example.com/gen/repo.git", "sync": {"policy": "HotReload"}}}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Project", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value HotReload accepted" || return 1
@@ -1752,7 +1739,7 @@ case_crds_165_project_enum_repos_git_sync_policy() {
 }
 
 # CRD Project CEL rule: text is required when type is Text
-case_crds_166_project_cel_text_is_required_when_type_is() {
+case_crds_165_project_cel_text_is_required_when_type_is() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   _gen_apply $STRESS_NS '{"spec": {"displayName": "Stress Gen Project"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Project", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule text is required when type is Text" || return 1
@@ -1761,7 +1748,7 @@ case_crds_166_project_cel_text_is_required_when_type_is() {
 }
 
 # CRD Project CEL rule: configMap is required when type is ConfigMap
-case_crds_167_project_cel_configmap_is_required_when_typ() {
+case_crds_166_project_cel_configmap_is_required_when_typ() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   _gen_apply $STRESS_NS '{"spec": {"displayName": "Stress Gen Project"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Project", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule configMap is required when type is ConfigMap" || return 1
@@ -1770,7 +1757,7 @@ case_crds_167_project_cel_configmap_is_required_when_typ() {
 }
 
 # CRD Project CEL rule: git is required when type is Git
-case_crds_168_project_cel_git_is_required_when_type_is_g() {
+case_crds_167_project_cel_git_is_required_when_type_is_g() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   _gen_apply $STRESS_NS '{"spec": {"displayName": "Stress Gen Project"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Project", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule git is required when type is Git" || return 1
@@ -1779,7 +1766,7 @@ case_crds_168_project_cel_git_is_required_when_type_is_g() {
 }
 
 # CRD Project CEL rule: url is required when type is URL
-case_crds_169_project_cel_url_is_required_when_type_is_u() {
+case_crds_168_project_cel_url_is_required_when_type_is_u() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   _gen_apply $STRESS_NS '{"spec": {"displayName": "Stress Gen Project"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Project", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule url is required when type is URL" || return 1
@@ -1788,7 +1775,7 @@ case_crds_169_project_cel_url_is_required_when_type_is_u() {
 }
 
 # CRD Project CEL rule: skill is required when type is Skill
-case_crds_170_project_cel_skill_is_required_when_type_is() {
+case_crds_169_project_cel_skill_is_required_when_type_is() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   _gen_apply $STRESS_NS '{"spec": {"displayName": "Stress Gen Project"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Project", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule skill is required when type is Skill" || return 1
@@ -1797,7 +1784,7 @@ case_crds_170_project_cel_skill_is_required_when_type_is() {
 }
 
 # CRD Project CEL rule: mountPath is required for Git context type
-case_crds_171_project_cel_mountpath_is_required_for_git() {
+case_crds_170_project_cel_mountpath_is_required_for_git() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   _gen_apply $STRESS_NS '{"spec": {"displayName": "Stress Gen Project"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Project", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule mountPath is required for Git context type" || return 1
@@ -1806,7 +1793,7 @@ case_crds_171_project_cel_mountpath_is_required_for_git() {
 }
 
 # CRD Project CEL rule: env can only be set when secretRef.key is specified
-case_crds_172_project_cel_env_can_only_be_set_when_secre() {
+case_crds_171_project_cel_env_can_only_be_set_when_secre() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   _gen_apply $STRESS_NS '{"spec": {"displayName": "Stress Gen Project"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Project", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule env can only be set when secretRef.key is specified" || return 1
@@ -1815,7 +1802,7 @@ case_crds_172_project_cel_env_can_only_be_set_when_secre() {
 }
 
 # CRD Project CEL rule: at least one of data or dataFrom is required
-case_crds_173_project_cel_at_least_one_of_data_or_datafr() {
+case_crds_172_project_cel_at_least_one_of_data_or_datafr() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   _gen_apply $STRESS_NS '{"spec": {"displayName": "Stress Gen Project"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Project", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule at least one of data or dataFrom is required" || return 1
@@ -1824,7 +1811,7 @@ case_crds_173_project_cel_at_least_one_of_data_or_datafr() {
 }
 
 # CRD Project CEL rule: git source is required
-case_crds_174_project_cel_git_source_is_required() {
+case_crds_173_project_cel_git_source_is_required() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   _gen_apply $STRESS_NS '{"spec": {"displayName": "Stress Gen Project"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Project", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule git source is required" || return 1

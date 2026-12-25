@@ -971,7 +971,7 @@ type ShareTokenResponse struct {
 type UpdateShareRequest struct {
 	Enabled    bool     `json:"enabled"`
 	ReadOnly   *bool    `json:"readOnly,omitempty"`
-	ExpiresIn  string   `json:"expiresIn,omitempty"` // Go duration string (e.g., "24h")
+	ExpiresIn  string   `json:"expiresIn,omitempty"` // Go duration string (e.g., "24h"); "0" removes the expiry, empty keeps it
 	AllowedIPs []string `json:"allowedIPs,omitempty"`
 }
 
