@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import api, { Agent, Project, ProjectSpec, formatHosts, engineDisplayName } from '../api/client';
-import { EngineLabel } from '../components/EngineLabel';
+import { EngineLabel, EngineLogo } from '../components/EngineLabel';
 import ContextList from '../components/ContextList';
 import type { ContextInfo, ProjectContextSpec } from '../api/client';
 import { useListAll, LIST_PAGE_SIZE } from '../hooks/useListAll';
@@ -464,6 +464,7 @@ export const ProjectDetailPage: React.FC = () => {
                         options={availableAgentsToAdd.map((a) => ({
                           value: a.name,
                           label: `${a.name} — ${engineDisplayName(a.engine || 'opencode')}${a.engineSource === 'default' ? ' (default)' : ''}`,
+                          icon: <EngineLogo engine={a.engine || 'opencode'} />,
                         }))}
                         placeholder="Select agent..."
                         size="sm"
