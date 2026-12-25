@@ -743,7 +743,7 @@ t_t08() {
   r1=$(ar retry "$id" 2>&1)
   rc=$?
   case "$r1" in
-    *"retry launched in background"*) ;;
+    *"retry launched in background"*|*"then the retry starts"*) ;;
     *) cleanup_job "$id"; rec T08 FAIL "retry did not launch (rc $rc): $r1"; return ;;
   esac
   st=$(wait_state "$id" failed 60) || {
@@ -1453,8 +1453,8 @@ t_t20() {
   o1=$(cat "$r1f" 2>/dev/null)
   o2=$(cat "$r2f" 2>/dev/null)
   launched=0
-  case "$o1" in *"retry launched in background"*) launched=$((launched + 1));; esac
-  case "$o2" in *"retry launched in background"*) launched=$((launched + 1));; esac
+  case "$o1" in *"retry launched in background"*|*"then the retry starts"*) launched=$((launched + 1));; esac
+  case "$o2" in *"retry launched in background"*|*"then the retry starts"*) launched=$((launched + 1));; esac
   if [ "$launched" -ne 1 ]; then
     cleanup_job "$id"
     rec T20 FAIL "expected exactly one retry to launch, got $launched (o1: $o1 | o2: $o2)"
@@ -1468,7 +1468,7 @@ t_t20() {
   # The loser must report a refusal: either the atomic-claim rejection or the
   # "job already running" gate (whichever it hit first). Both prove no second
   # attempt was started.
-  if printf '%s' "$o1" | grep -q "retry launched in background"; then
+  if printf '%s' "$o1" | grep -qE "retry launched in background|then the retry starts"; then
     loser=$rc2
     loser_out="$o2"
   else
@@ -2166,7 +2166,7 @@ t_t36() {
     return
   fi
   case "$out" in
-    *"retry launched in background"*) ;;
+    *"retry launched in background"*|*"then the retry starts"*) ;;
     *) cleanup_job "$id"; rec T36 FAIL "retry did not launch (rc $rc): $out"; return ;;
   esac
   st=$(wait_state "$id" done 60) || {
@@ -2267,7 +2267,7 @@ t_t37() {
   r1=$(ar retry "$id" --prompt "t37 follow-up turn" 2>&1)
   rc=$?
   case "$r1" in
-    *"retry launched in background"*) ;;
+    *"retry launched in background"*|*"then the retry starts"*) ;;
     *) cleanup_job "$id"; rec T37 FAIL "retry --prompt with the recovered id did not launch (rc $rc): $r1"; return ;;
   esac
   case "$r1" in
@@ -2632,7 +2632,7 @@ t_t43() {
   r1=$(ar retry "$id" --prompt "t43 resume turn" 2>&1)
   rc=$?
   case "$r1" in
-    *"retry launched in background"*) ;;
+    *"retry launched in background"*|*"then the retry starts"*) ;;
     *) cleanup_job "$id"; rec T43 FAIL "retry --prompt did not launch (rc $rc): $r1"; return ;;
   esac
   wait_state "$id" terminal 60 >/dev/null
@@ -4227,7 +4227,7 @@ t_t171() {
     return
   fi
   case "$out" in
-    *"retry launched in background"*) ;;
+    *"retry launched in background"*|*"then the retry starts"*) ;;
     *) cleanup_job "$id"; rec T171 FAIL "retry did not launch (rc $rc): $out"; return ;;
   esac
   wait_state "$id" running 10 >/dev/null 2>&1 || true
@@ -4508,7 +4508,7 @@ t_t177() {
     return
   fi
   case "$out" in
-    *"retry launched in background"*) ;;
+    *"retry launched in background"*|*"then the retry starts"*) ;;
     *) cleanup_job "$id"; rec T177 FAIL "claude retry did not launch: $out"; return ;;
   esac
   local st
@@ -4753,7 +4753,7 @@ parity_sig_retry() {
   fi
   out=$(ar retry "$id" --prompt "FAKE_SLEEP=1 parity follow-up target" 2>&1); rc=$?
   case "$out" in
-    *"retry launched in background"*) ;;
+    *"retry launched in background"*|*"then the retry starts"*) ;;
     *) cleanup_job "$id"; echo "FAIL-nolaunch"; return ;;
   esac
   st=$(wait_state "$id" done 60) || {
@@ -4955,7 +4955,7 @@ t_t183() {
     return
   fi
   case "$out" in
-    *"retry launched in background"*) ;;
+    *"retry launched in background"*|*"then the retry starts"*) ;;
     *) cleanup_job "$cid"; rec T183 FAIL "claude retry after interrupt did not launch: $out"; return ;;
   esac
   st=$(wait_state "$cid" done 60) || { cleanup_job "$cid"; rec T183 FAIL "claude resumed turn not done (last: $st)"; return; }
@@ -5001,7 +5001,7 @@ t_t183() {
     return
   fi
   case "$out" in
-    *"retry launched in background"*) ;;
+    *"retry launched in background"*|*"then the retry starts"*) ;;
     *) cleanup_job "$aid"; rec T183 FAIL "antigravity retry after interrupt did not launch: $out"; return ;;
   esac
   st=$(wait_state "$aid" done 60) || { cleanup_job "$aid"; rec T183 FAIL "antigravity resumed turn not done (last: $st)"; return; }
@@ -5115,7 +5115,7 @@ t_t184() {
     return
   fi
   case "$out" in
-    *"retry launched in background"*) ;;
+    *"retry launched in background"*|*"then the retry starts"*) ;;
     *) cleanup_job "$id"; rec T184 FAIL "retry after message did not launch: $out"; return ;;
   esac
   st=$(wait_state "$id" done 60) || {

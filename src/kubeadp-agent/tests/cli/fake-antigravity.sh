@@ -285,6 +285,14 @@ fi
 trap on_sigterm TERM INT
 emit_prelude
 
+# A `/compact` turn: the real program reports a checkpoint step and a clean
+# result; the engine takes the checkpoint as the confirmation.
+if [ "$PROMPT" = "/compact" ]; then
+  echo '{"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"checkpoint"}}'
+  echo '{"event":"result","result":{"status":"SUCCESS","response":""}}'
+  exit 0
+fi
+
 # --- FAKE_HANG: a long-running job that honours SIGTERM --------------------
 if [[ "$PROMPT" == *FAKE_HANG* ]]; then
   for ((i = 0; i < 600; i++)); do
