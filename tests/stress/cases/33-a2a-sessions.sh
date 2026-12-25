@@ -191,7 +191,7 @@ metadata:
   name: ${name}
   namespace: ${STRESS_NS}
 spec:
-  role: orchestrator
+  hosts: [sessions]
   engine: ${eng}
   projects:
   - name: ${A2A_PROJECT}

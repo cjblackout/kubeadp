@@ -109,7 +109,7 @@ A CronJob creates Jobs on a schedule. `schedule` (cron), `timeZone`, `concurrenc
 
 An AgentSession is a supervised interactive session on an **orchestrator** Agent. Rules:
 
-- Sessions exist only on Agents with `role: orchestrator`.
+- An Agent hosts jobs, sessions or both (`spec.hosts`, default both). Sessions exist only on Agents that host sessions, jobs run only on Agents that host jobs.
 - `spec.agentRef` is immutable; the session name must not look like a worker job id (8 hex characters are forbidden).
 - A session may carry `spec.displayName` (optional human-readable name, at most 128 chars, changeable at any time without restarting the session). A console or API create that sends a display name and no name lets the server derive the object Name (`<display name as DNS label>-<agent name>`, shortened with a hash suffix past 63 chars and so never a bare 8-hex run id); an explicit name is kept as-is.
 - Sandbox grants require `sandbox: true`; grant paths are absolute and never `/`, `/proc`, `/dev` and never contain `...`.
