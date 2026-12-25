@@ -403,13 +403,6 @@ EOF
   wait_job_phase "$job" "Completed" 150 || return 1
 }
 
-_check_job_submit_retrying() {
-  local job_name="$1"
-  local reason
-  reason=$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "$job_name" -o jsonpath='{.status.conditions[?(@.type=="Ready")].reason}' 2>/dev/null || true)
-  [[ "$reason" == "SubmitRetrying" ]]
-}
-
 # A worker at its own max_parallel keeps a second Job Pending (with a busy
 # condition) instead of failing it; when the first Job frees the slot the second
 # starts. maxConcurrentJobs=2 lets the operator admit both, while
@@ -485,15 +478,11 @@ spec:
   timeout: "25s"
   description: "SLOW parallel limit second"
 EOF
-  # the worker is full: the second Job must wait (Pending), not fail
-  poll_until 60 2 "stress-job-par-b waiting at the parallel limit" _check_job_submit_retrying "stress-job-par-b" || return 1
-  local phase reason message
-  phase=$(kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-job-par-b -o jsonpath='{.status.phase}' 2>/dev/null || true)
-  reason=$(kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-job-par-b -o jsonpath='{.status.conditions[?(@.type=="Ready")].reason}')
-  message=$(kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-job-par-b -o jsonpath='{.status.conditions[?(@.type=="Ready")].message}')
-  assert_eq "Pending" "$phase" "Job at the worker parallel limit must stay Pending" || return 1
-  assert_eq "SubmitRetrying" "$reason" "Job at the worker parallel limit must carry a busy condition" || return 1
-  assert_contains "$message" "parallel limit" "Busy condition must name the parallel limit" || return 1
+  # the agent is full: the second Job waits in the queue and names the limit
+  wait_job_phase "stress-job-par-b" "Queued" 60 || return 1
+  assert_eq "AgentAtCapacity" \
+    "$(kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-job-par-b -o jsonpath='{.status.conditions[?(@.type=="Queued")].reason}')" \
+    "the waiting Job names the limit" || return 1
   # the first Job times out and frees the slot; the second one must then start
   wait_job_phase "stress-job-par-a" "Completed" 90 || return 1
   wait_job_phase "stress-job-par-b" "Running" 150 || return 1

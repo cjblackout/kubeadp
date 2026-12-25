@@ -19,8 +19,8 @@ import (
 // +kubebuilder:printcolumn:JSONPath=`.metadata.creationTimestamp`,name="Age",type=date
 
 // Agent defines a running AI agent instance.
-// When created, the controller provisions a Deployment (running OpenCode server) and a Service.
-// Jobs reference Agents via agentRef and connect using `opencode run --attach`.
+// When created, the controller provisions a Deployment (running kubeadp-agent) and a Service.
+// Jobs and AgentSessions reference Agents via agentRef.
 //
 // +kubebuilder:validation:XValidation:rule="!(has(self.spec.sessions) && has(self.spec.orchestrator))",message="spec.sessions and deprecated spec.orchestrator cannot both be set"
 // +kubebuilder:validation:XValidation:rule="(!has(self.spec.sessions) && !has(self.spec.orchestrator)) || !has(self.spec.hosts) || size(self.spec.hosts) == 0 || 'sessions' in self.spec.hosts",message="spec.sessions requires sessions in spec.hosts"
@@ -656,7 +656,7 @@ type AgentStatus struct {
 
 	// URL is the in-cluster URL to reach the Agent's OpenCode server.
 	// Format: "http://{service-name}.{namespace}.svc.cluster.local:{port}"
-	// Jobs use this URL with `opencode run --attach` to connect to the Agent.
+	// The controller submits jobs to this URL.
 	// +optional
 	URL string `json:"url,omitempty"`
 
