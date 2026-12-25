@@ -417,11 +417,17 @@ export interface CABundleSpec {
   secretRef?: { name: string; key?: string };
 }
 
+export interface EngineTermsSpec {
+  accepted: boolean;
+  dataSharing?: boolean;
+}
+
 /** The spec of an Agent as Kubernetes stores it (the fields the console edits). */
 export interface AgentSpecInput {
   role?: AgentRole;
   profile?: string;
   engine?: 'opencode' | 'antigravity' | 'claude-code';
+  engineTerms?: EngineTermsSpec;
   kubeadpImage?: string;
   command?: string[];
   templateRef?: { name: string; omit?: string[] };

@@ -345,6 +345,21 @@ func RenderWorkerConfig(
 		buf.WriteString("\n")
 	}
 
+	// Engine terms (only emitted when set on Agent or template, Agent wins).
+	var effectiveEngineTerms *kubeadpv1alpha1.EngineTermsConfig
+	if agent != nil && agent.Spec.EngineTerms != nil {
+		effectiveEngineTerms = agent.Spec.EngineTerms
+	} else if tmpl != nil && tmpl.Spec.EngineTerms != nil {
+		effectiveEngineTerms = tmpl.Spec.EngineTerms
+	}
+
+	if effectiveEngineTerms != nil {
+		buf.WriteString("[engine_terms]\n")
+		buf.WriteString(fmt.Sprintf("accepted = %s\n", strconv.FormatBool(effectiveEngineTerms.Accepted)))
+		buf.WriteString(fmt.Sprintf("data_sharing = %s\n", strconv.FormatBool(effectiveEngineTerms.DataSharing)))
+		buf.WriteString("\n")
+	}
+
 	if len(workerKeys) > 0 {
 		buf.WriteString("[worker]\n")
 		var sortedKeys []string

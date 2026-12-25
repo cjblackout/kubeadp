@@ -158,6 +158,7 @@ func (r *AgentReconciler) syncAgentWorker(ctx context.Context, agent *kubeadpv1a
 		// Report the global-instructions state on the Agent as a condition.
 		syncInstructionsCondition(r, agent, info.Instructions)
 		syncSandboxCondition(r, agent, info.Sandbox)
+		syncEngineSetupCondition(r, agent, info.EngineSetup)
 
 		// Report the measured volume use on the Agent as a condition and mirror
 		// it into status.worker.storage.
@@ -792,6 +793,52 @@ func syncSandboxCondition(r *AgentReconciler, agent *kubeadpv1alpha1.Agent, sand
 	meta.SetStatusCondition(&agent.Status.Conditions, sanitizeCondition(cond))
 	if cond.Status == metav1.ConditionFalse && !wasFailing && r.Recorder != nil {
 		r.Recorder.Eventf(agent, nil, corev1.EventTypeWarning, "SandboxNotReady", "SandboxProbe", "%s", cond.Message)
+	}
+}
+
+// syncEngineSetupCondition writes EngineSetupRequired from the optional
+// engine_setup field reported by GET /api/v1/info. Older agent programs that
+// omit the field leave no condition.
+func syncEngineSetupCondition(r *AgentReconciler, agent *kubeadpv1alpha1.Agent, setup *kubeadp.EngineSetupInfo) {
+	if setup == nil || setup.State == "" {
+		meta.RemoveStatusCondition(&agent.Status.Conditions, kubeadpv1alpha1.ConditionTypeEngineSetupRequired)
+		return
+	}
+	var cond metav1.Condition
+	switch setup.State {
+	case "ready":
+		cond = metav1.Condition{
+			Type:    kubeadpv1alpha1.ConditionTypeEngineSetupRequired,
+			Status:  metav1.ConditionFalse,
+			Reason:  kubeadpv1alpha1.ReasonEngineSetupReady,
+			Message: defaultString(setup.Reason, "Engine setup is complete"),
+		}
+	case "required":
+		cond = metav1.Condition{
+			Type:    kubeadpv1alpha1.ConditionTypeEngineSetupRequired,
+			Status:  metav1.ConditionTrue,
+			Reason:  kubeadpv1alpha1.ReasonEngineSetupRequired,
+			Message: defaultString(setup.Reason, "Engine setup is required before sessions or jobs can start"),
+		}
+	case "blocked":
+		cond = metav1.Condition{
+			Type:    kubeadpv1alpha1.ConditionTypeEngineSetupRequired,
+			Status:  metav1.ConditionTrue,
+			Reason:  kubeadpv1alpha1.ReasonEngineSetupBlocked,
+			Message: defaultString(setup.Reason, "Engine startup is blocked on an interactive screen"),
+		}
+	default:
+		cond = metav1.Condition{
+			Type:    kubeadpv1alpha1.ConditionTypeEngineSetupRequired,
+			Status:  metav1.ConditionUnknown,
+			Reason:  kubeadpv1alpha1.ReasonEngineSetupRequired,
+			Message: fmt.Sprintf("Unknown engine setup state %q: %s", setup.State, setup.Reason),
+		}
+	}
+	wasRequired := meta.IsStatusConditionTrue(agent.Status.Conditions, cond.Type)
+	meta.SetStatusCondition(&agent.Status.Conditions, sanitizeCondition(cond))
+	if cond.Status == metav1.ConditionTrue && !wasRequired && r != nil && r.Recorder != nil {
+		r.Recorder.Eventf(agent, nil, corev1.EventTypeWarning, cond.Reason, "EngineSetup", "%s", cond.Message)
 	}
 }
 

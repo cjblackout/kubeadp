@@ -151,13 +151,19 @@ type supervisorSession struct {
 	Env                map[string]string `json:"env,omitempty"`
 }
 
+type supervisorEngineTerms struct {
+	Accepted    bool `json:"accepted"`
+	DataSharing bool `json:"data_sharing"`
+}
+
 type supervisorConfig struct {
-	HeartbeatIntervalSecs *int32              `json:"heartbeat_interval_secs,omitempty"`
-	StaleHeartbeatSecs    *int32              `json:"stale_heartbeat_secs,omitempty"`
-	ShutdownGraceSecs     *int32              `json:"shutdown_grace_secs,omitempty"`
-	DefaultSandbox        *bool               `json:"default_sandbox,omitempty"`
-	ClaudeConfigDir       string              `json:"claude_config_dir,omitempty"`
-	Sessions              []supervisorSession `json:"sessions"`
+	HeartbeatIntervalSecs *int32                 `json:"heartbeat_interval_secs,omitempty"`
+	StaleHeartbeatSecs    *int32                 `json:"stale_heartbeat_secs,omitempty"`
+	ShutdownGraceSecs     *int32                 `json:"shutdown_grace_secs,omitempty"`
+	DefaultSandbox        *bool                  `json:"default_sandbox,omitempty"`
+	ClaudeConfigDir       string                 `json:"claude_config_dir,omitempty"`
+	EngineTerms           *supervisorEngineTerms `json:"engine_terms,omitempty"`
+	Sessions              []supervisorSession    `json:"sessions"`
 }
 
 // renderSupervisorSession renders one AgentSession as a supervisor session entry.
@@ -373,10 +379,22 @@ func sortedSessions(sessions []kubeadpv1alpha1.AgentSession) []kubeadpv1alpha1.A
 
 // RenderOrchestratorConfig renders the supervisor configuration (config.json).
 func RenderOrchestratorConfig(agent *kubeadpv1alpha1.Agent, sessions []kubeadpv1alpha1.AgentSession, workspaceDir string) []byte {
+	return RenderOrchestratorConfigWithTerms(agent, sessions, workspaceDir, agent.Spec.EngineTerms)
+}
+
+// RenderOrchestratorConfigWithTerms renders the supervisor configuration
+// (config.json) with the effective (template-merged) engineTerms declaration.
+func RenderOrchestratorConfigWithTerms(agent *kubeadpv1alpha1.Agent, sessions []kubeadpv1alpha1.AgentSession, workspaceDir string, engineTerms *kubeadpv1alpha1.EngineTermsConfig) []byte {
 	cfg := supervisorConfig{Sessions: []supervisorSession{}}
 	if sv := orchestratorSpec(agent).Supervisor; sv != nil {
 		cfg.HeartbeatIntervalSecs, cfg.StaleHeartbeatSecs, cfg.ShutdownGraceSecs = sv.HeartbeatIntervalSecs, sv.StaleHeartbeatSecs, sv.ShutdownGraceSecs
 		cfg.DefaultSandbox, cfg.ClaudeConfigDir = sv.DefaultSandbox, sv.ClaudeConfigDir
+	}
+	if engineTerms != nil {
+		cfg.EngineTerms = &supervisorEngineTerms{
+			Accepted:    engineTerms.Accepted,
+			DataSharing: engineTerms.DataSharing,
+		}
 	}
 	if !AgentHasFeature(agent, kubeadp.FeatureSessionsApply) {
 		for _, s := range sortedSessions(sessions) {

@@ -9,6 +9,13 @@ import (
 	"net/url"
 )
 
+// EngineSetupInfo reports the engine setup state returned by GET /api/v1/info.
+// State is one of "ready", "required", or "blocked".
+type EngineSetupInfo struct {
+	State  string `json:"state,omitempty"`
+	Reason string `json:"reason,omitempty"`
+}
+
 // ServerInfo represents the server snapshot returned by GET /api/v1/info.
 type ServerInfo struct {
 	BootID       string         `json:"boot_id,omitempty"`
@@ -22,6 +29,9 @@ type ServerInfo struct {
 	Sandbox      map[string]any `json:"sandbox,omitempty"`
 	Instructions map[string]any `json:"instructions,omitempty"`
 	Features     []string       `json:"features,omitempty"`
+	// EngineSetup reports the engine's interactive setup status ("ready",
+	// "required", or "blocked") with an optional reason. Nil on older daemons.
+	EngineSetup *EngineSetupInfo `json:"engine_setup,omitempty"`
 	// HindsightMemory mirrors the worker's `hindsight_memory` info section.
 	HindsightMemory map[string]any  `json:"hindsight_memory,omitempty"`
 	Raw             json.RawMessage `json:"-"`
@@ -56,6 +66,7 @@ func (s *ServerInfo) UnmarshalJSON(b []byte) error {
 		decodeMap("sandbox", &s.Sandbox)
 		decodeMap("instructions", &s.Instructions)
 		decodeMap("features", &s.Features)
+		decodeMap("engine_setup", &s.EngineSetup)
 		decodeMap("hindsight_memory", &s.HindsightMemory)
 		return nil
 	}

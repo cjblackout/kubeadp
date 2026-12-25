@@ -52,6 +52,8 @@ function conditionLabel(condition: { type: string; status: string; reason?: stri
     }
     case 'SandboxReady':
       return condition.status === 'True' ? 'Sandbox: ready' : 'Sandbox: cannot start';
+    case 'EngineSetupRequired':
+      return condition.status === 'True' ? 'Engine setup: required' : 'Engine setup: ready';
     default:
       return condition.type;
   }
@@ -751,8 +753,9 @@ function AgentDetailPage() {
               {(() => {
                 const blockingConditions = (agent.conditions ?? []).filter(
                   (c) =>
-                    c.status === 'False' &&
-                    ['TeamValid', 'ConfigValid', 'SandboxReady'].includes(c.type)
+                    (c.status === 'False' &&
+                      ['TeamValid', 'ConfigValid', 'SandboxReady'].includes(c.type)) ||
+                    (c.status === 'True' && c.type === 'EngineSetupRequired')
                 );
                 if (blockingConditions.length === 0) return null;
                 return (

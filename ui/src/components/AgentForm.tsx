@@ -23,6 +23,7 @@ import ReferencePicker from './ReferencePicker';
 import ListEditor from './ListEditor';
 import ItemEditorTable, { ItemEditorColumn } from './ItemEditorTable';
 import ContextsEditor, { cleanContextItem } from './ContextsEditor';
+import EngineTermsFields, { engineHasTermsScreen } from './EngineTermsFields';
 import {
   AdvancedOrchestratorFields,
   AdvancedOrchestratorValue,
@@ -137,6 +138,8 @@ export default function AgentForm({
   const [engine, setEngine] = useState<'opencode' | 'antigravity' | 'claude-code' | ''>(
     stored.engine ?? '',
   );
+  const [termsAccepted, setTermsAccepted] = useState(stored.engineTerms?.accepted ?? false);
+  const [dataSharing, setDataSharing] = useState(stored.engineTerms?.dataSharing ?? false);
   const [workspaceDir, setWorkspaceDir] = useState(
     stored.workspaceDir ?? '',
   );
@@ -496,6 +499,10 @@ export default function AgentForm({
       list.push(`Left out from the template: ${omit.join(', ') || 'nothing'}`);
     if ((stored.engine ?? '') !== engine)
       list.push(`Engine: "${stored.engine ?? 'default'}" → "${engine || 'default'}"`);
+    if ((stored.engineTerms?.accepted ?? false) !== termsAccepted)
+      list.push(`Terms Accepted: ${stored.engineTerms?.accepted ? 'Yes' : 'No'} → ${termsAccepted ? 'Yes' : 'No'}`);
+    if ((stored.engineTerms?.dataSharing ?? false) !== dataSharing)
+      list.push(`Data Sharing: ${stored.engineTerms?.dataSharing ? 'Yes' : 'No'} → ${dataSharing ? 'Yes' : 'No'}`);
     if ((stored.workspaceDir ?? '') !== workspaceDir)
       list.push(`Workspace Directory: "${stored.workspaceDir ?? ''}" → "${workspaceDir}"`);
     if (String(stored.maxConcurrentJobs ?? '') !== maxConcurrentJobs)
@@ -534,6 +541,8 @@ export default function AgentForm({
     templateName,
     omit,
     engine,
+    termsAccepted,
+    dataSharing,
     workspaceDir,
     maxConcurrentJobs,
     teamName,
@@ -562,6 +571,10 @@ export default function AgentForm({
         }),
     );
     const hasPreview = !!previewPortStart.trim() && !!previewPortEnd.trim();
+    const effectiveEngine = engine || selectedTemplate?.engine || undefined;
+    const includeEngineTerms =
+      engineHasTermsScreen(effectiveEngine) &&
+      (Boolean(stored.engineTerms) || termsAccepted || dataSharing);
 
     return {
       role,
@@ -572,6 +585,11 @@ export default function AgentForm({
         : undefined,
       profile: text(profile),
       engine: engine || undefined,
+      engineTerms: includeEngineTerms
+        ? { accepted: termsAccepted, dataSharing }
+        : stored.engineTerms && !engineHasTermsScreen(effectiveEngine)
+          ? undefined
+          : stored.engineTerms,
       kubeadpImage: text(kubeadpImage),
       command: stored.command,
       workspaceDir: text(workspaceDir),
@@ -1060,6 +1078,17 @@ export default function AgentForm({
               </p>
             </div>
           </div>
+
+          <EngineTermsFields
+            engine={engine || selectedTemplate?.engine || undefined}
+            value={{ accepted: termsAccepted, dataSharing }}
+            onChange={(next) => {
+              setTermsAccepted(next.accepted);
+              setDataSharing(next.dataSharing);
+              markDirty();
+            }}
+            idPrefix="agent-engine-terms"
+          />
 
           {role === 'worker' && (
             <div className="pt-3 border-t border-stone-100 space-y-4">

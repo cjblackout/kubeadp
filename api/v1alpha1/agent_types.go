@@ -641,6 +641,12 @@ type AgentSpec struct {
 	// +kubebuilder:validation:Enum=opencode;antigravity;claude-code
 	Engine *AgentEngine `json:"engine,omitempty"`
 
+	// EngineTerms declares that the administrator has accepted the legal terms
+	// of the engine and sets the data-sharing choice. kubeadp never accepts
+	// terms itself.
+	// +optional
+	EngineTerms *EngineTermsConfig `json:"engineTerms,omitempty"`
+
 	// Worker configures the kubeadp-agent worker daemon settings.
 	// Mirrors SPEC 9.2 [common] and [worker] configuration keys.
 	// Rendered into ConfigMap <agent>-worker-config mounted at /etc/kubeadp-agent/config.toml.
@@ -855,6 +861,22 @@ type UpdatePolicy struct {
 // When enabled, the controller generates a cryptographic token stored in a Secret,
 // and the kubeadp server exposes a standalone terminal page at /s/{token}
 // that requires no Kubernetes credentials.
+// EngineTermsConfig declares the administrator's acceptance of the engine's
+// legal terms and data-sharing choice. kubeadp never accepts terms itself.
+type EngineTermsConfig struct {
+	// Accepted declares that the administrator has accepted the terms of service
+	// of the engine. Defaults to false; kubeadp never sets this to true.
+	// +kubebuilder:default=false
+	Accepted bool `json:"accepted"`
+
+	// DataSharing controls whether the engine may share usage data or telemetry
+	// with the provider where the engine offers a supported setting.
+	// Defaults to false.
+	// +optional
+	// +kubebuilder:default=false
+	DataSharing bool `json:"dataSharing,omitempty"`
+}
+
 // WebTerminalConfig configures the authenticated ttyd web terminal.
 type WebTerminalConfig struct {
 	// Enabled controls whether ttyd is started in the Agent pod (default: true).

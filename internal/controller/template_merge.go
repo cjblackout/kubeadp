@@ -114,6 +114,7 @@ func MergeAgentWithTemplate(agent *kubeadpv1alpha1.Agent, tmpl *kubeadpv1alpha1.
 		suspend:          agent.Spec.Suspend,
 		serverReady:      agent.Status.Ready,
 		engine:           firstNonNilPtr(agent.Spec.Engine, tmpl.Spec.Engine),
+		engineTerms:      firstNonNilPtr(agent.Spec.EngineTerms, tmpl.Spec.EngineTerms),
 		updatePolicy:     firstNonNilPtr(agent.Spec.UpdatePolicy, tmpl.Spec.UpdatePolicy),
 		worker: func() *kubeadpv1alpha1.WorkerConfig {
 			m := MergeWorkerConfigs(agent.Spec.Worker, tmpl.Spec.Worker, nil)

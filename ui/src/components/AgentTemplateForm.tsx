@@ -18,6 +18,7 @@ import ReferencePicker from './ReferencePicker';
 import ListEditor from './ListEditor';
 import ItemEditorTable, { ItemEditorColumn } from './ItemEditorTable';
 import ContextsEditor, { cleanContextItem } from './ContextsEditor';
+import EngineTermsFields, { engineHasTermsScreen } from './EngineTermsFields';
 import {
   AdvancedOrchestratorFields,
   AdvancedOrchestratorValue,
@@ -124,6 +125,8 @@ export default function AgentTemplateForm({
   const [engine, setEngine] = useState<'opencode' | 'antigravity' | 'claude-code'>(
     stored.engine || 'opencode',
   );
+  const [termsAccepted, setTermsAccepted] = useState(stored.engineTerms?.accepted ?? false);
+  const [dataSharing, setDataSharing] = useState(stored.engineTerms?.dataSharing ?? false);
   const [workspaceDir, setWorkspaceDir] = useState(stored.workspaceDir || '');
   const [kubeadpImage, setKubeadpImage] = useState(stored.kubeadpImage || '');
   const [defaultModel, setDefaultModel] = useState(stored.worker?.defaultModel || '');
@@ -332,9 +335,15 @@ export default function AgentTemplateForm({
         }),
     );
     const hasPreview = !!previewPortStart.trim() && !!previewPortEnd.trim();
+    const includeEngineTerms =
+      engineHasTermsScreen(engine) &&
+      (Boolean(stored.engineTerms) || termsAccepted || dataSharing);
     return {
       role,
       engine: engine || undefined,
+      engineTerms: includeEngineTerms
+        ? { accepted: termsAccepted, dataSharing }
+        : undefined,
       workspaceDir: text(workspaceDir),
       teamRef: scope === 'team' ? { name: selectedTeam } : undefined,
       projectRef: scope === 'project' ? { name: selectedProject } : undefined,
@@ -557,6 +566,12 @@ export default function AgentTemplateForm({
     if ((stored.engine || 'opencode') !== engine) {
       list.push(`engine: ${stored.engine || 'opencode'} -> ${engine}`);
     }
+    if ((stored.engineTerms?.accepted ?? false) !== termsAccepted) {
+      list.push(`termsAccepted: ${stored.engineTerms?.accepted ? 'true' : 'false'} -> ${termsAccepted ? 'true' : 'false'}`);
+    }
+    if ((stored.engineTerms?.dataSharing ?? false) !== dataSharing) {
+      list.push(`dataSharing: ${stored.engineTerms?.dataSharing ? 'true' : 'false'} -> ${dataSharing ? 'true' : 'false'}`);
+    }
     if ((stored.workspaceDir || '') !== workspaceDir) {
       list.push(`workspaceDir: ${stored.workspaceDir || ''} -> ${workspaceDir}`);
     }
@@ -643,7 +658,7 @@ export default function AgentTemplateForm({
     list.push(...diffPodSpec(stored.podSpec, podSpec));
     return list;
   }, [
-    isEdit, initial, stored, original, scope, selectedTeam, selectedProject, role, engine,
+    isEdit, initial, stored, original, scope, selectedTeam, selectedProject, role, engine, termsAccepted, dataSharing,
     workspaceDir, kubeadpImage, defaultModel, maxParallel, maxConcurrentJobs,
     maxJobStarts, windowSeconds, quotaProvider, credentials, contexts, skills,
     plugins, mcpServers, advWorker, advOrchestrator, gcMaxAgeDays, stallMinutes, defaultEffort,
@@ -861,6 +876,15 @@ export default function AgentTemplateForm({
               />
             </div>
           </div>
+          <EngineTermsFields
+            engine={engine}
+            value={{ accepted: termsAccepted, dataSharing }}
+            onChange={(next) => {
+              setTermsAccepted(next.accepted);
+              setDataSharing(next.dataSharing);
+            }}
+            idPrefix="template-engine-terms"
+          />
         </div>
       ),
     },
