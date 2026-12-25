@@ -490,7 +490,7 @@ export const ProjectDetailPage: React.FC = () => {
                       <thead className="bg-stone-50 text-left text-[11px] font-display font-medium text-stone-500">
                         <tr>
                           <th className="px-4 py-2.5">Name</th>
-                          <th className="px-4 py-2.5">Role</th>
+                          <th className="px-4 py-2.5">Hosts</th>
                           <th className="px-4 py-2.5">Engine</th>
                           <th className="px-4 py-2.5">Status</th>
                           <th className="px-4 py-2.5 text-right">Actions</th>
@@ -511,7 +511,7 @@ export const ProjectDetailPage: React.FC = () => {
                                 </Link>
                               </td>
                               <td className="px-4 py-2.5 text-stone-600">
-                                {formatHosts(agent?.hosts)}
+                                {agent ? formatHosts(agent.hosts) : '—'}
                               </td>
                               <td className="px-4 py-2.5 font-mono text-xs text-stone-600">
                                 {agent ? (

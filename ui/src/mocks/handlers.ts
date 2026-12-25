@@ -1171,7 +1171,6 @@ export const handlers = [
           auth_type: 'api',
           methods: [
             { id: 'api', label: 'API Key', type: 'api', fields: [{ name: 'api_key', label: 'Anthropic API Key', secret: true }] },
-            { id: 'Claude Pro/Max', label: 'Claude Pro/Max', type: 'oauth_code' },
           ],
         },
         {
@@ -1180,7 +1179,7 @@ export const handlers = [
           configured: false,
           methods: [
             { id: 'api', label: 'API Key', type: 'api', fields: [{ name: 'api_key', label: 'OpenAI API Key', secret: true }] },
-            { id: 'ChatGPT Pro/Plus (headless)', label: 'ChatGPT Pro/Plus (headless)', type: 'oauth_auto' },
+            { id: 'chatgpt-headless', label: 'ChatGPT Pro/Plus', type: 'oauth_auto' },
           ],
         },
       ],

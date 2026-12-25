@@ -16,7 +16,7 @@ describe('AgentsPage', () => {
   it('renders page title and description', () => {
     renderWithProviders(<AgentsPage />, { initialEntries: ['/agents'] });
     expect(screen.getByRole('heading', { name: 'Agents' })).toBeInTheDocument();
-    expect(screen.getByText('Browse available AI agents for job execution.')).toBeInTheDocument();
+    expect(screen.getByText('Agents and the jobs and sessions they host.')).toBeInTheDocument();
   });
 
   it('renders agent rows in table from API', async () => {

@@ -16,6 +16,7 @@ const UNHEALTHY_TRUE_TYPES = new Set([
   'Queued',
   'JobStalled',
   'JobLost',
+  'Failed',
   'Stopped',
   'QuotaDenied',
   'QuotaHeld',

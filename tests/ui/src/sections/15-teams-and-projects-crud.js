@@ -65,8 +65,40 @@ async function runSection(page, h, ctx) {
     h.assert(/Healthy/.test(body), 'Expected the team health to be Healthy');
     h.assert(/Running jobs/i.test(body) && /Queued jobs/i.test(body), 'Expected the job stat cards');
     const rowTexts = await page.locator('table tbody tr').allInnerTexts();
-    const hasReadyActiveMember = rowTexts.some((t) => /\bReady\b/.test(t) && /\b1 active job\b/.test(t));
+    const hasReadyActiveMember = rowTexts.some((t) => /\bReady\b/.test(t) && /\b1\s*$/.test(t));
     h.assert(hasReadyActiveMember, `Expected a Ready member row with 1 active job, got rows: ${JSON.stringify(rowTexts)}`);
+  });
+
+  // The same agent must look the same on every page that names it.
+  await h.step('ui_agent_facts_agree_across_pages', async () => {
+    const engines = ['Antigravity', 'Claude Code', 'OpenCode'];
+    const rowText = async (url, agent) => {
+      await page.goto(`${ctx.baseUrl}${url}`, { waitUntil: 'domcontentloaded' });
+      const row = page.locator('tr', { has: page.locator(`a[href="/agents/${ns}/${agent}"]`) }).first();
+      await row.waitFor({ state: 'visible', timeout: 10000 });
+      return row.innerText();
+    };
+    for (const a of (ctx.fixtures?.agents || []).filter((x) => x.namespace === ns && ['orch-antigravity', 'worker-opencode', 'worker-claude'].includes(x.name))) {
+      const want = { opencode: 'OpenCode', 'claude-code': 'Claude Code', antigravity: 'Antigravity' }[a.engine];
+      const pages = [
+        // The phone layout of the list has no table.
+        ...(ctx.projectName?.includes('mobile') ? [] : ['/agents']),
+        `/teams/${ns}/core-team`,
+        ...(ctx.fixtures.projects || [])
+          .filter((p) => p.namespace === ns && (p.agents || []).includes(a.name))
+          .map((p) => `/projects/${ns}/${p.name}`),
+      ];
+      for (const url of pages) {
+        const text = await rowText(url, a.name);
+        const got = engines.filter((e) => text.includes(e));
+        h.assert(got.length === 1 && got[0] === want, `${url}: ${a.name} shows engine ${got.join(', ') || 'none'}, expected ${want}`);
+        if (url !== '/agents') {
+          for (const [host, label] of [['jobs', /\bJobs\b/], ['sessions', /\bSessions\b/]]) {
+            h.assert(label.test(text) === a.hosts.includes(host), `${url}: ${a.name} hosts differ from the agent: ${text}`);
+          }
+        }
+      }
+    }
   });
 
   await h.step('ui_teams_create_form', async () => {

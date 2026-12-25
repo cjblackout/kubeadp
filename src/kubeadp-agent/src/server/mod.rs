@@ -5290,7 +5290,7 @@ printf '%s\n' '{"conversation_id":"","status":"SUCCESS","response":"Gemini Model
             .clone()
             .oneshot(post_json_request(
                 "/api/v1/auth",
-                r#"{"provider":"openai","method":"ChatGPT Pro/Plus (headless)"}"#,
+                r#"{"provider":"openai","method":"chatgpt-headless"}"#,
             ))
             .await
             .unwrap();

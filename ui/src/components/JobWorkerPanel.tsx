@@ -14,7 +14,7 @@ export function JobWorkerPanel({ job }: { job: Job }) {
   if (!w || !job.jobId) return null;
   const rows: [string, React.ReactNode][] = [
     ['Job ID', <span className="font-mono">{job.jobId}</span>],
-    ['Status', w.status || '-'],
+    ['Status', w.status ? w.status.charAt(0).toUpperCase() + w.status.slice(1) : '-'],
     ['Engine', w.engine ? <EngineLabel engine={w.engine} /> : '-'],
     ['Model', w.model || '-'],
     ['Started', fmt(w.startedAt)],

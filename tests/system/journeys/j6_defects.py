@@ -141,7 +141,7 @@ def run_session_engine_matches_agent(ctx, engine):
 # credentials round-trip through PUT /auth/credentials -> status -> DELETE.
 # ---------------------------------------------------------------------------
 _AUTH_START_BODY = {
-    "opencode": {"provider": "openai", "method": "ChatGPT Pro/Plus (headless)"},
+    "opencode": {"provider": "openai", "method": "chatgpt-headless"},
     "claude-code": {},
     "antigravity": {},
 }

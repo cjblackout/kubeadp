@@ -362,6 +362,12 @@ function createFixtures() {
 
   // Projects and teams live in the stress namespace (ctx.ns of the suites), the
   // same way the production dashboard suite runs against kubeadp-stress.
+  // The server counts these from the jobs and sessions it lists.
+  for (const agent of agents) {
+    agent.runningJobs = jobs.filter((j) => j.agentRef?.name === agent.name && j.phase === 'Running').length;
+    agent.sessionsCount = sessions.filter((s) => s.agentName === agent.name).length;
+  }
+
   const projects = [
     {
       name: 'default',
@@ -393,15 +399,16 @@ function createFixtures() {
         {
           name: 'orch-antigravity',
           hosts: ['sessions'],
+          engine: 'antigravity',
           ready: true,
           suspended: false,
-          activeJobs: 1,
+          activeJobs: 0,
           sessions: [
             { name: 'session-orch-01', phase: 'Running', engine: 'antigravity', restarts: 0, jobs: [{ name: 'job-running-01', state: 'running' }] },
           ],
         },
-        { name: 'worker-opencode', hosts: ['jobs'], ready: true, suspended: false, activeJobs: 1 },
-        { name: 'worker-claude', hosts: ['jobs'], ready: true, suspended: false, activeJobs: 0 },
+        { name: 'worker-opencode', hosts: ['jobs', 'sessions'], engine: 'opencode', ready: true, suspended: false, activeJobs: 1 },
+        { name: 'worker-claude', hosts: ['jobs'], engine: 'claude-code', ready: true, suspended: false, activeJobs: 0 },
       ],
       jobs: { running: 1, queued: 0 },
     },

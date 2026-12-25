@@ -344,9 +344,13 @@ func (r *AgentSessionReconciler) mirrorSessionStatus(session *kubeadpv1alpha1.Ag
 		session.Status.RemoteControl = status
 	} else if session.Status.RemoteControl != nil &&
 		session.Status.RemoteControl.State == kubeadpv1alpha1.RemoteControlStatePending {
-		// An older program does not report the remote control at all; the
-		// state stays Pending with a message that says so.
-		session.Status.RemoteControl.Message = "The agent program does not report remote control"
+		if wSession.Status == "running" {
+			// An older program does not report the remote control at all; the
+			// state stays Pending with a message that says so.
+			session.Status.RemoteControl.Message = "The agent program does not report remote control"
+		} else {
+			session.Status.RemoteControl.Message = "The session is not running"
+		}
 	}
 
 	if wSession.StartTime != "" {

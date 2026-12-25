@@ -444,7 +444,9 @@ processes run at nice 10, so a busy job does not starve the worker.
 - Message injection uses the Claude Code hooks of §7.14.
 
 ### 3.4 opencode engine (`"opencode"`)
-- **Job mode** invokes headless `opencode run --format json [--model
+- **Every start uses `--standalone`**: without it the program starts a background
+  server that is never stopped and keeps several hundred megabytes of memory.
+- **Job mode** invokes headless `opencode run --standalone --format json [--model
   provider/model] [--session <id>] --auto --dir <worktree>`. The prompt is
   delivered over piped stdin (closed after writing; `opencode run` reads
   `Bun.stdin.text()` when stdin is not a TTY and accepts an empty positional
@@ -1285,12 +1287,13 @@ Per engine:
   `{"authenticated":true,...}` when they do (no-op) and parks a URL/code flow
   otherwise. Timeouts: 120 s to first URL/code, 15 min parked
   (`auth_*`/`parked_*`).
-- **opencode** — interactive login is disabled (`supports_auth()` returns
-  `false`); OpenCode uses provider API keys in its configuration. `GET /api/v1/auth/status`
-  still answers `200` with `{"authenticated":false,"engine":"opencode"}` (or `true`
-  if `opencode auth list` reports credentials), while `POST /api/v1/auth`,
-  `POST /api/v1/auth/code`, and `POST /api/v1/auth/cancel` answer `501`
-  `{"code":"unsupported","engine":"opencode",...}` with a fixed message.
+- **opencode** — `auth_start` runs `opencode auth login <provider> --method <id>
+  --standalone` with a data directory of its own and returns the printed link and
+  device code; the flow completes by itself. The credential then goes from
+  `opencode auth export` to `~/.local/share/opencode/auth.json`, the file every new
+  job imports at its first start. `PUT`/`DELETE /auth/credentials` change the same
+  file. `auth_status` is `true` when the file holds a credential or `opencode auth
+  list` names one; that answer is kept for 10 minutes. There is no code to submit.
 - **claude** — native interactive login driven over a PTY (the same pattern as
   antigravity): `auth_status` runs `claude auth status` and reports its exit code
   (0 = logged in). `auth_start` spawns `claude auth login` on a PTY, waits for

@@ -176,7 +176,7 @@ function AgentsPage() {
         render: (a) =>
           agentHostsSessions(a) ? (
             <span className="text-xs font-mono text-stone-600 whitespace-nowrap">
-              {a.sessionsCount ?? 0} {(a.sessionsCount ?? 0) === 1 ? 'Session' : 'Sessions'}
+              {a.sessionsCount ?? '—'} {a.sessionsCount === 1 ? 'Session' : 'Sessions'}
             </span>
           ) : (
             <span className="text-stone-400 text-xs">—</span>
@@ -251,7 +251,7 @@ function AgentsPage() {
         <div>
           <h2 className="font-display text-2xl font-bold text-stone-900 tracking-tight">Agents</h2>
           <p className="mt-1 text-sm text-stone-500">
-            Browse available AI agents for job execution.
+            Agents and the jobs and sessions they host.
           </p>
         </div>
         <Link

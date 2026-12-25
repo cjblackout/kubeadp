@@ -27,19 +27,14 @@ export interface AgentJobsTableProps {
   emptyMessage?: string;
 }
 
-function formatDuration(startedAt?: string, completedAt?: string, fallback?: string): string {
+function formatDuration(status: string, startedAt?: string, completedAt?: string, fallback?: string): string {
   if (fallback) return fallback;
-  if (!startedAt) return '-';
+  // Only a running job has a duration without an end.
+  if (!startedAt || (!completedAt && status.toLowerCase() !== 'running')) return '-';
   const startMs = new Date(startedAt).getTime();
   const endMs = completedAt ? new Date(completedAt).getTime() : Date.now();
   if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs < startMs) return '-';
-  const totalSecs = Math.floor((endMs - startMs) / 1000);
-  if (totalSecs < 60) return `${totalSecs}s`;
-  const mins = Math.floor(totalSecs / 60);
-  const secs = totalSecs % 60;
-  if (mins < 60) return `${mins}m ${secs}s`;
-  const hrs = Math.floor(mins / 60);
-  return `${hrs}h ${mins % 60}m`;
+  return formatSeconds((endMs - startMs) / 1000);
 }
 
 function statusBadgeClasses(status: string): string {
@@ -149,7 +144,7 @@ export default function AgentJobsTable({
                 {row.startedAt ? formatDateTime(row.startedAt) : '-'}
               </td>
               <td className="px-3 py-2.5 whitespace-nowrap font-mono text-stone-500">
-                {formatDuration(row.startedAt, row.completedAt, row.duration)}
+                {formatDuration(row.status, row.startedAt, row.completedAt, row.duration)}
               </td>
             </tr>
           ))}

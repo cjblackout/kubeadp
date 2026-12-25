@@ -310,7 +310,7 @@ function TeamPanel({ agent }: { agent: Agent }) {
           to={`/teams/${agent.namespace}/${team.group}`}
           className="text-xs text-primary-600 hover:text-primary-700 hover:underline focus:outline-none focus:ring-2 focus:ring-primary-500 rounded"
         >
-          View team
+          View Team
         </Link>
       </div>
       {isLoading ? (
@@ -525,7 +525,7 @@ function AgentDetailPage() {
                     setActiveTab('sessions');
                     setCreateSignal((n) => n + 1);
                   }}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-primary-700 bg-primary-50 border border-primary-200 rounded-lg hover:bg-primary-100 transition-colors"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 transition-colors"
                 >
                   New Session
                 </button>
@@ -822,7 +822,7 @@ function AgentDetailPage() {
                     <dt className="text-[11px] text-stone-400">Readiness</dt>
                     <dd className="mt-1 text-xs font-semibold">
                       {agent.workerStatus.ready ? (
-                        <span className="text-emerald-600">Ready (/readyz)</span>
+                        <span className="text-emerald-600">Ready</span>
                       ) : (
                         <span className="text-rose-600">Not Ready</span>
                       )}
@@ -855,11 +855,11 @@ function AgentDetailPage() {
                 <div className="grid grid-cols-2 gap-x-6 gap-y-4">
                   <div>
                     <dt className="text-xs text-stone-400">Deployment</dt>
-                    <dd className="mt-1 text-sm text-stone-700 font-mono">{agent.serverStatus.deploymentName}</dd>
+                    <dd className="mt-1 text-sm text-stone-700 font-mono">{agent.serverStatus.deploymentName || '—'}</dd>
                   </div>
                   <div>
                     <dt className="text-xs text-stone-400">Service</dt>
-                    <dd className="mt-1 text-sm text-stone-700 font-mono">{agent.serverStatus.serviceName}</dd>
+                    <dd className="mt-1 text-sm text-stone-700 font-mono">{agent.serverStatus.serviceName || '—'}</dd>
                   </div>
                   <div>
                     <dt className="text-xs text-stone-400">URL</dt>
@@ -1017,21 +1017,18 @@ function AgentDetailPage() {
 
         {agentHostsSessions(agent) && activeTab === 'overview' && (
           <div className="px-6 py-4 border-t border-stone-100 space-y-4">
-            <h3 className="text-sm font-medium text-stone-800">Session Hosting Configuration &amp; Status</h3>
+            <h3 className="text-sm font-medium text-stone-800">Session Hosting</h3>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs text-stone-600">
               <div className="rounded-lg bg-stone-50 border border-stone-200 p-3 space-y-1">
                 <div className="font-medium text-stone-800">Settings</div>
-                <div>Hosts: <span className="text-stone-900 font-medium">{formatHosts(agent.hosts)}</span></div>
                 <div>A2A: {agent.orchestrator?.a2a?.enabled !== false ? 'enabled' : 'disabled'} (port {agent.orchestrator?.a2a?.port ?? 8002})</div>
                 <div>Repo Sync Period: {agent.orchestrator?.repoSync?.periodSeconds ?? 60}s</div>
-                <div>Storage: {agent.orchestrator?.persistence?.enabled ? `enabled (${agent.orchestrator?.persistence?.size ?? 'default'})` : 'default'}</div>
               </div>
               <div className="rounded-lg bg-stone-50 border border-stone-200 p-3 space-y-1">
-                <div className="font-medium text-stone-800">Live Component Status</div>
+                <div className="font-medium text-stone-800">Components</div>
                 <div>Deployment Ready: {agent.orchestratorStatus?.deploymentReady === undefined ? 'unknown' : agent.orchestratorStatus?.deploymentReady ? 'Yes' : 'No'}</div>
                 <div>Repo-Sync Sidecar Ready: {agent.orchestratorStatus?.repoSyncReady === undefined ? 'unknown' : agent.orchestratorStatus?.repoSyncReady ? 'Yes' : 'No'}</div>
                 <div>Services: {agent.orchestratorStatus?.services === undefined ? 'unknown' : agent.orchestratorStatus?.services?.join(', ') || 'None'}</div>
-                <div>PVCs: {agent.orchestratorStatus?.pvcs === undefined ? 'unknown' : agent.orchestratorStatus?.pvcs?.join(', ') || 'None'}</div>
               </div>
             </div>
           </div>

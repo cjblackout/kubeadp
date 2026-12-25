@@ -514,7 +514,7 @@ func TestSystemAndAuthAndRemote(t *testing.T) {
 		t.Fatalf("AuthStart() failed: %v", err)
 	}
 	_ = startResp
-	startResp, err = c.AuthStart(ctx, kubeadp.AuthStartRequest{Provider: "openai", Method: "ChatGPT Pro/Plus (headless)"})
+	startResp, err = c.AuthStart(ctx, kubeadp.AuthStartRequest{Provider: "openai", Method: "chatgpt-headless"})
 	if err != nil {
 		t.Fatalf("AuthStart(provider/method) failed: %v", err)
 	}

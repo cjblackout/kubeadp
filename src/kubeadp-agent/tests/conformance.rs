@@ -421,8 +421,8 @@ case "$1" in
     exit 0 ;;
   auth)
     # Engine-native login surface. `auth status` -> 0 (logged in);
-    # `auth list` -> a credentials count (opencode); `auth login` drives the
-    # interactive flow: opencode (it always passes the `-p` provider flag, so
+    # `auth list` -> the stored credentials (opencode); `auth login` drives the
+    # interactive flow: opencode (it always passes the provider, so
     # `$3` is set) prints the device-code URL and then polls (do not exit);
     # claude (bare `auth login`, so `$3` is empty) prints the browser URL,
     # reads the pasted code and confirms.
@@ -430,7 +430,7 @@ case "$1" in
       status)
         exit 0 ;;
       list)
-        printf '%s\n' '1 credentials' ;;
+        printf '%s\n' 'OpenAI  API key  stored' ;;
       login)
         if [ -n "$3" ]; then
           printf '%s\n' 'Go to https://opencode.example.com/authorize'

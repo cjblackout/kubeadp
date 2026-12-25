@@ -16,6 +16,7 @@ import { RemoteControlBadge, RemoteControlLink, sessionRemoteControlVisible } fr
 import { DisplayName } from './DisplayName';
 import { resourceToYaml } from '../lib/yaml';
 import { formatConditionType, formatReason, formatStatus, formatConditionMessage } from '../lib/conditions';
+import { formatSeconds } from '../utils/time';
 import { sessionPhaseBadgeClasses } from '../utils/jobStatus';
 
 type View = 'terminal' | 'log' | 'message' | 'config' | 'access';
@@ -400,7 +401,7 @@ export default function SessionDrawer({
                     aria-expanded={isOpen}
                     aria-controls={bodyId}
                     aria-label={`${phaseLabel(s.phase)} session ${s.name}`}
-                    className="flex items-center gap-2 sm:gap-3 flex-1 min-w-0 min-h-10 sm:min-h-0 text-left rounded focus:outline-none focus:ring-2 focus:ring-primary-500"
+                    className="flex flex-wrap sm:flex-nowrap items-center gap-2 sm:gap-3 flex-1 min-w-0 min-h-10 sm:min-h-0 text-left rounded focus:outline-none focus:ring-2 focus:ring-primary-500"
                   >
                     <svg
                       className={`w-3.5 h-3.5 shrink-0 text-stone-400 transition-transform ${isOpen ? 'rotate-90' : ''}`}
@@ -416,7 +417,7 @@ export default function SessionDrawer({
                         <RemoteControlBadge rc={s.remoteControl} />
                       </span>
                     )}
-                    <span className="min-w-0 text-sm text-stone-800 font-mono break-all sm:truncate">
+                    <span className="min-w-0 text-sm text-stone-800 font-mono [overflow-wrap:anywhere] sm:truncate">
                       <DisplayName name={s.name} displayName={s.displayName} className="inline" />
                     </span>
                     {showAgentColumn && s.agentName && (
@@ -429,7 +430,7 @@ export default function SessionDrawer({
                       </Link>
                     )}
                     <span className="hidden sm:inline text-xs text-stone-500 font-mono">
-                      {s.engine ? <EngineLabel engine={s.engine} /> : 'default engine'}
+                      {s.engine ? <EngineLabel engine={s.engine} /> : '—'}
                     </span>
                     {s.project && (
                       <span className="hidden lg:inline text-xs font-mono">
@@ -443,7 +444,7 @@ export default function SessionDrawer({
                     )}
                     {s.uptimeSecs != null && (
                       <span className="hidden md:inline text-xs text-stone-400 whitespace-nowrap">
-                        up {s.uptimeSecs}s
+                        up {formatSeconds(s.uptimeSecs)}
                       </span>
                     )}
                     {s.hindsightBank && (

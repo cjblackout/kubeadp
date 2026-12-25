@@ -99,7 +99,7 @@ pub struct OpenCodeEngine {
     /// engine owns it (the device-code flow is opencode's NATIVE facility);
     /// unlike antigravity's PTY flow the opencode CLI has no code-submission
     /// subcommand, so the child is parked until authorized or cancelled.
-    auth_slot: std::sync::Mutex<Option<OpencodeAuthFlow>>,
+    auth_slot: Arc<std::sync::Mutex<Option<OpencodeAuthFlow>>>,
 }
 
 /// How long `auth_start` waits for `opencode auth login` to print the
@@ -184,8 +184,8 @@ pub(crate) fn build_opencode_auth_methods(
             methods: vec![
                 api_key_method("OpenAI API Key"),
                 crate::core::auth::AuthMethod {
-                    id: "ChatGPT Pro/Plus (headless)".to_string(),
-                    label: "ChatGPT Pro/Plus (headless)".to_string(),
+                    id: "chatgpt-headless".to_string(),
+                    label: "ChatGPT Pro/Plus".to_string(),
                     method_type: "oauth_auto".to_string(),
                     fields: Vec::new(),
                 },
@@ -196,15 +196,7 @@ pub(crate) fn build_opencode_auth_methods(
             name: "Anthropic".to_string(),
             configured: false,
             auth_type: None,
-            methods: vec![
-                api_key_method("Anthropic API Key"),
-                crate::core::auth::AuthMethod {
-                    id: "Claude Pro/Max".to_string(),
-                    label: "Claude Pro/Max".to_string(),
-                    method_type: "oauth_code".to_string(),
-                    fields: Vec::new(),
-                },
-            ],
+            methods: vec![api_key_method("Anthropic API Key")],
         },
         crate::core::auth::AuthProvider {
             id: "google".to_string(),
@@ -219,7 +211,7 @@ pub(crate) fn build_opencode_auth_methods(
             configured: false,
             auth_type: None,
             methods: vec![crate::core::auth::AuthMethod {
-                id: "GitHub Copilot".to_string(),
+                id: "device".to_string(),
                 label: "GitHub Copilot".to_string(),
                 method_type: "oauth_auto".to_string(),
                 fields: Vec::new(),
@@ -288,13 +280,141 @@ pub(crate) fn build_opencode_auth_methods(
     }
 }
 
+/// The data directory of a login in progress; below the home, which is what the
+/// sandbox of the login may write.
+fn opencode_login_dir(home: &Path) -> PathBuf {
+    home.join(".local/share/kubeadp-opencode-login")
+}
+
+fn opencode_login_env(login_dir: &Path) -> std::collections::HashMap<String, String> {
+    std::collections::HashMap::from([(
+        "XDG_DATA_HOME".to_string(),
+        login_dir.to_string_lossy().into_owned(),
+    )])
+}
+
+/// Turns one entry of `opencode auth export` into its `auth.json` form, which
+/// opencode imports when a job starts it for the first time.
+fn auth_json_entry(value: &serde_json::Value) -> Option<serde_json::Value> {
+    let text = |name: &str| value.get(name).and_then(|v| v.as_str());
+    match text("type")? {
+        "key" => Some(serde_json::json!({ "type": "api", "key": text("key")? })),
+        "oauth" => {
+            let mut entry = serde_json::json!({
+                "type": "oauth",
+                "refresh": text("refresh")?,
+                "access": text("access")?,
+                "expires": value.get("expires")?,
+            });
+            for (from, to) in [
+                ("accountID", "accountId"),
+                ("enterpriseUrl", "enterpriseUrl"),
+            ] {
+                if let Some(v) = value.pointer(&format!("/metadata/{from}")) {
+                    entry[to] = v.clone();
+                }
+            }
+            Some(entry)
+        }
+        _ => None,
+    }
+}
+
+/// Moves the credential of a finished login to `auth.json`.
+fn store_login_credential(program: &Path, home: &Path, provider: &str) -> anyhow::Result<()> {
+    use anyhow::Context;
+    let login_dir = opencode_login_dir(home);
+    let env = opencode_login_env(&login_dir);
+    let mut cmd = crate::core::program::engine_program_with_env(program, home, &[], &env)?;
+    cmd.args(["auth", "export", "--standalone"])
+        .stdin(std::process::Stdio::null());
+    let out = crate::core::reaper::output_tracked_timeout(
+        &mut cmd,
+        "opencode auth export",
+        OPENCODE_AUTH_PROBE_TIMEOUT,
+    )?;
+    // The output holds the credential: it never goes into an error message.
+    let entries: Vec<serde_json::Value> =
+        serde_json::from_slice(&out.stdout).context("the credential export is not readable")?;
+    let entry = entries
+        .iter()
+        .filter(|e| e.get("integrationID").and_then(|v| v.as_str()) == Some(provider))
+        .find_map(|e| auth_json_entry(e.get("value")?))
+        .context("the login stored no credential")?;
+    let path = opencode_auth_json_path(home);
+    let mut map = read_opencode_auth_json(&path);
+    map.insert(provider.to_string(), entry);
+    let encoded = serde_json::to_vec_pretty(&serde_json::Value::Object(map))?;
+    crate::core::auth::write_secret_file_0600(&path, &encoded)?;
+    let _ = std::fs::remove_dir_all(&login_dir);
+    Ok(())
+}
+
+/// Whether `opencode auth list` names a credential: a stored one or one from
+/// the environment.
+fn auth_list_has_credential(output: &str) -> bool {
+    crate::core::job::strip_ansi_escapes(output)
+        .lines()
+        .any(|l| l.trim_end().ends_with(" stored") || l.trim_end().ends_with(" environment"))
+}
+
+/// Results of `opencode auth list` by program and home. The environment of the
+/// agent does not change while it runs, so a poll does not start the program.
+type AuthProbes =
+    std::sync::Mutex<std::collections::HashMap<(PathBuf, PathBuf), (std::time::Instant, bool)>>;
+static OPENCODE_AUTH_PROBES: std::sync::LazyLock<AuthProbes> =
+    std::sync::LazyLock::new(Default::default);
+const OPENCODE_AUTH_PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
 impl OpenCodeEngine {
+    /// Waits for the login in the background and stores its credential.
+    fn watch_login(&self, config: &Config, program: PathBuf, provider: String, pid: u32) {
+        let slot = self.auth_slot.clone();
+        let home = config.home.clone();
+        let pidfile = opencode_auth_pidfile(config);
+        std::thread::spawn(move || loop {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            let status = {
+                let mut slot = slot.lock().unwrap_or_else(|e| e.into_inner());
+                match slot.as_mut() {
+                    // Cancelled, or replaced by another login.
+                    None => return,
+                    Some(flow) if flow.pid != pid => return,
+                    Some(flow) => match flow.child.try_wait() {
+                        Ok(None) => continue,
+                        Ok(Some(status)) => Some(status),
+                        Err(_) => None,
+                    },
+                }
+            };
+            // Without a status (the exit was collected elsewhere) the export decides.
+            if status.is_none_or(|s| s.success()) {
+                match store_login_credential(&program, &home, &provider) {
+                    Ok(()) => {
+                        tracing::info!(component = "engine", engine = "opencode", provider = %provider, "login finished; the credential is stored")
+                    }
+                    Err(e) => {
+                        tracing::warn!(component = "engine", engine = "opencode", provider = %provider, error = %format!("{e:#}"), action = "failed", "the credential of the login could not be stored")
+                    }
+                }
+            } else {
+                tracing::warn!(component = "engine", engine = "opencode", provider = %provider, action = "failed", "the login ended without a credential");
+            }
+            let mut slot = slot.lock().unwrap_or_else(|e| e.into_inner());
+            if slot.as_ref().is_some_and(|flow| flow.pid == pid) {
+                *slot = None;
+                let _ = std::fs::remove_file(&pidfile);
+            }
+            return;
+        });
+    }
+
     /// Constructs the engine over the process-wide config.
     pub fn new(config: Arc<Config>) -> Self {
         Self {
             config,
             pty: None,
-            auth_slot: std::sync::Mutex::new(None),
+            auth_slot: Arc::new(std::sync::Mutex::new(None)),
         }
     }
 
@@ -304,7 +424,7 @@ impl OpenCodeEngine {
         Self {
             config,
             pty,
-            auth_slot: std::sync::Mutex::new(None),
+            auth_slot: Arc::new(std::sync::Mutex::new(None)),
         }
     }
 
@@ -587,6 +707,7 @@ impl Engine for OpenCodeEngine {
     ) -> Result<LaunchPlan, EngineError> {
         let mut args: Vec<String> = vec![
             "run".to_string(),
+            "--standalone".to_string(),
             "--format".to_string(),
             "json".to_string(),
         ];
@@ -813,40 +934,38 @@ impl Engine for OpenCodeEngine {
             return Ok(true);
         }
         let program = self.configured_program(config);
+        let key = (program.clone(), config.home.clone());
+        // The lock is held during the probe: concurrent polls start one program.
+        let mut probes = OPENCODE_AUTH_PROBES
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some((at, found)) = probes.get(&key) {
+            if at.elapsed() < OPENCODE_MODELS_CACHE_TTL {
+                return Ok(*found);
+            }
+        }
         let mut cmd = crate::core::program::engine_program(&program, &config.home, &[])
             .map_err(|e| EngineError::Internal(format!("opencode auth list: {e}")))?;
-        cmd.arg("auth")
-            .arg("list")
+        cmd.args(["auth", "list", "--standalone"])
             .stdin(std::process::Stdio::null());
-        let output = crate::core::reaper::output_tracked(&mut cmd).map_err(|e| {
+        let output = crate::core::reaper::output_tracked_timeout(
+            &mut cmd,
+            "opencode auth list",
+            OPENCODE_AUTH_PROBE_TIMEOUT,
+        )
+        .map_err(|e| {
             EngineError::Internal(format!(
                 "failed to run `{} auth list`: {e}",
                 program.display()
             ))
         })?;
-        if !output.status.success() {
+        // A failed probe is not an answer to keep.
+        if !output.status.is_some_and(|s| s.success()) {
             return Ok(false);
         }
-        let text =
-            crate::core::job::strip_ansi_escapes(std::str::from_utf8(&output.stdout).unwrap_or(""));
-        // `opencode auth list` always exits 0 and prints a line like
-        // `└  0 credentials` / `└  1 credentials` (or an `●  <Provider> <type>`
-        // row per credential); "N credentials" is the count line.
-        let mut count = 0usize;
-        for line in text.lines() {
-            let cleaned = line.trim();
-            let Some(credentials) = cleaned.strip_suffix(" credentials").map(str::trim) else {
-                continue;
-            };
-            if let Some(n) = credentials.rsplit(' ').next().and_then(|tok| {
-                tok.chars()
-                    .all(|c| c.is_ascii_digit())
-                    .then(|| tok.parse::<usize>().unwrap_or(0))
-            }) {
-                count = n;
-            }
-        }
-        Ok(count > 0)
+        let found = auth_list_has_credential(&String::from_utf8_lossy(&output.stdout));
+        probes.insert(key, (std::time::Instant::now(), found));
+        Ok(found)
     }
 
     fn auth_start(
@@ -858,14 +977,14 @@ impl Engine for OpenCodeEngine {
         let program = self.configured_program(config);
 
         // opencode's `auth login` has no single default provider: an omitted
-        // `-p` opens an interactive provider picker (a hung prompt on a
-        // non-TTY) and an unknown/invalid `-m` exits with
-        // `Error: Unknown method "X" for <provider>. Available: ...`.
+        // provider opens an interactive picker (a hung prompt on a non-TTY)
+        // and an unknown method exits with
+        // `Authentication method not found: X. Available: ...`.
         // Both must therefore be supplied by the caller.
         let provider = provider.unwrap_or_default();
         if provider.is_empty() {
             return Err(EngineError::Internal(
-                "opencode `auth login` requires a provider (`-p <id>`, e.g. openai); \
+                "opencode `auth login` requires a provider (e.g. openai); \
                  pass provider in the request body"
                     .to_string(),
             ));
@@ -873,8 +992,8 @@ impl Engine for OpenCodeEngine {
         let method = method.unwrap_or_default();
         if method.is_empty() {
             return Err(EngineError::Internal(
-                "opencode `auth login` requires an auth method (`-m <label>`, e.g. \
-                 \"ChatGPT Pro/Plus (headless)\"); pass method in the request body"
+                "opencode `auth login` requires an auth method (e.g. \
+                 \"chatgpt-headless\"); pass method in the request body"
                     .to_string(),
             ));
         }
@@ -901,21 +1020,29 @@ impl Engine for OpenCodeEngine {
         }
 
         let home = &config.home;
-        // Sleep briefly so a PID that was already going away has exited.
-        let mut cmd = crate::core::program::engine_program(&program, home, &[])
-            .map_err(|e| EngineError::Internal(format!("opencode auth login: {e}")))?;
-        cmd.arg("auth")
-            .arg("login")
-            .arg("-p")
-            .arg(provider)
-            .arg("-m")
-            .arg(method)
-            .env_clear()
-            .envs(crate::core::auth::auth_flow_env(home, config))
-            .current_dir(home)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped());
+        // The login stores its credential in a data directory of its own, from
+        // where it goes to `auth.json`, the file every new job starts from.
+        let login_dir = opencode_login_dir(home);
+        let _ = std::fs::remove_dir_all(&login_dir);
+        let login_env = opencode_login_env(&login_dir);
+        let mut cmd =
+            crate::core::program::engine_program_with_env(&program, home, &[], &login_env)
+                .map_err(|e| EngineError::Internal(format!("opencode auth login: {e}")))?;
+        cmd.args([
+            "auth",
+            "login",
+            provider,
+            "--method",
+            method,
+            "--standalone",
+        ])
+        .env_clear()
+        .envs(crate::core::auth::auth_flow_env(home, config))
+        .envs(&login_env)
+        .current_dir(home)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
         crate::core::runner::detached_session(&mut cmd);
         let mut child = crate::core::spawn::spawn_command_tracked(&mut cmd, "opencode auth")
             .map_err(|e| {
@@ -967,7 +1094,8 @@ impl Engine for OpenCodeEngine {
                     }
                 }
             }
-            if found_code.is_some() {
+            // The link follows the code on a line of its own.
+            if found_code.is_some() && url.is_some() {
                 break;
             }
             match child.try_wait() {
@@ -1053,6 +1181,7 @@ impl Engine for OpenCodeEngine {
             }
         }
         let _ = std::fs::write(opencode_auth_pidfile(config), format!("{pid}\n"));
+        self.watch_login(config, program, provider.to_string(), pid);
 
         Ok(crate::core::auth::AuthStart::Pending {
             oauth_url,
@@ -1712,7 +1841,7 @@ fn parse_configured_opencode_models() -> Vec<(String, String)> {
     models
 }
 
-const OPENCODE_MODELS_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(60);
+const OPENCODE_MODELS_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(600);
 const OPENCODE_MODELS_ERR_TTL: std::time::Duration = std::time::Duration::from_secs(15);
 
 /// The `opencode models` probe budget. A cold start can have to install the
@@ -1799,7 +1928,9 @@ fn run_opencode_models_bounded(
     let mut cmd = crate::core::program::engine_program(opencode_path, home, &[]).map_err(|e| {
         tracing::warn!(component = "engine", engine = "opencode", error = %e, action = "degraded", "the model list cannot start in the sandbox");
     })?;
-    cmd.arg("models")
+    // Without --standalone the program starts a background server that is never
+    // stopped and keeps several hundred megabytes of the agent's memory.
+    cmd.args(["models", "--standalone"])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null());
@@ -2686,7 +2817,7 @@ mod tests {
 
         let authed = fake_opencode_script(
             &dir,
-            "case \"$1\" in auth) if [ \"$2\" = list ]; then echo '└  1 credentials'; exit 0; fi;; esac\nexit 0\n",
+            "case \"$1\" in auth) if [ \"$2\" = list ]; then echo 'OpenAI  OPENAI_API_KEY  environment'; exit 0; fi;; esac\nexit 0\n",
         );
         let cfg = Config {
             opencode_path: authed,
@@ -2698,9 +2829,10 @@ mod tests {
             "one credential must report authenticated"
         );
 
+        let dir2 = tempfile::tempdir().unwrap();
         let unauth = fake_opencode_script(
-            &dir,
-            "case \"$1\" in auth) if [ \"$2\" = list ]; then echo '└  0 credentials'; exit 0; fi;; esac\nexit 0\n",
+            &dir2,
+            "case \"$1\" in auth) if [ \"$2\" = list ]; then echo 'No authenticated integrations'; exit 0; fi;; esac\nexit 0\n",
         );
         let cfg2 = Config {
             opencode_path: unauth,
@@ -2789,11 +2921,7 @@ mod tests {
         let engine = OpenCodeEngine::new(cfg);
 
         let start = engine
-            .auth_start(
-                &engine.config,
-                Some("openai"),
-                Some("ChatGPT Pro/Plus (headless)"),
-            )
+            .auth_start(&engine.config, Some("openai"), Some("chatgpt-headless"))
             .expect("auth start");
         let AuthStart::Pending {
             oauth_url,
@@ -2814,11 +2942,7 @@ mod tests {
 
         // The flow is parked: a second start conflicts (409) until cancelled.
         let conflict = engine
-            .auth_start(
-                &engine.config,
-                Some("openai"),
-                Some("ChatGPT Pro/Plus (headless)"),
-            )
+            .auth_start(&engine.config, Some("openai"), Some("chatgpt-headless"))
             .expect_err("second start must conflict");
         match conflict {
             EngineError::AgentRun(err) => {
@@ -2860,6 +2984,45 @@ mod tests {
             .map(|s| !s.success())
             .unwrap_or(true);
         assert!(killed, "parked child pid {pid} must be gone after cancel");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_finished_login_reaches_auth_json() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let state = dir.path().join("state");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&state).unwrap();
+        let op = fake_opencode_script(
+            &dir,
+            "case \"$1 $2\" in\n  'auth login') [ \"$3 $4 $5 $6\" = 'openai --method chatgpt-headless --standalone' ] || exit 1\n    echo '●  Enter code: ABCD-EFGH'; echo '●  https://auth.example/device'; sleep 1;;\n  'auth export') echo '[{\"id\":\"cred_1\",\"integrationID\":\"openai\",\"value\":{\"type\":\"oauth\",\"methodID\":\"chatgpt-headless\",\"refresh\":\"r\",\"access\":\"a\",\"expires\":5,\"metadata\":{\"accountID\":\"acc\"}}}]';;\nesac\nexit 0\n",
+        );
+        let engine = OpenCodeEngine::new(Arc::new(Config {
+            opencode_path: op,
+            state_root: state.clone(),
+            home: home.clone(),
+            ..Default::default()
+        }));
+        engine
+            .auth_start(&engine.config, Some("openai"), Some("chatgpt-headless"))
+            .expect("auth start");
+        let path = opencode_auth_json_path(&home);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while !path.exists() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert_eq!(
+            serde_json::Value::Object(read_opencode_auth_json(&path)),
+            serde_json::json!({"openai": {
+                "type": "oauth", "refresh": "r", "access": "a", "expires": 5, "accountId": "acc"
+            }})
+        );
+        assert!(engine.auth_status(&engine.config).unwrap());
+        while state.join("opencode-auth.pid").exists() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert!(engine.auth_slot.lock().unwrap().is_none());
     }
 
     #[cfg(unix)]

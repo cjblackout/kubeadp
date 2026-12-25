@@ -109,7 +109,7 @@ while [ $# -gt 0 ]; do
         shift 1
       fi
       ;;
-    -i|--interactive|--auto|-c|--continue|--fork|-m|--print-logs)
+    -i|--interactive|--standalone|--auto|-c|--continue|--fork|-m|--print-logs)
       shift 1
       ;;
     -*)

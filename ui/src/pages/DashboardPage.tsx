@@ -226,7 +226,7 @@ function DashboardPage() {
               />
               <p className="text-[11px] font-display font-medium text-stone-400">Teams</p>
             </div>
-            <span className="text-xs text-stone-500 hover:text-primary-600 transition-colors font-medium">View all</span>
+            <span className="text-xs text-stone-500 hover:text-primary-600 transition-colors font-medium">View All</span>
           </div>
           <div className="mt-2 flex items-end gap-x-6 gap-y-1">
             <div>
@@ -390,7 +390,7 @@ function DashboardPage() {
           <div className="px-5 py-4 border-b border-stone-100 flex items-center justify-between gap-3">
             <h2 className="font-display text-sm font-semibold text-stone-900">Recent Jobs</h2>
             <Link to="/jobs" className="text-xs text-stone-500 hover:text-primary-600 transition-colors font-medium">
-              View all
+              View All
             </Link>
           </div>
           {isLoading ? (
@@ -455,7 +455,7 @@ function DashboardPage() {
           <div className="px-5 py-4 border-b border-stone-100 flex items-center justify-between gap-3">
             <h2 className="font-display text-sm font-semibold text-stone-900">Agents</h2>
             <Link to="/agents" className="text-xs text-stone-500 hover:text-primary-600 transition-colors font-medium">
-              View all
+              View All
             </Link>
           </div>
           {agentsLoading ? (

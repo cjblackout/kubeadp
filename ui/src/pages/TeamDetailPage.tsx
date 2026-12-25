@@ -280,13 +280,13 @@ function TeamDetailPage() {
                   })()}
                 </div>
                 <div className="bg-stone-50 rounded-xl p-4 border border-stone-100">
-                  <p className="text-[11px] font-display font-medium text-stone-500">Running jobs</p>
+                  <p className="text-[11px] font-display font-medium text-stone-500">Running Jobs</p>
                   <p className="font-display text-lg font-semibold text-stone-900 mt-1">
                     {team.jobs.running}
                   </p>
                 </div>
                 <div className="bg-stone-50 rounded-xl p-4 border border-stone-100">
-                  <p className="text-[11px] font-display font-medium text-stone-500">Queued jobs</p>
+                  <p className="text-[11px] font-display font-medium text-stone-500">Queued Jobs</p>
                   <p className="font-display text-lg font-semibold text-stone-900 mt-1">
                     {team.jobs.queued}
                   </p>
@@ -353,7 +353,7 @@ function TeamDetailPage() {
                       <tbody className="divide-y divide-stone-100 bg-white dark:bg-transparent">
                         {team.members.map((m) => {
                           const engine =
-                            m.engine || m.sessions?.[0]?.engine || 'opencode';
+                            m.engine || m.sessions?.[0]?.engine;
                           return (
                             <tr
                               key={m.name}
@@ -389,13 +389,13 @@ function TeamDetailPage() {
                                 </div>
                               </td>
                               <td className="px-5 py-3.5 whitespace-nowrap text-xs font-mono text-stone-500">
-                                <EngineLabel engine={engine} />
+                                {engine ? <EngineLabel engine={engine} /> : '—'}
                                 {m.engineSource === 'default' && (
                                   <span className="text-stone-400 ml-1">(default)</span>
                                 )}
                               </td>
                               <td className="px-5 py-3.5 whitespace-nowrap text-xs text-stone-500">
-                                {m.activeJobs} active job{m.activeJobs === 1 ? '' : 's'}
+                                {m.activeJobs}
                               </td>
                             </tr>
                           );

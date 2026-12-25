@@ -81,9 +81,9 @@ describe('AgentDetailPage', () => {
       expect(screen.getAllByText('Team').length).toBeGreaterThan(0);
     });
 
-    // "View team" links to the team detail page
+    // "View Team" links to the team detail page
     expect(
-      screen.getByText('View team').closest('a')
+      screen.getByText('View Team').closest('a')
     ).toHaveAttribute('href', '/teams/test/dev-team');
 
     // The other members are listed and link to their agent pages
@@ -104,7 +104,7 @@ describe('AgentDetailPage', () => {
       expect(screen.getByRole('heading', { name: 'opencode-agent' })).toBeInTheDocument();
     });
 
-    expect(screen.queryByText('View team')).not.toBeInTheDocument();
+    expect(screen.queryByText('View Team')).not.toBeInTheDocument();
   });
 
   it('shows max concurrent jobs', async () => {
@@ -248,26 +248,24 @@ describe('AgentDetailPage', () => {
     renderAgentDetailPage('default', 'orchestrator-agent');
 
     await waitFor(() => {
-      expect(screen.getByText('Session Hosting Configuration & Status')).toBeInTheDocument();
+      expect(screen.getByText('Session Hosting')).toBeInTheDocument();
     });
 
     expect(screen.getByText('Deployment Ready: Yes')).toBeInTheDocument();
     expect(screen.getByText('Repo-Sync Sidecar Ready: Yes')).toBeInTheDocument();
     expect(screen.getByText('Services: orchestrator-agent')).toBeInTheDocument();
-    expect(screen.getByText('PVCs: orchestrator-agent-server-sessions')).toBeInTheDocument();
   });
 
   it('shows unknown values for live component status when orchestrator status is absent', async () => {
     renderAgentDetailPage('test', 'server-agent');
 
     await waitFor(() => {
-      expect(screen.getByText('Session Hosting Configuration & Status')).toBeInTheDocument();
+      expect(screen.getByText('Session Hosting')).toBeInTheDocument();
     });
 
     expect(screen.getByText('Deployment Ready: unknown')).toBeInTheDocument();
     expect(screen.getByText('Repo-Sync Sidecar Ready: unknown')).toBeInTheDocument();
     expect(screen.getByText('Services: unknown')).toBeInTheDocument();
-    expect(screen.getByText('PVCs: unknown')).toBeInTheDocument();
   });
 
   it('shows persistent volumes with sizes for agents with persistence configured', async () => {

@@ -245,7 +245,7 @@ export default function RoleForm({ mode, initial, namespace: propNamespace, onSu
                       checked={scope === s}
                       disabled={isEdit}
                       onChange={() => setScope(s)}
-                      className="text-brand-600 focus:ring-brand-500"
+                      className="text-primary-600 focus:ring-primary-500"
                     />
                     {s === 'namespace' ? 'Namespace' : 'Cluster'}
                   </label>
@@ -309,7 +309,7 @@ export default function RoleForm({ mode, initial, namespace: propNamespace, onSu
               checked={availableForAccess}
               disabled={!canToggleAvailable}
               onChange={(e) => setAvailableForAccess(e.target.checked)}
-              className="text-brand-600 focus:ring-brand-500"
+              className="text-primary-600 focus:ring-primary-500"
             />
             <span className="text-sm font-medium text-stone-700">
               Let sessions, jobs and cron jobs request this role

@@ -131,17 +131,17 @@ export default function RolesPage() {
         render: (item) => (
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <Link to={roleDetailPath(item)} className="text-brand-600 hover:underline truncate block">
+              <Link to={roleDetailPath(item)} className="text-primary-600 hover:underline truncate block">
                 {item.name}
               </Link>
               {item.system && (
-                <span className="text-xs text-amber-700 shrink-0" title="System role, read only">
+                <span className="text-xs text-amber-700 shrstone-0" title="System role, read only">
                   System
                 </span>
               )}
             </div>
             {item.scope === 'namespace' && (
-              <span className="block text-xs text-ink-500 truncate">{item.namespace}</span>
+              <span className="block text-xs text-stone-500 truncate">{item.namespace}</span>
             )}
           </div>
         ),
@@ -153,9 +153,9 @@ export default function RolesPage() {
         mobileRole: 'state',
         render: (item) =>
           item.scope === 'cluster' ? (
-            <span className="text-brand-700">Cluster</span>
+            <span className="text-primary-700">Cluster</span>
           ) : (
-            <span className="text-ink-700">{item.namespace}</span>
+            <span className="text-stone-700">{item.namespace}</span>
           ),
       },
       {
@@ -179,10 +179,10 @@ export default function RolesPage() {
           <span
             className={
               item.availableForAccess === null
-                ? 'text-ink-400'
+                ? 'text-stone-400'
                 : item.availableForAccess
                   ? 'text-green-700'
-                  : 'text-ink-500'
+                  : 'text-stone-500'
             }
             title={item.availableError || undefined}
           >
@@ -205,12 +205,12 @@ export default function RolesPage() {
                 : undefined
             }
           >
-            <span className="tabular-nums text-ink-600">
+            <span className="tabular-nums text-stone-600">
               {item.usedBy?.length ?? 0}
               {item.usedByIncomplete ? '+' : ''}
             </span>
             {item.usedBy && item.usedBy.length > 0 && (
-              <span className="hidden xl:inline text-xs text-ink-400 truncate max-w-[180px]" title={usedByText(item)}>
+              <span className="hidden xl:inline text-xs text-stone-400 truncate max-w-[180px]" title={usedByText(item)}>
                 {usedByText(item)}
               </span>
             )}
@@ -255,11 +255,12 @@ export default function RolesPage() {
     <div className="space-y-6">
       <header className="flex items-center justify-between">
         <div>
-          <h2 className="text-2xl font-bold text-ink-900">Roles</h2>
+          <h2 className="font-display text-2xl font-bold text-stone-900">Roles</h2>
+          <p className="mt-1 text-sm text-stone-500">Kubernetes roles that sessions and jobs can use.</p>
         </div>
         <Link
           to="/roles/create"
-          className="flex items-center gap-2 bg-brand-600 text-white font-medium rounded-lg px-4 py-2 hover:bg-brand-700 transition-colors"
+          className="flex items-center gap-2 bg-primary-600 text-sm text-white font-medium rounded-lg px-4 py-2 hover:bg-primary-700 transition-colors"
         >
           <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
             <path strokeLinecap="round" strokeLinejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
@@ -269,25 +270,25 @@ export default function RolesPage() {
       </header>
 
       <div className="flex flex-wrap items-center gap-3">
-        <div className="w-full md:w-72">
+        <div className="w-full">
           <ResourceFilter filters={filters} onFilterChange={setFilters} placeholder="Filter by role name..." />
         </div>
         <select
           aria-label="Filter by scope"
           value={scopeFilter}
           onChange={(e) => setScopeFilter(e.target.value as ScopeFilter)}
-          className="rounded-lg border border-ink-200 px-3 py-2 text-sm"
+          className="rounded-lg border border-stone-200 bg-white pl-3 pr-9 py-2 text-sm"
         >
           <option value="all">All Scopes</option>
           <option value="namespace">Namespace Roles</option>
           <option value="cluster">Cluster Roles</option>
         </select>
-        <label className="flex items-center gap-2 text-sm text-ink-700 cursor-pointer select-none">
+        <label className="flex items-center gap-2 text-sm text-stone-700 cursor-pointer select-none">
           <input
             type="checkbox"
             checked={showSystem}
             onChange={(e) => setShowSystem(e.target.checked)}
-            className="rounded border-ink-300"
+            className="rounded border-stone-300"
           />
           System Roles
         </label>

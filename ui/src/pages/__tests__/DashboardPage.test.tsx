@@ -40,7 +40,7 @@ describe('DashboardPage', () => {
 
     // The summary links to the Teams page and reports running jobs
     expect(screen.getByText('running jobs')).toBeInTheDocument();
-    const viewAll = screen.getAllByText('View all');
+    const viewAll = screen.getAllByText('View All');
     expect(viewAll.length).toBeGreaterThan(0);
   });
 
@@ -177,10 +177,10 @@ describe('DashboardPage', () => {
     });
   });
 
-  it('shows "View all" links', async () => {
+  it('shows "View All" links', async () => {
     renderWithProviders(<DashboardPage />, { initialEntries: ['/'] });
 
-    const viewAllLinks = screen.getAllByText('View all');
+    const viewAllLinks = screen.getAllByText('View All');
     expect(viewAllLinks.length).toBe(2); // jobs + agents
   });
 

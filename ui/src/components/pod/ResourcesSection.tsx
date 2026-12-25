@@ -132,7 +132,7 @@ export default function ResourcesSection({
           kind="memory"
           value={value?.limits?.memory || ''}
           onChange={(v) => updateKey('limits', 'memory', v)}
-          placeholder="2"
+          placeholder="2048"
           disabled={disabled}
         />
       </div>

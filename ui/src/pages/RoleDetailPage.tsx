@@ -79,7 +79,7 @@ function RoleDetailPage() {
             </span>
             <Link
               to={roleUserPath(u)}
-              className="font-medium text-stone-800 hover:text-brand-600 transition-colors"
+              className="font-medium text-stone-800 hover:text-primary-600 transition-colors"
             >
               {u.name}
             </Link>

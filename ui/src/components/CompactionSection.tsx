@@ -6,7 +6,7 @@ const monoInputClass =
 const inputClass =
   'w-full px-3 py-2 text-sm border border-stone-200 rounded-md bg-white text-stone-900 placeholder-stone-400 focus:outline-none focus:ring-2 focus:ring-stone-900/10 focus:border-stone-400 disabled:bg-stone-50 disabled:text-stone-500 disabled:cursor-not-allowed';
 const selectClass =
-  'w-full h-[38px] rounded-lg border border-stone-300 bg-white px-3 text-sm text-stone-900 focus:outline-none focus:ring-2 focus:ring-primary-500';
+  'w-full h-[38px] rounded-lg border border-stone-300 bg-white pl-3 pr-9 text-sm text-stone-900 focus:outline-none focus:ring-2 focus:ring-primary-500';
 
 export type TriState = 'inherit' | 'on' | 'off';
 
