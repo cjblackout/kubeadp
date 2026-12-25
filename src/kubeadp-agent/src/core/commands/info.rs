@@ -48,8 +48,9 @@ pub fn run(config: &Config, _args: &InfoArgs) -> Result<CommandOutput> {
     let (instructions_data, instructions_lines) = instructions_section();
 
     let hindsight_memory = crate::core::hindsight_queue::memory_status(&config.state_root);
+    let engine_setup = crate::engine::setup::current_engine_setup();
 
-    let mut output = CommandOutput::new(json!({
+    let mut payload = json!({
         "boot_id": config.boot_id,
         "server": server_data,
         "config": config_data,
@@ -66,7 +67,11 @@ pub fn run(config: &Config, _args: &InfoArgs) -> Result<CommandOutput> {
             "last_success_at": hindsight_memory.last_success_at.map(|t| t.to_rfc3339()),
             "last_error": hindsight_memory.last_error,
         },
-    }));
+    });
+    if let Some(setup) = engine_setup {
+        payload["engine_setup"] = serde_json::to_value(setup).unwrap_or(Value::Null);
+    }
+    let mut output = CommandOutput::new(payload);
 
     for lines in [
         server_lines,

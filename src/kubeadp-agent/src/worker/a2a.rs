@@ -1775,9 +1775,18 @@ mod tests {
     ) -> (Config, std::path::PathBuf) {
         let state_root = temp.path().join("state");
         let worktree = temp.path().join("wt");
+        let home = temp.path().join("home");
+        let agy_cache = home.join(".gemini/antigravity-cli/cache");
         std::fs::create_dir_all(&worktree).unwrap();
+        std::fs::create_dir_all(&agy_cache).unwrap();
+        std::fs::write(
+            agy_cache.join("onboarding.json"),
+            r#"{"onboardingComplete":true}"#,
+        )
+        .unwrap();
         let config = Config {
             state_root: state_root.clone(),
+            home,
             workspace_root: temp.path().join("ws"),
             repos_root: temp.path().join("ws").join(".agent-repos"),
             antigravity_path: temp.path().join("fake-antigravity"),

@@ -218,6 +218,7 @@ mod tests {
             repos_root: ws.join(".agent-repos"),
             workspace_root: ws,
             antigravity_path: PathBuf::from(bin),
+            engine_terms: crate::core::config::EngineTerms::accepted_for_test(),
             claude_code_path: PathBuf::from("/usr/local/bin/claude"),
             opencode_path: PathBuf::from("opencode"),
             ..Default::default()

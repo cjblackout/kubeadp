@@ -1224,6 +1224,15 @@ impl Engine for EmulatingEngine {
         self.inner.configured_program(config)
     }
 
+    fn prepare_home(
+        &self,
+        home: &std::path::Path,
+        workdir: &std::path::Path,
+        terms: Option<&crate::engine::setup::EngineTerms>,
+    ) -> Result<crate::engine::setup::EngineSetupOutcome, String> {
+        self.inner.prepare_home(home, workdir, terms)
+    }
+
     fn prepare_session(
         &self,
         session: &crate::engine::SessionDef,
@@ -2353,6 +2362,7 @@ mod tests {
                 repos_root: ws.join(".agent-repos"),
                 max_parallel: 1,
                 antigravity_path: fake_bin.clone(),
+                engine_terms: crate::core::config::EngineTerms::accepted_for_test(),
                 claude_code_path: fake_bin.clone(),
                 opencode_path: fake_bin.clone(),
                 ..Default::default()

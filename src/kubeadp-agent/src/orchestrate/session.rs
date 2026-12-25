@@ -1072,11 +1072,13 @@ fn run_session_iteration(
     };
     let engine = eng.id();
 
-    // 1. Engine-specific setup. claude needs its headless configuration
-    // (onboarding/trust/dangerous-mode), the A2A hook settings, the
-    // per-project CLAUDE.md and the transcript machinery; an antigravity session
-    // needs none of those (its prompts travel as stream-json lines, and A2A
-    // delivery uses the typed user events below).
+    let effective_terms = core_config
+        .engine_terms
+        .as_ref()
+        .or(supervisor_config.engine_terms.as_ref());
+
+    // 1. Engine-specific session setup hooks (e.g. A2A hook wiring). Home
+    // preparation itself runs uniformly through `eng.prepare_home` below.
     if let Err(e) = eng.prepare_session(session, cfg_path, settings_path) {
         log_error(
             &session.name,
@@ -1310,6 +1312,50 @@ fn run_session_iteration(
             log_error(&session.name, "retry", &msg, "the session cannot start");
             handle_spawn_error(&ctx, swb, crash_tracker, restart_count, msg);
             return false;
+        }
+    }
+    let prep_home = if is_antigravity {
+        antigravity_state.as_path()
+    } else {
+        session_home.as_path()
+    };
+    match eng.prepare_home(prep_home, &session.workdir, effective_terms) {
+        Ok(crate::engine::setup::EngineSetupOutcome::Ready) => {
+            crate::engine::setup::record_engine_setup_for(
+                &session.name,
+                crate::engine::setup::EngineSetupState::Ready,
+                None,
+            );
+        }
+        Ok(crate::engine::setup::EngineSetupOutcome::Required(reason)) => {
+            let msg = format!("EngineSetupRequired: {reason}");
+            crate::engine::setup::record_engine_setup_for(
+                &session.name,
+                crate::engine::setup::EngineSetupState::Required,
+                Some(reason),
+            );
+            log_error(
+                &session.name,
+                "refused",
+                &msg,
+                "engine setup is required before the session can start",
+            );
+            let mut st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
+            let sess_st = st
+                .sessions
+                .entry(session.name.clone())
+                .or_insert_with(|| SessionState::new(session.name.clone()));
+            sess_st.status = SessionStatus::Failed;
+            sess_st.last_exit_reason = Some(msg);
+            return false;
+        }
+        Err(e) => {
+            log_error(
+                &session.name,
+                "continue",
+                &e,
+                "failed to prepare engine home",
+            );
         }
     }
     let is_resume = if is_antigravity {
@@ -2108,6 +2154,17 @@ fn run_session_iteration(
     let mut tail_buf: Vec<u8> = Vec::with_capacity(4096);
     let mut line_buf: Vec<u8> = Vec::new();
     let mut last_pty_output = Instant::now();
+    // Startup screen safety net: if no ready prompt arrives within the limit,
+    // transition once to StartBlocked with the last readable redacted lines.
+    let mut startup_screen = crate::engine::setup::new_startup_parser();
+    let startup_started = Instant::now();
+    let startup_limit = if session.hang_timeout_secs > 0.0 {
+        Duration::from_secs_f64(session.hang_timeout_secs)
+    } else {
+        Duration::from_secs(60)
+    };
+    let mut saw_ready = false;
+    let mut reported_start_blocked = false;
     let mut exit_reason = None;
     let mut captured_status = None;
     let mut child_is_unkillable = false;
@@ -2386,6 +2443,9 @@ fn run_session_iteration(
                 let chunk = &buf[..n];
                 // Turn state: every chunk is output (the silence fallback).
                 turn_state.note_output();
+                if !saw_ready {
+                    startup_screen.process(chunk);
+                }
                 // Remote-control observer: the single PTY reader feeds it,
                 // so no second reader is needed.
                 if let Some(o) = rc_observer.as_mut() {
@@ -2459,6 +2519,57 @@ fn run_session_iteration(
                     formatted.extend_from_slice(&line_buf);
                     session_logs.append(&session.name, &formatted);
                     line_buf.clear();
+                }
+
+                // Unknown startup screen detection driven strictly by real engine readiness.
+                let engine_ready = match engine.as_str() {
+                    "claude-code" => session_file.exists(),
+                    "antigravity" => rc_observer
+                        .as_ref()
+                        .is_some_and(|o| o.current().state != "Pending"),
+                    _ => true,
+                };
+                match crate::engine::setup::evaluate_startup_gate(
+                    engine_ready,
+                    startup_started.elapsed(),
+                    startup_limit,
+                    reported_start_blocked,
+                    &startup_screen,
+                ) {
+                    crate::engine::setup::StartupGateTransition::None => {
+                        if engine_ready {
+                            saw_ready = true;
+                        }
+                    }
+                    crate::engine::setup::StartupGateTransition::Recovered => {
+                        saw_ready = true;
+                        reported_start_blocked = false;
+                        crate::engine::setup::record_engine_setup_for(
+                            &session.name,
+                            crate::engine::setup::EngineSetupState::Ready,
+                            None,
+                        );
+                        let mut st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
+                        if let Some(sess_st) = st.sessions.get_mut(&session.name) {
+                            sess_st.status = SessionStatus::Running;
+                            sess_st.start_blocked_lines.clear();
+                        }
+                    }
+                    crate::engine::setup::StartupGateTransition::EnterBlocked { lines, reason } => {
+                        reported_start_blocked = true;
+                        crate::engine::setup::record_engine_setup_for(
+                            &session.name,
+                            crate::engine::setup::EngineSetupState::Blocked,
+                            Some(reason.clone()),
+                        );
+                        log_event(&session.name, &reason);
+                        let mut st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
+                        if let Some(sess_st) = st.sessions.get_mut(&session.name) {
+                            sess_st.status = SessionStatus::StartBlocked;
+                            sess_st.last_exit_reason = Some(reason);
+                            sess_st.start_blocked_lines = lines;
+                        }
+                    }
                 }
 
                 // Hang detection
@@ -3719,7 +3830,10 @@ mod tests {
         session.resume_fail_uptime_secs = 0.0;
         session.transcript_path = Some(root.join("transcripts").join("sid-resume-heal.jsonl"));
 
-        let supervisor_config = SupervisorConfig::default();
+        let supervisor_config = SupervisorConfig {
+            engine_terms: crate::core::config::EngineTerms::accepted_for_test(),
+            ..Default::default()
+        };
         let saved_home = std::env::var("HOME").ok();
         std::env::set_var("HOME", root);
         let cfg_path = root.join(".claude.json");
@@ -4104,7 +4218,10 @@ exit 0\n"
         session.remote_control = remote_control;
         session.remote_name = remote_name;
 
-        let supervisor_config = SupervisorConfig::default();
+        let supervisor_config = SupervisorConfig {
+            engine_terms: crate::core::config::EngineTerms::accepted_for_test(),
+            ..Default::default()
+        };
         let cfg_path = root.join(".claude.json");
         let settings_path = root.join("cc").join("settings.json");
         let saved_engine = std::env::var("AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE").ok();
@@ -4439,7 +4556,10 @@ exit 0\n"
         session.remote_control = Some(false);
         session.remote_name = None;
 
-        let supervisor_config = SupervisorConfig::default();
+        let supervisor_config = SupervisorConfig {
+            engine_terms: crate::core::config::EngineTerms::accepted_for_test(),
+            ..Default::default()
+        };
         session.use_supervisor_antigravity(&supervisor_config);
         let control = Arc::new(
             crate::orchestrate::session_control::SessionControl::with_source(

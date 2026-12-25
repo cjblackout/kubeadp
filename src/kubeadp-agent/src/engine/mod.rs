@@ -25,6 +25,7 @@ pub mod emulate;
 pub mod errors;
 pub mod logs;
 pub mod run;
+pub mod setup;
 
 /// The claude engine (E2): stream-json job driver, transcript parser
 /// and the PTY session adapter over the supervisor machinery.
@@ -570,6 +571,21 @@ pub trait Engine: Send + Sync {
     }
 
     // ---- session lifecycle and inspection --------------------------------
+
+    /// Prepares the engine's home directory before a session or job starts.
+    ///
+    /// Answers purely technical prompts without overwriting existing user keys.
+    /// Never accepts legal terms itself: returns [`setup::EngineSetupOutcome::Required`]
+    /// with a one-sentence reason when terms acceptance is neither completed in
+    /// `home` nor declared in `terms`.
+    fn prepare_home(
+        &self,
+        _home: &std::path::Path,
+        _workdir: &std::path::Path,
+        _terms: Option<&setup::EngineTerms>,
+    ) -> Result<setup::EngineSetupOutcome, String> {
+        Ok(setup::EngineSetupOutcome::Ready)
+    }
 
     /// Performs engine-specific session directory and configuration preparation.
     fn prepare_session(

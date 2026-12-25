@@ -141,7 +141,7 @@ pub fn map_session_status(status: SessionStatus, paused: bool) -> TaskState {
                 TaskState::Completed
             }
         }
-        SessionStatus::Failed => TaskState::Failed,
+        SessionStatus::Failed | SessionStatus::StartBlocked => TaskState::Failed,
     }
 }
 

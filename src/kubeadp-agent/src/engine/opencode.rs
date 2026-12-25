@@ -1476,6 +1476,15 @@ impl Engine for OpenCodeEngine {
         false
     }
 
+    fn prepare_home(
+        &self,
+        home: &std::path::Path,
+        _workdir: &std::path::Path,
+        _terms: Option<&crate::engine::setup::EngineTerms>,
+    ) -> Result<crate::engine::setup::EngineSetupOutcome, String> {
+        crate::engine::setup::prepare_opencode_home(home)
+    }
+
     fn prepare_session(
         &self,
         session: &SessionDef,
@@ -1490,7 +1499,10 @@ impl Engine for OpenCodeEngine {
             .find(|(k, _)| k.as_str() == "HOME")
             .map(|(_, v)| std::path::PathBuf::from(v))
             .unwrap_or_else(|| self.config.home.clone());
-        crate::worker::opencode_config::prepare_opencode_home(&home)
+        match self.prepare_home(&home, &session.workdir, None)? {
+            crate::engine::setup::EngineSetupOutcome::Ready => Ok(()),
+            crate::engine::setup::EngineSetupOutcome::Required(reason) => Err(reason),
+        }
     }
 
     fn deliver_session_message(&self, session: &SessionDef, text: &str) -> Option<ServerDelivery> {

@@ -15,6 +15,7 @@ pub enum SessionStatus {
     Backoff,
     Failed,
     Stopped,
+    StartBlocked,
 }
 
 impl std::fmt::Display for SessionStatus {
@@ -25,6 +26,7 @@ impl std::fmt::Display for SessionStatus {
             SessionStatus::Backoff => write!(f, "backoff"),
             SessionStatus::Failed => write!(f, "failed"),
             SessionStatus::Stopped => write!(f, "stopped"),
+            SessionStatus::StartBlocked => write!(f, "start_blocked"),
         }
     }
 }
@@ -39,6 +41,7 @@ impl SessionStatus {
             "backoff" => Some(SessionStatus::Backoff),
             "failed" => Some(SessionStatus::Failed),
             "stopped" => Some(SessionStatus::Stopped),
+            "start_blocked" | "StartBlocked" => Some(SessionStatus::StartBlocked),
             _ => None,
         }
     }
@@ -70,6 +73,10 @@ pub struct SessionState {
     /// `None` when the engine does not report it (OpenCode, disabled).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_control: Option<SessionRemoteControlStatus>,
+    /// Last readable, redacted lines of the terminal when the session entered
+    /// `StartBlocked`. Empty/absent otherwise.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub start_blocked_lines: Vec<String>,
 }
 
 impl SessionState {
@@ -87,6 +94,7 @@ impl SessionState {
             engine: None,
             desired_state: None,
             remote_control: None,
+            start_blocked_lines: Vec::new(),
         }
     }
 }

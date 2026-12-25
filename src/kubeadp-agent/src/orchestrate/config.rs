@@ -634,6 +634,10 @@ pub struct SupervisorConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_sandbox: Option<bool>,
 
+    /// Administrator-declared engine terms forwarded in `config.json`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine_terms: Option<crate::core::config::EngineTerms>,
+
     #[serde(default)]
     pub sessions: Vec<SessionConfig>,
 }
@@ -647,6 +651,7 @@ impl Default for SupervisorConfig {
             shutdown_grace_secs: default_shutdown_grace(),
             antigravity_path: None,
             default_sandbox: None,
+            engine_terms: None,
             sessions: Vec::new(),
         }
     }

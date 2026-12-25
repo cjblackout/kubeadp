@@ -1649,13 +1649,31 @@ impl Engine for AntigravityEngine {
         config.antigravity_path.clone()
     }
 
+    fn prepare_home(
+        &self,
+        home: &std::path::Path,
+        workdir: &std::path::Path,
+        terms: Option<&crate::engine::setup::EngineTerms>,
+    ) -> Result<crate::engine::setup::EngineSetupOutcome, String> {
+        crate::engine::setup::prepare_antigravity_home(home, workdir, terms)
+    }
+
     fn prepare_session(
         &self,
-        _session: &SessionDef,
+        session: &SessionDef,
         _cfg_path: &std::path::Path,
         _settings_path: &std::path::Path,
     ) -> Result<(), String> {
-        Ok(())
+        let home = session
+            .env
+            .iter()
+            .find(|(k, _)| k.as_str() == "HOME")
+            .map(|(_, v)| std::path::PathBuf::from(v))
+            .unwrap_or_else(|| self.config.home.clone());
+        match self.prepare_home(&home, &session.workdir, self.config.engine_terms.as_ref())? {
+            crate::engine::setup::EngineSetupOutcome::Ready => Ok(()),
+            crate::engine::setup::EngineSetupOutcome::Required(reason) => Err(reason),
+        }
     }
 
     fn readiness(
@@ -2287,6 +2305,7 @@ some non-json noise line
             workspace_root,
             state_root: state_root.clone(),
             antigravity_path: antigravity.clone(),
+            engine_terms: crate::core::config::EngineTerms::accepted_for_test(),
             claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             antigravity_home: Some(tmp.path().join("antigravity-home")),
@@ -2477,6 +2496,7 @@ some non-json noise line
         use std::path::Path;
         let config = Arc::new(Config {
             antigravity_path: PathBuf::from("/usr/local/bin/antigravity"),
+            engine_terms: crate::core::config::EngineTerms::accepted_for_test(),
             ..Config::default()
         });
         let engine = AntigravityEngine::new(config);
@@ -2546,6 +2566,7 @@ some non-json noise line
         use std::path::Path;
         let config = Arc::new(Config {
             antigravity_path: PathBuf::from("/usr/local/bin/antigravity"),
+            engine_terms: crate::core::config::EngineTerms::accepted_for_test(),
             ..Config::default()
         });
         let engine = AntigravityEngine::new(config);
@@ -2607,6 +2628,7 @@ some non-json noise line
         use std::path::Path;
         let config = Arc::new(Config {
             antigravity_path: PathBuf::from("/usr/local/bin/antigravity"),
+            engine_terms: crate::core::config::EngineTerms::accepted_for_test(),
             ..Config::default()
         });
         let engine = AntigravityEngine::new(config);
@@ -2661,6 +2683,7 @@ some non-json noise line
         let state_root = temp.path().to_path_buf();
         let config = Arc::new(Config {
             antigravity_path: PathBuf::from("/usr/local/bin/antigravity"),
+            engine_terms: crate::core::config::EngineTerms::accepted_for_test(),
             state_root: state_root.clone(),
             a2a_live_stdin: true,
             ..Config::default()
@@ -2716,6 +2739,7 @@ some non-json noise line
         let state_root = temp.path().to_path_buf();
         let config = Arc::new(Config {
             antigravity_path: PathBuf::from("/usr/local/bin/antigravity"),
+            engine_terms: crate::core::config::EngineTerms::accepted_for_test(),
             state_root: state_root.clone(),
             ..Config::default()
         });
@@ -3103,6 +3127,7 @@ exit 99
 
         let cfg = Config {
             antigravity_path: mock_bin.clone(),
+            engine_terms: crate::core::config::EngineTerms::accepted_for_test(),
             ..Default::default()
         };
         let engine = AntigravityEngine::new(Arc::new(cfg));
