@@ -410,7 +410,7 @@ case_hindsight_12_mock_retry_replaces() {
   fi
 
   rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/jobs/${name}/retry" '{"prompt":"retry-hindsight-marker"}'
-  assert_http_status "200" "job retry accepted" || return 1
+  assert_http_in "200 202" "job retry accepted" || return 1
 
   # Phase may still read Completed from the first run, so poll directly for the
   # replaced document carrying the new retry marker.

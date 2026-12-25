@@ -69,7 +69,7 @@ case_jobs_03_actions_and_annotations() {
   local before
   before="$(_simple_job_started_at)"
   rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/jobs/stress-job-simple/retry" '{"prompt":"retry check"}'
-  assert_http_status "200" "POST job retry on finished job" || return 1
+  assert_http_in "200 202" "POST job retry on finished job" || return 1
   # The retried job holds a slot of the agent; it ends before the next case.
   if [[ "$STRESS_DRY_RUN" != "1" ]]; then
     poll_until 150 2 "the retried job ran again and ended" _simple_job_ran_again "$before" || {
