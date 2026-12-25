@@ -230,6 +230,7 @@ impl RemoteControlDetector {
         }
         // Cloned, not moved: the scan below walks `rows` line by line.
         self.last_screen = rows.clone();
+        let mut lines: Vec<String> = Vec::new();
         let mut row = 0usize;
         while row < rows.len() {
             let mut logical = rows[row].clone();
@@ -242,9 +243,18 @@ impl RemoteControlDetector {
                 consumed += 1;
             }
             if !logical.trim().is_empty() {
-                self.on_line(&logical);
+                lines.push(logical.trim().to_string());
             }
             row += 1 + consumed;
+        }
+        for (i, line) in lines.iter().enumerate() {
+            // A link too long for the row stands on a line of its own, between
+            // "Open" and "on another device to take over".
+            if line.eq_ignore_ascii_case("open") {
+                self.on_line(&lines[i..lines.len().min(i + 3)].join(" "));
+            } else {
+                self.on_line(line);
+            }
         }
     }
 
@@ -457,6 +467,27 @@ mod tests {
             let s = d.current();
             assert_eq!(s.state, "Pending", "host {host} must not switch the state");
         }
+    }
+
+    #[test]
+    fn antigravity_banner_with_the_link_on_its_own_line() {
+        // As Antigravity CLI 1.6.4 prints it into 80 columns.
+        let mut d = agy();
+        d.feed(b"\x1b[34;1m> /remote-control\x1b[m\r\n\x1b[34;1m  \xe2\x8e\xbf  \x1b[37;22mRemote control on for this session.\x1b[m\n\x1b[35D");
+        d.feed(b"\x1b[37mHostname: agent-server-5578c7b98f-cznn2-orbital-spark\x1b[m\n\x1b[53D\x1b[37mOpen\x1b[m\n\x1b[4D");
+        let url = "https://antigravity.google.com/r/00000000-0000-4000-8000-000000000001-v2";
+        d.feed(
+            format!("\x1b[34;4m\x1b]8;id=a;{url}\x07{url}\x1b[m\x1b]8;;\x07\n\x1b[72D").as_bytes(),
+        );
+        let s = d
+            .feed(b"\x1b[37mon another device to take over.\x1b[m\r\n\n")
+            .expect("on");
+        assert_eq!(s.state, "On");
+        assert_eq!(s.url.as_deref(), Some(url));
+        assert_eq!(
+            s.name.as_deref(),
+            Some("agent-server-5578c7b98f-cznn2-orbital-spark")
+        );
     }
 
     #[test]
