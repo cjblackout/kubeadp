@@ -11,6 +11,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	authv1 "k8s.io/api/authentication/v1"
+	authzv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -98,8 +99,8 @@ func newRunStartFixture(t *testing.T, grantJobsStart, sarAllowed bool) (*JobHand
 
 	cs := fake.NewSimpleClientset()
 	cs.PrependReactor("create", "subjectaccessreviews", func(action kubetesting.Action) (bool, runtime.Object, error) {
-		sar := action.(kubetesting.CreateAction).GetObject().(*authv1.SubjectAccessReview)
-		sar.Status = authv1.SubjectAccessReviewStatus{Allowed: sarAllowed}
+		sar := action.(kubetesting.CreateAction).GetObject().(*authzv1.SubjectAccessReview)
+		sar.Status = authzv1.SubjectAccessReviewStatus{Allowed: sarAllowed}
 		return true, sar, nil
 	})
 
@@ -335,4 +336,123 @@ func TestCreate_BySession_RestrictedOptionsDenied(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCreate_BySession_Contexts(t *testing.T) {
+	t.Run("text context allowed", func(t *testing.T) {
+		h, cr := newRunStartFixture(t, true, true)
+		body := `{"description":"d","project":"default","agentRef":{"name":"worker"},"contexts":[{"name":"note","type":"Text","text":"hello"}]}`
+		rr := doRunCreate(t, h, sessionRunPrincipal(), body)
+		if rr.Code != http.StatusCreated {
+			t.Fatalf("status = %d, want 201; body = %s", rr.Code, rr.Body.String())
+		}
+		if n := len(createdJobs(t, cr)); n != 1 {
+			t.Fatalf("created %d jobs, want 1", n)
+		}
+	})
+
+	for _, tc := range []struct {
+		name      string
+		wantInErr string
+		body      string
+	}{
+		{
+			name:      "configmap context denied without SAR",
+			wantInErr: "secret-cm-ctx",
+			body:      `{"description":"d","project":"default","agentRef":{"name":"worker"},"contexts":[{"name":"secret-cm-ctx","type":"ConfigMap","configMap":{"name":"other-cm"}}]}`,
+		},
+		{
+			name:      "git context with secretRef denied",
+			wantInErr: "priv-git-ctx",
+			body:      `{"description":"d","project":"default","agentRef":{"name":"worker"},"contexts":[{"name":"priv-git-ctx","type":"Git","git":{"repository":"https://example.org/repo.git","secretRef":{"name":"git-cred"}}}]}`,
+		},
+		{
+			name:      "url context denied",
+			wantInErr: "ext-url-ctx",
+			body:      `{"description":"d","project":"default","agentRef":{"name":"worker"},"contexts":[{"name":"ext-url-ctx","type":"URL","url":{"source":"https://example.org/data"}}]}`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			scheme := runtime.NewScheme()
+			_ = corev1.AddToScheme(scheme)
+			_ = kubeadpv1alpha1.AddToScheme(scheme)
+			cr := ctrlfake.NewClientBuilder().WithScheme(scheme).WithRuntimeObjects(runStartObjects(true)...).Build()
+
+			cs := fake.NewSimpleClientset()
+			cs.PrependReactor("create", "subjectaccessreviews", func(action kubetesting.Action) (bool, runtime.Object, error) {
+				sar := action.(kubetesting.CreateAction).GetObject().(*authzv1.SubjectAccessReview)
+				// Allow job create; deny configmap get.
+				allowed := sar.Spec.ResourceAttributes != nil && sar.Spec.ResourceAttributes.Resource == "jobs"
+				sar.Status = authzv1.SubjectAccessReviewStatus{Allowed: allowed}
+				return true, sar, nil
+			})
+
+			h := NewJobHandlerWithClusterDomain(cr, "cluster.local").WithMesh(cs, a2a.NewBundleStore(), cr)
+			rr := doRunCreate(t, h, sessionRunPrincipal(), tc.body)
+			if rr.Code != http.StatusForbidden {
+				t.Fatalf("status = %d, want 403; body = %s", rr.Code, rr.Body.String())
+			}
+			var er apiError
+			if err := json.Unmarshal(rr.Body.Bytes(), &er); err != nil || !strings.Contains(er.Error, tc.wantInErr) {
+				t.Fatalf("body = %s, want context name %q", rr.Body.String(), tc.wantInErr)
+			}
+			if n := len(createdJobs(t, cr)); n != 0 {
+				t.Fatalf("created %d jobs, want 0", n)
+			}
+		})
+	}
+
+	t.Run("configmap context allowed when SAR grants get", func(t *testing.T) {
+		h, cr := newRunStartFixture(t, true, true)
+		body := `{"description":"d","project":"default","agentRef":{"name":"worker"},"contexts":[{"name":"allowed-cm","type":"ConfigMap","configMap":{"name":"shared-cm"}}]}`
+		rr := doRunCreate(t, h, sessionRunPrincipal(), body)
+		if rr.Code != http.StatusCreated {
+			t.Fatalf("status = %d, want 201; body = %s", rr.Code, rr.Body.String())
+		}
+		if n := len(createdJobs(t, cr)); n != 1 {
+			t.Fatalf("created %d jobs, want 1", n)
+		}
+	})
+
+	t.Run("git context matching starter job allowed", func(t *testing.T) {
+		scheme := runtime.NewScheme()
+		_ = corev1.AddToScheme(scheme)
+		_ = kubeadpv1alpha1.AddToScheme(scheme)
+		gitCtx := kubeadpv1alpha1.ContextItem{
+			Name: "starter-git",
+			Type: kubeadpv1alpha1.ContextTypeGit,
+			Git: &kubeadpv1alpha1.GitContext{
+				Repository: "https://example.org/repo.git",
+				SecretRef:  &kubeadpv1alpha1.GitSecretReference{Name: "git-cred"},
+			},
+		}
+		objs := append(runStartObjects(true), &kubeadpv1alpha1.Job{
+			ObjectMeta: metav1.ObjectMeta{Name: "parent-job", Namespace: "ns"},
+			Spec: kubeadpv1alpha1.JobSpec{
+				AgentRef: &kubeadpv1alpha1.AgentReference{Name: "orch"},
+				Contexts: []kubeadpv1alpha1.ContextItem{gitCtx},
+			},
+		})
+		cr := ctrlfake.NewClientBuilder().WithScheme(scheme).WithRuntimeObjects(objs...).Build()
+		cs := fake.NewSimpleClientset()
+		cs.PrependReactor("create", "subjectaccessreviews", func(action kubetesting.Action) (bool, runtime.Object, error) {
+			sar := action.(kubetesting.CreateAction).GetObject().(*authzv1.SubjectAccessReview)
+			sar.Status = authzv1.SubjectAccessReviewStatus{Allowed: true}
+			return true, sar, nil
+		})
+		h := NewJobHandlerWithClusterDomain(cr, "cluster.local").WithMesh(cs, a2a.NewBundleStore(), cr)
+		principal := &a2a.Principal{
+			Name:           "parent-job",
+			Namespace:      "ns",
+			Kind:           a2a.PrincipalKindJob,
+			Agent:          "orch",
+			Team:           "team-o",
+			ServiceAccount: a2a.JobSAName("parent-job"),
+		}
+		body := `{"description":"d","project":"default","agentRef":{"name":"worker"},"contexts":[{"name":"starter-git","type":"Git","git":{"repository":"https://example.org/repo.git","secretRef":{"name":"git-cred"}}}]}`
+		rr := doRunCreate(t, h, principal, body)
+		if rr.Code != http.StatusCreated {
+			t.Fatalf("status = %d, want 201; body = %s", rr.Code, rr.Body.String())
+		}
+	})
 }

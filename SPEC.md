@@ -129,6 +129,15 @@ A Project is a namespaced bundle of shared agent configuration: `displayName`, `
 
 A Team is a namespaced record of a group of Agents: `displayName`, `description`, `a2a` (enabled). Agents reference it with `spec.teamRef`. The controller maintains status only (`Ready`, `MembersReady`, `A2AReady`); a finalizer blocks deletion while members exist. Every Agent has its own API token Secret (`<name>-kubeadp`, key `api-token`) read only by the controller, the server and that Agent; there is no shared team Secret. The team is the default messaging domain of the A2A mesh (§7), which authenticates through the server as the central authority.
 
+| Caller | Target | Credential | Allowed Endpoints |
+|---|---|---|---|
+| Controller / kubeadp server | Agent `/api/v1/*` and `/api/v1/a2a/deliver` | That Agent's own `<agent>-kubeadp` `api-token` | All operator routes on that Agent only (`401` for any other Agent's token) |
+| Run (session or job) | kubeadp server `POST /api/v1/namespaces/{ns}/jobs` | Run's pod-bound `kubeadp-mesh` ServiceAccount token | Create jobs in its own namespace, impersonating the run SA (`jobs:start` + `create jobs`; restricted options/contexts checked) |
+| Run (session or job) | kubeadp server `/api/v1/a2a/v1/{directory,messages,read,audit}` | Agent's pod-bound `kubeadp-mesh` token | A2A mesh routes authorized by `A2APolicy` |
+| Run (session or job) | Own Agent HTTP listener (`127.0.0.1`) | Run token | Only `/a2a-inbox/{peek,claim,mark-injected}` (plus Unix delivery socket for MCP/hooks); everything else returns `403` (`401` without a token) |
+| User / `kubeadp-cli` | kubeadp server `/api/v1/*` | Kubernetes bearer token or OIDC cookie + CSRF header | Routes authorized by `SubjectAccessReview` |
+| Probes | Agent `/healthz`, `/readyz` | None | Liveness and readiness only |
+
 ### 2.9 KubeadpConfig
 
 A cluster-scoped singleton named `cluster`: `systemImage` (image for internal containers), `workerDefaults` (cluster-wide worker settings, lowest stall-policy precedence), `a2a.audit.enabled` (A2A audit recording, default off), `ttlSecondsAfterFinished` and `maxRetainedJobs` (per-namespace Job cleanup).

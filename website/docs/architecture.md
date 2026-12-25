@@ -629,6 +629,17 @@ graph LR
 - Kubernetes bearer-token authentication (TokenReview) and, optionally, login with an external OIDC provider; every route is authorized per capability by a SubjectAccessReview (see [Security](security.md))
 - No external dependencies (no database)
 
+### Token and Access Matrix
+
+| Caller | Target | Credential | Allowed Endpoints |
+|---|---|---|---|
+| Controller / kubeadp server | Agent `/api/v1/*` and `/api/v1/a2a/deliver` | That Agent's own `<agent>-kubeadp` `api-token` | All operator routes on that Agent only (`401` for any other Agent's token) |
+| Run (session or job) | kubeadp server `POST /api/v1/namespaces/{ns}/jobs` | Run's pod-bound `kubeadp-mesh` ServiceAccount token | Create jobs in its own namespace, impersonating the run SA (`jobs:start` + `create jobs`; restricted options/contexts checked) |
+| Run (session or job) | kubeadp server `/api/v1/a2a/v1/{directory,messages,read,audit}` | Agent's pod-bound `kubeadp-mesh` token | A2A mesh routes authorized by `A2APolicy` |
+| Run (session or job) | Own Agent HTTP listener (`127.0.0.1`) | Run token | Only `/a2a-inbox/{peek,claim,mark-injected}` (and Unix delivery socket for MCP/hooks); everything else returns `403` (`401` without a token) |
+| User / `kubeadp-cli` | kubeadp server `/api/v1/*` | Kubernetes bearer token or OIDC session cookie + CSRF header | Routes authorized by `SubjectAccessReview` |
+| Probes | Agent `/healthz`, `/readyz` | None | Liveness and readiness only |
+
 ### REST API Endpoints
 
 The full list, with the Kubernetes permission each route needs, is the [REST API Authorization Matrix](security.md#rest-api-authorization-matrix). The main groups:
