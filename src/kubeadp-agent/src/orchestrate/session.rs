@@ -263,6 +263,13 @@ pub fn run_session_loop(
     }
 
     // On shutdown exit
+    // Finalise session memory: save any still-open interrupted turn as a turn
+    // of its own (disk-only, then a detached HTTP flush) before leaving. This
+    // covers a stop, a deletion, a suspension and a SIGTERM within the grace
+    // period. Idempotent with the delete-session and compaction paths.
+    #[cfg(feature = "a2a")]
+    SessionMemorySink::from_session(&state_root, &session).session_end();
+
     let mut st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(sess_st) = st.sessions.get_mut(&session.name) {
         if sess_st.status != SessionStatus::Failed {
@@ -716,6 +723,88 @@ impl crate::core::a2a::local_api::LocalMemorySink for SessionMemorySink {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(feature = "a2a")]
+impl SessionMemorySink {
+    /// Finalises session memory when the session ends (stopped, deleted,
+    /// suspended, or the daemon is SIGTERM'd within its grace period). The
+    /// still-open interrupted turn is saved to the on-disk retain queue
+    /// synchronously (fast, no network) so it survives the stop even if the
+    /// process exits immediately after; the actual HTTP flush runs on a
+    /// detached thread so a memory service that does not answer never delays
+    /// the stop. Exactly once across stop/delete/suspend/end.
+    pub fn session_end(&self) {
+        if !self.turn_sync_enabled {
+            return;
+        }
+        let Some(bank) = self.bank.as_deref() else {
+            return;
+        };
+        if let Err(err) = crate::orchestrate::hindsight::on_session_end_save_open(
+            &self.state_root,
+            &self.session_id,
+            bank,
+        ) {
+            tracing::warn!(
+                component = "hindsight",
+                session = %self.session_id,
+                bank = %bank,
+                error = %err,
+                "failed to save interrupted session turn at end (continuing)"
+            );
+        }
+        let state_root = self.state_root.clone();
+        let url = self.url.clone();
+        let api_key = self.api_key.clone();
+        let session_id = self.session_id.clone();
+        let _ = std::thread::Builder::new()
+            .name(format!("hindsight-endflush-{session_id}"))
+            .spawn(move || {
+                if let Err(err) = crate::orchestrate::hindsight::flush_retain_queue_on_startup(
+                    &state_root,
+                    url.as_deref(),
+                    api_key.as_deref(),
+                ) {
+                    tracing::warn!(
+                        component = "hindsight",
+                        session = %session_id,
+                        error = %err,
+                        "failed to flush retained session item at end (will be sent at next start)"
+                    );
+                }
+            });
+    }
+
+    /// Finalises session memory on a native session compaction: enqueues and
+    /// closes the open segment under the stable `<session>:<segment>` document
+    /// id and clears the injected-memory IDs. Calls [`crate::orchestrate::hindsight::on_session_compaction`].
+    ///
+    /// This is the single call the native session-compaction path needs. It is
+    /// currently only reachable from the compaction code (job 3f1b8ee7), which
+    /// is not yet landed, so the method is temporarily unreachable in this tree.
+    #[allow(dead_code)]
+    pub fn session_compaction(&self) {
+        if !self.turn_sync_enabled {
+            return;
+        }
+        let Some(bank) = self.bank.as_deref() else {
+            return;
+        };
+        if let Err(err) = crate::orchestrate::hindsight::on_session_compaction(
+            &self.state_root,
+            &self.session_id,
+            bank,
+        ) {
+            tracing::warn!(
+                component = "hindsight",
+                session = %self.session_id,
+                bank = %bank,
+                error = %err,
+                "failed to finalise session memory on compaction (continuing)"
+            );
+        }
     }
 }
 

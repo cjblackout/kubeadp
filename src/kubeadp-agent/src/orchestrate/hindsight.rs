@@ -3,7 +3,7 @@
 //! Orchestrator session Hindsight wiring:
 //! - Startup queue flush after crash/restart
 //! - Per-turn user-text recording (deduplicated) + queued retain
-//! - Compaction, revert, fork, and session-end drain
+//! - Compaction and session-end drain
 
 use anyhow::Result;
 use chrono::Utc;
@@ -13,7 +13,7 @@ use crate::core::hindsight::resolve_turn_sync_enabled;
 use crate::core::hindsight_queue::{
     record_memory_bank, DrainReport, HindsightRetainQueue, HttpRetainExecutor,
 };
-use crate::core::hindsight_session::{HindsightSessionState, HttpDocumentDeleter, RevertReport};
+use crate::core::hindsight_session::HindsightSessionState;
 
 /// Flushes any unsent retain items left in `<state_root>/hindsight/retain_queue.json`
 /// after a crash or restart.
@@ -199,38 +199,6 @@ pub fn on_session_compaction(state_root: &Path, session_id: &str, bank: &str) ->
     Ok(())
 }
 
-/// Reverts a session to `target_turn`, deleting reverted documents and removing unsent items.
-#[allow(clippy::too_many_arguments)]
-pub fn on_session_revert(
-    state_root: &Path,
-    session_id: &str,
-    bank: &str,
-    target_turn: u64,
-    url: Option<&str>,
-    api_key: Option<&str>,
-) -> Result<RevertReport> {
-    let mut sess = HindsightSessionState::load(state_root, session_id, bank)?;
-    let mut queue = HindsightRetainQueue::load(state_root)?;
-    let deleter = HttpDocumentDeleter {
-        url,
-        api_key,
-        config: None,
-        job_proxy: None,
-    };
-    sess.revert_to_turn(state_root, target_turn, &mut queue, &deleter)
-}
-
-/// Forks a session's memory scope to `child_session_id` at the parent's current cursor.
-pub fn on_session_fork(
-    state_root: &Path,
-    parent_session_id: &str,
-    child_session_id: &str,
-    bank: &str,
-) -> Result<HindsightSessionState> {
-    let parent = HindsightSessionState::load(state_root, parent_session_id, bank)?;
-    parent.fork_to(state_root, child_session_id)
-}
-
 /// Finishes a session: saves any still-open interrupted turn as a turn of its
 /// own (exactly once) and then drains any remaining queued retain items.
 pub fn on_session_end(
@@ -243,6 +211,17 @@ pub fn on_session_end(
     let mut sess = HindsightSessionState::load(state_root, session_id, bank)?;
     let _ = sess.flush_unsaved_open_turn(state_root)?;
     flush_retain_queue_on_startup(state_root, url, api_key)
+}
+
+/// Disk-only finalisation for a session that is ending (stopped, deleted,
+/// suspended, or SIGTERM within the grace period). Saves any still-open
+/// interrupted turn into the on-disk retain queue WITHOUT touching the network,
+/// so a memory service that does not answer never delays the stop. The queued
+/// item is sent at the next start (or by the detached HTTP flush).
+pub fn on_session_end_save_open(state_root: &Path, session_id: &str, bank: &str) -> Result<()> {
+    let mut sess = HindsightSessionState::load(state_root, session_id, bank)?;
+    let _ = sess.flush_unsaved_open_turn(state_root)?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -311,18 +290,8 @@ mod tests {
         )
         .unwrap();
 
-        // Compaction and fork still operate on the recorded segment state.
+        // Compaction operates on the recorded segment state.
         on_session_compaction(&state_root, "s1", "bank-a").unwrap();
-        let child = on_session_fork(&state_root, "s1", "s1-fork", "bank-a").unwrap();
-        assert_eq!(child.current_turn, 1);
-
-        // Revert s1 to turn 0 removes the enqueued document(s).
-        let rev = on_session_revert(&state_root, "s1", "bank-a", 0, Some(&url), Some("test-key"))
-            .unwrap();
-        assert!(
-            rev.deleted_documents >= 1,
-            "revert must remove the saved segment"
-        );
 
         // Session end drain (the over-suspend/end close already saved the open
         // segment, so the flush here is a no-op).
