@@ -149,10 +149,10 @@ case_cronjobs_04_concurrency_forbid() {
   wait_job_phase "$child" Completed 60 || return 1
   _cj_trigger stress-cj-conc-forbid
   assert_http_status 200 "trigger after the Job finished" || return 1
-  _two_children() {
+  _two_children_now() {
     (( $(_cj_child_count stress-cj-conc-forbid) == 2 ))
   }
-  poll_until 30 2 "the second Job is created after the first finished" _two_children || return 1
+  poll_until 30 2 "the second Job is created after the first finished" _two_children_now || return 1
 }
 
 # concurrencyPolicy Replace: a trigger while a Job runs stops the active Job

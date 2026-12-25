@@ -230,7 +230,7 @@ pub(crate) fn project_repo_grants(
 /// Wraps a [`crate::engine::LaunchPlan`] with `sandbox-exec` in exactly one function,
 /// for every engine and role.
 pub fn sandboxed(
-    mut plan: crate::engine::LaunchPlan,
+    plan: crate::engine::LaunchPlan,
     config: &Config,
     meta: &JobMetadata,
 ) -> Result<(Command, std::path::PathBuf, Option<String>)> {
@@ -246,7 +246,7 @@ pub fn sandboxed(
 /// that ending it never removes the job's policy file; otherwise a job that was
 /// compacted would have no diff, no commit and no export until its next start.
 pub fn sandboxed_with_policy_tag(
-    plan: crate::engine::LaunchPlan,
+    mut plan: crate::engine::LaunchPlan,
     config: &Config,
     meta: &JobMetadata,
     policy_tag: Option<&str>,

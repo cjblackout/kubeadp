@@ -5,8 +5,23 @@
 # isolation, and legacy KUBEADP_ROLE upgrade migration).
 
 case_hosts_01_both_blocks_and_refusals() {
-  ensure_project "hosts-proj" || return 1
-  local team="hosts-team"
+  [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
+  cleanup_init
+  trap cleanup_run RETURN
+  local team="stress-host-team"
+  ensure_project "stress-host-proj" || return 1
+  cleanup_k8s "projects.kubeadp.io" "stress-host-proj"
+  cleanup_k8s "teams.kubeadp.io" "stress-host-team"
+  cleanup_k8s "agenttemplates.kubeadp.io" "stress-host-tpl"
+  cleanup_k8s "agents.kubeadp.io" "stress-host-both"
+  cleanup_k8s "agents.kubeadp.io" "stress-host-jobs-only"
+  cleanup_k8s "agents.kubeadp.io" "stress-host-sessions-only"
+  cleanup_k8s "agents.kubeadp.io" "stress-host-inherit"
+  cleanup_k8s "agents.kubeadp.io" "stress-host-override"
+  cleanup_k8s "agentsessions.kubeadp.io" "stress-host-refused-sess"
+  cleanup_k8s "agentsessions.kubeadp.io" "stress-host-live-sess"
+  cleanup_k8s "jobs.kubeadp.io" "stress-host-refused-job"
+  cleanup_k8s "jobs.kubeadp.io" "stress-host-live-job"
 
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
@@ -19,7 +34,7 @@ spec:
 apiVersion: kubeadp.io/v1alpha1
 kind: AgentTemplate
 metadata:
-  name: hosts-tpl
+  name: stress-host-tpl
 spec:
   engine: opencode
   hosts: [sessions]
@@ -28,10 +43,10 @@ spec:
 apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
-  name: hosts-both
+  name: stress-host-both
 spec:
   teamRef: { name: ${team} }
-  projects: [{ name: hosts-proj }]
+  projects: [{ name: stress-host-proj }]
   hosts: [jobs, sessions]
   workspaceDir: /workspace
   config: $(mock_config)
@@ -39,10 +54,10 @@ spec:
 apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
-  name: hosts-jobs-only
+  name: stress-host-jobs-only
 spec:
   teamRef: { name: ${team} }
-  projects: [{ name: hosts-proj }]
+  projects: [{ name: stress-host-proj }]
   hosts: [jobs]
   workspaceDir: /workspace
   config: $(mock_config)
@@ -50,10 +65,10 @@ spec:
 apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
-  name: hosts-sessions-only
+  name: stress-host-sessions-only
 spec:
   teamRef: { name: ${team} }
-  projects: [{ name: hosts-proj }]
+  projects: [{ name: stress-host-proj }]
   hosts: [sessions]
   workspaceDir: /workspace
   config: $(mock_config)
@@ -61,85 +76,81 @@ spec:
 apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
-  name: hosts-inherit
+  name: stress-host-inherit
 spec:
   teamRef: { name: ${team} }
-  templateRef: { name: hosts-tpl }
-  projects: [{ name: hosts-proj }]
+  templateRef: { name: stress-host-tpl }
+  projects: [{ name: stress-host-proj }]
   suspend: true
 ---
 apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
-  name: hosts-override
+  name: stress-host-override
 spec:
   teamRef: { name: ${team} }
-  templateRef: { name: hosts-tpl }
-  projects: [{ name: hosts-proj }]
+  templateRef: { name: stress-host-tpl }
+  projects: [{ name: stress-host-proj }]
   hosts: [jobs]
   suspend: true
 EOF
 
-  if [[ "$STRESS_DRY_RUN" == "1" ]]; then
-    return 0
-  fi
-
   # Template default and Agent override
   poll_until 60 2 "hosts-inherit takes template hosts" \
-    bash -c "[[ \"\$(kctl -n '$STRESS_NS' get agents.kubeadp.io hosts-inherit -o jsonpath='{.status.hosts[0]}')\" == 'sessions' ]]" || return 1
+    bash -c "[[ \"\$(kctl -n '$STRESS_NS' get agents.kubeadp.io stress-host-inherit -o jsonpath='{.status.hosts[0]}')\" == 'sessions' ]]" || return 1
   poll_until 60 2 "hosts-override keeps own hosts" \
-    bash -c "[[ \"\$(kctl -n '$STRESS_NS' get agents.kubeadp.io hosts-override -o jsonpath='{.status.hosts[0]}')\" == 'jobs' ]]" || return 1
+    bash -c "[[ \"\$(kctl -n '$STRESS_NS' get agents.kubeadp.io stress-host-override -o jsonpath='{.status.hosts[0]}')\" == 'jobs' ]]" || return 1
 
   # Jobs-only refuses a session; sessions-only refuses a job
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: AgentSession
-metadata: { name: hosts-refused-sess }
+metadata: { name: stress-host-refused-sess }
 spec:
-  agentRef: { name: hosts-jobs-only }
-  project: hosts-proj
+  agentRef: { name: stress-host-jobs-only }
+  project: stress-host-proj
 ---
 apiVersion: kubeadp.io/v1alpha1
 kind: Job
-metadata: { name: hosts-refused-job }
+metadata: { name: stress-host-refused-job }
 spec:
-  agentRef: { name: hosts-sessions-only }
-  project: hosts-proj
+  agentRef: { name: stress-host-sessions-only }
+  project: stress-host-proj
   description: should be refused
 EOF
   poll_until 60 2 "jobs-only refuses session" \
-    bash -c "kctl -n '$STRESS_NS' get agentsessions.kubeadp.io hosts-refused-sess -o jsonpath='{.status.conditions[*].message}' | grep -q 'does not host sessions'" || return 1
+    bash -c "kctl -n '$STRESS_NS' get agentsessions.kubeadp.io stress-host-refused-sess -o jsonpath='{.status.conditions[*].message}' | grep -q 'does not host sessions'" || return 1
   poll_until 60 2 "sessions-only refuses job" \
-    bash -c "kctl -n '$STRESS_NS' get jobs.kubeadp.io hosts-refused-job -o jsonpath='{.status.conditions[*].message}' | grep -q 'does not host jobs'" || return 1
+    bash -c "kctl -n '$STRESS_NS' get jobs.kubeadp.io stress-host-refused-job -o jsonpath='{.status.conditions[*].message}' | grep -q 'does not host jobs'" || return 1
 
   # Both hosts a job and a session simultaneously; removal blocked by each
-  wait_agent_ready "hosts-both" 120 || return 1
+  wait_agent_ready "stress-host-both" 120 || return 1
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: AgentSession
-metadata: { name: hosts-live-sess }
+metadata: { name: stress-host-live-sess }
 spec:
-  agentRef: { name: hosts-both }
-  project: hosts-proj
+  agentRef: { name: stress-host-both }
+  project: stress-host-proj
 ---
 apiVersion: kubeadp.io/v1alpha1
 kind: Job
-metadata: { name: hosts-live-job }
+metadata: { name: stress-host-live-job }
 spec:
-  agentRef: { name: hosts-both }
-  project: hosts-proj
+  agentRef: { name: stress-host-both }
+  project: stress-host-proj
   description: 'RUN: sleep 60'
 EOF
 
   # Attempt to remove sessions while session exists -> blocked
-  kctl -n "$STRESS_NS" patch agents.kubeadp.io hosts-both --type=merge -p '{"spec":{"hosts":["jobs"]}}' >/dev/null || return 1
+  kctl -n "$STRESS_NS" patch agents.kubeadp.io stress-host-both --type=merge -p '{"spec":{"hosts":["jobs"]}}' >/dev/null || return 1
   poll_until 60 2 "HostsChangeBlocked names session" \
-    bash -c "kctl -n '$STRESS_NS' get agents.kubeadp.io hosts-both -o jsonpath='{.status.conditions[?(@.type==\"HostsChangeBlocked\")].message}' | grep -q 'hosts-live-sess'" || return 1
+    bash -c "kctl -n '$STRESS_NS' get agents.kubeadp.io stress-host-both -o jsonpath='{.status.conditions[?(@.type==\"HostsChangeBlocked\")].message}' | grep -q 'stress-host-live-sess'" || return 1
 
   # Delete session -> removal now succeeds
-  kctl -n "$STRESS_NS" delete agentsessions.kubeadp.io hosts-live-sess --wait=false >/dev/null 2>&1 || true
+  kctl -n "$STRESS_NS" delete agentsessions.kubeadp.io stress-host-live-sess --wait=false >/dev/null 2>&1 || true
   poll_until 60 2 "hosts-both drops sessions after session removed" \
-    bash -c "[[ \"\$(kctl -n '$STRESS_NS' get agents.kubeadp.io hosts-both -o jsonpath='{.status.hosts[*]}')\" == 'jobs' ]]" || return 1
+    bash -c "[[ \"\$(kctl -n '$STRESS_NS' get agents.kubeadp.io stress-host-both -o jsonpath='{.status.hosts[*]}')\" == 'jobs' ]]" || return 1
 
   return 0
 }
@@ -180,6 +191,7 @@ EOF
 # three jobs and two sessions running at the same time (single read confirms
 # all five are simultaneously running as CRs and in the daemon HTTP API).
 case_hosts_02_three_jobs_two_sessions_all_engines() {
+  ensure_team "hosts-team" || return 1
   ensure_project "hosts-proj" || return 1
   if declare -F _ensure_a2a_session_standins >/dev/null 2>&1; then
     _ensure_a2a_session_standins || return 1
@@ -258,6 +270,7 @@ EOF
 # sessions come back Running, running job keeps the same jobId, new pod log
 # reports "continued job after restart" for that jobId, and job finishes Completed.
 case_hosts_03_pod_restart_continues_both() {
+  ensure_team "hosts-team" || return 1
   ensure_project "hosts-proj" || return 1
   local ag="hosts-restart-both"
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
@@ -338,6 +351,7 @@ EOF
 # GET /api/v1/a2a/v1/audit (internal/server/authz.go:209), and idempotent
 # duplicate send still delivers exactly once on the receiver.
 case_hosts_04_same_agent_a2a_roundtrip() {
+  ensure_team "hosts-team" || return 1
   ensure_project "hosts-proj" || return 1
   local ag="hosts-a2a-both"
   local msg_j2s="hosts-j2s-$(date +%s)"
@@ -439,6 +453,7 @@ EOF
 # Confirms forbidden files exist first, checks every forbidden read is denied, and
 # counter-checks that each run can read a file in its own worktree/workdir.
 case_hosts_05_isolation_job_vs_session() {
+  ensure_team "hosts-team" || return 1
   ensure_project "hosts-proj" || return 1
   local ag="hosts-iso-both"
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
@@ -541,6 +556,7 @@ EOF
 # Case (e): adding sessions to a jobs-only agent, blocking removal of jobs
 # while a job runs, AND blocking removal of sessions while a session exists.
 case_hosts_06_add_remove_hosts_with_running_job() {
+  ensure_team "hosts-team" || return 1
   ensure_project "hosts-proj" || return 1
   local ag="hosts-mutate-job"
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
@@ -605,6 +621,7 @@ EOF
 
 # Case (f): upgrade migration from a pre-existing Deployment carrying KUBEADP_ROLE.
 case_hosts_07_upgrade_migration_from_kubeadp_role() {
+  ensure_team "hosts-team" || return 1
   ensure_project "hosts-proj" || return 1
   local role want
   for role in worker orchestrator; do

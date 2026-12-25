@@ -863,6 +863,10 @@ k8s.io/utils/lru
 k8s.io/utils/net
 k8s.io/utils/ptr
 k8s.io/utils/trace
+# mvdan.cc/sh/v3 v3.13.0
+## explicit; go 1.25.0
+mvdan.cc/sh/v3/fileutil
+mvdan.cc/sh/v3/syntax
 # sigs.k8s.io/controller-runtime v0.23.3
 ## explicit; go 1.25.0
 sigs.k8s.io/controller-runtime
