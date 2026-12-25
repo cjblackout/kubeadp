@@ -4,6 +4,7 @@ package controller
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -843,5 +844,146 @@ func TestReconcileAccess_UseOfOwnProject(t *testing.T) {
 	}
 	if len(roles.Items) != 0 {
 		t.Fatalf("the right must go with the access, got %+v", roles.Items)
+	}
+}
+
+// TestAgentUpgradeAccessCleanup verifies that after upgrading from a release
+// that supported Agent spec.access (the API server drops the unknown fields),
+// reconciling the Agent with a fresh controller removes all operator-owned RBAC
+// objects created for that Agent, drops the AccessGranted condition and the
+// access finalizer, and never touches bindings without our owner labels.
+func TestAgentUpgradeAccessCleanup(t *testing.T) {
+	scheme := accessTestScheme()
+	ctx := context.Background()
+
+	// Simulate an Agent stored by the previous release with spec.access and
+	// status.access; unmarshaling drops the removed fields as the API server does.
+	rawOldAgent := []byte(`{
+		"apiVersion": "kubeadp.io/v1alpha1",
+		"kind": "Agent",
+		"metadata": {
+			"name": "legacy-agent",
+			"namespace": "agents",
+			"uid": "legacy-agent-uid-1",
+			"finalizers": ["kubeadp.io/access"]
+		},
+		"spec": {
+			"workspaceDir": "/workspace",
+			"access": {
+				"roles": [{"kind": "ClusterRole", "name": "view"}],
+				"rules": [{"apiGroups": [""], "resources": ["pods"], "verbs": ["get"]}]
+			}
+		},
+		"status": {
+			"access": {
+				"serviceAccountName": "kubeadp-agent-legacy-agent",
+				"bindings": [{"kind": "ClusterRole", "name": "view", "state": "granted"}]
+			},
+			"conditions": [{
+				"type": "AccessGranted",
+				"status": "True",
+				"reason": "Granted",
+				"message": "granted",
+				"lastTransitionTime": "2026-01-01T00:00:00Z"
+			}]
+		}
+	}`)
+	var agent kubeadpv1alpha1.Agent
+	if err := json.Unmarshal(rawOldAgent, &agent); err != nil {
+		t.Fatalf("unmarshal old Agent: %v", err)
+	}
+	labels := accessOwnerLabels(&agent)
+
+	ownedRB := &rbacv1.RoleBinding{
+		ObjectMeta: metav1.ObjectMeta{Name: "kubeadp-access-agent-rb", Namespace: "agents", Labels: labels},
+	}
+	ownedCrossRB := &rbacv1.RoleBinding{
+		ObjectMeta: metav1.ObjectMeta{Name: "kubeadp-access-agent-cross", Namespace: "other", Labels: labels},
+	}
+	ownedCRB := &rbacv1.ClusterRoleBinding{
+		ObjectMeta: metav1.ObjectMeta{Name: "kubeadp-access-agent-crb", Labels: labels},
+	}
+	ownedRole := &rbacv1.Role{
+		ObjectMeta: metav1.ObjectMeta{Name: "kubeadp-access-agent-role", Namespace: "agents", Labels: labels},
+	}
+	ownedCR := &rbacv1.ClusterRole{
+		ObjectMeta: metav1.ObjectMeta{Name: "kubeadp-access-agent-cr", Labels: labels},
+	}
+	userRB := &rbacv1.RoleBinding{
+		ObjectMeta: metav1.ObjectMeta{Name: "user-managed-rb", Namespace: "agents"},
+	}
+	userCRB := &rbacv1.ClusterRoleBinding{
+		ObjectMeta: metav1.ObjectMeta{Name: "user-managed-crb"},
+	}
+	otherOwnerLabels := map[string]string{
+		accessManagedLabel:   accessManagedByValue,
+		accessOwnerKindLabel: "Agent",
+		accessOwnerUIDLabel:  "other-agent-uid",
+	}
+	otherAgentCRB := &rbacv1.ClusterRoleBinding{
+		ObjectMeta: metav1.ObjectMeta{Name: "kubeadp-access-other-agent-crb", Labels: otherOwnerLabels},
+	}
+
+	c := fake.NewClientBuilder().WithScheme(scheme).
+		WithRuntimeObjects(&agent, ownedRB, ownedCrossRB, ownedCRB, ownedRole, ownedCR, userRB, userCRB, otherAgentCRB).
+		Build()
+
+	// Fresh reconciler simulates a restarted controller after upgrade.
+	r := &AgentReconciler{Client: c, Scheme: scheme}
+	var current kubeadpv1alpha1.Agent
+	if err := c.Get(ctx, types.NamespacedName{Namespace: "agents", Name: "legacy-agent"}, &current); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.reconcileAgentAccessCleanup(ctx, &current); err != nil {
+		t.Fatalf("reconcileAgentAccessCleanup: %v", err)
+	}
+
+	// All operator-owned RBAC objects for this Agent must be gone.
+	var rbs rbacv1.RoleBindingList
+	if err := c.List(ctx, &rbs); err != nil {
+		t.Fatal(err)
+	}
+	if len(rbs.Items) != 1 || rbs.Items[0].Name != "user-managed-rb" {
+		t.Fatalf("expected only user-managed-rb to remain, got %+v", rbs.Items)
+	}
+	var crbs rbacv1.ClusterRoleBindingList
+	if err := c.List(ctx, &crbs); err != nil {
+		t.Fatal(err)
+	}
+	if len(crbs.Items) != 2 {
+		t.Fatalf("expected user-managed-crb and other-agent CRB to remain, got %+v", crbs.Items)
+	}
+	var rs rbacv1.RoleList
+	if err := c.List(ctx, &rs); err != nil {
+		t.Fatal(err)
+	}
+	if len(rs.Items) != 0 {
+		t.Fatalf("expected owned Roles to be deleted, got %+v", rs.Items)
+	}
+	var crs rbacv1.ClusterRoleList
+	if err := c.List(ctx, &crs); err != nil {
+		t.Fatal(err)
+	}
+	if len(crs.Items) != 0 {
+		t.Fatalf("expected owned ClusterRoles to be deleted, got %+v", crs.Items)
+	}
+
+	// Finalizer and stale AccessGranted condition must be removed.
+	if meta.FindStatusCondition(current.Status.Conditions, kubeadpv1alpha1.AccessGranted) != nil {
+		t.Fatalf("expected AccessGranted condition to be removed from in-memory Agent status")
+	}
+	var reloaded kubeadpv1alpha1.Agent
+	if err := c.Get(ctx, types.NamespacedName{Namespace: "agents", Name: "legacy-agent"}, &reloaded); err != nil {
+		t.Fatal(err)
+	}
+	if controllerutil.ContainsFinalizer(&reloaded, AccessFinalizer) {
+		t.Fatalf("expected AccessFinalizer to be removed after cleanup")
+	}
+	// Re-run with a new object instance to verify idempotence.
+	if err := r.reconcileAgentAccessCleanup(ctx, &reloaded); err != nil {
+		t.Fatalf("second reconcileAgentAccessCleanup: %v", err)
+	}
+	if meta.FindStatusCondition(reloaded.Status.Conditions, kubeadpv1alpha1.AccessGranted) != nil {
+		t.Fatalf("expected AccessGranted condition removed on idempotent rerun")
 	}
 }

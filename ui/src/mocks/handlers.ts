@@ -1013,11 +1013,6 @@ export const handlers = [
     return HttpResponse.json(mockAccessDiscovery);
   }),
 
-  http.put(`${API_BASE}/namespaces/:namespace/agents/:name/access`, async ({ request, params }) => {
-    const body = (await request.json()) as { access: unknown };
-    return HttpResponse.json({ name: params.name, namespace: params.namespace, access: body.access });
-  }),
-
   http.put(`${API_BASE}/namespaces/:namespace/agentsessions/:name/access`, async ({ request, params }) => {
     const body = (await request.json()) as { access: unknown };
     return HttpResponse.json({ name: params.name, namespace: params.namespace, access: body.access });

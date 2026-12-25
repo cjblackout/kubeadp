@@ -5,7 +5,6 @@ package handlers
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -18,7 +17,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes"
-	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
@@ -279,8 +277,6 @@ func agentToResponse(agent *kubeadpv1alpha1.Agent) types.AgentResponse {
 		Labels:           agent.Labels,
 		ResourceVersion:  agent.ResourceVersion,
 		Generation:       agent.Generation,
-		Access:           agent.Spec.Access,
-		AccessStatus:     agent.Status.Access,
 		PodSpec:          agent.Spec.PodSpec,
 	}
 
@@ -548,50 +544,6 @@ func (h *AgentHandler) Update(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeResourceOutput(w, r, http.StatusOK, &existing, agentToResponse(&existing))
-}
-
-// UpdateAccess updates an Agent's access configuration with optimistic concurrency control.
-func (h *AgentHandler) UpdateAccess(w http.ResponseWriter, r *http.Request) {
-	namespace := chi.URLParam(r, "namespace")
-	name := chi.URLParam(r, "name")
-	ctx := r.Context()
-	k8sClient := h.getClient(ctx)
-
-	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
-	var req types.UpdateAccessRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "Invalid request body", err.Error())
-		return
-	}
-	if req.Generation == nil {
-		writeError(w, http.StatusBadRequest, "Missing generation", "The current generation is required to update access.")
-		return
-	}
-
-	var existing kubeadpv1alpha1.Agent
-	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &existing); err != nil {
-			return err
-		}
-		if existing.Generation != *req.Generation {
-			return errGenerationConflict
-		}
-		existing.Spec.Access = normalizeAccessSpec(req.Access)
-		return k8sClient.Update(ctx, &existing)
-	})
-	if err != nil {
-		if errors.Is(err, errGenerationConflict) {
-			writeError(w, http.StatusConflict, "Conflict", "This agent was modified by someone else. Reload and try again.")
-			return
-		}
-		if apierrors.IsNotFound(err) {
-			writeError(w, http.StatusNotFound, "Agent not found", err.Error())
-			return
-		}
-		writeK8sError(w, "Failed to update agent access", err)
-		return
-	}
-	writeJSON(w, http.StatusOK, agentToResponse(&existing))
 }
 
 // Suspend scales the server deployment to 0 replicas.

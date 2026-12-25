@@ -77,6 +77,63 @@ kubectl get serviceaccount -l app.kubernetes.io/managed-by=kubeadp-operator
 
 Restart the Agent deployments after upgrading so pods run under the new account (`kubectl rollout restart deployment/<agent>` or let the operator roll them with the new image). Until a pod is re-rolled it still runs under its old ServiceAccount and its A2A mesh requests are refused.
 
+## Breaking Change: Kubernetes Access Belongs Only to Sessions and Jobs
+
+In `2026.12.2`, Kubernetes access rights are granted to `AgentSession`, `Job`, and `CronJob` objects only. The following fields and endpoints have been removed:
+
+- `Agent.spec.access` and `Agent.status.access` (and the `PUT /api/v1/namespaces/{ns}/agents/{name}/access` REST endpoint)
+- `AgentSession.spec.grants.serviceAccount` (sessions no longer mount the Agent pod's ServiceAccount token directory; use `AgentSession.spec.access` instead)
+
+The operator-managed ServiceAccount `kubeadp-agent-<name>` stays for the Agent pod and its A2A identity, but kubeadp binds no roles to it.
+
+### Automatic cleanup on upgrade
+
+When an Agent is reconciled after the upgrade, the controller deletes all operator-owned `Role`, `ClusterRole`, `RoleBinding`, and `ClusterRoleBinding` objects left over from a previous `Agent.spec.access` (identified strictly by kubeadp owner labels). Bindings you created yourself without those labels are never touched. The `kubeadp.io/access` finalizer and stale `AccessGranted` condition are removed once nothing is left.
+
+### Find affected Agents and sessions before the upgrade
+
+```bash
+# Agents with spec.access set
+kubectl get agents -A -o json | jq -r '.items[] | select(.spec.access != null) | [.metadata.namespace, .metadata.name] | @tsv'
+
+# Sessions with spec.grants.serviceAccount enabled
+kubectl get agentsessions -A -o json | jq -r '.items[] | select(.spec.grants.serviceAccount == true) | [.metadata.namespace, .metadata.name] | @tsv'
+```
+
+### Move `spec.access` from an Agent to its sessions and jobs
+
+Copy the `roles` or `rules` block from the Agent onto each `AgentSession`, `Job`, or `CronJob.spec.jobTemplate` that actually needs those permissions, then remove `spec.access` from your Agent manifest:
+
+```yaml
+# Before (removed in 2026.12.2)
+apiVersion: kubeadp.io/v1alpha1
+kind: Agent
+metadata:
+  name: my-agent
+spec:
+  workspaceDir: /workspace
+  access:
+    roles:
+      - kind: Role
+        name: configmap-reader
+        namespace: default
+
+---
+# After: declare access on the Session or Job instead
+apiVersion: kubeadp.io/v1alpha1
+kind: AgentSession
+metadata:
+  name: my-session
+spec:
+  agentRef:
+    name: my-agent
+  access:
+    roles:
+      - kind: Role
+        name: configmap-reader
+        namespace: default
+```
+
 ## Breaking Change: Agent Templates Are Types of Agents
 
 An `AgentTemplate` now stands for one engine and one role, and it can be reserved for a team or a project. See [Agent Templates](../features/agent-templates.md) for the rules. Check three things before the upgrade:
@@ -161,6 +218,7 @@ kubectl apply --server-side -f charts/kubeadp/crds/
 ### 2. Migrate any `Agent` / `AgentTemplate` / Helm values
 
 - Remove `spec.executorImage` from `Agent` and `AgentTemplate` manifests.
+- Remove `spec.access` from `Agent` manifests and move those permissions to the `AgentSession`, `Job`, or `CronJob` objects that need them; remove `spec.grants.serviceAccount` from `AgentSession` manifests (see above).
 - Remove `spec.serviceAccountName` from `Agent` and `AgentTemplate` manifests, and retarget your RoleBindings to the operator-managed account `kubeadp-agent-<name>` (see above).
 - Give Agents of different engines or roles different templates, and set `spec.engine` on each template (see above).
 - If you relied on custom tools from an executor image, rebuild the image `FROM ghcr.io/cjblackout/kubeadp-agent:2026.12.2` and reference it with `spec.kubeadpImage`.

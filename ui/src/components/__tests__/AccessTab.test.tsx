@@ -15,7 +15,6 @@ vi.mock('../../api/client', async () => {
       ...actual.api,
       getAccessRoles: vi.fn(),
       getAccessDiscovery: vi.fn(),
-      updateAgentAccess: vi.fn(),
       updateSessionAccess: vi.fn(),
       updateJobAccess: vi.fn(),
     },
@@ -93,20 +92,20 @@ describe('AccessTab', () => {
       }),
     );
 
-    renderWithClient(<AccessTab ownerKind="agents" namespace="team-a" name="agent-1" />);
+    renderWithClient(<AccessTab ownerKind="agentsessions" namespace="team-a" name="sess-1" />);
     expect(screen.getByLabelText('Loading access settings')).toBeInTheDocument();
 
     resolveRoles(baseRolesResponse);
     expect(await screen.findByText('No Access Granted')).toBeInTheDocument();
     expect(
-      screen.getByText('This agent uses its Service Account with no extra roles or custom rules.'),
+      screen.getByText('This session uses its Service Account with no extra roles or custom rules.'),
     ).toBeInTheDocument();
   });
 
   it('shows error state when roles fail to load', async () => {
     vi.mocked(api.getAccessRoles).mockRejectedValue(new Error('network error'));
 
-    renderWithClient(<AccessTab ownerKind="agents" namespace="team-a" name="agent-1" />);
+    renderWithClient(<AccessTab ownerKind="agentsessions" namespace="team-a" name="sess-1" />);
     expect(await screen.findByText('network error')).toBeInTheDocument();
   });
 
@@ -115,9 +114,9 @@ describe('AccessTab', () => {
 
     renderWithClient(
       <AccessTab
-        ownerKind="agents"
+        ownerKind="agentsessions"
         namespace="team-a"
-        name="agent-1"
+        name="sess-1"
         access={{
           roles: [
             { kind: 'Role', name: 'configmap-reader', namespace: 'team-a' },
@@ -126,7 +125,7 @@ describe('AccessTab', () => {
           ],
         }}
         accessStatus={{
-          serviceAccountName: 'kubeadp-agent-agent-1',
+          serviceAccountName: 'kubeadp-session-sess-1',
           bindings: [
             { kind: 'Role', name: 'configmap-reader', namespace: 'team-a', state: 'granted' },
             { kind: 'ClusterRole', name: 'view', state: 'pending' },
@@ -142,7 +141,7 @@ describe('AccessTab', () => {
       />,
     );
 
-    expect(await screen.findByText('kubeadp-agent-agent-1')).toBeInTheDocument();
+    expect(await screen.findByText('kubeadp-session-sess-1')).toBeInTheDocument();
     expect(screen.getAllByText('Granted').length).toBeGreaterThan(0);
     expect(screen.getAllByText('Pending').length).toBeGreaterThan(0);
     expect(screen.getAllByText('Refused').length).toBeGreaterThan(0);
@@ -189,9 +188,9 @@ describe('AccessTab', () => {
       canUpdate: false,
     });
 
-    renderWithClient(<AccessTab ownerKind="agents" namespace="team-a" name="agent-1" />);
+    renderWithClient(<AccessTab ownerKind="agentsessions" namespace="team-a" name="sess-1" />);
     expect(
-      await screen.findByText('You do not have permission to change access settings for this agent.'),
+      await screen.findByText('You do not have permission to change access settings for this session.'),
     ).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Edit Access' })).not.toBeInTheDocument();
   });
@@ -209,10 +208,10 @@ describe('AccessTab', () => {
   it('defaults ClusterRole scope to This Namespace and requires Whole Cluster explicitly for cluster-admin', async () => {
     const user = userEvent.setup();
     vi.mocked(api.getAccessRoles).mockResolvedValue(baseRolesResponse);
-    vi.mocked(api.updateAgentAccess).mockResolvedValue({} as never);
+    vi.mocked(api.updateSessionAccess).mockResolvedValue({} as never);
 
     renderWithClient(
-      <AccessTab ownerKind="agents" namespace="team-a" name="agent-1" generation={2} />,
+      <AccessTab ownerKind="agentsessions" namespace="team-a" name="sess-1" generation={2} />,
     );
     await user.click(await screen.findByRole('button', { name: 'Edit Access' }));
     await user.selectOptions(screen.getByLabelText('Available Role'), 'ClusterRole::cluster-admin');
@@ -224,14 +223,14 @@ describe('AccessTab', () => {
     await user.click(screen.getByRole('button', { name: 'Save Access' }));
 
     expect(screen.getByText('Grant Cluster Administrator Role')).toBeInTheDocument();
-    expect(api.updateAgentAccess).not.toHaveBeenCalled();
+    expect(api.updateSessionAccess).not.toHaveBeenCalled();
 
     const confirmButtons = screen.getAllByRole('button', { name: 'Save Access' });
     await user.click(confirmButtons[confirmButtons.length - 1]);
     await waitFor(() => {
-      expect(api.updateAgentAccess).toHaveBeenCalledWith(
+      expect(api.updateSessionAccess).toHaveBeenCalledWith(
         'team-a',
-        'agent-1',
+        'sess-1',
         { roles: [{ kind: 'ClusterRole', name: 'cluster-admin' }], rules: [] },
         2,
       );
@@ -244,9 +243,9 @@ describe('AccessTab', () => {
 
     renderWithClient(
       <AccessTab
-        ownerKind="agents"
+        ownerKind="agentsessions"
         namespace="team-a"
-        name="agent-1"
+        name="sess-1"
         access={{ roles: [{ kind: 'Role', name: 'configmap-reader', namespace: 'team-a' }] }}
         generation={1}
       />,

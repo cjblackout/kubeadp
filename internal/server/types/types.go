@@ -48,27 +48,26 @@ type AgentSessionResponse struct {
 // (the "Config" view). It mirrors kubeadpv1alpha1.AgentSessionSpec without
 // the k8s types.
 type AgentSessionSpecResponse struct {
-	AgentRef             string   `json:"agentRef"`
-	Project              string   `json:"project,omitempty"`
-	RepoURL              string   `json:"repoURL,omitempty"`
-	RepoRef              string   `json:"repoRef,omitempty"`
-	SessionID            string   `json:"sessionID,omitempty"`
-	RemoteName           string   `json:"remoteName,omitempty"`
-	ClaudeArgs           []string `json:"claudeArgs,omitempty"`
-	InstructionsName     string   `json:"instructionsName,omitempty"`
-	InstructionsKey      string   `json:"instructionsKey,omitempty"`
-	Sandbox              *bool    `json:"sandbox,omitempty"`
-	GrantsServiceAccount bool     `json:"grantsServiceAccount,omitempty"`
-	GrantsROPaths        []string `json:"grantsROPaths,omitempty"`
-	GrantsRWPaths        []string `json:"grantsRWPaths,omitempty"`
-	GrantsEnv            []string `json:"grantsEnv,omitempty"`
-	ReadinessPollSecs    *int32   `json:"readinessPollSecs,omitempty"`
-	HangTimeoutSecs      *int32   `json:"hangTimeoutSecs,omitempty"`
-	KillGraceSecs        *int32   `json:"killGraceSecs,omitempty"`
-	MaxCrashes           *int32   `json:"maxCrashes,omitempty"`
-	CrashWindowSecs      *int32   `json:"crashWindowSecs,omitempty"`
-	FailedCooldownSecs   *int32   `json:"failedCooldownSecs,omitempty"`
-	Suspended            bool     `json:"suspended"`
+	AgentRef           string   `json:"agentRef"`
+	Project            string   `json:"project,omitempty"`
+	RepoURL            string   `json:"repoURL,omitempty"`
+	RepoRef            string   `json:"repoRef,omitempty"`
+	SessionID          string   `json:"sessionID,omitempty"`
+	RemoteName         string   `json:"remoteName,omitempty"`
+	ClaudeArgs         []string `json:"claudeArgs,omitempty"`
+	InstructionsName   string   `json:"instructionsName,omitempty"`
+	InstructionsKey    string   `json:"instructionsKey,omitempty"`
+	Sandbox            *bool    `json:"sandbox,omitempty"`
+	GrantsROPaths      []string `json:"grantsROPaths,omitempty"`
+	GrantsRWPaths      []string `json:"grantsRWPaths,omitempty"`
+	GrantsEnv          []string `json:"grantsEnv,omitempty"`
+	ReadinessPollSecs  *int32   `json:"readinessPollSecs,omitempty"`
+	HangTimeoutSecs    *int32   `json:"hangTimeoutSecs,omitempty"`
+	KillGraceSecs      *int32   `json:"killGraceSecs,omitempty"`
+	MaxCrashes         *int32   `json:"maxCrashes,omitempty"`
+	CrashWindowSecs    *int32   `json:"crashWindowSecs,omitempty"`
+	FailedCooldownSecs *int32   `json:"failedCooldownSecs,omitempty"`
+	Suspended          bool     `json:"suspended"`
 }
 
 // AgentSessionListResponse represents a list of AgentSessions.
@@ -548,8 +547,6 @@ type AgentResponse struct {
 	Persistence        *kubeadpv1alpha1.PersistenceConfig  `json:"persistence,omitempty"`
 	ResourceVersion    string                              `json:"resourceVersion,omitempty"`
 	Generation         int64                               `json:"generation,omitempty"`
-	Access             *kubeadpv1alpha1.AccessSpec         `json:"access,omitempty"`
-	AccessStatus       *kubeadpv1alpha1.AccessStatus       `json:"accessStatus,omitempty"`
 	// Inherited lists what the Agent takes from its template and the platform defaults.
 	Inherited []kubeadpv1alpha1.InheritedValue `json:"inherited,omitempty"`
 	PodSpec   *kubeadpv1alpha1.AgentPodSpec    `json:"podSpec,omitempty"`
@@ -1100,7 +1097,7 @@ type AccessDiscoveryResponse struct {
 	Groups []AccessAPIGroup `json:"groups"`
 }
 
-// UpdateAccessRequest replaces access settings on an Agent, AgentSession or Job.
+// UpdateAccessRequest replaces access settings on an AgentSession or Job.
 type UpdateAccessRequest struct {
 	Access     *kubeadpv1alpha1.AccessSpec `json:"access"`
 	Generation *int64                      `json:"generation"`

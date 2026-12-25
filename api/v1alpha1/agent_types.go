@@ -678,11 +678,6 @@ type AgentSpec struct {
 	// orchestrator.instructions.
 	// +optional
 	Instructions *OrchestratorInstructions `json:"instructions,omitempty"`
-
-	// Access declares the Kubernetes access granted to this Agent's own
-	// ServiceAccount. It is not inherited by the Agent's sessions and jobs.
-	// +optional
-	Access *AccessSpec `json:"access,omitempty"`
 }
 
 // AgentStatus defines the observed state of Agent
@@ -696,11 +691,6 @@ type AgentStatus struct {
 	// +listType=map
 	// +listMapKey=type
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
-
-	// Access reports the observed state of the Kubernetes access granted to
-	// this Agent's ServiceAccount.
-	// +optional
-	Access *AccessStatus `json:"access,omitempty"`
 
 	// JobStartHistory tracks recent Job starts for quota enforcement.
 	// The controller prunes entries older than the quota window automatically.

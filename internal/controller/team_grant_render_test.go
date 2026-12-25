@@ -62,7 +62,7 @@ func TestRenderOrchestratorConfig_NonTeamGrantSerializes(t *testing.T) {
 			AgentRef: kubeadpv1alpha1.LocalAgentReference{Name: "orch"},
 			Sandbox:  boolPtr(true),
 			Grants: &kubeadpv1alpha1.SessionGrants{
-				ServiceAccount: true,
+				ROPaths: []string{"/opt/tools"},
 			},
 		},
 	}
@@ -78,8 +78,8 @@ func TestRenderOrchestratorConfig_NonTeamGrantSerializes(t *testing.T) {
 	if g == nil {
 		t.Fatalf("expected grants")
 	}
-	if !g.ServiceAccount {
-		t.Fatalf("expected serviceAccount preserved")
+	if len(g.ROPaths) != 1 || g.ROPaths[0] != "/opt/tools" {
+		t.Fatalf("expected roPaths preserved, got %v", g.ROPaths)
 	}
 	wantPath := KubeadpSecretMountPath + "/" + KubeadpAPITokenKey
 	for _, p := range g.ROPaths {

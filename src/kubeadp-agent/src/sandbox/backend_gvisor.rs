@@ -46,15 +46,12 @@ const SHM_PRIVATE_OPTS: &str = "size=64m,mode=0700";
 /// Returns one `(what, reason)` pair per path grant this backend cannot apply.
 /// The gVisor namespace sandbox enforces the filesystem policy with mounts
 /// (private tmp, hide overmounts, ro bind-remounts), not Landlock, so path
-/// grants (`serviceaccount`, `ro_paths`, `rw_paths`) are not enforceable and
-/// are dropped with a warning instead of aborting the session. Env grants are
-/// not listed: `build_agent_env` applies them through `filter_env`.
+/// grants (`ro_paths`, `rw_paths`) are not enforceable and are dropped with a
+/// warning instead of aborting the session. Env grants are not listed:
+/// `build_agent_env` applies them through `filter_env`.
 fn gvisor_grant_warnings(g: &GrantsConfig) -> Vec<(String, String)> {
     const REASON: &str = "the gvisor backend cannot enforce path grants (no Landlock)";
     let mut warnings = Vec::new();
-    if g.serviceaccount {
-        warnings.push(("serviceaccount".to_string(), REASON.to_string()));
-    }
     for p in &g.ro_paths {
         warnings.push((format!("ro {}", p.display()), REASON.to_string()));
     }
@@ -1961,7 +1958,6 @@ mod tests {
         // applies them.
         use super::super::policy::GrantsConfig;
         let grants = GrantsConfig {
-            serviceaccount: true,
             ro_paths: vec![PathBuf::from("/opt/tools")],
             rw_paths: vec![PathBuf::from("/workspace"), PathBuf::from("/no/such/path")],
             env: vec!["GH_TOKEN".to_string(), "EXAMPLE_*".to_string()],
@@ -1969,11 +1965,10 @@ mod tests {
         let warnings = gvisor_grant_warnings(&grants);
         assert_eq!(
             warnings.len(),
-            4,
+            3,
             "one warning per path grant: {warnings:?}"
         );
         let whats: Vec<&str> = warnings.iter().map(|(w, _)| w.as_str()).collect();
-        assert!(whats.contains(&"serviceaccount"), "{whats:?}");
         assert!(whats.contains(&"ro /opt/tools"), "{whats:?}");
         assert!(whats.contains(&"rw /workspace"), "{whats:?}");
         assert!(whats.contains(&"rw /no/such/path"), "{whats:?}");

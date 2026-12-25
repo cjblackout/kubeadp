@@ -79,7 +79,6 @@ function SessionConfigView({ spec, configHash, conditions, hindsightBank, hindsi
           <SpecRow label="Engine Arguments" value={claudeArgs || undefined} />
           <SpecRow label="Instructions" value={spec?.instructionsName ? `${spec.instructionsName}${spec.instructionsKey ? `:${spec.instructionsKey}` : ''}` : undefined} />
           <SpecRow label="Sandbox" value={spec?.sandbox !== undefined ? (spec.sandbox ? 'enabled' : 'disabled') : undefined} />
-          <SpecRow label="Service Account" value={spec?.grantsServiceAccount ? 'enabled' : undefined} />
           <SpecRow label="Read-Only Paths" value={spec?.grantsROPaths?.length ? spec.grantsROPaths.join(', ') : undefined} />
           <SpecRow label="Read-Write Paths" value={spec?.grantsRWPaths?.length ? spec.grantsRWPaths.join(', ') : undefined} />
           <SpecRow label="Environment" value={grantsEnv.length ? grantsEnv.join(', ') : undefined} />

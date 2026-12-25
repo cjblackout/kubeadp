@@ -4663,7 +4663,6 @@ EOF
             "readiness_poll_secs": 0.2,
             "sandbox": false,
             "grants": {
-                "serviceaccount": false,
                 "ro_paths": ["$tdir/ro_granted"],
                 "rw_paths": ["$tdir/rw_granted"],
                 "env": ["EXAMPLE_*"]

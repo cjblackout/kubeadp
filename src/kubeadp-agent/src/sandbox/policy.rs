@@ -26,10 +26,6 @@ pub enum PolicyRole {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GrantsConfig {
-    /// Grants read-only access to the Kubernetes ServiceAccount token directory.
-    #[serde(default)]
-    pub serviceaccount: bool,
-
     /// Absolute paths granted read-only. Entries may be directories (the grant
     /// covers their contents recursively) or single regular files. Must not be
     /// `/`, under `/proc` or `/dev`, contain `..`, or be empty.
@@ -1275,7 +1271,7 @@ mod tests {
         let json = r#"{
             "role": "worker",
             "grants": {
-                "serviceaccount": true
+                "ro_paths": ["/opt/tools"]
             }
         }"#;
         let policy: SandboxPolicy = serde_json::from_str(json).unwrap();
@@ -1323,7 +1319,6 @@ mod tests {
 
         // Valid grants
         policy.grants = Some(GrantsConfig {
-            serviceaccount: true,
             ro_paths: vec![
                 PathBuf::from("/opt/tools"),
                 PathBuf::from("/opt/ssh-home-cloud"),
@@ -1657,7 +1652,6 @@ mod tests {
     fn session_policy_denies_hindsight_api_key_even_with_wildcard_grant_and_omits_url_and_state_root(
     ) {
         let grants = GrantsConfig {
-            serviceaccount: false,
             ro_paths: vec![],
             rw_paths: vec![],
             env: vec!["AGENT_RUN_*".to_string()],

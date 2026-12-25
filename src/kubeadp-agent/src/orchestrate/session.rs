@@ -1189,7 +1189,6 @@ fn run_session_iteration(
                 .grants
                 .as_ref()
                 .map(|g| crate::sandbox::policy::GrantsConfig {
-                    serviceaccount: g.serviceaccount,
                     ro_paths: g.ro_paths.clone(),
                     rw_paths: g.rw_paths.clone(),
                     env: g.env.clone(),

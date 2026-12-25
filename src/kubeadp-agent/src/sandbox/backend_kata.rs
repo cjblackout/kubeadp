@@ -985,8 +985,7 @@ pub fn apply_landlock_domain(
     }
     let ruleset_fd = ruleset_fd as i32;
 
-    let allow_sa = policy.role == crate::sandbox::policy::PolicyRole::Session
-        && policy.grants.as_ref().is_some_and(|g| g.serviceaccount);
+    let allow_sa = false;
 
     // Helper to add a path-beneath rule. Denied paths (the kubernetes
     // ServiceAccount token dir, or a `hide` entry that is a git repository)
@@ -1137,13 +1136,6 @@ pub fn apply_landlock_domain(
                 None => Ok(()),
             }
         };
-        if g.serviceaccount {
-            grant(
-                "serviceaccount",
-                applicable(Path::new(K8S_SERVICEACCOUNT_TOKEN_DIR))
-                    .and_then(|()| add_ro(Path::new(K8S_SERVICEACCOUNT_TOKEN_DIR))),
-            );
-        }
         for ro_path in &g.ro_paths {
             grant(
                 &format!("ro {}", ro_path.display()),
@@ -1744,42 +1736,10 @@ mod tests {
         }
         assert!(libc::WIFEXITED(st2) && libc::WEXITSTATUS(st2) == 0);
 
-        // (b) Session with serviceaccount: true grant in ro succeeds (or fails gracefully only if landlock unsupported)
-        let session_granted = SandboxPolicy {
-            role: PolicyRole::Session,
-            grants: Some(GrantsConfig {
-                serviceaccount: true,
-                ..Default::default()
-            }),
-            ..Default::default()
-        };
-        let pid3 = unsafe { libc::fork() };
-        assert!(pid3 >= 0);
-        if pid3 == 0 {
-            let res = apply_landlock_domain(&session_granted, KATA_MIN_LANDLOCK_ABI, None);
-            // Must NOT fail with "refusing to grant access to denied path"
-            if let Err(ref e) = res {
-                if e.contains("refusing to grant access to denied path") {
-                    unsafe {
-                        libc::_exit(1);
-                    }
-                }
-            }
-            unsafe {
-                libc::_exit(0);
-            }
-        }
-        let mut st3 = 0;
-        unsafe {
-            libc::waitpid(pid3, &mut st3, 0);
-        }
-        assert!(libc::WIFEXITED(st3) && libc::WEXITSTATUS(st3) == 0);
-
-        // (b2) A session asking for write access to the SA path has that grant dropped (not fatal)
+        // (b) A session asking for write access to the SA path has that grant dropped (not fatal)
         let session_write_sa = SandboxPolicy {
             role: PolicyRole::Session,
             grants: Some(GrantsConfig {
-                serviceaccount: true,
                 rw_paths: vec![PathBuf::from(K8S_SERVICEACCOUNT_TOKEN_DIR)],
                 ..Default::default()
             }),

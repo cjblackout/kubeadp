@@ -101,7 +101,6 @@ export default function SessionForm({
   const [instructionsOptional, setInstructionsOptional] = useState(storedInstructions.optional ?? false);
 
   // Sandbox Grants
-  const [grantsServiceAccount, setGrantsServiceAccount] = useState(storedGrants.serviceAccount ?? false);
   const [grantsROPaths, setGrantsROPaths] = useState<string[]>(storedGrants.roPaths ?? []);
   const [grantsRWPaths, setGrantsRWPaths] = useState<string[]>(storedGrants.rwPaths ?? []);
   const [grantsEnv, setGrantsEnv] = useState<string[]>(storedGrants.env ?? []);
@@ -252,8 +251,7 @@ export default function SessionForm({
   // The stored nested spec is carried along in every field so that editing one
   // field never drops its neighbours. Only what changed reaches the server.
   const buildSpec = (): AgentSessionRawSpec => {
-    const hasGrants =
-      grantsServiceAccount || grantsROPaths.length || grantsRWPaths.length || grantsEnv.length;
+    const hasGrants = grantsROPaths.length || grantsRWPaths.length || grantsEnv.length;
     const hasHindsight =
       triToBool(hindsightEnabled) !== undefined ||
       hindsightTag.trim() ||
@@ -284,7 +282,6 @@ export default function SessionForm({
       grants: hasGrants
         ? {
             ...storedGrants,
-            serviceAccount: grantsServiceAccount || undefined,
             roPaths: list(grantsROPaths.map((p) => p.trim()).filter(Boolean)),
             rwPaths: list(grantsRWPaths.map((p) => p.trim()).filter(Boolean)),
             env: list(grantsEnv.map((v) => v.trim()).filter(Boolean)),
@@ -703,19 +700,10 @@ export default function SessionForm({
     {
       id: 'section-grants',
       title: 'Sandbox Grants',
-      description: 'Additional paths, environment variables, and tokens exposed inside the sandbox.',
+      description: 'Additional paths and environment variables exposed inside the sandbox.',
       hidden: !sandbox,
       render: () => (
         <div className="space-y-4">
-          <Checkbox
-            id="session-grants-sa"
-            checked={grantsServiceAccount}
-            onChange={(checked) => {
-              setGrantsServiceAccount(checked);
-              markDirty();
-            }}
-            label="Expose Read-Only Service Account Token"
-          />
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className={labelClass}>Read-Only Paths</label>

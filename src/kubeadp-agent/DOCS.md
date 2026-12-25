@@ -197,7 +197,6 @@ Orchestrator sessions running under sandbox isolation can receive scoped access 
 
 | Grant Key | Type | Description |
 |---|---|---|
-| `serviceaccount` | boolean | Grants read-only access to `/var/run/secrets/kubernetes.io`. Write access is unconditionally denied. |
 | `ro_paths` | array of strings | Absolute paths granted read-only. Entries may be directories (the grant covers their contents recursively) or single regular files. Must not be `/`, `/proc`, `/dev`, contain `..`, or be empty. |
 | `rw_paths` | array of strings | Absolute paths granted read-write; same shape rules as `ro_paths`. A missing entry is created as a directory at launch; an entry that already exists as a regular file is a valid single-file grant and is kept as-is. |
 | `env` | array of strings | Allowed environment variables. Supports exact names or trailing wildcards (e.g., `EXAMPLE_*`). |
