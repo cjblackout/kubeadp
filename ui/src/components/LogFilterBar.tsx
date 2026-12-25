@@ -33,7 +33,7 @@ function useMediaQuery(query: string): boolean {
 
 const INPUT =
   'w-full rounded-md border border-stone-200 bg-white px-2 py-1.5 text-xs text-stone-700 placeholder:text-stone-400 focus:border-primary-300 focus:outline-none focus:ring-1 focus:ring-primary-100';
-const LABEL = 'mb-1 block text-[10px] font-semibold uppercase tracking-wide text-stone-400';
+const LABEL = 'mb-1 block text-[10px] font-semibold text-stone-400';
 
 export interface LogFilterBarProps {
   sources: LogSourceOption[];

@@ -15,7 +15,7 @@ export default function AgentTemplateCard({ agent }: { agent: Agent }) {
 
   return (
     <div data-testid="agent-template">
-      <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-3">
+      <h3 className="text-xs font-display font-semibold text-stone-500 mb-3">
         Template
       </h3>
       <div className="bg-white border border-stone-200 rounded-lg px-4 py-3 space-y-3">

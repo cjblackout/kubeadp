@@ -8,6 +8,7 @@ import { useListAll, LIST_PAGE_SIZE } from '../hooks/useListAll';
 import { AgentQuotaPanel } from './QuotaPanel';
 import ConfirmDialog from './ConfirmDialog';
 import { DisplayName } from './DisplayName';
+import { formatDateTime } from '../utils/time';
 
 interface Props {
   agent: Agent;
@@ -27,7 +28,7 @@ const WorkerErrorBanner: React.FC<WorkerErrorBannerProps> = ({ error, agent, onR
   return (
     <div role="alert" className="bg-red-50 border border-red-200 rounded-lg p-3 text-xs text-red-700 flex items-start justify-between gap-3">
       <div className="space-y-1">
-        <p className="font-medium">Failed to query worker: {message}</p>
+        <p className="font-medium">Failed to query the runtime: {message}</p>
         {notReady && (
           <p className="text-red-600">
             This Agent is currently {suspended ? 'suspended' : 'not ready'}. Resume or wait for it to become ready and retry.
@@ -293,7 +294,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
 
   const initMutation = useMutation({
     mutationFn: () => api.initAgentWorker(agent.namespace, agent.name),
-    onSuccess: () => addToast('Worker workspace re-initialized', 'success'),
+    onSuccess: () => addToast('Runtime workspace re-initialized', 'success'),
     onError: (err: Error) => addToast(`Init failed: ${err.message}`, 'error'),
   });
 
@@ -307,7 +308,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
       >
         <p className="font-medium">Agent is not ready: {reason}</p>
         <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">
-          Worker details will load automatically once the agent is ready.
+          Runtime details will load automatically once the agent is ready.
         </p>
       </div>
     );
@@ -317,7 +318,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
     const modelsNotReady = (modelsError as { status?: number } | null)?.status === 503;
     return (
       <div className="px-6 py-5 space-y-4">
-        <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider">
+        <h3 className="text-xs font-display font-semibold text-stone-500">
           Available Models {models ? `(${models.length})` : ''}
         </h3>
         {loadingModels && !modelsNotReady ? (
@@ -327,7 +328,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
             <div className="space-y-1">
               <p className="font-medium">Model list not ready yet</p>
               <p className="text-amber-700">
-                The worker is still warming up its model list. Retrying automatically — no action needed.
+                The runtime is still warming up its model list. Retrying automatically — no action needed.
               </p>
             </div>
             <button
@@ -377,7 +378,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
     return (
       <div className="px-6 py-5 space-y-4">
         <div className="flex items-center justify-between gap-4">
-          <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider">
+          <h3 className="text-xs font-display font-semibold text-stone-500">
             Jobs ({jobs?.length ?? 0})
           </h3>
           <div className="flex flex-wrap items-center gap-2">
@@ -419,18 +420,18 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
         ) : jobsError ? (
           <WorkerErrorBanner error={jobsError} agent={agent} onRetry={() => refetchJobs()} />
         ) : !jobs || jobs.length === 0 ? (
-          <p className="text-xs text-stone-400 font-mono">No jobs found on worker storage.</p>
+          <p className="text-xs text-stone-400 font-mono">No jobs found on the runtime storage.</p>
         ) : (
           <div className="border border-stone-200 rounded-lg overflow-x-auto bg-white">
             <table className="min-w-full divide-y divide-stone-200 text-xs">
               <thead className="bg-stone-50">
                 <tr>
-                  <th className="px-3 py-2 text-left font-display font-semibold text-stone-500 uppercase tracking-wider">Job</th>
-                  <th className="px-3 py-2 text-left font-display font-semibold text-stone-500 uppercase tracking-wider">Local Job ID</th>
-                  <th className="px-3 py-2 text-left font-display font-semibold text-stone-500 uppercase tracking-wider">Status</th>
-                  <th className="px-3 py-2 text-left font-display font-semibold text-stone-500 uppercase tracking-wider">Model / Engine</th>
-                  <th className="px-3 py-2 text-left font-display font-semibold text-stone-500 uppercase tracking-wider">Started</th>
-                  <th className="px-3 py-2 text-left font-display font-semibold text-stone-500 uppercase tracking-wider">Duration</th>
+                  <th className="px-3 py-2 text-left font-display font-semibold text-stone-500">Job</th>
+                  <th className="px-3 py-2 text-left font-display font-semibold text-stone-500">Local Job ID</th>
+                  <th className="px-3 py-2 text-left font-display font-semibold text-stone-500">Status</th>
+                  <th className="px-3 py-2 text-left font-display font-semibold text-stone-500">Model / Engine</th>
+                  <th className="px-3 py-2 text-left font-display font-semibold text-stone-500">Started</th>
+                  <th className="px-3 py-2 text-left font-display font-semibold text-stone-500">Duration</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-stone-100">
@@ -468,7 +469,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
                         {job.job_id}
                       </td>
                       <td className="px-3 py-2.5 whitespace-nowrap">
-                        <span className={`text-[10px] uppercase font-mono px-1.5 py-0.5 rounded font-semibold ${
+                        <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded font-semibold ${
                           job.status === 'running' ? 'bg-blue-100 text-blue-700' :
                           job.status === 'done' ? 'bg-emerald-100 text-emerald-700' :
                           'bg-rose-100 text-rose-700'
@@ -480,7 +481,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
                         {job.engine ? engineDisplayName(job.engine) : '-'}
                       </td>
                       <td className="px-3 py-2.5 whitespace-nowrap font-mono text-stone-500">
-                        {startedAt ? new Date(startedAt).toLocaleString() : '-'}
+                        {startedAt ? formatDateTime(startedAt) : '-'}
                       </td>
                       <td className="px-3 py-2.5 whitespace-nowrap font-mono text-stone-500">
                         {durationStr}
@@ -505,8 +506,8 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
 
     return (
       <div className="px-6 py-5 space-y-5">
-        <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider">
-          Worker Authentication &amp; OAuth
+        <h3 className="text-xs font-display font-semibold text-stone-500">
+          Runtime Authentication &amp; OAuth
         </h3>
 
         {loadingAuth || loadingAuthMethods ? (
@@ -529,13 +530,13 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
               )}
               {configuredProviders.length > 0 && (
                 <div className="pt-2 border-t border-stone-200/80 space-y-1.5">
-                  <span className="text-[11px] text-stone-400 uppercase font-semibold">Configured Credentials</span>
+                  <span className="text-[11px] text-stone-400 font-semibold">Configured Credentials</span>
                   {configuredProviders.map((prov) => (
                     <div key={prov.id} className="flex items-center justify-between gap-2 text-xs font-mono bg-white border border-stone-200/80 rounded px-3 py-1.5">
                       <div className="flex items-center gap-2">
                         <span className="font-semibold text-stone-800">{prov.id}</span>
                         {prov.auth_type && (
-                          <span className="text-[10px] uppercase px-1.5 py-0.5 rounded bg-stone-100 text-stone-600">
+                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-stone-100 text-stone-600">
                             {prov.auth_type}
                           </span>
                         )}
@@ -651,7 +652,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
                           </button>
                         </div>
                         <p className="text-[11px] text-stone-400">
-                          Stored write-only (mode 0600) on the worker home volume; never echoed back.
+                          Stored write-only (mode 0600) on the runtime home volume; never echoed back.
                         </p>
                       </form>
                     ) : (
@@ -763,7 +764,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
     return (
       <div className="px-6 py-5 space-y-6">
         <div>
-          <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-3">
+          <h3 className="text-xs font-display font-semibold text-stone-500 mb-3">
             Remote Control
           </h3>
           {(rcError as { status?: number } | null)?.status === 501 ? (
@@ -804,8 +805,8 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
         </div>
 
         <div>
-          <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-3">
-            Worker Maintenance & Cleanup
+          <h3 className="text-xs font-display font-semibold text-stone-500 mb-3">
+            Runtime Maintenance & Cleanup
           </h3>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="bg-stone-50 border border-stone-200 rounded-lg p-3 space-y-2">
@@ -845,7 +846,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
 
             <div className="bg-stone-50 border border-stone-200 rounded-lg p-3 space-y-2">
               <h4 className="text-xs font-semibold text-stone-800">Workspace Init</h4>
-              <p className="text-[11px] text-stone-500 leading-tight">Verify directory structure and re-initialize worker runtime storage.</p>
+              <p className="text-[11px] text-stone-500 leading-tight">Verify directory structure and re-initialize the runtime storage.</p>
               <div className="pt-1">
                 <button
                   onClick={() => initMutation.mutate()}

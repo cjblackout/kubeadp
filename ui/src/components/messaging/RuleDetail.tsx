@@ -12,7 +12,7 @@ import { STATUS_LABEL, expiresAt, policyYaml, ruleOrigin, ruleStatus } from './m
 function Item({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="min-w-0">
-      <dt className="text-[11px] font-display font-medium text-stone-500 uppercase tracking-wider">{label}</dt>
+      <dt className="text-[11px] font-display font-medium text-stone-500">{label}</dt>
       <dd className="mt-0.5 text-[13px] text-stone-800">{children}</dd>
     </div>
   );

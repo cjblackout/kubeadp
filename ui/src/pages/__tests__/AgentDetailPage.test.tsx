@@ -183,11 +183,11 @@ describe('AgentDetailPage', () => {
     expect(screen.getByText(/worker\.sandbox\.roPaths/)).toBeInTheDocument();
   });
 
-  it('shows "Create Job" button', async () => {
+  it('shows "New Job" button', async () => {
     renderAgentDetailPage('default', 'opencode-agent');
 
     await waitFor(() => {
-      const link = screen.getByText('Create Job');
+      const link = screen.getByText('New Job');
       expect(link.closest('a')).toHaveAttribute(
         'href',
         '/jobs/create?agent=default/opencode-agent'
@@ -452,7 +452,7 @@ describe('AgentDetailPage — session sections (orchestrator)', () => {
     await userEvent.type(displayInput, 'Third session');
     const nameInput = screen.getByRole('textbox', { name: /^Name/ });
     await userEvent.type(nameInput, 'sess-3');
-    await userEvent.click(screen.getByRole('button', { name: 'Create Session' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Create' }));
 
     await screen.findByText(/Session "sess-3" created/);
   });

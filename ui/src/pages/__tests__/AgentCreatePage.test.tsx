@@ -38,13 +38,13 @@ describe('AgentCreatePage', () => {
     renderWithProviders(<AgentCreatePage />, { initialEntries: ['/agents/create'] });
 
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Create Agent' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Create' })).toBeInTheDocument();
   });
 
   it('shows inline validation errors when submitting without required fields', async () => {
     renderWithProviders(<AgentCreatePage />, { initialEntries: ['/agents/create'] });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Create Agent' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
 
     await waitFor(() => {
       expect(screen.getAllByText('Agent name is required.').length).toBeGreaterThan(0);
@@ -76,7 +76,7 @@ describe('AgentCreatePage', () => {
     fireEvent.click(document.getElementById('agent-projects')!);
     fireEvent.click(await screen.findByRole('button', { name: /^web$/i }));
 
-    fireEvent.click(screen.getByRole('button', { name: 'Create Agent' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
 
     await waitFor(() => {
       expect(createSpy).toHaveBeenCalledWith(
@@ -115,7 +115,7 @@ describe('AgentCreatePage', () => {
     fireEvent.click(document.getElementById('agent-projects')!);
     fireEvent.click(await screen.findByRole('button', { name: /^web$/i }));
 
-    fireEvent.click(screen.getByRole('button', { name: 'Create Agent' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
 
     await waitFor(() => {
       expect(createSpy).toHaveBeenCalled();
@@ -149,7 +149,7 @@ describe('AgentCreatePage', () => {
     fireEvent.click(document.getElementById('agent-projects')!);
     fireEvent.click(await screen.findByRole('button', { name: /^web$/i }));
 
-    fireEvent.click(screen.getByRole('button', { name: 'Create Agent' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
 
     await waitFor(() => {
       expect(createSpy).toHaveBeenCalledWith(

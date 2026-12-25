@@ -44,7 +44,7 @@ export default function JobFilesViewer({ namespace, name, project, worktree }: J
     <div className="flex flex-col sm:flex-row border border-stone-200 rounded-xl overflow-hidden bg-white h-[560px] sm:h-[450px]">
       {/* File List */}
       <div className="w-full sm:w-1/3 max-h-40 sm:max-h-none border-b sm:border-b-0 sm:border-r border-stone-200 overflow-y-auto p-3 bg-stone-50">
-        <h4 className="text-xs font-semibold text-stone-500 uppercase tracking-wider mb-1">Worktree Files</h4>
+        <h4 className="text-xs font-semibold text-stone-500 mb-1">Worktree Files</h4>
         {(project || worktree) && (
           <div className="mb-2 text-[11px] font-mono text-stone-500 space-y-0.5">
             {project && (

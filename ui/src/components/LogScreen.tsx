@@ -6,6 +6,7 @@ import { WebglAddon } from '@xterm/addon-webgl';
 import '@xterm/xterm/css/xterm.css';
 import { lineSource, type LogLine } from '../utils/logTypes';
 import { lineToText, formatLineTime } from '../utils/logFilters';
+import { localDayKey } from '../utils/time';
 import { TERMINAL_THEME } from '../utils/terminal';
 
 // ANSI SGR fragments for the line columns.
@@ -79,8 +80,31 @@ function renderLine(line: LogLine): string {
   return seg.filter((s) => s !== '').join('  ');
 }
 
-// A link provider that turns job and session names into in-app links. The
-// object is rendered on the first physical line of each entry, so the range is
+// A separator line that spans the terminal width, showing a calendar day.
+function renderDaySeparator(day: string): string {
+  return `${DIM}${'─'.repeat(8)} ${day} ${'─'.repeat(8)}${RESET}`;
+}
+
+// Render lines into terminal text, inserting a separator before the first line
+// of each new calendar day. `prevDay` is the local day of the last previously
+// written line, or null at the start of the stream.
+function renderWithDayBreaks(prevDay: string | null, lines: LogLine[]): string[] {
+  const out: string[] = [];
+  let day = prevDay;
+  for (const line of lines) {
+    let nextDay: string | null = null;
+    if (line.time) {
+      const d = new Date(line.time);
+      if (!Number.isNaN(d.getTime())) nextDay = localDayKey(d);
+    }
+    if (nextDay !== null && nextDay !== day) out.push(renderDaySeparator(nextDay));
+    if (nextDay !== null) day = nextDay;
+    out.push(renderLine(line));
+  }
+  return out;
+}
+
+// A link provider that turns job and session names into in-app links. The// object is rendered on the first physical line of each entry, so the range is
 // computed on that line (x and y are 1-based buffer positions).
 class JobSessionLinkProvider implements ILinkProvider {
   private tokens = new Map<string, LinkTarget>();
@@ -283,11 +307,19 @@ export const LogScreen: React.FC<LogScreenProps> = ({
 
     if (appendFrom === -1) {
       term.reset();
-      if (lines.length) term.write(lines.map(renderLine).join('\r\n'));
+      if (lines.length) term.write(renderWithDayBreaks(null, lines).join('\r\n'));
       renderedIdsRef.current = lines.map((l) => l.id);
     } else if (lines.length > appendFrom) {
       const fresh = lines.slice(appendFrom);
-      term.write((renderedIdsRef.current.length ? '\r\n' : '') + fresh.map(renderLine).join('\r\n'));
+      let prevDay: string | null = null;
+      if (appendFrom > 0) {
+        const t = lines[appendFrom - 1].time;
+        if (t) {
+          const d = new Date(t);
+          if (!Number.isNaN(d.getTime())) prevDay = localDayKey(d);
+        }
+      }
+      term.write((renderedIdsRef.current.length ? '\r\n' : '') + renderWithDayBreaks(prevDay, fresh).join('\r\n'));
       renderedIdsRef.current = lines.map((l) => l.id);
     }
 
@@ -329,7 +361,22 @@ export const LogScreen: React.FC<LogScreenProps> = ({
     [searchText],
   );
 
-  const plainText = useMemo(() => lines.map(lineToText).join('\n'), [lines]);
+  const plainText = useMemo(() => {
+    const pad = '─'.repeat(8);
+    let prevDay: string | null = null;
+    const out: string[] = [];
+    for (const line of lines) {
+      let nextDay: string | null = null;
+      if (line.time) {
+        const d = new Date(line.time);
+        if (!Number.isNaN(d.getTime())) nextDay = localDayKey(d);
+      }
+      if (nextDay !== null && nextDay !== prevDay) out.push(`${pad} ${nextDay} ${pad}`);
+      if (nextDay !== null) prevDay = nextDay;
+      out.push(lineToText(line));
+    }
+    return out.join('\n');
+  }, [lines]);
 
   const copy = useCallback(() => {
     navigator.clipboard?.writeText(plainText).catch(() => {});

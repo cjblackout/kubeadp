@@ -123,7 +123,7 @@ describe('AgentForm', () => {
     expect(api.createAgent).toBeDefined();
   });
 
-  it('blocks submit and shows empty state + Create Team link when namespace has no teams', async () => {
+  it('blocks submit and shows empty state + New Team link when namespace has no teams', async () => {
     vi.mocked(api.listTeams).mockResolvedValueOnce({ teams: [], total: 0 });
     renderWithProviders(
       <AgentForm mode="create" initialNamespace="fresh-ns" onSuccess={vi.fn()} onCancel={vi.fn()} />,
@@ -134,11 +134,11 @@ describe('AgentForm', () => {
       expect(screen.getByTestId('agent-team-empty')).toBeInTheDocument();
     });
     expect(screen.getByTestId('agent-team-empty')).toHaveTextContent('No teams in fresh-ns yet.');
-    const createLink = screen.getByRole('link', { name: /Create Team/i });
+    const createLink = screen.getByRole('link', { name: /New Team/i });
     expect(createLink).toHaveAttribute('href', '/teams/create?namespace=fresh-ns');
 
     fireEvent.change(screen.getByPlaceholderText('e.g. code-worker'), { target: { value: 'my-agent' } });
-    fireEvent.click(screen.getByRole('button', { name: /Create Agent/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
 
     await waitFor(() => {
       expect(screen.getByTestId('agent-team-error')).toHaveTextContent('Team is required.');
@@ -162,7 +162,7 @@ describe('AgentForm', () => {
     // A create needs at least one project (there is no default project any more).
     fireEvent.click(document.getElementById('agent-projects')!);
     fireEvent.click(screen.getByRole('button', { name: /^web$/i }));
-    fireEvent.click(screen.getByRole('button', { name: /Create Agent/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
 
     await waitFor(() => {
       expect(api.createAgent).toHaveBeenCalledWith(
@@ -203,7 +203,7 @@ describe('AgentForm', () => {
     });
 
     fireEvent.change(screen.getByPlaceholderText('e.g. code-worker'), { target: { value: 'worker-multi' } });
-    fireEvent.click(screen.getByRole('button', { name: /Create Agent/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
 
     await waitFor(() => {
       expect(screen.getByTestId('agent-team-error')).toHaveTextContent('Team is required.');
@@ -231,7 +231,7 @@ describe('AgentForm', () => {
       expect(screen.getByRole('button', { name: /Select team/i })).not.toHaveTextContent('Loading teams...');
     });
 
-    fireEvent.click(screen.getByRole('button', { name: /Create Agent/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
 
     await waitFor(() => {
       expect(screen.getByTestId('agent-team-error')).toHaveTextContent(
@@ -285,7 +285,7 @@ describe('AgentForm', () => {
     fireEvent.change(screen.getByPlaceholderText('e.g. code-worker'), {
       target: { value: 'worker-proj' },
     });
-    fireEvent.click(screen.getByRole('button', { name: /Create Agent/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
     await waitFor(() => {
       expect(screen.getAllByText('At least one project is required.').length).toBeGreaterThan(0);
     });
@@ -299,7 +299,7 @@ describe('AgentForm', () => {
 
     // Select it and submit: the payload carries the project.
     fireEvent.click(webBox);
-    fireEvent.click(screen.getByRole('button', { name: /Create Agent/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
     await waitFor(() => {
       expect(api.createAgent).toHaveBeenCalledWith(
         'default',
@@ -355,7 +355,7 @@ describe('AgentForm', () => {
       expect(screen.getByRole('button', { name: 'Add plugin' })).toBeEnabled();
     });
     fireEvent.click(screen.getByRole('button', { name: 'Add plugin' }));
-    fireEvent.click(screen.getByRole('button', { name: /Create Agent/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
 
     await waitFor(() => {
       expect(api.createAgent).toHaveBeenCalledWith(
@@ -401,7 +401,7 @@ describe('AgentForm', () => {
       expect(screen.getByRole('button', { name: 'Add mcp server' })).toBeEnabled();
     });
     fireEvent.click(screen.getByRole('button', { name: 'Add mcp server' }));
-    fireEvent.click(screen.getByRole('button', { name: /Create Agent/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
 
     await waitFor(() => {
       expect(api.createAgent).toHaveBeenCalledWith(
@@ -485,7 +485,7 @@ describe('AgentForm', () => {
 
     fireEvent.click(document.getElementById('agent-projects')!);
     fireEvent.click(screen.getByText('web'));
-    fireEvent.click(screen.getByRole('button', { name: /Create Agent/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
 
     await waitFor(() => {
       expect(api.createAgent).toHaveBeenCalled();
@@ -628,7 +628,7 @@ describe('AgentForm', () => {
 
     fireEvent.click(document.getElementById('agent-projects')!);
     fireEvent.click(screen.getByText('web'));
-    fireEvent.click(screen.getByRole('button', { name: /Create Agent/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
 
     await waitFor(() => {
       expect(api.createAgent).toHaveBeenCalled();

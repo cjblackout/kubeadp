@@ -1,9 +1,10 @@
 import { engineDisplayName, type Job } from '../api/client';
+import { formatDateTime } from '../utils/time';
 
 function fmt(t?: string) {
   if (!t) return '-';
   const d = new Date(t);
-  return isNaN(d.getTime()) ? t : d.toLocaleString();
+  return isNaN(d.getTime()) ? t : formatDateTime(d);
 }
 
 // JobWorkerPanel shows the worker job the Job CR is bound to (status.worker).
@@ -29,7 +30,7 @@ export function JobWorkerPanel({ job }: { job: Job }) {
   if (w.cost) rows.push(['Cost', w.cost]);
   return (
     <div data-testid="job-worker-panel">
-      <dt className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-2 flex items-center gap-2">
+      <dt className="text-xs font-display font-semibold text-stone-500 mb-2 flex items-center gap-2">
         <span>Execution</span>
         {w.pendingPermissions != null && w.pendingPermissions > 0 && (
           <span
@@ -49,7 +50,7 @@ export function JobWorkerPanel({ job }: { job: Job }) {
           >
             <p className="font-semibold">Job Lost</p>
             <p className="mt-1">
-              The worker no longer has a record of this job. Create a new Job to run it again.
+              The runtime no longer has a record of this job. Create a new Job to run it again.
             </p>
           </div>
         )}
@@ -123,7 +124,7 @@ export function JobActionsPanel({ job }: { job: Job }) {
   };
   return (
     <div data-testid="job-actions-panel">
-      <dt className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-2">Actions</dt>
+      <dt className="text-xs font-display font-semibold text-stone-500 mb-2">Actions</dt>
       <dd className="bg-stone-50 rounded-lg border border-stone-100 divide-y divide-stone-100">
         {requests.map((r) => {
           const res = done.get(r.id);

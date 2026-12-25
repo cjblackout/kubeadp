@@ -18,7 +18,7 @@ const SKILL_NAME_RE = /^[a-zA-Z0-9]([a-zA-Z0-9._-]*[a-zA-Z0-9])?$/;
 export type ContextEditorType = ContextItem['type'];
 
 const labelClass =
-  'block text-[11px] font-display font-medium text-stone-500 uppercase tracking-wider mb-1.5';
+  'block text-[11px] font-display font-medium text-stone-500 mb-1.5';
 const inputClass =
   'block w-full px-3 py-2 rounded-lg border border-stone-200 bg-white shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 placeholder:text-stone-400';
 

@@ -235,7 +235,7 @@ function TeamsPage() {
           <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
             <path d="M12 5v14M5 12h14" strokeLinecap="round" />
           </svg>
-          Create Team
+          New Team
         </Link>
       </div>
 
@@ -264,7 +264,7 @@ function TeamsPage() {
             icon={<UsersIcon />}
             title="No Teams"
             description="Create a team or assign the same team name to agents to group them together."
-            action={{ label: 'Create Team', to: '/teams/create' }}
+            action={{ label: 'New Team', to: '/teams/create' }}
           />
         }
         rowActions={(r) => (

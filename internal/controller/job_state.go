@@ -174,7 +174,7 @@ func decideJobState(in JobStateInput) JobStateDecision {
 			Phase:           kubeadpv1alpha1.JobPhaseFailed,
 			WorkerStatus:    "lost",
 			Reason:          kubeadpv1alpha1.ReasonJobLost,
-			Message:         fmt.Sprintf("Job %s was not found on worker", in.JobID),
+			Message:         fmt.Sprintf("Job %s was not found on the runtime", in.JobID),
 			WorkerReachable: boolPtr(true),
 		}
 	}
@@ -190,7 +190,7 @@ func decideJobState(in JobStateInput) JobStateDecision {
 			Phase:           phase,
 			WorkerStatus:    in.WorkerStatus,
 			Reason:          workerStatusReason(in.WorkerStatus),
-			Message:         fmt.Sprintf("Worker reported terminal status %s", in.WorkerStatus),
+			Message:         fmt.Sprintf("The runtime reported terminal status %s", in.WorkerStatus),
 			WorkerReachable: boolPtr(true),
 		}
 	}
@@ -211,7 +211,7 @@ func decideJobState(in JobStateInput) JobStateDecision {
 			Phase:           kubeadpv1alpha1.JobPhaseRunning,
 			WorkerStatus:    workerStatusPaused,
 			Reason:          "Paused",
-			Message:         "Job is paused on worker",
+			Message:         "Job is paused on the runtime",
 			WorkerReachable: boolPtr(true),
 			RequeueAfter:    JobDefaultPollInterval,
 		}
@@ -285,7 +285,7 @@ func decideUnreachableJobState(in JobStateInput) JobStateDecision {
 		Phase:           kubeadpv1alpha1.JobPhaseRunning,
 		WorkerStatus:    in.WorkerStatus,
 		Reason:          kubeadpv1alpha1.ReasonWorkerUnreachable,
-		Message:         "Worker API is currently unreachable",
+		Message:         "The runtime API is currently unreachable",
 		SyncStale:       unreachableDur > JobLivenessGrace,
 		Unverified:      in.WorkerSupportsLiveness,
 		WorkerReachable: boolPtr(false),
@@ -301,7 +301,7 @@ func decideReachableRunningJobState(in JobStateInput, bootChanged bool) JobState
 			Phase:           kubeadpv1alpha1.JobPhaseRunning,
 			WorkerStatus:    "running",
 			Reason:          "RunningLegacyWorker",
-			Message:         "Worker reported job running",
+			Message:         "The runtime reported the job running",
 			WorkerReachable: boolPtr(true),
 			RequeueAfter:    JobDefaultPollInterval,
 		}
@@ -359,7 +359,7 @@ func decideReachableRunningJobState(in JobStateInput, bootChanged bool) JobState
 			Phase:           kubeadpv1alpha1.JobPhaseFailed,
 			WorkerStatus:    "lost",
 			Reason:          kubeadpv1alpha1.ReasonJobLost,
-			Message:         fmt.Sprintf("Job %s lost: worker reports process is no longer alive", in.JobID),
+			Message:         fmt.Sprintf("Job %s lost: the runtime reports the process is no longer alive", in.JobID),
 			WorkerReachable: boolPtr(true),
 		}
 	}
@@ -384,7 +384,7 @@ func decideReachableRunningJobState(in JobStateInput, bootChanged bool) JobState
 				Phase:           kubeadpv1alpha1.JobPhaseFailed,
 				WorkerStatus:    "lost",
 				Reason:          kubeadpv1alpha1.ReasonJobLost,
-				Message:         fmt.Sprintf("Job %s lost after worker restart", in.JobID),
+				Message:         fmt.Sprintf("Job %s lost after a runtime restart", in.JobID),
 				SyncStale:       true,
 				WorkerReachable: boolPtr(true),
 			}
@@ -394,7 +394,7 @@ func decideReachableRunningJobState(in JobStateInput, bootChanged bool) JobState
 			Phase:           kubeadpv1alpha1.JobPhaseRunning,
 			WorkerStatus:    "running",
 			Reason:          "VerifyingAfterRestart",
-			Message:         "Verifying job liveness after worker restart",
+			Message:         "Verifying job liveness after a runtime restart",
 			Unverified:      true,
 			WorkerReachable: boolPtr(true),
 			RequeueAfter:    JobFastPollInterval,
@@ -415,7 +415,7 @@ func decideReachableRunningJobState(in JobStateInput, bootChanged bool) JobState
 				Phase:           kubeadpv1alpha1.JobPhaseRunning,
 				WorkerStatus:    "running",
 				Reason:          "RunningVerified",
-				Message:         "Worker confirmed job process is alive",
+				Message:         "The runtime confirmed the job process is alive",
 				WorkerReachable: boolPtr(true),
 				RequeueAfter:    pollInterval,
 				StallRecovered:  true,
@@ -428,7 +428,7 @@ func decideReachableRunningJobState(in JobStateInput, bootChanged bool) JobState
 			Phase:           kubeadpv1alpha1.JobPhaseRunning,
 			WorkerStatus:    "running",
 			Reason:          "RunningVerified",
-			Message:         "Worker confirmed job process is alive",
+			Message:         "The runtime confirmed the job process is alive",
 			WorkerReachable: boolPtr(true),
 			RequeueAfter:    pollInterval,
 		}
@@ -443,7 +443,7 @@ func decideReachableRunningJobState(in JobStateInput, bootChanged bool) JobState
 				Phase:           kubeadpv1alpha1.JobPhaseRunning,
 				WorkerStatus:    "running",
 				Reason:          "RunningActivityObserved",
-				Message:         "Worker reported recent job activity",
+				Message:         "The runtime reported recent job activity",
 				WorkerReachable: boolPtr(true),
 				RequeueAfter:    pollInterval,
 				StallRecovered:  true,
@@ -456,7 +456,7 @@ func decideReachableRunningJobState(in JobStateInput, bootChanged bool) JobState
 			Phase:           kubeadpv1alpha1.JobPhaseRunning,
 			WorkerStatus:    "running",
 			Reason:          "RunningActivityObserved",
-			Message:         "Worker reported recent job activity",
+			Message:         "The runtime reported recent job activity",
 			WorkerReachable: boolPtr(true),
 			RequeueAfter:    pollInterval,
 		}

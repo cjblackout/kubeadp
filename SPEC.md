@@ -44,11 +44,11 @@ kubeadp runs AI coding agents as Kubernetes workloads. The Kubernetes API is the
 - The console uses established technical terms, labels, values and tables. It never paraphrases configuration as prose.
 - Help text is at most one short line and states a fact the label does not. No paragraphs, no explanation of how the product works; that belongs into the documentation.
 - Empty states: a title and at most one short line.
-- An agent has **Sessions** (orchestrator) or **Jobs** (worker), without a prefix. A page shows only what applies to the role of the agent.
+- An agent hosts jobs, sessions or both; the console shows what the agent hosts without a "worker" or "orchestrator" prefix. A page shows only what applies to what the agent hosts.
 
 ### 1.6 Lists and navigation
 
-- **Lists instead of cards.** Every resource list page (Jobs, Cron Jobs, Agents, Templates, Projects, Teams) uses one shared table component (`ResourceTable`): one row per object, the name links to the detail page, sortable columns, filter, state, age, and icon row actions on the right (deletions use the shared `ConfirmDialog`). A Namespace column is shown only when all namespaces are selected. Filters and sort state persist in URL search parameters. On phones each row becomes a compact two-line entry (name and state, then key values) without horizontal scrolling. Sessions remain grouped by orchestrator agent using the same compact flat row style.
+- **Lists instead of cards.** Every resource list page (Jobs, Cron Jobs, Agents, Templates, Projects, Teams) uses one shared table component (`ResourceTable`): one row per object, the name links to the detail page, sortable columns, filter, state, age, and icon row actions on the right (deletions use the shared `ConfirmDialog`). A Namespace column is shown only when all namespaces are selected. Filters and sort state persist in URL search parameters. On phones each row becomes a compact two-line entry (name and state, then key values) without horizontal scrolling. Sessions remain grouped by the agent that hosts them, using the same compact flat row style.
 - **Sidebar with collapsible sections.** Navigation is generated from one configuration list (`NAV_SECTIONS` in `Layout.tsx`): Dashboard alone at the top, then **Work** (Jobs, Cron Jobs, Sessions), **Agents** (Agents, Templates, Messaging), **Organisation** (Projects, Teams), and **System** at the bottom (Logs, Configuration). Sections can be collapsed with the choice remembered in `localStorage`; the section containing the open page is always expanded. The collapsed icon rail displays the same groups with dividers and tooltips. Page addresses stay unchanged, and page titles and breadcrumbs match the sidebar labels.
 
 ## 2. Objects and how they relate

@@ -21,7 +21,7 @@ type WorkerConfigError struct {
 }
 
 func (e WorkerConfigError) Error() string {
-	return fmt.Sprintf("invalid worker config for %s: %s", e.Key, e.Message)
+	return fmt.Sprintf("invalid runtime config for %s: %s", e.Key, e.Message)
 }
 
 // hasDotDotElement reports whether any element of p is exactly "..". Dots

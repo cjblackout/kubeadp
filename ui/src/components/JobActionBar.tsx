@@ -177,7 +177,7 @@ export default function JobActionBar({ namespace, name, agentName, jobId, engine
     // The lost explanation is shown once, by the Worker Job panel; keep this bar neutral.
     return (
       <div className="p-3 bg-stone-50 border border-stone-200 rounded-xl my-4 text-xs text-stone-500">
-        Worker actions are unavailable for this job.
+        Run actions are unavailable for this job.
       </div>
     );
   }
@@ -353,7 +353,7 @@ export default function JobActionBar({ namespace, name, agentName, jobId, engine
       {showPromptModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
           <div className="bg-white rounded-xl shadow-xl max-w-md w-full p-5 space-y-4">
-            <h3 className="font-semibold text-stone-900 text-sm capitalize">
+            <h3 className="font-semibold text-stone-900 text-sm">
               {showPromptModal === 'retry' && 'Retry with prompt'}
               {showPromptModal === 'message' && 'Send message to job'}
               {showPromptModal === 'commit' && 'Commit changes'}

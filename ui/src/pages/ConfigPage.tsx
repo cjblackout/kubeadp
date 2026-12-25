@@ -153,7 +153,7 @@ function ConfigPage() {
           <div className="px-6 py-5 space-y-6">
             {/* System Image */}
             <div>
-              <h3 className="text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-4">
+              <h3 className="text-[11px] font-display font-medium text-stone-400 mb-4">
                 System Image
               </h3>
               {config.systemImage ? (
@@ -180,7 +180,7 @@ function ConfigPage() {
 
             {/* Cleanup */}
             <div>
-              <h3 className="text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-4">
+              <h3 className="text-[11px] font-display font-medium text-stone-400 mb-4">
                 Job Cleanup
               </h3>
               {config.cleanup ? (
@@ -209,7 +209,7 @@ function ConfigPage() {
 
             {/* Proxy */}
             <div>
-              <h3 className="text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-4">
+              <h3 className="text-[11px] font-display font-medium text-stone-400 mb-4">
                 Proxy
               </h3>
               {config.proxy ? (
@@ -247,13 +247,13 @@ function ConfigPage() {
             {/* Worker & Job Defaults */}
             {(config.workerDefaults || config.jobDefaults) && (
               <div>
-                <h3 className="text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-4">
-                  Worker & Job Cluster Defaults
+                <h3 className="text-[11px] font-display font-medium text-stone-400 mb-4">
+                  Job Cluster Defaults
                 </h3>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   {config.workerDefaults && (
                     <div className="bg-stone-50 border border-stone-200 rounded-lg p-4 space-y-2">
-                      <h4 className="text-xs font-semibold text-stone-800">Worker Defaults</h4>
+                      <h4 className="text-xs font-semibold text-stone-800">Job Defaults</h4>
                       <dl className="text-xs space-y-1 font-mono text-stone-600">
                         {config.workerDefaults.defaultModel && (
                           <div className="flex justify-between">
@@ -309,7 +309,7 @@ function ConfigPage() {
             {/* Labels */}
             {config.labels && Object.keys(config.labels).length > 0 && (
               <div>
-                <h3 className="text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-3">Labels</h3>
+                <h3 className="text-[11px] font-display font-medium text-stone-400 mb-3">Labels</h3>
                 <Labels labels={config.labels} />
               </div>
             )}

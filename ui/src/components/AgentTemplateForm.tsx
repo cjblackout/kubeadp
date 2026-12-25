@@ -828,7 +828,7 @@ export default function AgentTemplateForm({
                 <p data-testid="template-team-empty" className="text-xs text-stone-500">
                   No teams in {effectiveNamespace} yet.{' '}
                   <Link to={createTeamUrl} className="underline font-medium text-primary-600">
-                    Create Team
+                    New Team
                   </Link>
                 </p>
               )}
@@ -1557,8 +1557,8 @@ export default function AgentTemplateForm({
     },
     {
       id: 'section-worker',
-      title: 'Worker & Concurrency',
-      description: 'Default model and concurrency limits for worker Agents.',
+      title: 'Job & Concurrency',
+      description: 'Default model and concurrency limits for job Agents.',
       hidden: !hostsJobs,
       render: () => (
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -1671,7 +1671,7 @@ export default function AgentTemplateForm({
 
           {hostsJobs && (
             <div className="pt-3 border-t border-stone-100">
-              <p className={labelClass}>Worker Tuning</p>
+              <p className={labelClass}>Job Tuning</p>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div>
                   <label htmlFor="worker-gc-max-age" className={labelClass}>
@@ -1757,7 +1757,7 @@ export default function AgentTemplateForm({
 
           {hostsSessions && (
             <div className="pt-3 border-t border-stone-100">
-              <p className={labelClass}>Orchestrator Tuning</p>
+              <p className={labelClass}>Session Tuning</p>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div>
                   <label htmlFor="orch-preview-start" className={labelClass}>
@@ -1866,7 +1866,7 @@ export default function AgentTemplateForm({
       sections={sections}
       onSubmit={handleSubmit}
       onCancel={onCancel}
-      submitLabel={isEdit ? 'Save Changes' : 'Create Template'}
+      submitLabel={isEdit ? 'Save Changes' : 'Create'}
       isSubmitting={mutation.isPending}
       isDirty={isDirty}
       changes={changes}

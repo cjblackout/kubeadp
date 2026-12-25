@@ -258,7 +258,7 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 		Type:    kubeadpv1alpha1.ConditionTypeConfigValid,
 		Status:  metav1.ConditionTrue,
 		Reason:  "ValidWorkerConfig",
-		Message: "Worker configuration rendered successfully",
+		Message: "Runtime configuration rendered successfully",
 	})
 
 	// Reconcile worker config ConfigMap (<agent>-worker-config)

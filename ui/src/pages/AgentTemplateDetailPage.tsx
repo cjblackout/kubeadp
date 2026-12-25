@@ -122,7 +122,7 @@ function AgentTemplateDetailPage() {
                 <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                   <path d="M12 5v14M5 12h14" strokeLinecap="round" />
                 </svg>
-                Create Agent
+                New Agent
               </Link>
               <button
                 onClick={() => setShowDeleteDialog(true)}
@@ -177,14 +177,14 @@ function AgentTemplateDetailPage() {
             {/* Labels */}
             {tmpl.labels && Object.keys(tmpl.labels).length > 0 && (
               <div>
-                <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-3">Labels</h3>
+                <h3 className="text-xs font-display font-semibold text-stone-500 mb-3">Labels</h3>
                 <Labels labels={tmpl.labels} />
               </div>
             )}
 
             {/* Configuration */}
             <div>
-              <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-4">Configuration</h3>
+              <h3 className="text-xs font-display font-semibold text-stone-500 mb-4">Configuration</h3>
               <div className="grid grid-cols-2 gap-x-6 gap-y-4">
                 <div>
                   <dt className="text-xs text-stone-400">Engine</dt>
@@ -210,7 +210,7 @@ function AgentTemplateDetailPage() {
                 )}
                 {tmpl.worker && Object.keys(tmpl.worker).length > 0 && (
                   <div className="col-span-2">
-                    <dt className="text-xs text-stone-400">Worker Settings</dt>
+                    <dt className="text-xs text-stone-400">Runtime Settings</dt>
                     <dd className="mt-1 text-xs text-stone-700 font-mono bg-stone-50 px-3 py-2 rounded-lg border border-stone-100 whitespace-pre-wrap">
                       {JSON.stringify(tmpl.worker, null, 2)}
                     </dd>
@@ -222,7 +222,7 @@ function AgentTemplateDetailPage() {
             {/* Conditions */}
             {tmpl.conditions && tmpl.conditions.length > 0 && (
               <div>
-                <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-3">Conditions</h3>
+                <h3 className="text-xs font-display font-semibold text-stone-500 mb-3">Conditions</h3>
                 <div className="space-y-2">
                   {tmpl.conditions.map((condition, idx) => (
                     <div key={idx} className="bg-stone-50 rounded-lg p-3 border border-stone-100">
@@ -251,7 +251,7 @@ function AgentTemplateDetailPage() {
             {/* Credentials */}
             {tmpl.credentials && tmpl.credentials.length > 0 && (
               <div>
-                <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-3">
+                <h3 className="text-xs font-display font-semibold text-stone-500 mb-3">
                   Credentials ({tmpl.credentials.length})
                 </h3>
                 <div className="space-y-2">
@@ -276,7 +276,7 @@ function AgentTemplateDetailPage() {
             {/* Plugins */}
             {tmpl.plugins && tmpl.plugins.length > 0 && (
               <div>
-                <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-3">
+                <h3 className="text-xs font-display font-semibold text-stone-500 mb-3">
                   Plugins ({tmpl.plugins.length})
                 </h3>
                 <div className="space-y-2">
@@ -310,7 +310,7 @@ function AgentTemplateDetailPage() {
             {/* OpenCode Config */}
             {tmpl.config && Object.keys(tmpl.config).length > 0 && (
               <div>
-                <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-3">
+                <h3 className="text-xs font-display font-semibold text-stone-500 mb-3">
                   OpenCode Config
                 </h3>
                 <pre className="text-xs text-stone-600 font-mono bg-stone-50 rounded-lg p-4 border border-stone-100 overflow-x-auto">
@@ -347,7 +347,7 @@ function AgentTemplateDetailPage() {
                   to={`/agents/create?template=${tmpl.namespace}/${tmpl.name}`}
                   className="inline-flex items-center gap-1.5 mt-3 px-3 py-1.5 text-xs font-medium text-primary-600 bg-primary-50 rounded-lg hover:bg-primary-100 transition-colors"
                 >
-                  Create Agent from this Template
+                  New Agent from this Template
                 </Link>
               </div>
             ) : (

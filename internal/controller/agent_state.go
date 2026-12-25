@@ -110,7 +110,7 @@ func decideAgentState(in AgentStateInput) AgentStateDecision {
 			ShouldRequeueJobs: podRestarted || bootChanged,
 			RequeueAfter:      AgentFastSyncInterval,
 			Reason:            "WorkerUnreachable",
-			Message:           "Worker API is not reachable",
+			Message:           "The runtime API is not reachable",
 		}
 	}
 
@@ -125,7 +125,7 @@ func decideAgentState(in AgentStateInput) AgentStateDecision {
 		ShouldRequeueJobs: podRestarted || bootChanged,
 		RequeueAfter:      AgentDefaultSyncInterval,
 		Reason:            "Ready",
-		Message:           "Agent deployment and worker are ready",
+		Message:           "Agent deployment and runtime are ready",
 	}
 }
 
@@ -152,14 +152,14 @@ func checkVersionSkew(operatorVer, workerVer string) (bool, string) {
 		return false, ""
 	}
 	if opMaj != wkMaj {
-		return true, fmt.Sprintf("major version skew: operator=%s worker=%s", operatorVer, workerVer)
+		return true, fmt.Sprintf("major version skew: operator=%s server=%s", operatorVer, workerVer)
 	}
 	diff := opMin - wkMin
 	if diff < 0 {
 		diff = -diff
 	}
 	if diff > 1 {
-		return true, fmt.Sprintf("minor version skew > 1: operator=%s worker=%s", operatorVer, workerVer)
+		return true, fmt.Sprintf("minor version skew > 1: operator=%s server=%s", operatorVer, workerVer)
 	}
 	return false, ""
 }

@@ -72,7 +72,7 @@ async function runSection(page, h, ctx) {
     // Teams are computed from Agents; the dashboard has no team create form.
     await page.goto(`${ctx.baseUrl}/teams`, { waitUntil: 'domcontentloaded' });
     await page.getByRole('heading', { name: /^Teams$/ }).first().waitFor({ state: 'visible', timeout: 10000 });
-    const createBtn = page.getByRole('button', { name: /New Team|Create Team/i });
+    const createBtn = page.getByRole('button', { name: /New Team/i });
     h.assert((await createBtn.count()) === 0, 'Expected no team create form (teams are computed from Agents)');
   });
 
@@ -116,7 +116,7 @@ async function runSection(page, h, ctx) {
   await h.step('ui_projects_create_form', async () => {
     await page.goto(`${ctx.baseUrl}/projects`, { waitUntil: 'domcontentloaded' });
     await page.getByRole('heading', { name: /^Projects$/ }).first().waitFor({ state: 'visible', timeout: 10000 });
-    await page.getByRole('link', { name: 'Create Project' }).click();
+    await page.getByRole('link', { name: 'New Project' }).click();
     await page.waitForURL(`${ctx.baseUrl}/projects/create`, { timeout: 10000 });
     await page.getByRole('heading', { name: /^New Project$/ }).first().waitFor({ state: 'visible', timeout: 10000 });
     await expandAllSections(page);
@@ -132,10 +132,10 @@ async function runSection(page, h, ctx) {
     h.assert((await nameInput.count()) > 0, 'Expected the project name field');
     h.assert((await displayInput.count()) > 0, 'Expected the display name field');
     h.assert((await page.getByRole('button', { name: 'Cancel' }).count()) > 0 || (await page.getByRole('link', { name: 'Cancel' }).count()) > 0, 'Expected a Cancel action');
-    h.assert((await page.getByRole('button', { name: 'Create Project', exact: true }).count()) > 0, 'Expected a Create Project button');
+    h.assert((await page.getByRole('button', { name: 'New Project', exact: true }).count()) > 0, 'Expected a New Project button');
     await nameInput.fill('ui-demo');
     await displayInput.fill('UI Demo');
-    await page.getByRole('button', { name: 'Create Project', exact: true }).click();
+    await page.getByRole('button', { name: 'New Project', exact: true }).click();
     await page.waitForURL(`${ctx.baseUrl}/projects/${ns}/ui-demo`, { timeout: 10000 });
     await page.getByRole('heading', { name: /^UI Demo$/ }).first().waitFor({ state: 'visible', timeout: 10000 });
     await page.goto(`${ctx.baseUrl}/projects`, { waitUntil: 'domcontentloaded' });

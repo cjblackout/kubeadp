@@ -282,7 +282,7 @@ class AgentDetailPage {
   async authState() {
     await this.switchTab('Auth');
     const p = this.page;
-    await p.locator('h3', { hasText: 'Worker Authentication & OAuth' }).first().waitFor({ state: 'visible', timeout: 15000 });
+    await p.locator('h3', { hasText: 'Runtime Authentication & OAuth' }).first().waitFor({ state: 'visible', timeout: 15000 });
     const statusBadge = p.locator('span', { hasText: /^(Authenticated|Unauthenticated)$/ }).first();
     const overallStatus = (await statusBadge.count()) ? (await statusBadge.innerText()).trim() : null;
     const startBtn = p.locator('button', { hasText: 'Start OAuth Flow' }).first();

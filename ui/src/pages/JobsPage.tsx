@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import api, { Job, engineDisplayName } from '../api/client';
 import StatusBadge from '../components/StatusBadge';
 import { jobStateLabel } from '../utils/jobStatus';
+import { formatDateTime } from '../utils/time';
 import Labels from '../components/Labels';
 import TimeAgo from '../components/TimeAgo';
 import OriginChip from '../components/OriginChip';
@@ -235,7 +236,7 @@ function JobsPage() {
               <span
                 title={
                   job.quotaNextCheck
-                    ? `Held for quota. Next check: ${new Date(job.quotaNextCheck).toLocaleString()}`
+                    ? `Held for quota. Next check: ${formatDateTime(job.quotaNextCheck)}`
                     : 'Held for quota'
                 }
                 className="px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold bg-amber-100 text-amber-700"
@@ -277,7 +278,7 @@ function JobsPage() {
       },
       {
         key: 'worker',
-        label: 'Worker / Diff',
+        label: 'Diff',
         hideBelow: 'md',
         mobileRole: 'hidden',
         render: (job) => (
@@ -490,7 +491,7 @@ function JobsPage() {
             icon={<JobIcon />}
             title="No Jobs Found"
             description="Jobs are units of work sent to AI agents. Create a job to get started."
-            action={{ label: 'Create Job', to: '/jobs/create' }}
+            action={{ label: 'New Job', to: '/jobs/create' }}
             secondaryAction={{ label: 'View Agents', to: '/agents' }}
           />
         }

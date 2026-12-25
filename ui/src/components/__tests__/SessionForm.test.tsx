@@ -240,7 +240,7 @@ describe('SessionForm', () => {
 
     await waitFor(() => expect(screen.getByRole('button', { name: 'Project' })).toHaveTextContent('web-app'));
 
-    fireEvent.click(screen.getByRole('button', { name: /Create Session/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
 
     await waitFor(() => {
       expect(api.createAgentSession).toHaveBeenCalledWith(

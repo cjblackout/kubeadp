@@ -16,7 +16,7 @@ export default function JobTodoViewer({ namespace, name }: JobTodoViewerProps) {
 
   return (
     <div className="bg-white border border-stone-200 rounded-xl p-4">
-      <h4 className="text-xs font-semibold text-stone-600 uppercase tracking-wider mb-3">Agent Job Checklist</h4>
+      <h4 className="text-xs font-semibold text-stone-600 mb-3">Agent Job Checklist</h4>
       {isLoading && <div className="text-xs text-stone-400">Loading checklist...</div>}
       {!!error && (
         <div className="text-xs text-red-600">

@@ -228,7 +228,7 @@ function ShareTerminalPage() {
         <div className="flex items-center space-x-3">
           <div className="flex items-center space-x-2">
             <span className={`inline-block w-1.5 h-1.5 rounded-full ${statusDot}`} />
-            <span className="text-[11px] font-medium text-stone-500 uppercase tracking-wider">Terminal</span>
+            <span className="text-[11px] font-medium text-stone-500">Terminal</span>
           </div>
           <span className="text-sm text-stone-300 font-mono">{shareInfo.sessionName}</span>
           {shareInfo.readOnly && (

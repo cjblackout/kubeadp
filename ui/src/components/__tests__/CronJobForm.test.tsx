@@ -174,7 +174,7 @@ describe('CronJob round-trip (stored spec -> form -> patch)', () => {
     fireEvent.click(await screen.findByRole('option', { name: 'worker-1' }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Project' })).toHaveTextContent('web-app'));
 
-    fireEvent.click(screen.getByRole('button', { name: /Create CronJob/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
 
     await waitFor(() => {
       expect(api.createCronJob).toHaveBeenCalledWith(
@@ -234,7 +234,7 @@ describe('CronJob round-trip (stored spec -> form -> patch)', () => {
     fireEvent.click(await screen.findByRole('option', { name: 'worker-1' }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Project' })).toHaveTextContent('web-app'));
     fireEvent.change(screen.getByPlaceholderText('0 9 * * 1-5'), { target: { value: '@daily' } });
-    fireEvent.click(screen.getByRole('button', { name: /Create CronJob/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
     // The message renders both in the editor and in the validation summary.
     expect(screen.getAllByText('Expected exactly 5 fields: minute, hour, day, month, weekday.').length).toBeGreaterThan(0);
     expect(api.createCronJob).not.toHaveBeenCalled();
@@ -255,7 +255,7 @@ describe('CronJob round-trip (stored spec -> form -> patch)', () => {
     // The input is type="number": a browser will not accept "1x", but it does
     // accept a fraction like "1.5", which parseInt used to silently truncate to 1.
     fireEvent.change(screen.getByLabelText('Max Retained Jobs'), { target: { value: '1.5' } });
-    fireEvent.click(screen.getByRole('button', { name: /Create CronJob/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
     // The message renders both under the field and in the validation summary.
     expect(screen.getAllByText('Must be a whole number of at least 1.').length).toBeGreaterThan(0);
     expect(api.createCronJob).not.toHaveBeenCalled();

@@ -70,7 +70,7 @@ function SessionConfigView({ spec, configHash, conditions, hindsightBank, hindsi
   return (
     <div className="space-y-6">
       <div>
-        <h4 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-2">Session Settings</h4>
+        <h4 className="text-xs font-display font-semibold text-stone-500 mb-2">Session Settings</h4>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div className="bg-stone-50 p-3 rounded-lg border border-stone-100">
             <dt className="text-[11px] text-stone-400">Agent</dt>
@@ -107,7 +107,7 @@ function SessionConfigView({ spec, configHash, conditions, hindsightBank, hindsi
       )}
 
       <div>
-        <h4 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-2">Configuration</h4>
+        <h4 className="text-xs font-display font-semibold text-stone-500 mb-2">Configuration</h4>
         <div className="bg-stone-50 p-3 rounded-lg border border-stone-100">
           <dt className="text-[11px] text-stone-400">Configuration Fingerprint</dt>
           <SpecValue value={configHash || 'pending-restart'} />
@@ -115,7 +115,7 @@ function SessionConfigView({ spec, configHash, conditions, hindsightBank, hindsi
       </div>
 
       <div>
-        <h4 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-2">Status</h4>
+        <h4 className="text-xs font-display font-semibold text-stone-500 mb-2">Status</h4>
         {conditions && conditions.length > 0 ? (
           <div className="space-y-2">
             {conditions.map((c) => (
@@ -474,7 +474,7 @@ export default function SessionDrawer({
                     {view === 'log' && (
                       <div>
                         <div className="flex items-center justify-between gap-3 mb-2">
-                          <h4 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider">
+                          <h4 className="text-xs font-display font-semibold text-stone-500">
                             Session Output
                           </h4>
                           <button
@@ -493,7 +493,7 @@ export default function SessionDrawer({
 
                     {view === 'message' && (
                       <div>
-                        <h4 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-2">
+                        <h4 className="text-xs font-display font-semibold text-stone-500 mb-2">
                           Send a message
                         </h4>
                         <div className="flex flex-wrap sm:flex-nowrap gap-2">
