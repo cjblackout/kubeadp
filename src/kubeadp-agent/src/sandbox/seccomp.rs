@@ -22,6 +22,18 @@ const ARCH: TargetArch = TargetArch::x86_64;
 #[cfg(target_arch = "aarch64")]
 const ARCH: TargetArch = TargetArch::aarch64;
 
+/// Missing in `libc` for aarch64 with musl.
+#[cfg(target_arch = "aarch64")]
+const SYS_KEXEC_FILE_LOAD: libc::c_long = 294;
+#[cfg(not(target_arch = "aarch64"))]
+const SYS_KEXEC_FILE_LOAD: libc::c_long = libc::SYS_kexec_file_load;
+
+/// The type of the first argument of `setrlimit`.
+#[cfg(target_env = "musl")]
+type LimitName = libc::c_int;
+#[cfg(not(target_env = "musl"))]
+type LimitName = libc::__rlimit_resource_t;
+
 /// Refused with `EPERM`, whatever the arguments are.
 const REFUSED: &[libc::c_long] = &[
     // Mounts and namespaces.
@@ -54,7 +66,7 @@ const REFUSED: &[libc::c_long] = &[
     libc::SYS_request_key,
     // The machine itself.
     libc::SYS_kexec_load,
-    libc::SYS_kexec_file_load,
+    SYS_KEXEC_FILE_LOAD,
     libc::SYS_init_module,
     libc::SYS_finit_module,
     libc::SYS_delete_module,
@@ -186,7 +198,7 @@ fn drop_capabilities() {
 }
 
 /// Lowers a limit of the process; a lower one that exists stays.
-fn limit(resource: libc::__rlimit_resource_t, max: libc::rlim_t) -> io::Result<()> {
+fn limit(resource: LimitName, max: libc::rlim_t) -> io::Result<()> {
     let mut current = libc::rlimit {
         rlim_cur: 0,
         rlim_max: 0,

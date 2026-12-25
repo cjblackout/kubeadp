@@ -121,6 +121,26 @@ jobs:
           ln -sf fake-claude-code.sh src/kubeadp-agent/tests/orchestrate/fake-claude.sh
           bash src/kubeadp-agent/tests/orchestrate/run-tests.sh
 
+  # The released kubeadp-cli is a static musl binary for both architectures.
+  cli-musl:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+          - runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - run: cargo check --locked --manifest-path src/kubeadp-agent/Cargo.toml --target ${{ matrix.target }} --features a2a --bin kubeadp-cli
+
   opencode-smoke:
     runs-on: ubuntu-latest
     timeout-minutes: 30
