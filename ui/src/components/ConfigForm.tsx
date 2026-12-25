@@ -8,10 +8,12 @@ import api, {
   WorkerStallPolicyInput,
   ValueOrSecretRefInput,
   CompactionInput,
+  engineDisplayName,
 } from '../api/client';
 import { useToast } from '../contexts/ToastContext';
 import FormShell, { FormSectionConfig, countSet } from './FormShell';
 import Select from './Select';
+import { EngineLogo } from './EngineLabel';
 import ListEditor from './ListEditor';
 import TriSelect from './TriSelect';
 import { CompactionSection } from './CompactionSection';
@@ -131,6 +133,7 @@ export default function ConfigForm({ initial, onSuccess, onCancel }: ConfigFormP
 
   // Agent defaults
   const ad = stored.agentDefaults ?? {};
+  const [agentEngine, setAgentEngine] = useState<string>(ad.engine ?? '');
   const [agentWorkspace, setAgentWorkspace] = useState(ad.workspaceDir ?? '');
   const [agentPod, setAgentPod] = useState<AgentPodSpec | undefined>(ad.podSpec as AgentPodSpec | undefined);
   const [caName, setCaName] = useState(ad.caBundle?.configMapRef?.name ?? '');
@@ -253,6 +256,7 @@ export default function ConfigForm({ initial, onSuccess, onCancel }: ConfigFormP
     });
     const agentPullSecretsFiltered = agentPullSecrets.filter((s) => s.trim()).map((s) => ({ name: s.trim() }));
     const agentDefaultsObj = filled({
+      engine: text(agentEngine),
       workspaceDir: text(agentWorkspace),
       podSpec: agentPod,
       caBundle: caBundleObj,
@@ -482,6 +486,23 @@ export default function ConfigForm({ initial, onSuccess, onCancel }: ConfigFormP
       description: 'Baseline settings applied to every Agent that does not set them itself.',
       render: () => (
         <div className="space-y-4">
+          <div className="max-w-xs">
+            <Field label="Engine" htmlFor="cfg-ad-engine">
+              <Select
+                id="cfg-ad-engine"
+                value={agentEngine}
+                onChange={setAgentEngine}
+                options={[
+                  { value: '', label: `Default (${engineDisplayName('opencode')})`, icon: <EngineLogo engine="opencode" /> },
+                  ...['opencode', 'claude-code', 'antigravity'].map((engine) => ({
+                    value: engine,
+                    label: engineDisplayName(engine),
+                    icon: <EngineLogo engine={engine} />,
+                  })),
+                ]}
+              />
+            </Field>
+          </div>
           <Field label="Image Pull Secrets" help="Secrets added to every Agent for pulling images.">
             <ListEditor variant="simple" values={agentPullSecrets} onChange={setAgentPullSecrets} placeholder="secret-name" addLabel="Add Secret" emptyText="None added." />
           </Field>

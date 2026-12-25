@@ -48,6 +48,7 @@ const STORED_SPEC: Record<string, unknown> = {
     },
   },
   agentDefaults: {
+    engine: 'antigravity',
     workspaceDir: '/workspace',
     caBundle: {
       configMapRef: { name: 'ca-cm', key: 'tls' },
@@ -138,6 +139,22 @@ describe('Config round-trip (stored spec -> form -> patch)', () => {
       .filter((b) => b.parentElement?.getAttribute('data-collapsible-level') === 'section')
       .map((b) => b.textContent);
     expect(new Set(titles).size).toBe(titles.length);
+  });
+
+  it('offers the default engine of the agents', async () => {
+    vi.mocked(api.patchConfig).mockResolvedValue(SAMPLE_CONFIG);
+    const { container } = renderWithProviders(<ConfigForm initial={SAMPLE_CONFIG} onSuccess={vi.fn()} onCancel={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Expand All' }));
+    const engine = container.querySelector('#cfg-ad-engine') as HTMLElement;
+    expect(engine).toHaveTextContent('Antigravity');
+    fireEvent.click(engine);
+    fireEvent.click(screen.getByRole('option', { name: 'Claude Code' }));
+    fireEvent.click(screen.getByRole('button', { name: /Save Changes/i }));
+    await waitFor(() => {
+      expect(api.patchConfig).toHaveBeenCalledWith(
+        expect.objectContaining({ spec: { agentDefaults: { engine: 'claude-code' } } }),
+      );
+    });
   });
 
   it('patches only the changed field when the cluster domain changes', async () => {
