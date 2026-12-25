@@ -301,7 +301,14 @@ async fn proxy_inner(state: TapState, provider_id: String, rest: String, req: Re
             now,
         );
         if let Ok(conn) = open_state_db(&state.state_root) {
-            let _ = upsert_snapshot(&conn, &snap, now.timestamp());
+            if let Err(e) = upsert_snapshot(&conn, &snap, now.timestamp()) {
+                tracing::warn!(
+                    component = "quota",
+                    error = %e,
+                    action = "degraded",
+                    "failed to persist quota snapshot"
+                );
+            }
         }
     }
 

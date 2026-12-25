@@ -91,18 +91,33 @@ pub fn access_root() -> PathBuf {
                 return run;
             }
             let fallback = std::env::temp_dir().join(TEMP_ROOT);
-            if let Err(e) = ensure_dir(&fallback) {
-                tracing::warn!(
-                    component = "worker",
-                    dir = %fallback.display(),
-                    error = %e,
-                    action = "degraded",
-                    "cannot create the directory for access tokens"
-                );
-            }
+            ensure_access_dir(&fallback);
             fallback
         })
         .clone()
+}
+
+fn ensure_access_dir(dir: &Path) -> bool {
+    match ensure_dir(dir) {
+        Ok(()) => {
+            crate::logging::succeeded("access-token:dir");
+            true
+        }
+        Err(e) => {
+            crate::logging::fail_event(
+                tracing::Level::WARN,
+                "access-token:dir",
+                &crate::logging::FailureContext {
+                    component: "worker",
+                    msg: "cannot create the directory for access tokens",
+                    ..Default::default()
+                },
+                "degraded",
+                &e.to_string(),
+            );
+            false
+        }
+    }
 }
 
 /// The directory of one run. The name arrives over the API: only a single

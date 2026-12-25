@@ -238,10 +238,7 @@ impl ClusterClient {
             req = req.set("Authorization", &format!("Bearer {}", tok));
         }
         let resp = req.call().map_err(|e| match e {
-            ureq::Error::Status(code, r) => {
-                let body = r.into_string().unwrap_or_default();
-                anyhow!("HTTP {} from {}: {}", code, path, body.trim())
-            }
+            ureq::Error::Status(code, r) => format_status_error(code, path, r),
             ureq::Error::Transport(t) => anyhow!("request to {} failed: {}", url, t),
         })?;
         Ok(resp.into_reader())

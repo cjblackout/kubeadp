@@ -1412,7 +1412,14 @@ fn quota_cached_response_with_refreshed(
                 chrono::Utc::now(),
             ) {
                 let now_ts = chrono::Utc::now().timestamp();
-                let _ = crate::core::quota::ledger::upsert_snapshot(&conn, &snap, now_ts);
+                if let Err(e) = crate::core::quota::ledger::upsert_snapshot(&conn, &snap, now_ts) {
+                    tracing::warn!(
+                        component = "quota",
+                        error = %e,
+                        action = "degraded",
+                        "failed to persist quota snapshot"
+                    );
+                }
                 if let Some(pos) = snapshots
                     .iter()
                     .position(|s| s.engine == engine && &s.account_key == account_key)
@@ -1472,20 +1479,60 @@ fn quota_refresh_sync(
     let now = chrono::Utc::now();
     let now_ts = now.timestamp();
     let registry = EngineRegistry::with_builtin(config);
-    let snaps = if let Some(eng) = registry.engine(engine) {
+    let refresh_key = format!("quota:refresh:{engine}:{account_key}");
+    let snaps_res = if let Some(eng) = registry.engine(engine) {
         eng.refresh_quota(config, &conn, account_key)
-            .map_err(|e| anyhow::anyhow!(e.to_string()))?
+            .map_err(|e| anyhow::anyhow!(e.to_string()))
     } else {
-        vec![crate::core::quota::providers::ledger::snapshot_from_ledger(
+        crate::core::quota::providers::ledger::snapshot_from_ledger(
             &conn,
             engine,
             account_key,
             &config.quota.budgets,
             now,
-        )?]
+        )
+        .map(|s| vec![s])
     };
+    let snaps = match snaps_res {
+        Ok(snaps) => {
+            crate::logging::succeeded(&refresh_key);
+            snaps
+        }
+        Err(e) => {
+            crate::logging::fail_event(
+                tracing::Level::WARN,
+                &refresh_key,
+                &crate::logging::FailureContext {
+                    component: "quota",
+                    msg: "quota refresh failed",
+                    ..Default::default()
+                },
+                "retry",
+                &format!("{e:#}"),
+            );
+            return Err(e);
+        }
+    };
+    let snap_key = format!("quota:snapshot:{engine}:{account_key}");
+    let mut snap_ok = true;
     for s in &snaps {
-        let _ = crate::core::quota::ledger::upsert_snapshot(&conn, s, now_ts);
+        if let Err(e) = crate::core::quota::ledger::upsert_snapshot(&conn, s, now_ts) {
+            snap_ok = false;
+            crate::logging::fail_event(
+                tracing::Level::WARN,
+                &snap_key,
+                &crate::logging::FailureContext {
+                    component: "quota",
+                    msg: "failed to persist quota snapshot",
+                    ..Default::default()
+                },
+                "retry",
+                &format!("{e:#}"),
+            );
+        }
+    }
+    if snap_ok {
+        crate::logging::succeeded(&snap_key);
     }
     Ok(snaps)
 }

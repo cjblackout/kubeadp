@@ -108,6 +108,60 @@ fn guard_no_discarded_save_supervisor_state() {
 }
 
 #[test]
+fn guard_no_uncommented_discarded_state_writes() {
+    let src = crate_src();
+    let mut files = Vec::new();
+    collect_rs_files(&src, &mut files);
+    let write_fns = [
+        "save_supervisor_state",
+        "save_shared_state",
+        "upsert_snapshot",
+        "write_access_token",
+        "save_retain_queue",
+        "enqueue_turn",
+        "drain_queued",
+        "write_token",
+        "store_token",
+        "save_state",
+    ];
+    let mut violations = Vec::new();
+    for path in files {
+        let rel = path
+            .strip_prefix(PathBuf::from(env!("CARGO_MANIFEST_DIR")))
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/");
+        if rel.starts_with("src/cli/") || rel.starts_with("src/sandbox/") {
+            continue;
+        }
+        let content = fs::read_to_string(&path).expect("read source file");
+        let body = non_test_source(&content);
+        let lines: Vec<&str> = body.lines().collect();
+        for (idx, line) in lines.iter().enumerate() {
+            let trimmed = line.trim_start();
+            if trimmed.starts_with("//") || !trimmed.contains("let _ =") {
+                continue;
+            }
+            if write_fns.iter().any(|name| trimmed.contains(name)) {
+                let prev = idx
+                    .checked_sub(1)
+                    .map(|p| lines[p].trim_start())
+                    .unwrap_or("");
+                let has_comment = prev.starts_with("//") || trimmed.contains("//");
+                if !has_comment {
+                    violations.push(format!("{rel}:{} {trimmed}", idx + 1));
+                }
+            }
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "found uncommented `let _ =` before state/credential/memory-queue write (log the error or explain why it does not matter):\n{}",
+        violations.join("\n")
+    );
+}
+
+#[test]
 fn guard_no_wording_based_log_level() {
     let path = crate_src().join("orchestrate/logging.rs");
     let content = fs::read_to_string(&path).expect("read orchestrate/logging.rs");

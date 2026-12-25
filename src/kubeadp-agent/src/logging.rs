@@ -770,81 +770,16 @@ mod tests {
     }
 
     #[test]
-    fn mask_secrets_matches_go_table() {
-        let cases = [
-            ("bearer AbCdEf123456", "Bearer [redacted]"),
-            ("Bearer AbCdEf123456", "Bearer [redacted]"),
-            ("password=hunter2", "password=[redacted]"),
-            ("token: s3cr3t", "token: [redacted]"),
-            (r#"api-key = "very secret""#, "api-key = [redacted]"),
-            (
-                "https://deploy:ghp_t0ken@example.com/repo",
-                "https://deploy:[redacted]@example.com/repo",
-            ),
-            ("user does not exist", "user does not exist"),
-            (
-                r#"{"token":"abc123","k":"v"}"#,
-                r#"{"token":"[redacted]","k":"v"}"#,
-            ),
-            (
-                r#"{"password":"p@ss \"quoted\" x"}"#,
-                r#"{"password":"[redacted]"}"#,
-            ),
-            (
-                r#"{\"access_token\":\"eyJhbGci.a.b\"}"#,
-                r#"{\"access_token\":\"[redacted]\"}"#,
-            ),
-            (
-                r#"{"client_secret":"shh","n":1}"#,
-                r#"{"client_secret":"[redacted]","n":1}"#,
-            ),
-            (
-                "https://s.example/callback?access_token=abc&x=1",
-                "https://s.example/callback?access_token=[redacted]&x=1",
-            ),
-            (
-                "https://s.example/cb?code=xyz&state=st&next=/a",
-                "https://s.example/cb?code=[redacted]&state=[redacted]&next=/a",
-            ),
-            (
-                "authorization: Basic dXNlcjpwYXNzd29yZA==",
-                "authorization: Basic [redacted]",
-            ),
-            (
-                "github deploy key ghp_0123456789abcdefXYZ failed",
-                "github deploy key [redacted] failed",
-            ),
-            (
-                "github_pat_11AAAAAAA0123456789_bXyZ rejected",
-                "[redacted] rejected",
-            ),
-            (
-                "openai key sk-proj-0123456789abcdefGHIJKL refused",
-                "openai key [redacted] refused",
-            ),
-            (
-                "jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.SflKxwRJSMeKKF2QT4 rejected",
-                "jwt [redacted] rejected",
-            ),
-            (
-                "-----BEGIN RSA PRIVATE KEY-----\nMIIEow\n-----END RSA PRIVATE KEY-----\ncaused it",
-                "-----BEGIN [redacted]\ncaused it",
-            ),
-            (
-                "-----BEGIN PRIVATE KEY-----\nMIIEv no end line",
-                "-----BEGIN [redacted]",
-            ),
-            ("the token bucket is empty", "the token bucket is empty"),
-            (
-                r#"secrets "stress-app-token" not found"#,
-                r#"secrets "stress-app-token" not found"#,
-            ),
-            (
-                "exit code=1 marks the failure",
-                "exit code=1 marks the failure",
-            ),
-        ];
-        for (input, want) in cases {
+    fn mask_secrets_matches_shared_table() {
+        let raw = std::fs::read_to_string(
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../tests/testdata/log_masking_cases.json"),
+        )
+        .expect("read shared log_masking_cases.json");
+        let cases: Vec<Value> = serde_json::from_str(&raw).expect("parse log_masking_cases.json");
+        for case in cases {
+            let input = case["input"].as_str().expect("input string");
+            let want = case["want"].as_str().expect("want string");
             assert_eq!(mask_secrets(input), want, "input={input}");
         }
     }
@@ -943,6 +878,62 @@ mod tests {
         assert_eq!(lines[1]["failureEnded"], true);
         assert_eq!(lines[1]["total"], 3);
         assert_eq!(lines[1]["suppressed"], 2);
+    }
+
+    #[test]
+    fn fail_event_per_loop_keys_emit_once_and_close_on_recovery() {
+        reset_rates();
+        let loops = [
+            ("mesh-token:agent-a", "a2a", "mesh token renewal failed"),
+            (
+                "quota:refresh:claude-code:default",
+                "quota",
+                "quota refresh failed",
+            ),
+            (
+                "hindsight:retain-queue",
+                "hindsight",
+                "hindsight retain queue flush failed",
+            ),
+            ("stall-watch:job-1", "worker", "stall watch check failed"),
+            (
+                "session:crash:sess-1",
+                "supervisor",
+                "session marked failed",
+            ),
+            (
+                "access-token:dir",
+                "worker",
+                "cannot create the directory for access tokens",
+            ),
+            ("gc:periodic", "gc", "periodic GC task was cancelled"),
+        ];
+        let lines = lines_of("info", || {
+            for (key, component, msg) in loops {
+                let ctx = FailureContext {
+                    component,
+                    msg,
+                    ..Default::default()
+                };
+                for attempt in 1..=3 {
+                    fail_event(
+                        tracing::Level::WARN,
+                        key,
+                        &ctx,
+                        "retry",
+                        &format!("boom attempt {attempt}"),
+                    );
+                }
+                succeeded(key);
+            }
+        });
+        assert_eq!(lines.len(), loops.len() * 2, "got: {lines:?}");
+        for i in 0..loops.len() {
+            assert_eq!(lines[i * 2]["level"], "warn");
+            assert_eq!(lines[i * 2 + 1]["failureEnded"], true);
+            assert_eq!(lines[i * 2 + 1]["total"], 3);
+            assert_eq!(lines[i * 2 + 1]["suppressed"], 2);
+        }
     }
 
     #[test]
