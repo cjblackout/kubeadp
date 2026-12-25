@@ -215,12 +215,13 @@ async function runSection(page, h, ctx) {
     await page.getByRole('option', { name: ns, exact: true }).first().click();
     await page.locator('#agent-namespace').first().waitFor({ state: 'visible', timeout: 5000 });
 
-    // The projects and teams of the picked namespace must be loaded first.
+    // The projects and teams of the picked namespace must be loaded first; the
+    // only team is selected by itself.
     await openCollapsible(page, 'section-projects-team');
     await page.waitForFunction(
       () => {
         const el = document.getElementById('agent-team');
-        return !!el && el.textContent.includes('Select team...');
+        return !!el && el.textContent.includes('core-team');
       },
       undefined,
       { timeout: 10000 },
@@ -228,8 +229,7 @@ async function runSection(page, h, ctx) {
 
     await page.locator('#agent-projects').first().click();
     await page.locator('[data-portal="true"] button').filter({ hasText: /^web-app$/ }).first().click();
-    await page.locator('#agent-team').first().click();
-    await page.getByRole('option', { name: 'core-team', exact: true }).first().click();
+    await page.locator('#agent-projects').first().click(); // closes the list
 
     await openAdvanced(page, 'section-sessions-advanced', ['section-sessions']);
     await page.locator('#orch-a2a-port').first().fill('4097');
