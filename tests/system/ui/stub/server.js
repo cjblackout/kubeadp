@@ -1175,7 +1175,7 @@ const SPA_HTML = `<!doctype html>
       root.innerHTML = '';
       var head = el('div', { class: 'flex items-center gap-2' });
       head.appendChild(el('h2', { class: 'font-display', text: agent.name }));
-      head.appendChild(el('span', { text: agent.role || '' }));
+      head.appendChild(el('span', { text: (agent.hosts || []).join(', ') }));
       root.appendChild(head);
       root.appendChild(el('p', { class: 'font-mono', text: agent.namespace }));
       var nav = el('nav', { 'aria-label': 'Tabs' });
@@ -1283,7 +1283,7 @@ function sseEvents(res) {
 }
 
 function agentList(ns) {
-  return { agents: [{ name: 'j1-agent', namespace: ns, role: 'orchestrator', engine: 'stub-engine' }] };
+  return { agents: [{ name: 'j1-agent', namespace: ns, hosts: ['sessions'], engine: 'stub-engine' }] };
 }
 
 const server = http.createServer((req, res) => {
@@ -1459,7 +1459,7 @@ const server = http.createServer((req, res) => {
       return json(res, 200, {
         name: r[2],
         namespace: r[1],
-        role: 'orchestrator',
+        hosts: ['sessions'],
         engine: 'stub-engine',
         workerStatus: {
           version: 'stub-1.0.0',

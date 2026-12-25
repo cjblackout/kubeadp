@@ -19,7 +19,7 @@ const agent = (name, team) => ({
   name,
   namespace: 'default',
   kind: 'agent',
-  hosts: ['jobs'],
+  hosts: ['jobs', 'sessions'],
   state: 'ready',
   engine: 'opencode',
   agent: name,

@@ -10,8 +10,8 @@
 
 // Reading one agent or template also returns its stored spec.
 function withSpec(item) {
-  const { hosts, engine, profile, workspaceDir, teamRef, projects, worker } = item;
-  return { ...item, spec: { hosts, engine, profile, workspaceDir, teamRef, projects, worker, ...item.spec } };
+  const { role, engine, profile, workspaceDir, teamRef, projects, worker } = item;
+  return { ...item, spec: { role, engine, profile, workspaceDir, teamRef, projects, worker, ...item.spec } };
 }
 
 // Provider quota (QuotaV2) snapshot whose windows have already been reset.
@@ -45,7 +45,7 @@ function createFixtures() {
     {
       name: 'worker-opencode',
       namespace: 'kubeadp-stress',
-      hosts: ['jobs'],
+      hosts: ['jobs', 'sessions'],
       engine: 'opencode',
       profile: 'general',
       workspaceDir: '/workspace',

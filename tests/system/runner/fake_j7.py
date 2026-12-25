@@ -118,10 +118,10 @@ class FakeSessionBackend:
         if agent is None:
             return {"code": 404, "obj": {"error": "Agent %s not found" % agent_name,
                                          "message": "", "code": 404}}
-        role = (agent.get("spec") or {}).get("role", "worker")
-        if role != "orchestrator":
+        hosts = (agent.get("spec") or {}).get("hosts") or ["jobs", "sessions"]
+        if "sessions" not in hosts:
             return {"code": 422, "obj": {
-                "error": "agent %s is a worker; sessions run on orchestrator agents" % agent_name,
+                "error": "Agent %s does not host sessions" % agent_name,
                 "message": "", "code": 422}}
         if self._get(name) is not None:
             return {"code": 409, "obj": {"error": "Session already exists",

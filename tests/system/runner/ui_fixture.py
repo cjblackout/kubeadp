@@ -96,7 +96,7 @@ def _ensure_orchestrator_and_sessions(
             namespace,
             {
                 "engine": "antigravity",
-                "role": "orchestrator",
+                "hosts": ["sessions"],
                 "workspaceDir": workdir,
                 "orchestrator": {},
                 **imgs,
@@ -128,7 +128,7 @@ def _ensure_conditions_agent(
             namespace,
             {
                 "engine": "antigravity",
-                "role": "orchestrator",
+                "hosts": ["sessions"],
                 "workspaceDir": workdir,
                 "orchestrator": {
                     "instructions": {"global": {"name": "missing-instructions-cm", "key": "global.md", "optional": True}}
