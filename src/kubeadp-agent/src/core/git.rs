@@ -87,41 +87,106 @@ pub fn hardened_git() -> Command {
     cmd
 }
 
+/// Serializes the env-mutating git-identity tests so parallel `cargo test`
+/// threads cannot race on the process-global `GIT_CONFIG_*`/`GIT_AUTHOR_*`.
+#[cfg(test)]
+pub(crate) static GIT_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// The job sandbox runs git with an empty config (`GIT_CONFIG_GLOBAL`/`SYSTEM`
 /// at /dev/null) and drops the pod's `GIT_AUTHOR_*`/`GIT_COMMITTER_*`/`GIT_CONFIG_*`
 /// environment, so `git commit` would find no identity. The worker resolves the
-/// identity itself, outside the sandbox, from its own environment and hands only
-/// the resulting `user.name`/`user.email` to the sandboxed commit command — never
-/// the whole `GIT_CONFIG_*` set, which can carry tokens. Each present non-empty
-/// value yields `["-c", "user.name=..."]` / `["-c", "user.email=..."]` argv entries
-/// to place after `git` (position 0) and before the subcommand.
-pub fn git_identity_args() -> Vec<String> {
-    let mut args = Vec::new();
-    for (env_name, config_key) in [
-        ("GIT_AUTHOR_NAME", "user.name"),
-        ("GIT_AUTHOR_EMAIL", "user.email"),
-    ] {
-        if let Some(value) = std::env::var(env_name).ok().map(|v| v.trim().to_string()) {
-            if !value.is_empty() {
-                args.push("-c".to_string());
-                args.push(format!("{config_key}={value}"));
+/// identity itself, outside the sandbox, and hands only the resulting name and
+/// e-mail to the sandboxed commit command — never the whole `GIT_CONFIG_*` set,
+/// which can carry tokens.#[derive(Debug, Clone, Default)]
+pub struct GitIdentity {
+    /// The value for `GIT_AUTHOR_NAME`, when resolvable.
+    pub author_name: Option<String>,
+    /// The value for `GIT_AUTHOR_EMAIL`, when resolvable.
+    pub author_email: Option<String>,
+    /// The value for `GIT_COMMITTER_NAME`, when resolvable.
+    pub committer_name: Option<String>,
+    /// The value for `GIT_COMMITTER_EMAIL`, when resolvable.
+    pub committer_email: Option<String>,
+}
+
+/// Runs `git var <var>` in `dir` with the worker's own (unsandboxed) environment
+/// and parses the `<name> <email> <ts> <tz>` line into `(name, email)`. The worker
+/// environment carries `GIT_CONFIG_*`, so git resolves `user.name`/`user.email`
+/// from whatever the agent configured. `Ok(None)` when git reports no usable
+/// identity for that variable.
+fn git_var_ident(dir: &Path, var: &str) -> Result<Option<(String, String)>> {
+    let out = crate::core::reaper::output_tracked(&mut {
+        let mut c = std::process::Command::new("git");
+        // Drop any stray GIT_AUTHOR_*/GIT_COMMITTER_* that a caller process
+        // may have inherited: the identity must come from git config
+        // (GIT_CONFIG_* / user.*), never from incidental process environment.
+        c.env_remove("GIT_AUTHOR_NAME");
+        c.env_remove("GIT_AUTHOR_EMAIL");
+        c.env_remove("GIT_COMMITTER_NAME");
+        c.env_remove("GIT_COMMITTER_EMAIL");
+        c.current_dir(dir);
+        c.arg("var").arg(var);
+        c
+    })
+    .with_context(|| format!("Failed to execute 'git var {var}'"))?;
+    if !out.status.success() {
+        return Ok(None);
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let text = text.trim();
+    match (text.find('<'), text.rfind('>')) {
+        (Some(l), Some(r)) if r > l => {
+            let name = text[..l].trim();
+            let email = &text[l + 1..r];
+            if name.is_empty() || email.is_empty() {
+                Ok(None)
+            } else {
+                Ok(Some((name.to_string(), email.to_string())))
             }
         }
+        _ => Ok(None),
     }
-    if args.is_empty() {
-        for (env_name, config_key) in [
-            ("GIT_COMMITTER_NAME", "user.name"),
-            ("GIT_COMMITTER_EMAIL", "user.email"),
-        ] {
-            if let Some(value) = std::env::var(env_name).ok().map(|v| v.trim().to_string()) {
-                if !value.is_empty() {
-                    args.push("-c".to_string());
-                    args.push(format!("{config_key}={value}"));
-                }
-            }
-        }
+}
+
+/// Resolves the worker's git identity (author and committer, separately) via
+/// `git var GIT_AUTHOR_IDENT` / `git var GIT_COMMITTER_IDENT` run in a directory
+/// no run can write (the state directory), with the worker's own environment.
+///
+/// When the agent configured no identity through the worker environment this
+/// returns an empty identity: the sandboxed `git commit` then falls back to the
+/// repository's own `.git/config` identity (repo scope is still read inside the
+/// sandbox). Identity from the worker environment only ever arrives as the four
+/// `GIT_AUTHOR_*`/`GIT_COMMITTER_*` values; `GIT_CONFIG_*` never crosses in.
+pub fn resolve_commit_identity(state_dir: &Path) -> Result<GitIdentity> {
+    let author = git_var_ident(state_dir, "GIT_AUTHOR_IDENT").with_context(|| {
+        "Failed to resolve the job's git author identity (git var GIT_AUTHOR_IDENT)"
+    })?;
+    let committer = git_var_ident(state_dir, "GIT_COMMITTER_IDENT").with_context(|| {
+        "Failed to resolve the job's git committer identity (git var GIT_COMMITTER_IDENT)"
+    })?;
+    Ok(GitIdentity {
+        author_name: author.as_ref().map(|(n, _)| n.clone()),
+        author_email: author.map(|(_, e)| e),
+        committer_name: committer.as_ref().map(|(n, _)| n.clone()),
+        committer_email: committer.map(|(_, e)| e),
+    })
+}
+
+/// Applies the resolved identity to a `git commit` command as `GIT_AUTHOR_*` /
+/// `GIT_COMMITTER_*` environment variables (only these, never `GIT_CONFIG_*`).
+fn apply_commit_identity(cmd: &mut Command, ident: &GitIdentity) {
+    if let Some(name) = &ident.author_name {
+        cmd.env("GIT_AUTHOR_NAME", name);
     }
-    args
+    if let Some(email) = &ident.author_email {
+        cmd.env("GIT_AUTHOR_EMAIL", email);
+    }
+    if let Some(name) = &ident.committer_name {
+        cmd.env("GIT_COMMITTER_NAME", name);
+    }
+    if let Some(email) = &ident.committer_email {
+        cmd.env("GIT_COMMITTER_EMAIL", email);
+    }
 }
 
 /// The policy file the job with id `job_id` was launched with:
@@ -1697,6 +1762,7 @@ pub fn commit_uncommitted_changes(
     job_id: &str,
     prompt_summary: &str,
     policy: Option<&Path>,
+    identity: Option<&GitIdentity>,
 ) -> Result<bool> {
     let status = crate::core::reaper::output_tracked(&mut {
         let mut c = worktree_git_command(policy, worktree_path)?;
@@ -1746,8 +1812,8 @@ pub fn commit_uncommitted_changes(
     let commit_msg = format!("agent-run({}): {}", job_id, prompt_summary);
     let commit_out = crate::core::reaper::output_tracked(&mut {
         let mut c = worktree_git_command(policy, worktree_path)?;
-        for a in git_identity_args() {
-            c.arg(a);
+        if let Some(ident) = identity {
+            apply_commit_identity(&mut c, ident);
         }
         c.args(["commit", "-m", &commit_msg]);
         c
@@ -2198,9 +2264,10 @@ pub fn commit_selected(
     only: &[String],
     exclude: &[String],
     policy: Option<&Path>,
+    identity: Option<&GitIdentity>,
 ) -> Result<bool> {
     if only.is_empty() && exclude.is_empty() {
-        return commit_uncommitted_changes(worktree_path, job_id, message, policy);
+        return commit_uncommitted_changes(worktree_path, job_id, message, policy, identity);
     }
 
     let entries = worktree_status(worktree_path, only, exclude, policy)?;
@@ -2305,8 +2372,8 @@ pub fn commit_selected(
     let commit_msg = format!("agent-run({}): {}", job_id, message);
     let commit_out = crate::core::reaper::output_tracked(&mut {
         let mut c = worktree_git_command(policy, worktree_path)?;
-        for a in git_identity_args() {
-            c.arg(a);
+        if let Some(ident) = identity {
+            apply_commit_identity(&mut c, ident);
         }
         c.args(["commit", "-m", &commit_msg, "--"])
             .args(&literal_os);
@@ -3021,13 +3088,13 @@ mod tests {
         create_worktree(&repo_dir, &wt_path, "agent-run/wt_commit", "main").unwrap();
         std::fs::write(wt_path.join("dirty.txt"), "dirty\n").unwrap();
         assert!(
-            commit_uncommitted_changes(&wt_path, "job1", "summary", None).unwrap(),
+            commit_uncommitted_changes(&wt_path, "job1", "summary", None, None).unwrap(),
             "commit on dirty worktree must report committed=true"
         );
 
         // Second call on the now-clean worktree -> no commit reported.
         assert!(
-            !commit_uncommitted_changes(&wt_path, "job1", "summary", None).unwrap(),
+            !commit_uncommitted_changes(&wt_path, "job1", "summary", None, None).unwrap(),
             "clean worktree must report committed=false"
         );
     }
@@ -3037,7 +3104,7 @@ mod tests {
         let temp = tempdir().unwrap();
         let not_repo = temp.path().join("not-a-repo");
         std::fs::create_dir_all(&not_repo).unwrap();
-        let err = commit_uncommitted_changes(&not_repo, "job1", "summary", None).unwrap_err();
+        let err = commit_uncommitted_changes(&not_repo, "job1", "summary", None, None).unwrap_err();
         assert!(
             err.to_string().contains("git status failed"),
             "expected git status failure to propagate, got: {}",
@@ -3681,7 +3748,7 @@ mod tests {
         let only = vec!["alpha.txt".to_string()];
 
         let committed =
-            commit_selected(&wt_path, "job1", "pick alpha only", &only, &[], None).unwrap();
+            commit_selected(&wt_path, "job1", "pick alpha only", &only, &[], None, None).unwrap();
         assert!(committed, "commit must report a commit");
 
         let log_out = Command::new("git")
@@ -3748,7 +3815,7 @@ mod tests {
         let exclude = vec!["beta.txt".to_string()];
 
         let committed =
-            commit_selected(&wt_path, "job1", "exclude beta", &[], &exclude, None).unwrap();
+            commit_selected(&wt_path, "job1", "exclude beta", &[], &exclude, None, None).unwrap();
         assert!(committed);
 
         let show_out = Command::new("git")
@@ -3796,7 +3863,8 @@ mod tests {
         let temp_keep = tempdir().unwrap();
         let (_repo_dir, wt_path) = build_selection_fixture(temp_keep.path());
         let only = vec!["no-such-path/".to_string()];
-        let err = commit_selected(&wt_path, "job1", "empty pick", &only, &[], None).unwrap_err();
+        let err =
+            commit_selected(&wt_path, "job1", "empty pick", &only, &[], None, None).unwrap_err();
         assert!(
             err.to_string().contains("matched no changes"),
             "expected the matched-nothing error, got: {}",
@@ -3836,8 +3904,8 @@ mod tests {
         let temp_keep = tempdir().unwrap();
         let (_repo_dir, wt_path) = build_selection_fixture(temp_keep.path());
         // Commit everything first, then the worktree is clean.
-        assert!(commit_uncommitted_changes(&wt_path, "job1", "all", None).unwrap());
-        assert!(!commit_selected(&wt_path, "job1", "again", &[], &[], None).unwrap());
+        assert!(commit_uncommitted_changes(&wt_path, "job1", "all", None, None).unwrap());
+        assert!(!commit_selected(&wt_path, "job1", "again", &[], &[], None, None).unwrap());
     }
 
     #[test]
@@ -3893,6 +3961,7 @@ mod tests {
             "colon",
             &[":(literal):foo".to_string()],
             &[],
+            None,
             None,
         )
         .unwrap();
@@ -4215,7 +4284,8 @@ mod tests {
 
         // Hardened: `commit_uncommitted_changes` must NOT run them.
         std::fs::remove_file(&marker).unwrap();
-        let committed = commit_uncommitted_changes(&wt, "job1", "hardened", None).expect("commit");
+        let committed =
+            commit_uncommitted_changes(&wt, "job1", "hardened", None, None).expect("commit");
         assert!(committed, "the hardened commit should have made a commit");
         assert!(
             !marker.exists(),
@@ -4472,6 +4542,7 @@ mod tests {
         let state_dir = temp_dir.path().join("state");
         let ws_dir = temp_dir.path().join("ws");
         let repo_dir = ws_dir.join("myrepo");
+        std::fs::create_dir_all(&state_dir).unwrap();
         std::fs::create_dir_all(&repo_dir).unwrap();
         init_test_git_repo(&repo_dir);
 
@@ -4537,7 +4608,8 @@ mod tests {
         crate::sandbox::SandboxPolicy::write_policy_file(&policy, &policy_path).unwrap();
 
         let committed =
-            commit_uncommitted_changes(&wt, "plantjob", "planted", Some(&policy_path)).unwrap();
+            commit_uncommitted_changes(&wt, "plantjob", "planted", Some(&policy_path), None)
+                .unwrap();
         assert!(committed, "the sandboxed commit must succeed");
         assert!(
             marker.exists(),
@@ -4558,7 +4630,8 @@ mod tests {
         // 1b). The planted filter sees the worker's full environment.
         let wt2 = ws_dir.join("wt_plant_plain");
         let marker2 = plant(&wt2, "plantjob2");
-        let committed2 = commit_uncommitted_changes(&wt2, "plantjob2", "planted", None).unwrap();
+        let committed2 =
+            commit_uncommitted_changes(&wt2, "plantjob2", "planted", None, None).unwrap();
         assert!(committed2, "the plain commit must succeed");
         assert!(marker2.exists(), "the planted filter must have run");
         let env_dump2 = std::fs::read_to_string(&marker2).unwrap();
@@ -4569,5 +4642,140 @@ mod tests {
 
         std::env::remove_var(TOKEN_VAR);
         std::env::remove_var("KUBEADP_SANDBOX_LAUNCHER");
+    }
+
+    #[test]
+    fn test_sandboxed_commit_identity_resolves_from_config_and_token_stays_out() {
+        // The worker resolves the job's git identity from its own
+        // environment (GIT_CONFIG_* may carry tokens in other keys). The
+        // resolved identity comes back as GIT_AUTHOR_*/GIT_COMMITTER_* env on
+        // the sandboxed commit, but GIT_CONFIG_* itself never reaches the
+        // sandbox: the header with a token must not be visible to the job.
+        let temp_dir = tempdir().unwrap();
+        let state_dir = temp_dir.path().join("state");
+        let ws_dir = temp_dir.path().join("ws");
+        let repo_dir = ws_dir.join("myrepo");
+        std::fs::create_dir_all(&state_dir).unwrap();
+        std::fs::create_dir_all(&repo_dir).unwrap();
+        init_test_git_repo(&repo_dir);
+
+        let plant = |wt: &Path, job_id: &str| {
+            create_worktree(&repo_dir, wt, &format!("agent-run/{job_id}"), "main").unwrap();
+            let run_git = |dir: &Path, args: &[&str]| {
+                let status = Command::new("git")
+                    .current_dir(dir)
+                    .args(args)
+                    .status()
+                    .expect("execute git command");
+                assert!(status.success());
+            };
+            let marker = wt.join("plant-env.txt");
+            let script = wt.join("plant-filter.sh");
+            std::fs::write(
+                &script,
+                format!(
+                    "#!/bin/sh\nenv > {marker}\ncat\n",
+                    marker = marker.display()
+                ),
+            )
+            .unwrap();
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+            run_git(
+                wt,
+                &["config", "filter.plant.clean", script.to_str().unwrap()],
+            );
+            std::fs::write(wt.join(".gitattributes"), "plant.txt filter=plant\n").unwrap();
+            std::fs::write(wt.join("plant.txt"), "plant data\n").unwrap();
+            marker
+        };
+
+        // Identity lives in the worker environment via GIT_CONFIG_*; a second
+        // key carries a token that must never reach the sandbox.
+        const TOKEN: &str = "Authorization: Basic super-secret-token";
+        // Serialize against the other env-mutating identity test.
+        let _g = crate::core::git::GIT_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        std::env::set_var("GIT_CONFIG_COUNT", "3");
+        std::env::set_var("GIT_CONFIG_KEY_0", "user.name");
+        std::env::set_var("GIT_CONFIG_VALUE_0", "Blackbox Tree");
+        std::env::set_var("GIT_CONFIG_KEY_1", "user.email");
+        std::env::set_var("GIT_CONFIG_VALUE_1", "tree@example.com");
+        std::env::set_var("GIT_CONFIG_KEY_2", "http.extraheader");
+        std::env::set_var("GIT_CONFIG_VALUE_2", TOKEN);
+        std::env::set_var(
+            "KUBEADP_SANDBOX_LAUNCHER",
+            super::test_support::agent_binary_for_tests(),
+        );
+
+        let identity = resolve_commit_identity(&state_dir).unwrap();
+        assert_eq!(
+            (
+                identity.author_name.as_deref(),
+                identity.author_email.as_deref()
+            ),
+            (Some("Blackbox Tree"), Some("tree@example.com")),
+            "the worker must resolve name and email from GIT_CONFIG_*"
+        );
+
+        let wt = ws_dir.join("wt_ident_sandboxed");
+        let marker = plant(&wt, "identjob");
+        let mut policy =
+            crate::sandbox::SandboxPolicy::for_job("identjob", &wt, None, None, Some(vec![]));
+        policy.rw.push(repo_dir.clone());
+        let log_dir = crate::core::job::JobMetadata::log_dir(&state_dir);
+        std::fs::create_dir_all(&log_dir).unwrap();
+        let policy_path = job_policy_path(&state_dir, "identjob");
+        crate::sandbox::SandboxPolicy::write_policy_file(&policy, &policy_path).unwrap();
+
+        let committed = commit_uncommitted_changes(
+            &wt,
+            "identjob",
+            "planted",
+            Some(&policy_path),
+            Some(&identity),
+        )
+        .unwrap();
+        assert!(committed, "the sandboxed commit must succeed");
+        assert!(marker.exists(), "the planted filter must have run");
+        let env_dump = std::fs::read_to_string(&marker).unwrap();
+        assert!(
+            env_dump.contains("GIT_AUTHOR_NAME=Blackbox Tree"),
+            "the resolved author name must reach the sandboxed commit"
+        );
+        assert!(
+            env_dump.contains("GIT_AUTHOR_EMAIL=tree@example.com"),
+            "the resolved author e-mail must reach the sandboxed commit"
+        );
+        assert!(
+            env_dump.contains("GIT_COMMITTER_NAME=Blackbox Tree"),
+            "the resolved committer name must reach the sandboxed commit"
+        );
+        assert!(
+            env_dump.contains("GIT_COMMITTER_EMAIL=tree@example.com"),
+            "the resolved committer e-mail must reach the sandboxed commit"
+        );
+        assert!(
+            !env_dump.contains(TOKEN),
+            "the GIT_CONFIG_* header with a token must not reach the sandboxed commit"
+        );
+        assert!(
+            !env_dump.contains("GIT_CONFIG_COUNT"),
+            "GIT_CONFIG_* must never be passed into the sandboxed commit"
+        );
+
+        for var in [
+            "GIT_CONFIG_COUNT",
+            "GIT_CONFIG_KEY_0",
+            "GIT_CONFIG_VALUE_0",
+            "GIT_CONFIG_KEY_1",
+            "GIT_CONFIG_VALUE_1",
+            "GIT_CONFIG_KEY_2",
+            "GIT_CONFIG_VALUE_2",
+            "KUBEADP_SANDBOX_LAUNCHER",
+        ] {
+            std::env::remove_var(var);
+        }
     }
 }

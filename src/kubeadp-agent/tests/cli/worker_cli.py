@@ -236,7 +236,7 @@ def raw_to_stdout(url, method="GET"):
         sys.stderr.write("Error: %s\n" % body_error_message(raw, url))
         sys.exit(1)
     write_stdout(raw)
-    note = headers.get("X-Agent-Run-Diff-Worktree-Note")
+    note = headers.get("Agent-Run-Diff-Note")
     if note:
         sys.stderr.write(note + "\n")
         sys.stderr.flush()
@@ -846,7 +846,7 @@ def validate_start(rest):
                 "--ref": "git_ref",
                 "--from-worktree": "from_worktree",
                 "--from-patch": "from_patch_content",
-            }.get(arg, arg[2:])
+            }.get(arg, arg[2:].replace("-", "_"))
             opts[key] = val
         elif arg == "--sandbox":
             opts["sandbox"] = True

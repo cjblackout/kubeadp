@@ -326,6 +326,7 @@ fn load_base_config(config_path: Option<PathBuf>) -> SupervisorConfig {
     ) {
         Ok(c) => c,
         Err(e) => {
+            eprintln!("Configuration error: {}", e);
             log_event("supervisor", &format!("Configuration error: {}", e));
             std::process::exit(1);
         }

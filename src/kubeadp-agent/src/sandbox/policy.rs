@@ -116,6 +116,14 @@ fn default_env_allow() -> Vec<String> {
         "KUBEADP_A2A_INBOX_URL".to_string(),
         "KUBEADP_A2A_ECHO".to_string(),
         "KUBEADP_SELF_AGENT_ID".to_string(),
+        // The worker resolves the git identity (author and committer name and
+        // e-mail) itself, outside the sandbox, and hands only these values to
+        // the sandboxed commit command. They are plain identifiers, never the
+        // GIT_CONFIG_* set (which can carry tokens and is not allow-listed).
+        "GIT_AUTHOR_NAME".to_string(),
+        "GIT_AUTHOR_EMAIL".to_string(),
+        "GIT_COMMITTER_NAME".to_string(),
+        "GIT_COMMITTER_EMAIL".to_string(),
         // The operator server CA file, injected by the controller; the run's
         // CLI trusts the operator TLS certificate over it. The file itself is
         // readable in the sandbox because /etc is mounted read-only by default.

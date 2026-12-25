@@ -57,13 +57,16 @@ set -u
 ARGV_LOG_FILE="${KUBEADP_ARGV_LOG:-${FAKE_ARGV_LOG:-}}"
 
 # --- argv logging for the black-box suite -------------------------------------
-{
-  printf '%s' "$0"
-  for a in "$@"; do printf '\t%s' "$a"; done
-  printf '\n'
-} >>.fake-argv 2>/dev/null || true
-
+# Per-job argv is recorded OUTSIDE the worktree (a sibling of the shared argv
+# log, named by this fake's working directory = the job id), so the suite can
+# read each job's own argv without the file showing up as a worktree change in
+# the job's sandboxed git diff/stat.
 if [ -n "$ARGV_LOG_FILE" ]; then
+  {
+    printf '%s' "$0"
+    for a in "$@"; do printf '\t%s' "$a"; done
+    printf '\n'
+  } >>"${ARGV_LOG_FILE}.job-$(basename "$PWD")" 2>/dev/null || true
   {
     printf '%s' "$0"
     for a in "$@"; do printf '\t%s' "$a"; done

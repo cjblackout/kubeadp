@@ -1,6 +1,6 @@
 # Black-box cases that need a real sandbox (a mount plan applied in a fresh
 # user and mount namespace) and therefore run only on GitHub, where the
-# workflow sets KUBEADP_RUN_SANDBOX_CASES=1 so the skip list stays empty and
+# workflow sets SUITE_RUN_SANDBOX=1 so the skip list stays empty and
 # every case runs. The hydra gate container runs as root without user
 # namespaces, so it falls back to this default list and those cases are
 # skipped there (spelled out in run-tests.sh).

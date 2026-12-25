@@ -420,7 +420,7 @@ mod tests {
         let dir = tmp.path().join("work");
         init_repo(&dir).unwrap();
         std::fs::write(dir.join("base.txt"), "base\n").unwrap();
-        crate::core::git::commit_uncommitted_changes(&dir, "ck", "base", None).unwrap();
+        crate::core::git::commit_uncommitted_changes(&dir, "ck", "base", None, None).unwrap();
 
         let run = test_run(&dir);
         assert!(head_sha(&dir).unwrap().is_some());
@@ -435,7 +435,7 @@ mod tests {
 
         // Some work happens in the worktree.
         std::fs::write(dir.join("work.txt"), "work\n").unwrap();
-        crate::core::git::commit_uncommitted_changes(&dir, "ck", "some work", None).unwrap();
+        crate::core::git::commit_uncommitted_changes(&dir, "ck", "some work", None, None).unwrap();
         assert_ne!(head_sha(&dir).unwrap().unwrap(), ck1);
 
         // Revert undoes the work.
@@ -456,7 +456,7 @@ mod tests {
         let dir = tmp.path().join("work");
         init_repo(&dir).unwrap();
         std::fs::write(dir.join(".gitignore"), ".env\nbuild/\n").unwrap();
-        crate::core::git::commit_uncommitted_changes(&dir, "ck", "base", None).unwrap();
+        crate::core::git::commit_uncommitted_changes(&dir, "ck", "base", None, None).unwrap();
         let run = test_run(&dir);
         take_checkpoint(&run, "turn 0").unwrap();
         std::fs::write(dir.join(".env"), "A=1\n").unwrap();
@@ -476,7 +476,7 @@ mod tests {
         let dir = tmp.path().join("work");
         init_repo(&dir).unwrap();
         std::fs::write(dir.join("base.txt"), "base\n").unwrap();
-        crate::core::git::commit_uncommitted_changes(&dir, "ck", "base", None).unwrap();
+        crate::core::git::commit_uncommitted_changes(&dir, "ck", "base", None, None).unwrap();
 
         let run = test_run(&dir);
         let err = revert(&run).unwrap_err().to_string();
@@ -489,7 +489,7 @@ mod tests {
         let dir = tmp.path().join("work");
         init_repo(&dir).unwrap();
         std::fs::write(dir.join("base.txt"), "base\n").unwrap();
-        crate::core::git::commit_uncommitted_changes(&dir, "ck", "base", None).unwrap();
+        crate::core::git::commit_uncommitted_changes(&dir, "ck", "base", None, None).unwrap();
         let run = test_run(&dir);
         take_checkpoint(&run, "turn").unwrap();
         let err = unrevert(&run).unwrap_err().to_string();
@@ -502,7 +502,7 @@ mod tests {
         let dir = tmp.path().join("work");
         init_repo(&dir).unwrap();
         std::fs::write(dir.join("base.txt"), "base\n").unwrap();
-        crate::core::git::commit_uncommitted_changes(&dir, "ck", "base", None).unwrap();
+        crate::core::git::commit_uncommitted_changes(&dir, "ck", "base", None, None).unwrap();
         let before = head_sha(&dir).unwrap().unwrap();
 
         let run = test_run(&dir);
@@ -572,7 +572,7 @@ mod tests {
         let dir = tmp.path().join("work");
         init_repo(&dir).unwrap();
         std::fs::write(dir.join("base.txt"), "base\n").unwrap();
-        crate::core::git::commit_uncommitted_changes(&dir, "ck", "base", None).unwrap();
+        crate::core::git::commit_uncommitted_changes(&dir, "ck", "base", None, None).unwrap();
         let head = head_sha(&dir).unwrap().unwrap();
 
         let run = test_run(&dir);
@@ -618,7 +618,7 @@ mod tests {
         let dir = tmp.path().join("work");
         init_repo(&dir).unwrap();
         std::fs::write(dir.join("base.txt"), "base\n").unwrap();
-        crate::core::git::commit_uncommitted_changes(&dir, "ck", "base", None).unwrap();
+        crate::core::git::commit_uncommitted_changes(&dir, "ck", "base", None, None).unwrap();
         let head = head_sha(&dir).unwrap().unwrap();
 
         let run = test_run(&dir);
