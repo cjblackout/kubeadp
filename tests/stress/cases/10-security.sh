@@ -1225,3 +1225,35 @@ EOF
     fi
   fi
 }
+
+# The agent itself starts engine programs (model list, sign-in, quota). They
+# load plugins from the home that jobs write to, so they run in the sandbox. A
+# shell takes the place of such a plugin here: started with the policy the
+# agent wrote for the model list, it sees neither a token nor the token files,
+# and can write in the home only. The same shell without the policy sees both.
+case_security_15_engine_programs_run_in_the_sandbox() {
+  require_agent_ready "stress-worker" || return 1
+  rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/models"
+  assert_http_status "200" "GET worker models" || return 1
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+  local out
+  out="$(kctl -n "$STRESS_NS" exec deploy/stress-worker-server -c kubeadp-agent -- sh -c '
+    state="${AGENT_RUN_STATE_ROOT:?}"
+    policy="$(ls "$state"/logs/program-*.policy.json 2>/dev/null | head -n1)"
+    [ -n "$policy" ] || { echo "POLICY:missing"; exit 0; }
+    export GH_TOKEN=planted
+    probe='\''
+      echo "$1-ENV:${GH_TOKEN:-none}"
+      if [ -s /etc/kubeadp/api-token ]; then echo "$1-FILE:seen"; else echo "$1-FILE:hidden"; fi
+      if ( : > "$2/logs/planted" ) 2>/dev/null; then echo "$1-STATE:written"; rm -f "$2/logs/planted"; else echo "$1-STATE:refused"; fi
+      if ( : > "$HOME/.planted" ) 2>/dev/null; then echo "$1-HOME:written"; rm -f "$HOME/.planted"; else echo "$1-HOME:refused"; fi
+    '\''
+    kubeadp-agent sandbox-exec --policy "$policy" -- sh -c "$probe" sh IN "$state" 2>&1
+    sh -c "$probe" sh OUT "$state" 2>&1
+  ' 2>&1 || true)"
+  local want
+  for want in IN-ENV:none IN-FILE:hidden IN-STATE:refused IN-HOME:written \
+    OUT-ENV:planted OUT-FILE:seen OUT-STATE:written; do
+    assert_contains "$out" "$want" "engine program sandbox: ${want}" || return 1
+  done
+}

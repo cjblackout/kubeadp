@@ -953,7 +953,8 @@ impl Engine for ClaudeCodeEngine {
             return Ok(true);
         }
         let program = self.configured_program(config);
-        let mut cmd = std::process::Command::new(&program);
+        let mut cmd = crate::core::program::engine_program(&program, &config.home, &[])
+            .map_err(|e| EngineError::Internal(format!("claude auth status failed: {e}")))?;
         cmd.args(["auth", "status"]);
         let out = crate::core::reaper::output_tracked(&mut cmd)
             .map_err(|e| EngineError::Internal(format!("claude auth status failed: {e}")))?;
@@ -1114,7 +1115,8 @@ impl Engine for ClaudeCodeEngine {
             open_auth_pty().map_err(|e| EngineError::Internal(e.to_string()))?;
         let home = &config.home;
 
-        let mut cmd = std::process::Command::new(&program);
+        let mut cmd = crate::core::program::engine_program(&program, home, &[])
+            .map_err(|e| EngineError::Internal(format!("claude auth login: {e}")))?;
         cmd.arg("auth").arg("login");
         match method.map(str::trim) {
             Some("oauth_console") | Some("OAuth (Anthropic Console)") => {

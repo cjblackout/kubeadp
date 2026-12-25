@@ -5,14 +5,14 @@
 //! environment the job runner gives antigravity (the server's own environment,
 //! including `HOME`, plus the resolved proxy variables -- `apply_proxy`),
 //! but with no prompt file and no worktree:
-//! `<antigravity_path> -p "/usage" --output-format json`, cwd = `config.workspace_root`,
+//! `<antigravity_path> -p "/usage" --output-format json`, cwd = `config.home`, in the sandbox,
 //! stdin closed. antigravity's `response` field carries one tab-separated line per
 //! bucket: `<group>\t<limit name>\t<remaining>%\t<reset time RFC3339 UTC>`.
 //!
 //! The last successful result is cached in memory for 60 s per process so
 //! repeated calls do not hammer antigravity; `--fresh` bypasses the cache.
 
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -189,7 +189,7 @@ struct QuotaCacheEntry {
 static QUOTA_CACHE: Mutex<Option<QuotaCacheEntry>> = Mutex::new(None);
 
 /// Queries antigravity's `/usage`: `<antigravity_path> -p "/usage" --output-format json` with
-/// cwd = `config.workspace_root`, stdin closed, stdout+stderr captured, the
+/// cwd = `config.home`, in the sandbox, stdin closed, stdout+stderr captured, the
 /// inherited server environment (including `HOME`) with the job-runner proxy
 /// settings applied (`apply_proxy`, so an upstream behind the corporate proxy
 /// is reached), and a kill on timeout. `timeout` is a parameter so tests can
@@ -198,9 +198,9 @@ pub fn fetch_quota(
     config: &Config,
     timeout: Duration,
 ) -> Result<(DateTime<Utc>, Vec<QuotaBucket>)> {
-    let mut cmd = Command::new(&config.antigravity_path);
+    let mut cmd =
+        crate::core::program::engine_program(&config.antigravity_path, &config.home, &[])?;
     cmd.args(["-p", "/usage", "--output-format", "json"])
-        .current_dir(&config.workspace_root)
         .stdin(Stdio::null());
     crate::core::proxy::apply_proxy(&mut cmd, Some(config), None);
 

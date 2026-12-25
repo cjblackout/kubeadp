@@ -40,6 +40,7 @@ pub mod job_data;
 pub mod max_runtime;
 pub mod migrations;
 pub mod output;
+pub mod program;
 pub mod proxy;
 pub mod quota;
 pub mod reaper;

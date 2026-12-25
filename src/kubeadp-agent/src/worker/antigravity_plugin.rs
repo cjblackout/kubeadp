@@ -20,7 +20,6 @@
 //! the user's other plugins.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// Name of the plugin under the run state root (`<state_root>/a2a-plugin/`).
@@ -141,7 +140,12 @@ pub fn install(
             dir.display()
         ));
     }
-    let mut cmd = Command::new(antigravity_path);
+    let mut cmd = crate::core::program::engine_program(
+        antigravity_path,
+        antigravity_home,
+        std::slice::from_ref(&dir),
+    )
+    .map_err(|e| format!("cannot start `antigravity plugin install`: {e}"))?;
     cmd.arg("plugin")
         .arg("install")
         .arg(&dir)
@@ -373,7 +377,7 @@ mod tests {
         )
         .unwrap();
 
-        let mut cmd = Command::new(&script);
+        let mut cmd = std::process::Command::new(&script);
         cmd.stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null());

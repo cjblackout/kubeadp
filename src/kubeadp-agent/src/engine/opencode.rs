@@ -809,7 +809,8 @@ impl Engine for OpenCodeEngine {
             return Ok(true);
         }
         let program = self.configured_program(config);
-        let mut cmd = std::process::Command::new(&program);
+        let mut cmd = crate::core::program::engine_program(&program, &config.home, &[])
+            .map_err(|e| EngineError::Internal(format!("opencode auth list: {e}")))?;
         cmd.arg("auth")
             .arg("list")
             .stdin(std::process::Stdio::null());
@@ -897,7 +898,8 @@ impl Engine for OpenCodeEngine {
 
         let home = &config.home;
         // Sleep briefly so a PID that was already going away has exited.
-        let mut cmd = std::process::Command::new(&program);
+        let mut cmd = crate::core::program::engine_program(&program, home, &[])
+            .map_err(|e| EngineError::Internal(format!("opencode auth login: {e}")))?;
         cmd.arg("auth")
             .arg("login")
             .arg("-p")
@@ -1807,7 +1809,9 @@ fn run_opencode_models_bounded(
             Ok(true) => {}
         }
     }
-    let mut cmd = std::process::Command::new(opencode_path);
+    let mut cmd = crate::core::program::engine_program(opencode_path, home, &[]).map_err(|e| {
+        tracing::warn!(component = "engine", engine = "opencode", error = %e, action = "degraded", "the model list cannot start in the sandbox");
+    })?;
     cmd.arg("models")
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())

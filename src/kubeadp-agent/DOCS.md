@@ -173,6 +173,7 @@ Every sandboxed policy automatically applies access restrictions to host credent
 - **Antigravity Home Directory Override (`KUBEADP_ANTIGRAVITY_HOME`)**: Overrides `Config::antigravity_home` (directory holding antigravity's state and SQLite conversation store at `.gemini/antigravity-cli/conversations`) for conversation recovery and testing. Allowed across the sandbox via `KUBEADP_*`.
 - **Sandbox Home Directory Override (`KUBEADP_SANDBOX_HOME`)**: Overrides `Config::sandbox_home` (default `/home/agent`) granted `shared_rw` in sandboxed worker jobs.
 - **Per-Job XDG Data Directories**: Each sandboxed job receives its own `<state_root>/job-data/<job_id>/{data,state,cache}` directory (mode `0700`) via `XDG_DATA_HOME`, `XDG_STATE_HOME`, and `XDG_CACHE_HOME` (passed through the sandbox env filter without using `KUBEADP_SANDBOX_ENV_ALLOW`). `<state_root>/job-data` is hidden from other jobs, and only the job's own directory is granted `rw`. For `opencode`, `auth.json` and `mcp-auth.json` are copied (mode `0600`) from `KUBEADP_SANDBOX_HOME/.local/share/opencode/` at spawn; `clean` and `gc` remove the directory once the job is no longer running.
+- **Engine Programs of the Agent**: The agent starts engine programs itself for model lists, sign-in, quota, readiness and plugin installation, and tools for their version. They load configuration from the home that runs can write to, so they start in the sandbox too: writable home, no workspace, no tokens. The policies are `<state_root>/logs/program-<hash>.policy.json`.
 - **Secret Channel**: Temporary credentials pass into the sandbox via an inherited file descriptor (`secret.fd`), written to a mode `0400` private file inside the agent's private temporary directory.
 
 #### Writable paths nested under read-only paths (gVisor)
@@ -689,6 +690,8 @@ Secrets are never inline: the token comes only from `token_env` or `token_file`,
 **Fetches of the worker itself.** `start` refreshes a project's private mirror (`<repos_root>/<project>.git`) from the project's `origin`. The worker's git ignores every config file (hardened git), so a private origin gets credentials only through `KUBEADP_GIT_CREDENTIALS`: a JSON array `[{"host":"github.com","username_env":"NAME","token_env":"NAME"}]` naming environment variables (never tokens). For a fetch from an `http(s)` URL whose host (with port, case-insensitive, userinfo ignored) matches an entry whose token variable is set, git gets `-c credential.https://<host>.helper=...` reading the token from that variable at run time; other hosts, ssh remotes and local paths get nothing. The variables are not on the sandbox env allow-list, so job processes never see them.
 
 ### 6.3 Synchronization Cycle
+
+Git runs with hooks, fsmonitor and the `ext` transport disabled, with a private `HOME` (the credential cache lies there) and without the tokens in its environment. Before every cycle repo-sync writes the complete `.git/config` of the repository when it differs and removes `info/attributes`, `commondir` and `config.worktree`; a `.git` that is no directory is set up again. Changes made there by hand do not last.
 
 Each synchronization cycle executes the following steps under a per-repository file lock (`<root>/.repo-sync.lock`):
 1. Verifies the bare repository at `<root>`.
