@@ -1,5 +1,6 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
+import { formatSeconds } from '../utils/time';
 import { EngineLabel } from './EngineLabel';
 import { DisplayName } from './DisplayName';
 import { formatDateTime } from '../utils/time';
