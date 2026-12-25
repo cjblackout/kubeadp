@@ -199,7 +199,7 @@ describe('deletion confirmations', () => {
     );
     await waitFor(() => expect(screen.getByRole('button', { name: 'Delete' })).toBeInTheDocument());
     await guard(
-      'Delete CronJob',
+      'Delete Cron Job',
       'Delete',
       async (u) => u.click(screen.getByRole('button', { name: 'Delete' })),
       spy,

@@ -105,12 +105,11 @@ describe('JobsPage', () => {
     const externalChip = screen.getByText('Started by another job');
     expect(externalChip.closest('a')).toHaveAttribute('href', '/agents/test/pod-agent?session=s1');
 
-    // Submitted job (no origin label): plain "Submitted" text, not a link
-    const submitted = screen.getByText('Submitted');
-    expect(submitted.closest('a')).toBeNull();
+    // A plain job has no chip in the list.
+    expect(screen.queryByText('Submitted')).toBeNull();
   });
 
-  it('shows a tooltip for a submitted job (no origin label)', async () => {
+  it('shows a tooltip for a job of another job', async () => {
     document.cookie = 'kubeadp_namespace=test;path=/';
 
     server.use(
@@ -124,6 +123,7 @@ describe('JobsPage', () => {
               phase: 'Running',
               agentRef: { name: 'server-agent' },
               createdAt: '2026-03-31T08:00:00Z',
+              labels: { 'kubeadp.io/origin': 'external' },
             },
           ],
         })
@@ -136,7 +136,7 @@ describe('JobsPage', () => {
       expect(screen.getByText('implement-caching')).toBeInTheDocument();
     });
 
-    const chip = screen.getByText('Submitted');
+    const chip = screen.getByText('Started by another job');
     // Not a link, but focusable so the tooltip is reachable by keyboard
     expect(chip.closest('a')).toBeNull();
     expect(chip).toHaveAttribute('tabindex', '0');
@@ -145,7 +145,7 @@ describe('JobsPage', () => {
     const tooltipId = chip.closest('[aria-describedby]')?.getAttribute('aria-describedby');
     expect(tooltipId).toBeTruthy();
     const tooltip = screen.getByRole('tooltip');
-    expect(tooltip).toHaveTextContent('Submitted as a kubeadp Job');
+    expect(tooltip).toHaveTextContent('Another job started this job on the agent.');
     expect(chip.closest('[aria-describedby]')).toHaveAttribute('aria-describedby', tooltipId);
 
     // Hidden until hover or focus; keyboard focus makes it visible
