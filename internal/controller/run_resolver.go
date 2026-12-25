@@ -3,8 +3,6 @@
 package controller
 
 import (
-	"fmt"
-
 	corev1 "k8s.io/api/core/v1"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
@@ -66,6 +64,12 @@ func mergeNamedWithOrigin[T any](
 	for _, layer := range layers {
 		for _, item := range layer.items {
 			name := nameFn(item)
+			if name == "" {
+				// Unnamed entries are never merged and never replace each other.
+				items = append(items, item)
+				entries = append(entries, kubeadpv1alpha1.RunSettingEntry{Name: "", Origin: layer.origin})
+				continue
+			}
 			if idx, ok := byName[name]; ok {
 				items[idx] = item
 				entries[idx] = kubeadpv1alpha1.RunSettingEntry{Name: name, Origin: layer.origin}
@@ -86,7 +90,7 @@ func contextItemKey(c kubeadpv1alpha1.ContextItem) string {
 	if c.MountPath != "" {
 		return c.MountPath
 	}
-	return fmt.Sprintf("type:%s", c.Type)
+	return ""
 }
 
 func skillSourceKey(s kubeadpv1alpha1.SkillSource) string {

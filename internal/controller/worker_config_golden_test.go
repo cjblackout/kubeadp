@@ -46,7 +46,6 @@ func TestRenderWorkerConfigMatchesGolden(t *testing.T) {
 					HTTPS:   &kubeadpv1alpha1.ValueOrSecretRef{Value: strPtr("https://proxy.example.com:8443")},
 					NoProxy: &kubeadpv1alpha1.ValueOrSecretRef{Value: strPtr("localhost,127.0.0.1,.cluster.local")},
 				},
-				Sandbox: &kubeadpv1alpha1.WorkerSandboxConfig{},
 				Hindsight: &kubeadpv1alpha1.WorkerHindsightConfig{
 					Enabled:    boolPtr(true),
 					Tag:        "v1",

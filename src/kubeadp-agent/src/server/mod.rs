@@ -5768,6 +5768,7 @@ printf '%s\n' '{"conversation_id":"","status":"SUCCESS","response":"Gemini Model
         crate::core::job::ensure_state_store(&state).unwrap();
         let mut meta = JobMetadata {
             job_id: "cred-job".to_string(),
+            compact_before_retry: None,
             project: "p".to_string(),
             prompt: "p".to_string(),
             resolved_prompt: "p".to_string(),

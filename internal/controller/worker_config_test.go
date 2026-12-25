@@ -41,7 +41,6 @@ func TestRenderWorkerConfigGolden(t *testing.T) {
 					LiveStdin:        ptrBool(true),
 					Echo:             ptrBool(true),
 				},
-				Sandbox: &kubeadpv1alpha1.WorkerSandboxConfig{},
 			},
 		},
 	}
@@ -158,7 +157,6 @@ func TestRenderWorkerConfigValidationErrors(t *testing.T) {
 				A2A: &kubeadpv1alpha1.WorkerA2AConfig{
 					InboxTTLDurationSecs: ptrInt32(3), // Minimum 10
 				},
-				Sandbox: &kubeadpv1alpha1.WorkerSandboxConfig{},
 			},
 		},
 	}
@@ -191,9 +189,7 @@ func TestRenderWorkerConfigValidationErrors(t *testing.T) {
 func TestRenderWorkerConfigSandboxROPathsDotsInName(t *testing.T) {
 	agent := &kubeadpv1alpha1.Agent{
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Worker: &kubeadpv1alpha1.WorkerConfig{
-				Sandbox: &kubeadpv1alpha1.WorkerSandboxConfig{},
-			},
+			Worker: &kubeadpv1alpha1.WorkerConfig{},
 		},
 	}
 

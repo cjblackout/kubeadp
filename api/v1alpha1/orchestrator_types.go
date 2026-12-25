@@ -60,11 +60,6 @@ type OrchestratorInstructions struct {
 	// Global selects the key mounted as global.md.
 	// +optional
 	Global *corev1.ConfigMapKeySelector `json:"global,omitempty"`
-
-	// SessionsFrom references a ConfigMap whose keys session-<name>.md are
-	// projected to sessions/<name>.md (a ConfigMap key may not contain '/').
-	// +optional
-	SessionsFrom *ConfigMapReference `json:"sessionsFrom,omitempty"`
 }
 
 // OrchestratorSupervisor holds the global supervisor options of

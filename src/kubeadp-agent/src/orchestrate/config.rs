@@ -224,6 +224,16 @@ pub struct SessionGrants {
 }
 
 impl SessionGrants {
+    /// Converts a run-payload grants block into a `SessionGrants` so jobs and
+    /// sessions share the exact same validation and sanitization logic.
+    pub fn from_payload(p: &crate::core::run_creds::RunGrantsPayload) -> Self {
+        Self {
+            ro_paths: p.ro_paths.iter().map(PathBuf::from).collect(),
+            rw_paths: p.rw_paths.iter().map(PathBuf::from).collect(),
+            env: p.env.clone(),
+        }
+    }
+
     /// Drops every grant entry that fails validation and returns one warning per
     /// dropped entry. A forbidden or malformed grant simply is not granted; the
     /// session still starts, with strictly less access (isolation is unchanged).
@@ -321,7 +331,7 @@ impl SessionGrants {
 
 /// Validates that a granted path is absolute, not root or forbidden system dirs,
 /// and has no path traversal components.
-fn validate_grant_path(path: &Path, field: &str, session_name: &str) -> Result<(), String> {
+pub fn validate_grant_path(path: &Path, field: &str, session_name: &str) -> Result<(), String> {
     if path.as_os_str().is_empty() {
         return Err(format!(
             "Configuration error: field 'grants.{}' in session '{}' contains an empty path entry",
@@ -371,7 +381,7 @@ fn validate_grant_path(path: &Path, field: &str, session_name: &str) -> Result<(
 }
 
 /// Validates an environment variable name: valid identifier, trailing '*' allowed only.
-fn validate_grant_env_name(name: &str, session_name: &str) -> Result<(), String> {
+pub fn validate_grant_env_name(name: &str, session_name: &str) -> Result<(), String> {
     if name.is_empty() {
         return Err(format!(
             "Configuration error: field 'grants.env' in session '{}' contains empty variable name",

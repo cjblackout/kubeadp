@@ -39,6 +39,7 @@ pub fn resume_waiting_job(config: &Config, job_id: &str) -> Result<CommandOutput
         hindsight_turn_sync: None,
         prompt: None,
         credentials: None,
+        compact_before_retry: None,
     };
     run(config, &args)
 }

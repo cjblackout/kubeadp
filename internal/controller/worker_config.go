@@ -646,12 +646,6 @@ func MergeWorkerConfigs(
 				merged.A2A.InboxTTLDurationSecs = c.A2A.InboxTTLDurationSecs
 			}
 		}
-
-		if c.Sandbox != nil {
-			if merged.Sandbox == nil {
-				merged.Sandbox = &kubeadpv1alpha1.WorkerSandboxConfig{}
-			}
-		}
 	}
 
 	return merged

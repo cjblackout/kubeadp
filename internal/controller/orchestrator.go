@@ -428,19 +428,11 @@ func instructionSources(agent *kubeadpv1alpha1.Agent, sessions []kubeadpv1alpha1
 	if ins != nil && ins.Global != nil {
 		src(ins.Global.Name, ins.Global.Optional, corev1.KeyToPath{Key: ins.Global.Key, Path: "global.md"})
 	}
-	var flat []corev1.KeyToPath
 	for _, s := range sortedSessions(sessions) {
 		dst := path.Join(sessionsDirName, s.Name+".md")
-		switch {
-		case s.Spec.Instructions != nil:
+		if s.Spec.Instructions != nil {
 			src(s.Spec.Instructions.Name, s.Spec.Instructions.Optional, corev1.KeyToPath{Key: s.Spec.Instructions.Key, Path: dst})
-		case ins != nil && ins.SessionsFrom != nil:
-			flat = append(flat, corev1.KeyToPath{Key: "session-" + s.Name + ".md", Path: dst})
 		}
-	}
-	if len(flat) > 0 {
-		yes := true
-		src(ins.SessionsFrom.Name, &yes, flat...)
 	}
 	return out
 }

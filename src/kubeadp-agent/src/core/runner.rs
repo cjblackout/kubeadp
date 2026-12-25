@@ -356,6 +356,55 @@ pub fn sandboxed(
             base_policy.env_allow.push(k.clone());
         }
     }
+    // Materialize per-run settings (contexts, skills, mcpServers, instructions)
+    // into an isolated per-job home directory for the active engine.
+    let mut run_settings_env: Vec<(String, String)> = Vec::new();
+    if let Some(settings) = crate::core::run_creds::load_job_settings(&meta.job_id) {
+        let engine_name = meta
+            .engine
+            .as_deref()
+            .or(config.default_engine.as_deref())
+            .unwrap_or("opencode");
+        let run_home =
+            crate::core::job_data::job_data_dir(&config.state_root, &meta.job_id).join("home");
+        let materialized = crate::core::run_settings::materialize_run_settings(
+            engine_name,
+            &run_home,
+            &meta.worktree_path,
+            &settings,
+            &run_cred_env,
+        )?;
+        if !base_policy.rw.contains(&run_home) {
+            base_policy.rw.push(run_home);
+        }
+        for (k, v) in materialized.env {
+            if !base_policy.env_allow.contains(&k) {
+                base_policy.env_allow.push(k.clone());
+            }
+            run_settings_env.push((k, v));
+        }
+        if let Some(ref g) = settings.grants {
+            let mut sg = crate::orchestrate::config::SessionGrants::from_payload(g);
+            for warn in sg.sanitize(&meta.job_id) {
+                tracing::warn!(component = "runner", job = %meta.job_id, "{warn}");
+            }
+            for p in sg.ro_paths {
+                if !base_policy.ro.contains(&p) {
+                    base_policy.ro.push(p);
+                }
+            }
+            for p in sg.rw_paths {
+                if !base_policy.rw.contains(&p) {
+                    base_policy.rw.push(p);
+                }
+            }
+            for e in sg.env {
+                if !base_policy.env_allow.contains(&e) {
+                    base_policy.env_allow.push(e);
+                }
+            }
+        }
+    }
 
     // The git hardening variables the worker sets for every git call in a job
     // worktree (`git_hardening_env`) only reach the in-sandbox git when the
@@ -434,6 +483,9 @@ pub fn sandboxed(
         );
     }
     for (k, v) in run_cred_env {
+        cmd.env(k, v);
+    }
+    for (k, v) in run_settings_env {
         cmd.env(k, v);
     }
 

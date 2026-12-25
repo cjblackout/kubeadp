@@ -203,12 +203,6 @@ type WorkerA2AConfig struct {
 	InboxTTLDurationSecs *int32 `json:"inboxTtlSecs,omitempty"`
 }
 
-// WorkerSandboxConfig defines sandbox read-only paths and environment allowlist.
-// WorkerSandboxConfig configures sandbox behavior for the worker.
-// Per-run path and environment grants moved to Project/Job/AgentSession spec.grants.
-type WorkerSandboxConfig struct {
-}
-
 // WorkerConfig defines typed configuration for the kubeadp-agent worker daemon,
 // mirroring SPEC 9.2 [common] and [worker] configuration keys.
 // All fields are optional. Secrets are never stored inline.
@@ -277,10 +271,6 @@ type WorkerConfig struct {
 	// A2A defines Agent-to-Agent protocol configuration.
 	// +optional
 	A2A *WorkerA2AConfig `json:"a2a,omitempty"`
-
-	// Sandbox defines sandbox read-only paths and allowed environment variables.
-	// +optional
-	Sandbox *WorkerSandboxConfig `json:"sandbox,omitempty"`
 }
 
 // WorkerCapacityStatus reflects worker job capacity.

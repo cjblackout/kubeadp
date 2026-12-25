@@ -5554,10 +5554,6 @@ spec:
                           Maps to [worker] remote_control / AGENT_RUN_REMOTE_CONTROL.
                         type: boolean
                     type: object
-                  sandbox:
-                    description: Sandbox defines sandbox read-only paths and allowed
-                      environment variables.
-                    type: object
                   shutdownGraceSecs:
                     description: |-
                       ShutdownGraceSecs specifies graceful shutdown period in seconds for job processes.

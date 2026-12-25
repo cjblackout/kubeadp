@@ -6,12 +6,15 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
+	"net/http"
 	"path"
 	"regexp"
 	"sort"
@@ -36,14 +39,16 @@ const (
 	// runCredsFeature is the daemon capability that accepts per-run credentials.
 	runCredsFeature = "run.credentials"
 
-	runCredsReasonDelivered      = "Delivered"
-	runCredsReasonUnsupported    = "Unsupported"
-	runCredsReasonSecretNotFound = "SecretNotFound"
-	runCredsReasonKeyMissing     = "SecretKeyMissing"
-	runCredsReasonInvalid        = "InvalidCredential"
-	runCredsReasonDeliveryFailed = "DeliveryFailed"
-	runCredsReasonRevoked        = "Revoked"
-	runCredsReasonMountUnsupp    = "MountPathUnsupported"
+	runCredsReasonDelivered       = "Delivered"
+	runCredsReasonUnsupported     = "Unsupported"
+	runCredsReasonSecretNotFound  = "SecretNotFound"
+	runCredsReasonKeyMissing      = "SecretKeyMissing"
+	runCredsReasonInvalid         = "InvalidCredential"
+	runCredsReasonDeliveryFailed  = "DeliveryFailed"
+	runCredsReasonRevoked         = "Revoked"
+	runCredsReasonMountUnsupp     = "MountPathUnsupported"
+	runCredsReasonPayloadTooLarge = "PayloadTooLarge"
+	runCredsReasonSettingsInvalid = "SettingsInvalid"
 
 	runCredsHashAnnotation   = "kubeadp.io/credentials-hash"
 	runCredsBootIDAnnotation = "kubeadp.io/credentials-boot-id"
@@ -412,9 +417,6 @@ func loadProjectCredentials(ctx context.Context, c client.Reader, namespace, pro
 	}
 	var p kubeadpv1alpha1.Project
 	if err := c.Get(ctx, types.NamespacedName{Namespace: namespace, Name: projectName}, &p); err != nil {
-		if apierrors.IsNotFound(err) {
-			return nil, nil
-		}
 		return nil, err
 	}
 	return p.Spec.Credentials, nil
@@ -720,4 +722,210 @@ func (r *JobReconciler) resolveJobRetryCreds(
 		return nil, "", resolveErr
 	}
 	return &payload, hash, nil
+}
+
+// fetchURLContextBytes fetches a URL context in the operator with timeout and size bound.
+func fetchURLContextBytes(ctx context.Context, c client.Reader, namespace string, u *kubeadpv1alpha1.URLContext) ([]byte, error) {
+	if u == nil || u.Source == "" {
+		return nil, errors.New("url context has no source")
+	}
+	timeout := 30 * time.Second
+	if u.Timeout != nil && *u.Timeout > 0 {
+		timeout = time.Duration(*u.Timeout) * time.Second
+	}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	if u.InsecureSkipTLSVerify {
+		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // user explicitly requested insecureSkipTLSVerify
+	}
+	hc := &http.Client{Timeout: timeout, Transport: transport}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.Source, nil)
+	if err != nil {
+		return nil, err
+	}
+	for k, v := range u.Headers {
+		req.Header.Set(k, v)
+	}
+	if u.SecretRef != nil && u.SecretRef.Name != "" {
+		var secret corev1.Secret
+		if err := c.Get(ctx, types.NamespacedName{Namespace: namespace, Name: u.SecretRef.Name}, &secret); err != nil {
+			return nil, fmt.Errorf("url secret %q: %w", u.SecretRef.Name, err)
+		}
+		if tok := strings.TrimSpace(string(secret.Data["token"])); tok != "" {
+			req.Header.Set("Authorization", "Bearer "+tok)
+		} else if user, ok := secret.Data["username"]; ok {
+			req.SetBasicAuth(string(user), string(secret.Data["password"]))
+		}
+	}
+	resp, err := hc.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close() //nolint:errcheck
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("url %q returned HTTP %d", u.Source, resp.StatusCode)
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, kubeadp.MaxRunCredsPayloadBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > kubeadp.MaxRunCredsPayloadBytes {
+		return nil, fmt.Errorf("url %q content exceeds limit of %d bytes", u.Source, kubeadp.MaxRunCredsPayloadBytes)
+	}
+	return data, nil
+}
+
+// populateRunSettingsPayload resolves all run settings (grants, contexts/files,
+// skills, mcpServers, instructions) into the unified RunCredsPayload and enforces
+// MaxRunCredsPayloadBytes. Reuses context_processor.go and skill_processor.go.
+func populateRunSettingsPayload(
+	ctx context.Context,
+	c client.Reader,
+	namespace string,
+	resolved ResolvedRunSettings,
+	payload *kubeadp.RunCredsPayload,
+) (string, error) {
+	if resolved.Grants != nil {
+		payload.Grants = &kubeadp.RunGrantsPayload{
+			ROPaths: append([]string(nil), resolved.Grants.ROPaths...),
+			RWPaths: append([]string(nil), resolved.Grants.RWPaths...),
+			Env:     append([]string(nil), resolved.Grants.Env...),
+		}
+	}
+
+	// Contexts / files: reuse resolveContextItemFromReader; operator reads
+	// ConfigMaps, texts, and URLs and sends content. Git sources go by metadata.
+	for i := range resolved.Contexts {
+		item := resolved.Contexts[i]
+		name := defaultString(item.Name, fmt.Sprintf("context-%d", i+1))
+		if item.Type == kubeadpv1alpha1.ContextTypeURL && item.URL != nil {
+			raw, err := fetchURLContextBytes(ctx, c, namespace, item.URL)
+			if err != nil {
+				return runCredsReasonSettingsInvalid, fmt.Errorf("context %q: %w", name, err)
+			}
+			enc := base64.StdEncoding.EncodeToString(raw)
+			var mode int32
+			if item.FileMode != nil {
+				mode = *item.FileMode
+			}
+			payload.Files = append(payload.Files, kubeadp.RunFileEntry{
+				Name:       name,
+				MountPath:  item.MountPath,
+				ContentB64: &enc,
+				FileMode:   mode,
+			})
+			continue
+		}
+		rc, dm, gm, err := resolveContextItemFromReader(c, ctx, &item, namespace, "")
+		if err != nil {
+			return runCredsReasonSettingsInvalid, fmt.Errorf("context %q: %w", name, err)
+		}
+		switch {
+		case dm != nil:
+			var cm corev1.ConfigMap
+			if err := c.Get(ctx, types.NamespacedName{Namespace: namespace, Name: dm.configMapName}, &cm); err != nil {
+				if dm.optional && apierrors.IsNotFound(err) {
+					continue
+				}
+				return runCredsReasonSettingsInvalid, fmt.Errorf("context %q: %w", name, err)
+			}
+			keys := make([]string, 0, len(cm.Data))
+			for k := range cm.Data {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+			for _, k := range keys {
+				enc := base64.StdEncoding.EncodeToString([]byte(cm.Data[k]))
+				payload.Files = append(payload.Files, kubeadp.RunFileEntry{
+					Name:       name + "-" + k,
+					MountPath:  path.Join(dm.dirPath, k),
+					ContentB64: &enc,
+				})
+			}
+		case gm != nil:
+			payload.Files = append(payload.Files, kubeadp.RunFileEntry{
+				Name:      name,
+				MountPath: item.MountPath,
+				Git: &kubeadp.RunGitSource{
+					Repository:        gm.repository,
+					Ref:               gm.ref,
+					Path:              gm.repoPath,
+					Depth:             int32(gm.depth),
+					RecurseSubmodules: gm.recurseSubmodules,
+				},
+			})
+		case rc != nil:
+			enc := base64.StdEncoding.EncodeToString([]byte(rc.content))
+			var mode int32
+			if item.FileMode != nil {
+				mode = *item.FileMode
+			}
+			payload.Files = append(payload.Files, kubeadp.RunFileEntry{
+				Name:       name,
+				MountPath:  item.MountPath,
+				ContentB64: &enc,
+				FileMode:   mode,
+			})
+		}
+	}
+
+	// Skills: reuse processSkills so git metadata matches Agent skills exactly.
+	if len(resolved.Skills) > 0 {
+		skillGMs, _ := processSkills(resolved.Skills)
+		for i, gm := range skillGMs {
+			skillName := resolved.Skills[i].Name
+			payload.Skills = append(payload.Skills, kubeadp.RunSkillEntry{
+				Name: skillName,
+				Git: &kubeadp.RunGitSource{
+					Repository:        gm.repository,
+					Ref:               gm.ref,
+					Path:              gm.repoPath,
+					Depth:             int32(gm.depth),
+					RecurseSubmodules: gm.recurseSubmodules,
+					Names:             append([]string(nil), gm.names...),
+				},
+			})
+		}
+	}
+
+	// MCP servers: reuse extractNpmPackageName.
+	for _, m := range resolved.MCPServers {
+		payload.MCPServers = append(payload.MCPServers, kubeadp.RunMCPServerEntry{
+			Name:    m.Name,
+			Package: extractNpmPackageName(m.Package),
+			Args:    append([]string(nil), m.Args...),
+			Env:     maps.Clone(m.Env),
+		})
+	}
+
+	// Instructions: read each ConfigMapKeySelector in resolved join order.
+	for i, sel := range resolved.Instructions {
+		if sel == nil || sel.Name == "" || sel.Key == "" {
+			continue
+		}
+		content, err := getConfigMapKeyFromReader(c, ctx, namespace, sel.Name, sel.Key, sel.Optional)
+		if err != nil {
+			return runCredsReasonSettingsInvalid, fmt.Errorf("instructions[%d]: %w", i, err)
+		}
+		if content == "" {
+			continue
+		}
+		origin := ""
+		if resolved.Status != nil && i < len(resolved.Status.InstructionsOrigins) {
+			origin = string(resolved.Status.InstructionsOrigins[i])
+		}
+		payload.Instructions = append(payload.Instructions, kubeadp.RunInstructionEntry{
+			Origin:  origin,
+			Content: content,
+		})
+	}
+
+	// Enforce payload size limit with a clear condition.
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		return runCredsReasonSettingsInvalid, fmt.Errorf("encode run payload: %w", err)
+	}
+	if len(encoded) > kubeadp.MaxRunCredsPayloadBytes {
+		return runCredsReasonPayloadTooLarge, fmt.Errorf("run payload size %d bytes exceeds limit of %d bytes", len(encoded), kubeadp.MaxRunCredsPayloadBytes)
+	}
+	return "", nil
 }

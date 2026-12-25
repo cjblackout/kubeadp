@@ -815,19 +815,6 @@ spec:
                         - key
                         type: object
                         x-kubernetes-map-type: atomic
-                      sessionsFrom:
-                        description: |-
-                          SessionsFrom references a ConfigMap whose keys session-<name>.md are
-                          projected to sessions/<name>.md (a ConfigMap key may not contain '/').
-                        properties:
-                          name:
-                            description: Name of the ConfigMap.
-                            maxLength: 253
-                            minLength: 1
-                            type: string
-                        required:
-                        - name
-                        type: object
                     type: object
                   preview:
                     description: Preview exposes a port range on the Service <agent>-preview.
@@ -6069,19 +6056,6 @@ spec:
                         - key
                         type: object
                         x-kubernetes-map-type: atomic
-                      sessionsFrom:
-                        description: |-
-                          SessionsFrom references a ConfigMap whose keys session-<name>.md are
-                          projected to sessions/<name>.md (a ConfigMap key may not contain '/').
-                        properties:
-                          name:
-                            description: Name of the ConfigMap.
-                            maxLength: 253
-                            minLength: 1
-                            type: string
-                        required:
-                        - name
-                        type: object
                     type: object
                   preview:
                     description: Preview exposes a port range on the Service <agent>-preview.
@@ -6562,10 +6536,6 @@ spec:
                           Enabled enables or disables remote control.
                           Maps to [worker] remote_control / AGENT_RUN_REMOTE_CONTROL.
                         type: boolean
-                    type: object
-                  sandbox:
-                    description: Sandbox defines sandbox read-only paths and allowed
-                      environment variables.
                     type: object
                   shutdownGraceSecs:
                     description: |-

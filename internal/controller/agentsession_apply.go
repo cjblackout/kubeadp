@@ -287,6 +287,10 @@ func (r *AgentSessionReconciler) reconcileSessionLiveApply(
 	session.Status.AppliedAt = &now
 	session.Status.Source = "api"
 	session.Status.LastAppliedRepo, session.Status.LastAppliedInstructions = encodeSessionRollSpec(session.Spec.Repo, session.Spec.Instructions)
+	// Stored on AgentSession.status.effective only after the daemon confirms apply.
+	if applyBody.effectiveStatus != nil {
+		session.Status.Effective = applyBody.effectiveStatus
+	}
 	if applyBody.AccessToken != nil {
 		// The apply carried a fresh token; without its record the next
 		// reconcile delivers a new one. The caller persists the condition.

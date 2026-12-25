@@ -180,6 +180,77 @@ fn fetch_repository(worktree: &Path, repo: &ContextRepository, scratch: &Path) -
         .with_context(|| format!("Failed to copy context to {}", target.display()))
 }
 
+/// Fetches a [`crate::core::run_creds::RunGitSource`] into `dest` using
+/// hardened git and the daemon's per-host credential configuration (same
+/// mechanism as `repo-sync`).
+pub fn fetch_git_source_to(
+    dest: &Path,
+    src: &crate::core::run_creds::RunGitSource,
+    scratch: &Path,
+) -> Result<()> {
+    let git_ref = if src.git_ref.is_empty() {
+        "HEAD"
+    } else {
+        src.git_ref.as_str()
+    };
+    if src.repository.starts_with('-') || git_ref.starts_with('-') {
+        return Err(invalid(format!("Invalid repository '{}'", src.repository)));
+    }
+    let credentials = crate::core::repos::credential_config_args(&src.repository);
+    let depth_arg = match src.depth {
+        Some(0) => None,
+        Some(d) => Some(format!("--depth={d}")),
+        None => Some("--depth=1".to_string()),
+    };
+    git(scratch, &[], &["init", "-q"])?;
+    let mut fetch_args = vec!["fetch", "-q"];
+    if let Some(ref d) = depth_arg {
+        fetch_args.push(d.as_str());
+    }
+    fetch_args.push(&src.repository);
+    fetch_args.push(git_ref);
+    git(scratch, &credentials, &fetch_args)
+        .and_then(|()| git(scratch, &[], &["checkout", "-q", "FETCH_HEAD"]))
+        .and_then(|()| {
+            if !src.recurse_submodules {
+                return Ok(());
+            }
+            git(scratch, &[], &["remote", "add", "origin", &src.repository])?;
+            let mut sub_args = vec!["submodule", "-q", "update", "--init", "--recursive"];
+            if let Some(ref d) = depth_arg {
+                sub_args.push(d.as_str());
+            }
+            git(scratch, &credentials, &sub_args)
+        })
+        .map_err(|e| invalid(format!("Cannot fetch repository {}: {e}", src.repository)))?;
+    let _ = std::fs::remove_dir_all(scratch.join(".git"));
+    let sub = src.path.trim_matches('/');
+    let source = if sub.is_empty() {
+        scratch.to_path_buf()
+    } else {
+        scratch.join(relative(sub)?)
+    };
+    if !source
+        .canonicalize()
+        .is_ok_and(|p| scratch.canonicalize().is_ok_and(|root| p.starts_with(root)))
+    {
+        return Err(invalid(format!(
+            "Repository {} has no path '{}'",
+            src.repository, src.path
+        )));
+    }
+    if let Some(parent) = dest.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    match std::fs::symlink_metadata(dest) {
+        Ok(meta) if meta.is_dir() => std::fs::remove_dir_all(dest)?,
+        Ok(_) => std::fs::remove_file(dest)?,
+        Err(_) => {}
+    }
+    crate::core::git::copy_tree_entry(&source, dest)
+        .with_context(|| format!("Failed to copy repository contents to {}", dest.display()))
+}
+
 /// A quoted value of a curl config file.
 fn curl_quote(value: &str) -> Result<String> {
     if value.contains(['\n', '\r']) {

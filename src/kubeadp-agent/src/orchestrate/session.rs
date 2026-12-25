@@ -1293,6 +1293,23 @@ fn run_session_iteration(
                     rw_paths: g.rw_paths.clone(),
                     env: g.env.clone(),
                 });
+        // When the session itself declares no grants, apply the effective
+        // grants delivered from the Project through the unified per-run payload.
+        if grants_cfg.is_none() {
+            if let Some(settings) = crate::core::run_creds::load_session_settings(&session.name) {
+                if let Some(ref g) = settings.grants {
+                    let mut sg = crate::orchestrate::config::SessionGrants::from_payload(g);
+                    for warn in sg.sanitize(&session.name) {
+                        log_event(&session.name, &warn);
+                    }
+                    grants_cfg = Some(crate::sandbox::policy::GrantsConfig {
+                        ro_paths: sg.ro_paths,
+                        rw_paths: sg.rw_paths,
+                        env: sg.env,
+                    });
+                }
+            }
+        }
         // The session's own `env` entries and engine launch-plan env entries
         // (e.g. per-session `OPENCODE_SERVER_PASSWORD`) are explicit choices:
         // their names pass the sandbox env filter without a separate grant.
@@ -1381,6 +1398,36 @@ fn run_session_iteration(
             for (k, _) in &sess_cred_env {
                 if !bp.env_allow.contains(k) {
                     bp.env_allow.push(k.clone());
+                }
+            }
+            if let Some(settings) = crate::core::run_creds::load_session_settings(&session.name) {
+                let run_home = state_root
+                    .join("session-data")
+                    .join(&session.name)
+                    .join("home");
+                match crate::core::run_settings::materialize_run_settings(
+                    engine.as_str(),
+                    &run_home,
+                    &session.workdir,
+                    &settings,
+                    &sess_cred_env,
+                ) {
+                    Ok(materialized) => {
+                        if !bp.rw.contains(&run_home) {
+                            bp.rw.push(run_home);
+                        }
+                        for (k, _) in &materialized.env {
+                            if !bp.env_allow.contains(k) {
+                                bp.env_allow.push(k.clone());
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        log_event(
+                            &session.name,
+                            &format!("failed to materialize run settings: {e}"),
+                        );
+                    }
                 }
             }
             bp
@@ -1479,6 +1526,24 @@ fn run_session_iteration(
     }
     for (k, v) in crate::core::run_creds::load_session_env(&session.name) {
         cmd.env(k, v);
+    }
+    if let Some(settings) = crate::core::run_creds::load_session_settings(&session.name) {
+        let sess_cred_env = crate::core::run_creds::load_session_env(&session.name);
+        let run_home = state_root
+            .join("session-data")
+            .join(&session.name)
+            .join("home");
+        if let Ok(materialized) = crate::core::run_settings::materialize_run_settings(
+            engine.as_str(),
+            &run_home,
+            &session.workdir,
+            &settings,
+            &sess_cred_env,
+        ) {
+            for (k, v) in materialized.env {
+                cmd.env(k, v);
+            }
+        }
     }
 
     // phase 1 (a2a builds): name the session's durable A2A inbox for

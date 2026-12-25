@@ -3,10 +3,14 @@
 package controller
 
 import (
+	"context"
 	"reflect"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 )
@@ -118,5 +122,42 @@ func TestResolveRunSettingsTable(t *testing.T) {
 				t.Fatalf("instructionsOrigins = %+v, want %+v", got.Status.InstructionsOrigins, tc.wantInstOrigins)
 			}
 		})
+	}
+}
+
+func TestLoadProjectCredentialsErrorsOnMissingProject(t *testing.T) {
+	scheme := runtime.NewScheme()
+	if err := kubeadpv1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatalf("add scheme: %v", err)
+	}
+	c := fake.NewClientBuilder().WithScheme(scheme).Build()
+	_, err := loadProjectCredentials(context.Background(), c, "default", "missing-proj")
+	if err == nil || !apierrors.IsNotFound(err) {
+		t.Fatalf("expected NotFound error for missing project, got %v", err)
+	}
+}
+
+func TestUnnamedContextsAreNeverMerged(t *testing.T) {
+	got := resolveRunSettings(RunSettingsInput{
+		RunOrigin: kubeadpv1alpha1.RunSettingOriginJob,
+		ProjectContexts: []kubeadpv1alpha1.ContextItem{
+			{Type: kubeadpv1alpha1.ContextTypeText, Text: "first"},
+		},
+		RunContexts: []kubeadpv1alpha1.ContextItem{
+			{Type: kubeadpv1alpha1.ContextTypeText, Text: "second"},
+			{Type: kubeadpv1alpha1.ContextTypeText, Text: "third"},
+		},
+	})
+	if len(got.Contexts) != 3 {
+		t.Fatalf("expected all 3 unnamed contexts to be kept, got %d: %+v", len(got.Contexts), got.Contexts)
+	}
+	if got.Contexts[0].Text != "first" || got.Contexts[1].Text != "second" || got.Contexts[2].Text != "third" {
+		t.Fatalf("unexpected join order: %+v", got.Contexts)
+	}
+	if len(got.Status.Contexts) != 3 ||
+		got.Status.Contexts[0].Origin != kubeadpv1alpha1.RunSettingOriginProject ||
+		got.Status.Contexts[1].Origin != kubeadpv1alpha1.RunSettingOriginJob ||
+		got.Status.Contexts[2].Origin != kubeadpv1alpha1.RunSettingOriginJob {
+		t.Fatalf("unexpected origins: %+v", got.Status.Contexts)
 	}
 }

@@ -267,7 +267,10 @@ func TestReconcileRunCredsDeliverRenewAndKeepAnnotationWhenUnreachable(t *testin
 		},
 		Status: kubeadpv1alpha1.JobExecutionStatus{JobID: "wjob-1", Phase: kubeadpv1alpha1.JobPhaseRunning},
 	}
-	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(job).WithObjects(sec, agent, job).Build()
+	proj := &kubeadpv1alpha1.Project{
+		ObjectMeta: metav1.ObjectMeta{Name: "proj-a", Namespace: "default"},
+	}
+	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(job).WithObjects(sec, proj, agent, job).Build()
 	worker, err := kubeadp.New(fw.URL(), "worker-token")
 	if err != nil {
 		t.Fatalf("kubeadp.New: %v", err)
@@ -387,7 +390,10 @@ func TestRetrySendsCredentialsInlineAndDoesNotHit409Put(t *testing.T) {
 		},
 		Status: kubeadpv1alpha1.JobExecutionStatus{JobID: "wjob-ret", Phase: kubeadpv1alpha1.JobPhaseCompleted},
 	}
-	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(job).WithObjects(sec, agent, job).Build()
+	proj := &kubeadpv1alpha1.Project{
+		ObjectMeta: metav1.ObjectMeta{Name: "proj-a", Namespace: "default"},
+	}
+	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(job).WithObjects(sec, proj, agent, job).Build()
 	fw.AddJob(&kubeadp.Job{JobID: "wjob-ret", Status: "done", Project: "proj-a"})
 
 	wc, err := kubeadp.New(fw.URL(), "worker-token")

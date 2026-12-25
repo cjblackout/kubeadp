@@ -152,7 +152,6 @@ func TestAgentWorkerConfigJSONRoundTrip(t *testing.T) {
 					LiveStdin:        ptrBool(true),
 					Echo:             ptrBool(true),
 				},
-				Sandbox: &WorkerSandboxConfig{},
 			},
 		},
 		Status: AgentStatus{
@@ -262,7 +261,6 @@ func TestCRDYAMLsContainCELRulesAndEnums(t *testing.T) {
 				"opencode",
 				"antigravity",
 				"claude-code",
-				"roPaths entries must be absolute paths without",
 			} {
 				if !contains(content, exp) {
 					t.Errorf("%s missing expected token %q", rel, exp)

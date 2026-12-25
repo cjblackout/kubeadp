@@ -477,9 +477,10 @@ func (r *AgentSessionReconciler) reconcileSessionAccessToken(
 // of the session configuration and never enters its hash.
 type sessionApplyRequest struct {
 	supervisorSession
-	AccessToken *kubeadp.AccessTokenSpec `json:"access_token,omitempty"`
-	Credentials *kubeadp.RunCredsPayload `json:"credentials,omitempty"`
-	credsHash   string
+	AccessToken     *kubeadp.AccessTokenSpec `json:"access_token,omitempty"`
+	Credentials     *kubeadp.RunCredsPayload `json:"credentials,omitempty"`
+	credsHash       string
+	effectiveStatus *kubeadpv1alpha1.RunEffectiveSettings
 }
 
 // sessionApplyBody renders the apply payload of a session. A session with
@@ -529,27 +530,46 @@ func (r *AgentSessionReconciler) sessionApplyBody(
 	}
 	if session.Spec.Project != "" {
 		var proj kubeadpv1alpha1.Project
-		if err := r.Get(ctx, types.NamespacedName{Namespace: session.Namespace, Name: session.Spec.Project}, &proj); err == nil {
-			resolved := resolveRunSettings(RunSettingsInput{
-				RunOrigin:           kubeadpv1alpha1.RunSettingOriginSession,
-				ProjectGrants:       proj.Spec.Grants,
-				RunGrants:           session.Spec.Grants,
-				ProjectCredentials:  proj.Spec.Credentials,
-				RunCredentials:      session.Spec.Credentials,
-				AgentContexts:       agent.Spec.Contexts,
-				ProjectContexts:     projectContexts(&proj),
-				RunContexts:         session.Spec.Contexts,
-				AgentSkills:         agent.Spec.Skills,
-				ProjectSkills:       projectSkills(&proj),
-				RunSkills:           session.Spec.Skills,
-				AgentMCPServers:     agent.Spec.MCPServers,
-				ProjectMCPServers:   proj.Spec.MCPServers,
-				RunMCPServers:       session.Spec.MCPServers,
-				ProjectInstructions: proj.Spec.Instructions,
-				RunInstructions:     session.Spec.Instructions,
-			})
-			session.Status.Effective = resolved.Status
+		if err := r.Get(ctx, types.NamespacedName{Namespace: session.Namespace, Name: session.Spec.Project}, &proj); err != nil {
+			reason := "ProjectReadError"
+			if apierrors.IsNotFound(err) {
+				reason = "ProjectNotFound"
+			}
+			sessionRunCredsRun(session).setCondition(metav1.ConditionFalse, reason,
+				fmt.Sprintf("Cannot read Project %q: %v", session.Spec.Project, err))
+			return body, fmt.Errorf("cannot read Project %q: %w", session.Spec.Project, err)
 		}
+		resolved := resolveRunSettings(RunSettingsInput{
+			RunOrigin:           kubeadpv1alpha1.RunSettingOriginSession,
+			ProjectGrants:       proj.Spec.Grants,
+			RunGrants:           session.Spec.Grants,
+			ProjectCredentials:  proj.Spec.Credentials,
+			RunCredentials:      session.Spec.Credentials,
+			AgentContexts:       agent.Spec.Contexts,
+			ProjectContexts:     projectContexts(&proj),
+			RunContexts:         session.Spec.Contexts,
+			AgentSkills:         agent.Spec.Skills,
+			ProjectSkills:       projectSkills(&proj),
+			RunSkills:           session.Spec.Skills,
+			AgentMCPServers:     agent.Spec.MCPServers,
+			ProjectMCPServers:   proj.Spec.MCPServers,
+			RunMCPServers:       session.Spec.MCPServers,
+			ProjectInstructions: proj.Spec.Instructions,
+			RunInstructions:     session.Spec.Instructions,
+		})
+		payload := body.Credentials
+		if payload == nil {
+			payload = &kubeadp.RunCredsPayload{Items: []kubeadp.RunCredEntry{}}
+		}
+		if reason, err := populateRunSettingsPayload(ctx, r.Client, session.Namespace, resolved, payload); err != nil {
+			sessionRunCredsRun(session).setCondition(metav1.ConditionFalse, reason, err.Error())
+			return body, err
+		}
+		if !payload.IsEmpty() {
+			body.Credentials = payload
+		}
+		// Hold effectiveStatus until the daemon confirms the live apply.
+		body.effectiveStatus = resolved.Status
 	}
 	return body, nil
 }
