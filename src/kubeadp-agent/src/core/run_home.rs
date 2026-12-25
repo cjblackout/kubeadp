@@ -107,8 +107,9 @@ const SIGN_IN: &[&str] = &[
 /// Files that belong to one run and are not taken over from the agent.
 const NOT_COPIED: &[&str] = &[".gemini/antigravity-cli/cache/last_conversations.json"];
 
-/// Larger files are data, no configuration.
-const MAX_COPY_BYTES: u64 = 1024 * 1024;
+/// Larger files are data, no configuration. The `.claude.json` of a busy agent
+/// reaches some megabytes; without it Claude Code shows its first-start screens.
+const MAX_COPY_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_SIGN_IN_BYTES: u64 = 64 * 1024;
 
 /// The prepared home of a run and what it may use outside of it.
