@@ -2863,7 +2863,7 @@ mod tests {
 
         let supervisor_config = SupervisorConfig::default();
         let saved_home = std::env::var("HOME").ok();
-        std::env::set_var("HOME", &root);
+        std::env::set_var("HOME", root);
         let cfg_path = root.join(".claude.json");
         let settings_path = root.join(".claude").join("settings.json");
 

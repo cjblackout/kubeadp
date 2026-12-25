@@ -11,6 +11,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	authv1 "k8s.io/api/authentication/v1"
+	authzv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -98,8 +99,8 @@ func newRunStartFixture(t *testing.T, grantJobsStart, sarAllowed bool) (*JobHand
 
 	cs := fake.NewSimpleClientset()
 	cs.PrependReactor("create", "subjectaccessreviews", func(action kubetesting.Action) (bool, runtime.Object, error) {
-		sar := action.(kubetesting.CreateAction).GetObject().(*authv1.SubjectAccessReview)
-		sar.Status = authv1.SubjectAccessReviewStatus{Allowed: sarAllowed}
+		sar := action.(kubetesting.CreateAction).GetObject().(*authzv1.SubjectAccessReview)
+		sar.Status = authzv1.SubjectAccessReviewStatus{Allowed: sarAllowed}
 		return true, sar, nil
 	})
 

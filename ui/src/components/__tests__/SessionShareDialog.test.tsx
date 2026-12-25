@@ -99,8 +99,7 @@ describe('SessionShareDialog', () => {
     await user.click(screen.getByRole('button', { name: 'Disable Share Link' }));
     expect(deleteSpy).not.toHaveBeenCalled();
 
-    const dialogs = screen.getAllByRole('dialog');
-    const confirmDialog = dialogs[dialogs.length - 1];
+    const confirmDialog = screen.getByRole('alertdialog');
     await user.click(within(confirmDialog).getByRole('button', { name: 'Disable Share Link' }));
     await waitFor(() => expect(deleteSpy).toHaveBeenCalledWith('default', 'sess-1'));
   });

@@ -751,8 +751,9 @@ impl KubeadpCli {
                             &allowed_ips,
                             allow_typing,
                         );
-                        let path = format!("/api/v1/namespaces/{}/agentsessions/{}/share", ns, name);
-                        let _ = client.post_json(&path, Some(body))?;
+                        let path =
+                            format!("/api/v1/namespaces/{}/agentsessions/{}/share", ns, name);
+                        client.post_json(&path, Some(&body))?;
                         let v = client.get_json(&path)?;
                         if self.global_opts.json || output == "json" {
                             println!("{}", serde_json::to_string_pretty(&v)?);
@@ -768,7 +769,8 @@ impl KubeadpCli {
                                 name
                             ),
                         )?;
-                        let path = format!("/api/v1/namespaces/{}/agentsessions/{}/share", ns, name);
+                        let path =
+                            format!("/api/v1/namespaces/{}/agentsessions/{}/share", ns, name);
                         let v = client.delete_json(&path)?;
                         if self.global_opts.json || output == "json" {
                             println!("{}", serde_json::to_string_pretty(&v)?);
@@ -2052,8 +2054,8 @@ mod session_share_cli_tests {
             other => panic!("unexpected command: {other:?}"),
         }
 
-        let un = KubeadpCli::try_parse_from(["kubeadp-cli", "session", "unshare", "sess-a"])
-            .unwrap();
+        let un =
+            KubeadpCli::try_parse_from(["kubeadp-cli", "session", "unshare", "sess-a"]).unwrap();
         assert!(matches!(
             un.command,
             TopCommand::Session {
