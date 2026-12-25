@@ -461,6 +461,15 @@ When adding custom RBAC, ensure the controller has `agents/finalizers` permissio
 
 The controller creates one Secret per Agent, `<agent>-kubeadp`, owned by the Agent, with a single random key `api-token` (the bearer token of the worker's `/api/v1` API). The Secret is generated once and never rotated or overwritten by reconcile; it is read only by the controller, the kubeadp server and that Agent. There is no shared team or peer-group Secret.
 
+| Caller | Target | Credential | Allowed Endpoints |
+|---|---|---|---|
+| Controller / kubeadp server | Agent `/api/v1/*` and `/api/v1/a2a/deliver` | That Agent's own `<agent>-kubeadp` `api-token` | All operator routes on that Agent only (`401` for any other Agent's token or a `kubeadp-server`/`kubeadp-mesh` JWT) |
+| Run (session or job) | kubeadp server `POST /api/v1/namespaces/{ns}/jobs` | Run's pod-bound `kubeadp-mesh` ServiceAccount token | Create jobs in its own namespace, impersonating the run SA (`jobs:start` policy + `create` on `jobs`; restricted options/contexts checked against starter or ConfigMap SAR) |
+| Run (session or job) | kubeadp server `/api/v1/a2a/v1/{directory,messages,read,audit}` | Agent's pod-bound `kubeadp-mesh` token | A2A mesh routes authorized by `A2APolicy` |
+| Run (session or job) | Own Agent HTTP listener (`127.0.0.1`) | Run token | Only `/a2a-inbox/{peek,claim,mark-injected}` (and Unix delivery socket for MCP/hooks); everything else returns `403` (`401` without a token) |
+| User / `kubeadp-cli` | kubeadp server `/api/v1/*` | Kubernetes bearer token or OIDC session cookie + CSRF header | Routes authorized by `SubjectAccessReview` (`RouteAuthzTable`) |
+| Probes | Agent `/healthz`, `/readyz` | None | Liveness and readiness only |
+
 - The server Pod (the worker) mounts both keys read-only at `/etc/kubeadp` (`KUBEADP_API_TOKEN_FILE`, `KUBEADP_JOBSET_ROOT_KEY_FILE`). A Job is one job on the worker, so the `api-token` is only ever held by the server Pod; the jobset root key never leaves it.
 - **Jobset peer file reads**: members of the same jobset may read-only inspect each other's job worktrees via `GET /api/v1/jobs/{job_id}/files`, `/cat`, and `/diff` (or the `peer_files` / `peer_cat` MCP tools). Cross-jobset requests are refused (`403 jobset_route_forbidden`), path traversal is rejected, responses are size-capped and secret-masked, every read is audit-logged without content, and the sandbox continues to deny direct disk access to sibling worktrees.
 - The controller and the kubeadp server read the token from the Secret to query job results and to proxy requests to the worker. The server adds the bearer header itself; the token is never forwarded to the browser, written to logs, events or status.

@@ -954,3 +954,62 @@ EOF
   fi
   assert_contains "$out_nb" "bind" "403 body mentions missing bind verb" || return 1
 }
+
+# Each Agent accepts only its own api-token Secret: Agent A's token is refused
+# by Agent B (401), and a session inside its pod cannot list or kill jobs on
+# 127.0.0.1 using its run token (401/403).
+case_security_11_per_agent_token_isolation() {
+  cleanup_init
+  trap cleanup_run RETURN
+  local sess="stress-sess-tokiso"
+  cleanup_k8s agentsessions.kubeadp.io "$sess" "$STRESS_NS"
+  ensure_orchestrator "stress-orch" "stress-team" || return $?
+  ensure_worker_agent "stress-worker" "opencode" || return $?
+
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: AgentSession
+metadata:
+  name: ${sess}
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: stress-orch
+  project: stress-orch
+EOF
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+
+  _sess_tokiso_ready() {
+    [[ "$(kctl -n "$STRESS_NS" get agentsessions.kubeadp.io "$sess" \
+      -o jsonpath='{.status.conditions[?(@.type=="AccessToken")].status}' 2>/dev/null)" == "True" ]]
+  }
+  poll_until 120 3 "${sess} has a run token" _sess_tokiso_ready || return 1
+
+  # Token of stress-orch is refused by stress-worker (401).
+  local tok_a url_b code_ab
+  tok_a="$(kctl -n "$STRESS_NS" get secret stress-orch-kubeadp -o jsonpath='{.data.api-token}' 2>/dev/null | base64 -d)"
+  url_b="$(kctl -n "$STRESS_NS" get agents.kubeadp.io stress-worker -o jsonpath='{.status.url}' 2>/dev/null)"
+  if [[ -n "$tok_a" && -n "$url_b" ]]; then
+    code_ab="$(kctl -n "$STRESS_NS" exec deploy/stress-orch-server -c kubeadp-agent -- sh -c '
+      curl -s -o /dev/null -w "%{http_code}" -H "Authorization: Bearer $1" "$2/api/v1/jobs"
+    ' sh "$tok_a" "$url_b" 2>/dev/null || true)"
+    assert_eq "$code_ab" "401" "agent A token refused by agent B" || return 1
+  fi
+
+  # Session run token cannot list or kill jobs via 127.0.0.1.
+  local list_code kill_code
+  list_code="$(kctl -n "$STRESS_NS" exec deploy/stress-orch-server -c kubeadp-agent -- sh -c '
+    curl -s -o /dev/null -w "%{http_code}" -H "Authorization: Bearer $(cat "$1/token")" "http://127.0.0.1:4096/api/v1/jobs"
+  ' sh "/run/kubeadp-agent/sessions/${sess}" 2>/dev/null || true)"
+  kill_code="$(kctl -n "$STRESS_NS" exec deploy/stress-orch-server -c kubeadp-agent -- sh -c '
+    curl -s -o /dev/null -w "%{http_code}" -X POST -H "Authorization: Bearer $(cat "$1/token")" "http://127.0.0.1:4096/api/v1/jobs/any/kill"
+  ' sh "/run/kubeadp-agent/sessions/${sess}" 2>/dev/null || true)"
+  case "$list_code" in
+    401|403) ;;
+    *) fail_case "session cannot list jobs on 127.0.0.1" "HTTP ${list_code}" "want 401 or 403"; return 1 ;;
+  esac
+  case "$kill_code" in
+    401|403) ;;
+    *) fail_case "session cannot kill jobs on 127.0.0.1" "HTTP ${kill_code}" "want 401 or 403"; return 1 ;;
+  esac
+}

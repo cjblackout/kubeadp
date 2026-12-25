@@ -64,6 +64,15 @@ The session terminal cockpit (dashboard session page + `kubeadp-cli session atta
 
 - **Git hosts:** a Git context's `secretRef` (keys `password`, optional `username`) authenticates over HTTPS. One credential per Git host (`internal/controller/git_host_auth.go`): repo-sync gets a token per repository (`token_env` in `repo-sync.toml`) and the worker gets `KUBEADP_GIT_CREDENTIALS` + `KUBEADP_GIT_TOKEN_<n>` for its own fetches (its git ignores config files by design). Never on the sandbox allow-list.
 - **teamRef:** Every Agent has its own API token Secret `<name>-kubeadp` (key `api-token`), read only by the controller, the server and that Agent; the shared `kubeadp-group-<team>` Secret does not exist. An orchestrator calls its workers over the server as the central authority using those per-Agent tokens, and A2A verifies across them the same way. Use `KubeadpSecretNameFor(agent)` to find an Agent's Secret, never `KubeadpSecretName(name)` when an Agent is at hand.
+
+| Caller | Target | Credential | Allowed Endpoints |
+|---|---|---|---|
+| Controller / kubeadp server | Agent `/api/v1/*` and `/api/v1/a2a/deliver` | That Agent's own `<agent>-kubeadp` `api-token` | All operator routes on that Agent only (token of Agent A returns `401` on Agent B) |
+| Run (session or job) | kubeadp server `POST /api/v1/namespaces/{ns}/jobs` | Run's projected ServiceAccount token (`kubeadp-mesh` audience, pod-bound) | Create jobs in its own namespace, impersonating the run SA (requires `jobs:start` policy and `create` on `jobs`; restricted options/contexts checked against starter or ConfigMap SAR) |
+| Run (session or job) | kubeadp server `/api/v1/a2a/v1/{directory,messages,read,audit}` | Agent's projected `kubeadp-mesh` token (pod-bound) | A2A mesh routes authorized by `A2APolicy` |
+| Run (session or job) | Own Agent HTTP listener (`127.0.0.1`) | Run token | Only `/a2a-inbox/{peek,claim,mark-injected}` (and Unix delivery socket for MCP/hooks); every other route returns `403` (`401` without a token) |
+| User / `kubeadp-cli` | kubeadp server `/api/v1/*` | Kubernetes bearer token or OIDC session cookie + CSRF header | Routes authorized by `SubjectAccessReview` (`RouteAuthzTable`) |
+| Probes | Agent `/healthz`, `/readyz` | None | Liveness and readiness only |
 - **Condition reasons** must match the CRD pattern (CamelCase tokens): never write a worker status such as `quota-exhausted` verbatim (a rejected status write leaves a Job Running and holding its slot).
 
 ### Important Design Decisions

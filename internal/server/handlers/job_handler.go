@@ -306,7 +306,7 @@ func (h *JobHandler) Create(w http.ResponseWriter, r *http.Request) {
 	// token, not by a user's Kubernetes RBAC. The starter is recorded in the
 	// origin labels and is never taken from the request body.
 	if run, ok := meshRunFromContext(ctx); ok {
-		if !checkRunJobOptions(ctx, readClient, w, run, &req) {
+		if !h.checkRunJobOptions(ctx, readClient, w, run, &req) {
 			return
 		}
 		if !h.authorizeRunJobStart(ctx, w, run, namespace, req.AgentRef.Name) {
@@ -783,10 +783,10 @@ func applyJobOptions(spec *kubeadpv1alpha1.JobSpec, o types.JobStartOptions) err
 //
 // Fields a run may set freely: name, displayName, description, agentRef,
 // timeout, project, repository, gitRef, model, effort, plan, printTimeout,
-// hindsight, maxRuntime, stallPolicy, contexts, inline fromPatch.text, access
-// (checked by Kubernetes access-policy under the impersonated run account), and
-// annotations (origin labels are overwritten; quota-override is checked by
-// Kubernetes admission policy under the impersonated run account).
+// hindsight, maxRuntime, stallPolicy, Text contexts, inline fromPatch.text,
+// access (checked by Kubernetes access-policy under the impersonated run
+// account), and annotations (origin labels are overwritten; quota-override is
+// checked by Kubernetes admission policy under the impersonated run account).
 //
 // Restricted fields (refused with 403 unless the starter had the same):
 //   - sandbox: false
@@ -794,14 +794,23 @@ func applyJobOptions(spec *kubeadpv1alpha1.JobSpec, o types.JobStartOptions) err
 //   - fromWorktree
 //   - proxy
 //   - fromPatch.configMapKeyRef
-func checkRunJobOptions(ctx context.Context, readClient client.Client, w http.ResponseWriter, run *a2a.Principal, req *types.CreateJobRequest) bool {
+//   - non-Text contexts (Git, ConfigMap, URL, etc.); ConfigMap is also allowed
+//     when a SubjectAccessReview grants the run get on that ConfigMap.
+func (h *JobHandler) checkRunJobOptions(ctx context.Context, readClient client.Client, w http.ResponseWriter, run *a2a.Principal, req *types.CreateJobRequest) bool {
 	wantsSandboxOff := req.Sandbox != nil && !*req.Sandbox
 	wantsAddDirs := len(req.AddDirs) > 0
 	wantsWorktree := req.FromWorktree != ""
 	wantsProxy := req.Proxy != ""
 	wantsPatchCM := req.FromPatch != nil && req.FromPatch.ConfigMapKeyRef != nil
+	wantsNonTextCtx := false
+	for _, c := range req.Contexts {
+		if c.Type != kubeadpv1alpha1.ContextTypeText {
+			wantsNonTextCtx = true
+			break
+		}
+	}
 
-	if !wantsSandboxOff && !wantsAddDirs && !wantsWorktree && !wantsProxy && !wantsPatchCM {
+	if !wantsSandboxOff && !wantsAddDirs && !wantsWorktree && !wantsProxy && !wantsPatchCM && !wantsNonTextCtx {
 		return true
 	}
 
@@ -867,7 +876,105 @@ func checkRunJobOptions(ctx context.Context, readClient client.Client, w http.Re
 			return false
 		}
 	}
+	if wantsNonTextCtx {
+		if !h.checkRunContexts(ctx, w, run, starterJob, req.Contexts) {
+			return false
+		}
+	}
 	return true
+}
+
+func (h *JobHandler) checkRunContexts(ctx context.Context, w http.ResponseWriter, run *a2a.Principal, starterJob *kubeadpv1alpha1.Job, contexts []kubeadpv1alpha1.ContextItem) bool {
+	for _, c := range contexts {
+		if c.Type == kubeadpv1alpha1.ContextTypeText {
+			continue
+		}
+		label := c.Name
+		if label == "" {
+			label = string(c.Type)
+		}
+		if starterHasContext(starterJob, c) {
+			continue
+		}
+		if c.Type == kubeadpv1alpha1.ContextTypeConfigMap && c.ConfigMap != nil && c.ConfigMap.Name != "" && h.clientset != nil {
+			sar := &authzv1.SubjectAccessReview{Spec: authzv1.SubjectAccessReviewSpec{
+				User: run.Subject(),
+				ResourceAttributes: &authzv1.ResourceAttributes{
+					Namespace: run.Namespace,
+					Verb:      "get",
+					Group:     "",
+					Resource:  "configmaps",
+					Name:      c.ConfigMap.Name,
+				},
+			}}
+			res, err := h.clientset.AuthorizationV1().SubjectAccessReviews().Create(ctx, sar, metav1.CreateOptions{})
+			if err != nil {
+				writeK8sError(w, "Failed to authorize context configmap", err)
+				return false
+			}
+			if res.Status.Allowed {
+				continue
+			}
+		}
+		writeJSONError(w, http.StatusForbidden, fmt.Sprintf("Forbidden: context %q (%s) is not allowed for this run", label, c.Type))
+		return false
+	}
+	return true
+}
+
+func starterHasContext(starter *kubeadpv1alpha1.Job, want kubeadpv1alpha1.ContextItem) bool {
+	if starter == nil {
+		return false
+	}
+	for _, have := range starter.Spec.Contexts {
+		if have.Type != want.Type {
+			continue
+		}
+		switch want.Type {
+		case kubeadpv1alpha1.ContextTypeConfigMap:
+			if have.ConfigMap != nil && want.ConfigMap != nil &&
+				have.ConfigMap.Name == want.ConfigMap.Name &&
+				have.ConfigMap.Key == want.ConfigMap.Key {
+				return true
+			}
+		case kubeadpv1alpha1.ContextTypeGit:
+			if have.Git != nil && want.Git != nil &&
+				have.Git.Repository == want.Git.Repository &&
+				have.Git.Path == want.Git.Path &&
+				sameGitSecretRef(have.Git.SecretRef, want.Git.SecretRef) {
+				return true
+			}
+		case kubeadpv1alpha1.ContextTypeURL:
+			if have.URL != nil && want.URL != nil &&
+				have.URL.Source == want.URL.Source &&
+				sameURLSecretRef(have.URL.SecretRef, want.URL.SecretRef) {
+				return true
+			}
+		default:
+			return true
+		}
+	}
+	return false
+}
+
+func sameGitSecretRef(a, b *kubeadpv1alpha1.GitSecretReference) bool {
+	if a == nil && b == nil {
+		return true
+	}
+	if a == nil || b == nil {
+		return false
+	}
+	return *a == *b
+}
+
+func sameURLSecretRef(a, b *kubeadpv1alpha1.URLSecretReference) bool {
+	if a == nil && b == nil {
+		return true
+	}
+	if a == nil || b == nil {
+		return false
+	}
+	return *a == *b
 }
 
 // authorizeRunJobStart checks that a run may start a job on the named Agent:
