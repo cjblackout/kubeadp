@@ -62,7 +62,8 @@ pub async fn run() -> Result<()> {
             component = "worker",
             workspace_root = %config.workspace_root.display(),
             error = %e,
-            "could not chdir to workspace root (relative @prompt/patch paths will resolve against startup cwd)"
+            action = "degraded",
+            "could not chdir to workspace root"
         );
     }
 
@@ -79,7 +80,12 @@ pub async fn run() -> Result<()> {
             "migrated project checkout(s) into projects directory"
         ),
         Err(e) => {
-            tracing::warn!(component = "worker", error = %e, "workspace layout migration failed (continuing)")
+            tracing::warn!(
+                component = "worker",
+                error = %e,
+                action = "degraded",
+                "workspace layout migration failed"
+            )
         }
     }
 
@@ -197,7 +203,12 @@ pub async fn run() -> Result<()> {
     }
 
     if let Err(e) = crate::core::storage_usage::spawn_timer(config.clone()) {
-        tracing::warn!(component = "worker", error = %e, "storage use is not measured");
+        tracing::warn!(
+            component = "worker",
+            error = %e,
+            action = "degraded",
+            "storage use is not measured"
+        );
     }
 
     // Periodic hindsight retain-queue flush: retries any waiting retain items
@@ -258,13 +269,30 @@ pub async fn run() -> Result<()> {
                     .await
                 {
                     Ok(Ok(out)) => {
+                        crate::logging::succeeded("gc:periodic");
                         tracing::info!(component = "gc", detail = %out.data, "periodic GC completed")
                     }
                     Ok(Err(e)) => {
-                        tracing::error!(component = "gc", error = %e, "periodic GC failed");
+                        crate::logging::fail_event(
+                            tracing::Level::ERROR,
+                            "gc:periodic",
+                            &crate::logging::FailureContext {
+                                component: "gc",
+                                msg: "periodic GC failed",
+                                ..Default::default()
+                            },
+                            "retry",
+                            &e.to_string(),
+                        );
                     }
                     Err(e) => {
-                        tracing::warn!(component = "gc", error = %e, "periodic GC task was cancelled");
+                        tracing::warn!(
+                            component = "gc",
+                            error = %e,
+                            action = "retry",
+                            next_retry = "6h",
+                            "periodic GC task was cancelled"
+                        );
                     }
                 }
                 // Every 6 hours.
@@ -310,6 +338,7 @@ pub async fn run() -> Result<()> {
                 component = "worker",
                 listen = %liveness_listen,
                 error = %e,
+                action = "degraded",
                 "failed to start liveness listener"
             )
         }
@@ -508,7 +537,12 @@ pub async fn run() -> Result<()> {
         state.default_engine.as_deref(),
     );
     if let Some(msg) = warning {
-        tracing::warn!(component = "supervisor", "{msg}");
+        tracing::warn!(
+            component = "supervisor",
+            error = %msg,
+            action = "degraded",
+            "remote-control warning"
+        );
     }
     let supervisor_handle = if start_supervisor {
         Some(supervisor::start_supervisor(
@@ -611,7 +645,13 @@ pub(crate) fn prepare_default_engine_home(config: &Config, engine: &str, home: &
                 home,
                 config.antigravity_mcp_source.as_deref(),
             ) {
-                tracing::error!(component = "worker", engine = "antigravity", error = %e, "antigravity home setup failed");
+                tracing::error!(
+                    component = "worker",
+                    engine = "antigravity",
+                    error = %e,
+                    action = "degraded",
+                    "antigravity home setup failed"
+                );
             }
             // The A2A hook channel (phase 2): install the NATIVE antigravity
             // plugin (flat PreInvocation/PostInvocation/Stop handler lists) via
@@ -632,7 +672,13 @@ pub(crate) fn prepare_default_engine_home(config: &Config, engine: &str, home: &
                         "antigravity A2A plugin installed, hook channel armed"
                     ),
                     Err(e) => {
-                        tracing::warn!(component = "a2a", engine = "antigravity", error = %e, "antigravity A2A plugin install failed")
+                        tracing::warn!(
+                            component = "a2a",
+                            engine = "antigravity",
+                            error = %e,
+                            action = "degraded",
+                            "antigravity A2A plugin install failed"
+                        )
                     }
                 }
             });
@@ -645,7 +691,13 @@ pub(crate) fn prepare_default_engine_home(config: &Config, engine: &str, home: &
             let home = home.to_path_buf();
             std::thread::spawn(move || {
                 if let Err(e) = opencode_config::prepare_opencode_home(&home) {
-                    tracing::warn!(component = "a2a", engine = "opencode", error = %e, "opencode A2A setup failed");
+                    tracing::warn!(
+                        component = "a2a",
+                        engine = "opencode",
+                        error = %e,
+                        action = "degraded",
+                        "opencode A2A setup failed"
+                    );
                 } else {
                     tracing::info!(
                         component = "a2a",

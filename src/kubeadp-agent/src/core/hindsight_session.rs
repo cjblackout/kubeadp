@@ -133,6 +133,7 @@ impl HindsightSessionState {
                     component = "hindsight",
                     path = %path.display(),
                     error = %e,
+                    action = "degraded",
                     "failed to read session state"
                 );
                 quarantine_corrupt_file(&path);
@@ -161,6 +162,7 @@ impl HindsightSessionState {
                     component = "hindsight",
                     path = %path.display(),
                     error = %e,
+                    action = "degraded",
                     "corrupt session state"
                 );
                 quarantine_corrupt_file(&path);
@@ -209,6 +211,8 @@ impl HindsightSessionState {
                 session = %self.session_id,
                 len = log_content.len(),
                 offset = self.retained_log_offset,
+                error = "session log truncated",
+                action = "ignored",
                 "log truncated for session; skipping resend"
             );
             self.retained_log_offset = log_content.len();

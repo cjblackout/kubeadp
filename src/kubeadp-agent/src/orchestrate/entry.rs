@@ -891,7 +891,12 @@ fn run_supervisor(config_path: Option<PathBuf>) {
     ) {
         Ok(t) => Some(t),
         Err(e) => {
-            log_event("supervisor", &format!("Failed to start HTTP server: {e:#}"));
+            tracing::error!(
+                component = "orchestrator",
+                error = %format!("{e:#}"),
+                action = "gave-up",
+                "failed to start HTTP server"
+            );
             None
         }
     };
@@ -924,11 +929,12 @@ fn run_supervisor(config_path: Option<PathBuf>) {
                         if sess_st.status != SessionStatus::Stopped
                             && sess_st.status != SessionStatus::Failed
                         {
-                            log_event(
-                                "supervisor",
-                                &format!(
-                                    "Session thread for '{name}' exited unexpectedly. Marking session failed."
-                                ),
+                            tracing::error!(
+                                component = "supervisor",
+                                session = %name,
+                                error = "session thread exited unexpectedly",
+                                action = "gave-up",
+                                "session thread exited unexpectedly; marking session failed"
                             );
                             sess_st.status = SessionStatus::Failed;
                             sess_st.pid = None;
@@ -940,7 +946,14 @@ fn run_supervisor(config_path: Option<PathBuf>) {
                     }
                 };
                 if let Some(st) = st_snapshot {
-                    let _ = save_supervisor_state(&state_root, &st);
+                    if let Err(e) = save_supervisor_state(&state_root, &st) {
+                        tracing::error!(
+                            component = "orchestrator",
+                            error = %e,
+                            action = "degraded",
+                            "failed to write supervisor state"
+                        );
+                    }
                 }
                 handles.lock().unwrap().remove(&name);
                 control.running.store(false, Ordering::SeqCst);
@@ -965,7 +978,13 @@ fn run_supervisor(config_path: Option<PathBuf>) {
                     controls.insert(Arc::new(fresh));
                     handles.lock().unwrap().insert(name.clone(), h);
                 } else {
-                    log_event(&name, "Failed to spawn fresh session thread (spawn error).");
+                    tracing::error!(
+                        component = "supervisor",
+                        session = %name,
+                        error = "thread spawn failed",
+                        action = "gave-up",
+                        "failed to spawn fresh session thread"
+                    );
                 }
             }
         }
@@ -978,7 +997,12 @@ fn run_supervisor(config_path: Option<PathBuf>) {
                 st.clone()
             };
             if let Err(e) = save_supervisor_state(&state_root, &st_snapshot) {
-                log_event("supervisor", &format!("Failed to write state: {}", e));
+                tracing::error!(
+                    component = "orchestrator",
+                    error = %e,
+                    action = "retry",
+                    "failed to write supervisor state"
+                );
             }
             last_heartbeat = Instant::now();
         }
@@ -1106,7 +1130,14 @@ fn run_supervisor(config_path: Option<PathBuf>) {
         st.update_heartbeat();
         st.clone()
     };
-    let _ = save_supervisor_state(&state_root, &st_snapshot);
+    if let Err(e) = save_supervisor_state(&state_root, &st_snapshot) {
+        tracing::error!(
+            component = "orchestrator",
+            error = %e,
+            action = "degraded",
+            "failed to write supervisor state during shutdown"
+        );
+    }
 
     log_event("supervisor", "Shutdown complete. Clean exit.");
     std::process::exit(0);

@@ -678,7 +678,7 @@ pub fn prepare_opencode_home(home: &Path) -> Result<(), String> {
             component = "opencode-config",
             "no prebaked opencode dependency tree found (checked KUBEADP_OPENCODE_DEPS_DIR and /opt/opencode-deps); opencode will install @opencode/plugin at first start"
         ),
-        Err(e) => tracing::warn!(component = "opencode-config", error = %e, "dependency seeding failed (continuing)"),
+        Err(e) => tracing::warn!(component = "opencode-config", error = %e, action = "degraded", "dependency seeding failed (continuing)"),
         Ok(true) => {}
     }
     write_plugin(home)?;

@@ -1,4 +1,3 @@
-use crate::orchestrate::logging::log_event;
 use std::collections::HashMap;
 use std::env;
 use std::ffi::CString;
@@ -237,6 +236,7 @@ pub fn wait_until_ready_with_pause(
     while !shutdown.load(Ordering::SeqCst) && !paused.load(Ordering::SeqCst) {
         let (ready, reason) = claude_readiness(binary, env_vars, timeout, shutdown);
         if ready {
+            crate::logging::succeeded(&format!("readiness:{session_name}"));
             return (true, reason);
         }
         if reason == "shutdown" {
@@ -248,18 +248,25 @@ pub fn wait_until_ready_with_pause(
 
         if last_reason.as_deref() != Some(&reason) {
             if reason == "not-logged-in" {
-                log_event(
-                    session_name,
-                    "Claude Code is not signed in; sign in on the page of the agent or run 'claude auth login' in its terminal. Waiting, no restart needed.",
+                tracing::info!(
+                    component = "supervisor",
+                    session = %session_name,
+                    reason = "not-logged-in",
+                    hint = "sign in on the page of the agent or run 'claude auth login' in its terminal",
+                    "Claude Code is not signed in; waiting"
                 );
             } else {
-                log_event(
-                    session_name,
-                    &format!(
-                        "Claude Code unavailable: {}. This is NOT an auth problem; check the image. Retrying every {:.0}s.",
-                        reason,
-                        poll_interval.as_secs_f64()
-                    ),
+                crate::logging::fail_event(
+                    tracing::Level::WARN,
+                    &format!("readiness:{session_name}"),
+                    &crate::logging::FailureContext {
+                        component: "supervisor",
+                        session: Some(session_name),
+                        msg: "Claude Code unavailable",
+                        ..Default::default()
+                    },
+                    "retry",
+                    &reason,
                 );
             }
             last_reason = Some(reason.clone());

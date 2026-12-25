@@ -34,7 +34,6 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::orchestrate::config::SupervisorConfig;
-use crate::orchestrate::logging::log_event;
 use crate::orchestrate::session_control::{set_paused, SessionControl, SessionControlRegistry};
 use crate::orchestrate::session_log::SessionLogs;
 use crate::orchestrate::state::{SessionStatus, SupervisorState};
@@ -469,7 +468,13 @@ async fn apply_session(
         // Dropped grants (sandbox-isolation-relevant) must stay auditable on
         // the API path too, not only on the config-file load path.
         for warning in grants.sanitize(&name) {
-            log_event(&name, &warning);
+            tracing::warn!(
+                component = "supervisor",
+                session = %name,
+                error = %warning,
+                action = "ignored",
+                "session grant sanitized"
+            );
         }
     }
 
@@ -1297,15 +1302,24 @@ pub fn deliver_message(
                 match delivery {
                     crate::engine::ServerDelivery::Ok => true,
                     crate::engine::ServerDelivery::NotReady(e) => {
-                        log_event(
-                            name,
-                            &format!("server-backed message delivery not ready (retryable): {e}"),
+                        tracing::warn!(
+                            component = "supervisor",
+                            session = %name,
+                            error = %e,
+                            action = "retry",
+                            "server-backed message delivery not ready"
                         );
                         server_not_ready = true;
                         false
                     }
                     crate::engine::ServerDelivery::Err(e) => {
-                        log_event(name, &format!("server-backed message delivery failed: {e}"));
+                        tracing::error!(
+                            component = "supervisor",
+                            session = %name,
+                            error = %e,
+                            action = "gave-up",
+                            "server-backed message delivery failed"
+                        );
                         false
                     }
                 }
@@ -1355,12 +1369,12 @@ pub fn deliver_message(
 
     // Audit line: session, byte count and a hash prefix, never the message
     // text itself (the session log ring is never touched).
-    log_event(
-        name,
-        &format!(
-            "message injected bytes={n} sha={}",
-            message_hash_prefix(&payload, 12)
-        ),
+    tracing::info!(
+        component = "supervisor",
+        session = %name,
+        bytes = n,
+        sha = %message_hash_prefix(&payload, 12),
+        "message injected"
     );
     DeliverOutcome::Accepted { bytes: n }
 }
@@ -1465,17 +1479,23 @@ pub fn deliver_synthetic_message(
                 match delivery {
                     crate::engine::ServerDelivery::Ok => true,
                     crate::engine::ServerDelivery::NotReady(e) => {
-                        log_event(
-                            name,
-                            &format!("server-backed synthetic delivery not ready (retryable): {e}"),
+                        tracing::warn!(
+                            component = "supervisor",
+                            session = %name,
+                            error = %e,
+                            action = "retry",
+                            "server-backed synthetic delivery not ready"
                         );
                         server_not_ready = true;
                         false
                     }
                     crate::engine::ServerDelivery::Err(e) => {
-                        log_event(
-                            name,
-                            &format!("server-backed synthetic delivery failed: {e}"),
+                        tracing::error!(
+                            component = "supervisor",
+                            session = %name,
+                            error = %e,
+                            action = "gave-up",
+                            "server-backed synthetic delivery failed"
                         );
                         false
                     }
@@ -1530,12 +1550,13 @@ pub fn deliver_synthetic_message(
 
     // Audit line: session, byte count and a hash prefix, never the message
     // text itself (the session log ring is never touched).
-    log_event(
-        name,
-        &format!(
-            "synthetic message injected id={id} bytes={n} sha={}",
-            message_hash_prefix(&delivered, 12)
-        ),
+    tracing::info!(
+        component = "supervisor",
+        session = %name,
+        id = %id,
+        bytes = n,
+        sha = %message_hash_prefix(&delivered, 12),
+        "synthetic message injected"
     );
     DeliverOutcome::Accepted { bytes: n }
 }

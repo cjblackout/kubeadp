@@ -158,6 +158,7 @@ export const LogScreen: React.FC<LogScreenProps> = ({
   const [atEnd, setAtEnd] = useState(true);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchText, setSearchText] = useState('');
+  const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
 
   followRef.current = follow;
 
@@ -332,7 +333,21 @@ export const LogScreen: React.FC<LogScreenProps> = ({
   const plainText = useMemo(() => lines.map(lineToText).join('\n'), [lines]);
 
   const copy = useCallback(() => {
-    navigator.clipboard?.writeText(plainText).catch(() => {});
+    if (!navigator.clipboard?.writeText) {
+      setCopyState('failed');
+      window.setTimeout(() => setCopyState('idle'), 2000);
+      return;
+    }
+    navigator.clipboard.writeText(plainText).then(
+      () => {
+        setCopyState('copied');
+        window.setTimeout(() => setCopyState('idle'), 2000);
+      },
+      () => {
+        setCopyState('failed');
+        window.setTimeout(() => setCopyState('idle'), 2000);
+      },
+    );
   }, [plainText]);
 
   const download = useCallback(() => {
@@ -412,7 +427,7 @@ export const LogScreen: React.FC<LogScreenProps> = ({
             </button>
           )}
           <button type="button" onClick={copy} className="rounded-md border border-stone-700 px-2 py-1 text-xs text-stone-300 hover:bg-stone-800">
-            Copy
+            {copyState === 'copied' ? 'Copied' : copyState === 'failed' ? 'Copy Failed' : 'Copy'}
           </button>
           <button type="button" onClick={download} className="rounded-md border border-stone-700 px-2 py-1 text-xs text-stone-300 hover:bg-stone-800">
             Download

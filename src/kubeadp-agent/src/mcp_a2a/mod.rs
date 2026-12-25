@@ -648,7 +648,12 @@ impl A2aMcpServer {
         let messages = match self.drain_injection() {
             Ok(messages) => messages,
             Err(e) => {
-                eprintln!("[mcp-a2a] inbox drain failed: {e}");
+                tracing::warn!(
+                    component = "mcp-a2a",
+                    error = %e,
+                    action = "degraded",
+                    "inbox drain failed"
+                );
                 // The own value is cloned so the Ok path below can still use
                 // it: this arm returns early and never reaches that code.
                 let mut value = fit_to_budget(value.clone(), MAX_RESPONSE_BYTES);

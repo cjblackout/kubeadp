@@ -32,7 +32,13 @@ pub async fn build_server(
         None => std::env::var(A2A_OPERATOR_URL_ENV).ok(),
     };
     let operator_url = operator_url.unwrap_or_else(|| {
-        eprintln!("[mcp-a2a] {A2A_OPERATOR_URL_ENV} is not set; using empty operator URL");
+        tracing::warn!(
+            component = "mcp-a2a",
+            env = A2A_OPERATOR_URL_ENV,
+            error = "operator URL env not set",
+            action = "degraded",
+            "using empty operator URL"
+        );
         String::new()
     });
 
@@ -44,21 +50,25 @@ pub async fn build_server(
     {
         Ok(ctx) => ctx,
         Err(e) => {
-            eprintln!("[mcp-a2a] agent discovery failed ({e}); starting with a fallback registry");
+            tracing::warn!(
+                component = "mcp-a2a",
+                error = %e,
+                action = "degraded",
+                "agent discovery failed; starting with a fallback registry"
+            );
             let fallback = crate::core::a2a::client::static_peers_ctx();
             if fallback.list_agents().is_empty() {
-                eprintln!(
-                    "[mcp-a2a] no static A2A_PEERS configured; starting with an empty registry"
+                tracing::warn!(
+                    component = "mcp-a2a",
+                    error = "no static A2A_PEERS configured",
+                    action = "degraded",
+                    "starting with an empty registry"
                 );
             } else {
-                eprintln!(
-                    "[mcp-a2a] using {} static A2A_PEERS entr{}",
-                    fallback.list_agents().len(),
-                    if fallback.list_agents().len() == 1 {
-                        "y"
-                    } else {
-                        "ies"
-                    }
+                tracing::info!(
+                    component = "mcp-a2a",
+                    count = fallback.list_agents().len(),
+                    "using static A2A_PEERS fallback registry"
                 );
             }
             fallback

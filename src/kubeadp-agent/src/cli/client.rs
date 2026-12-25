@@ -1628,6 +1628,11 @@ pub(crate) fn http_error(url: &str, err: ureq::Error, json_mode: bool) -> ! {
 fn failure_message(url: &str, err: ureq::Error) -> (String, Option<u16>, Option<String>) {
     match err {
         ureq::Error::Status(code, response) => {
+            let request_id = response
+                .header(crate::logging::REQUEST_ID_HEADER)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
             let text = response.into_string().unwrap_or_default();
             let value = serde_json::from_str::<Value>(&text).ok();
             let body_code = value
@@ -1635,7 +1640,11 @@ fn failure_message(url: &str, err: ureq::Error) -> (String, Option<u16>, Option<
                 .and_then(|v| v.get("code"))
                 .and_then(Value::as_str)
                 .map(str::to_string);
-            (error_message_from_body(&text, url), Some(code), body_code)
+            let mut msg = error_message_from_body(&text, url);
+            if let Some(id) = request_id {
+                msg.push_str(&format!(" (requestId: {id})"));
+            }
+            (msg, Some(code), body_code)
         }
         ureq::Error::Transport(transport) => (
             format!("cannot reach worker API at {url}: {transport}"),

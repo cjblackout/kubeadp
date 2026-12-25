@@ -352,12 +352,12 @@ fn typed_error(err: &anyhow::Error) -> Option<&crate::core::error::AgentRunError
 /// `code`; anything else (unexpected I/O/spawn/DB failures, server
 /// misconfiguration) is a 500 with `code: "internal"`.
 pub(crate) fn error_to_response(err: anyhow::Error) -> Response {
-    // Log the whole chain (Caused-by included) server-side. The body carries
-    // the typed error's own user-facing message when there is one (that is
-    // the text the CLI prints, e.g. "No such job found ..."), and only the
-    // top-level Display message for an untyped (internal) error, so internal
-    // causes and paths never reach a client.
-    tracing::error!(component = "server", error = %crate::logging::error_reason(&format!("{err:#}")), "request failed");
+    let req_ctx = obs::current_request();
+    let method = req_ctx.as_ref().map(|c| c.method.as_str());
+    let route = req_ctx.as_ref().map(|c| c.route.as_str());
+    let request_id = req_ctx.as_ref().map(|c| c.request_id.as_str());
+    let err_text = crate::logging::error_value(&format!("{err:#}"));
+
     let Some(typed) = typed_error(&err) else {
         // Engine-layer errors carry their own response mapping (the 501
         // `{"error", "code":"unsupported", "engine"}` contract body). Nothing
@@ -368,8 +368,46 @@ pub(crate) fn error_to_response(err: anyhow::Error) -> Response {
             .chain()
             .find_map(|e| e.downcast_ref::<crate::engine::errors::EngineError>())
         {
-            return crate::engine::errors::to_response(engine_err);
+            let resp = crate::engine::errors::to_response(engine_err);
+            let status = resp.status().as_u16();
+            if status >= 500 {
+                obs::mark_current_request_failure_logged();
+                tracing::error!(
+                    component = "server",
+                    method = method,
+                    route = route,
+                    request_id = request_id,
+                    status = status,
+                    action = "gave-up",
+                    error = %err_text,
+                    "request failed"
+                );
+            } else {
+                tracing::info!(
+                    component = "server",
+                    method = method,
+                    route = route,
+                    request_id = request_id,
+                    status = status,
+                    action = "ignored",
+                    error = %err_text,
+                    "request rejected"
+                );
+            }
+            return resp;
         }
+        obs::mark_current_request_failure_logged();
+        tracing::error!(
+            component = "server",
+            method = method,
+            route = route,
+            request_id = request_id,
+            status = 500u16,
+            code = "internal",
+            action = "gave-up",
+            error = %err_text,
+            "request failed"
+        );
         return (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({ "error": err.to_string(), "code": "internal" })),
@@ -379,6 +417,57 @@ pub(crate) fn error_to_response(err: anyhow::Error) -> Response {
     let message = strip_state_path(&typed.message);
     let status =
         StatusCode::from_u16(typed.kind.status_code()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    let code_num = status.as_u16();
+    if code_num >= 500 {
+        obs::mark_current_request_failure_logged();
+        tracing::error!(
+            component = "server",
+            method = method,
+            route = route,
+            request_id = request_id,
+            status = code_num,
+            code = %typed.code,
+            action = "gave-up",
+            error = %err_text,
+            "request failed"
+        );
+    } else if status == StatusCode::CONFLICT {
+        tracing::debug!(
+            component = "server",
+            method = method,
+            route = route,
+            request_id = request_id,
+            status = code_num,
+            code = %typed.code,
+            action = "ignored",
+            error = %err_text,
+            "request conflict"
+        );
+    } else if status == StatusCode::TOO_MANY_REQUESTS {
+        tracing::warn!(
+            component = "server",
+            method = method,
+            route = route,
+            request_id = request_id,
+            status = code_num,
+            code = %typed.code,
+            action = "retry",
+            error = %err_text,
+            "request rate limited"
+        );
+    } else {
+        tracing::info!(
+            component = "server",
+            method = method,
+            route = route,
+            request_id = request_id,
+            status = code_num,
+            code = %typed.code,
+            action = "ignored",
+            error = %err_text,
+            "request rejected"
+        );
+    }
     (
         status,
         Json(json!({ "error": message, "code": typed.code })),
@@ -905,7 +994,13 @@ async fn start_job(
                     if let Err(e) =
                         crate::core::a2a::policy::register_attested_job(job_id, &ns, &tok).await
                     {
-                        tracing::warn!(component = "server", job = %job_id, error = %e, "attested job registration failed");
+                        tracing::warn!(
+                            component = "server",
+                            job = %job_id,
+                            error = %e,
+                            action = "degraded",
+                            "attested job registration failed"
+                        );
                     }
                 }
             }

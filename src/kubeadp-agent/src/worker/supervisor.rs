@@ -204,7 +204,12 @@ fn log_transition(event: &SupervisorEvent, instance_name: &str) {
             }
         }
         SupervisorEvent::Error(msg) => {
-            tracing::error!(component = "supervisor", error = %crate::logging::error_reason(msg), "remote-control supervisor error");
+            tracing::error!(
+                component = "supervisor",
+                error = %crate::logging::error_value(msg),
+                action = "degraded",
+                "remote-control supervisor error"
+            );
         }
     }
 }
