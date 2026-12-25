@@ -485,6 +485,52 @@ esac
     kubeadp_agent::core::spawn::write_executable_script(bin, &script).unwrap();
 }
 
+/// The process-wide fake `kubeadp-agent` launcher for worker-side git. In a
+/// test harness `current_exe` is the test binary, which does not implement
+/// the `sandbox-exec` subcommand, so the hermetic apps point
+/// `KUBEADP_SANDBOX_LAUNCHER` at this script instead. It honours the launcher
+/// contract -- `sandbox-exec --policy P -- CMD`, fail-closed 125 when the
+/// policy file is missing, 126 with no command -- and then plain-execs the
+/// command. Like the fake engines (which launch unwrapped through the
+/// passthrough seam), the git here runs without isolation; isolation itself
+/// is covered by the sandbox suite and the planted-filter unit test, while
+/// the wrapping, the policy-file contract and the git hardening flags are
+/// still exercised.
+fn fake_sandbox_launcher_path() -> PathBuf {
+    use std::sync::Once;
+    static INIT: Once = Once::new();
+    let path = std::env::temp_dir().join(format!(
+        "kubeadp-conformance-fake-launcher-{}",
+        std::process::id()
+    ));
+    INIT.call_once(|| {
+        let _ = std::fs::remove_file(&path);
+        kubeadp_agent::core::spawn::write_executable_script(
+            &path,
+            r#"#!/bin/sh
+[ "${1:-}" = "sandbox-exec" ] || { echo "fake launcher: not sandbox-exec" >&2; exit 125; }
+shift
+policy=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --policy) policy="${2:-}"; shift 2 ;;
+    --) shift; break ;;
+    *) shift ;;
+  esac
+done
+if [ -z "$policy" ] || [ ! -r "$policy" ]; then
+  echo "fake launcher: policy file missing or unreadable" >&2
+  exit 125
+fi
+[ "$#" -gt 0 ] || { echo "fake launcher: no command" >&2; exit 126; }
+exec "$@"
+"#,
+        )
+        .unwrap();
+    });
+    path
+}
+
 /// A config with temp state/workspace roots and the fake harness binaries.
 /// The `state_root` must have its state store initialised, and the workspace
 /// root holds `<project>` + `.agent-repos`.
@@ -512,8 +558,12 @@ fn hermetic_config(root: TempDir, engine_name: &str) -> HermeticConfig {
         ..Default::default()
     };
     // The passthrough seam (default on under test-hooks) is explicitly kept
-    // on so the fake binaries launch unwrapped.
+    // on so the fake binaries launch unwrapped. Worker-side git in a job
+    // worktree is wrapped by the launcher the same way; point it at the fake
+    // launcher, which validates the policy file and plain-execs the git
+    // command (same seam, see fake_sandbox_launcher_path).
     testhook::set_sandbox_passthrough(true);
+    std::env::set_var("KUBEADP_SANDBOX_LAUNCHER", fake_sandbox_launcher_path());
     HermeticConfig {
         _root: root,
         state_root,

@@ -215,24 +215,49 @@ pub fn build_command_and_args(
 /// On success the returned `Command` wraps `sandbox-exec ... -- <antigravity> ...`;
 /// the policy file path is also reported back in `policy_path` so callers can
 /// surface it in job status/info output.
-/// The private bare repository a job worktree is linked to: the `gitdir:`
-/// pointer of its `.git` file (`<repos_root>/<project>.git/worktrees/<id>`)
-/// resolved to `<repos_root>/<project>.git`, and only when that directory lies
-/// directly under `repos_root`. `None` for a self-contained worktree, a missing
-/// or malformed pointer, or a pointer outside the repositories agent-run
-/// manages.
+/// The private bare repository a job worktree is linked to, and the
+/// worktree's entry in it: the `gitdir:` pointer of the worktree's `.git`
+/// file (`<repos_root>/<project>.git/worktrees/<id>`) resolved, and only when
+/// the repo lies directly under `repos_root`. `None` for a self-contained
+/// worktree, a missing or malformed pointer, or a pointer outside the
+/// repositories agent-run manages.
 fn job_project_repo(
     worktree: &std::path::Path,
     repos_root: &std::path::Path,
-) -> Option<std::path::PathBuf> {
+) -> Option<(std::path::PathBuf, std::path::PathBuf)> {
     let target = crate::core::git::worktree_gitdir_target(worktree)?;
     let gitdir = std::fs::canonicalize(&target).ok()?;
-    let repo = gitdir.parent()?.parent()?;
+    let repo = gitdir.parent()?.parent()?.to_path_buf();
     if gitdir.parent()?.file_name()? != "worktrees" {
         return None;
     }
     let root = std::fs::canonicalize(repos_root).ok()?;
-    (repo.parent()? == root).then(|| repo.to_path_buf())
+    (repo.parent()? == root).then_some((repo, gitdir))
+}
+
+/// The policy grants for a job's own project bare repo: everything git needs
+/// to write (the object store, the refs, the reflogs, the packed-refs file
+/// when it exists, and the job's own worktree entry) writable, and the repo
+/// config, hooks and info read-only. The read-only set matters: that is where
+/// a planted filter, hook or gpg.program would live, and the worker-side repo
+/// git (fetch, worktree, gc) must never read them from a job-writable place.
+/// A filter the job plants in its own per-worktree config can then only ever
+/// run inside the job sandbox, where it has no credentials.
+fn project_repo_grants(
+    repo: &std::path::Path,
+    entry: &std::path::Path,
+) -> (Vec<std::path::PathBuf>, Vec<std::path::PathBuf>) {
+    let mut rw = vec![
+        repo.join("objects"),
+        repo.join("refs"),
+        repo.join("logs"),
+        entry.to_path_buf(),
+    ];
+    if repo.join("packed-refs").is_file() {
+        rw.push(repo.join("packed-refs"));
+    }
+    let ro = vec![repo.join("config"), repo.join("hooks"), repo.join("info")];
+    (rw, ro)
 }
 
 /// Wraps a [`crate::engine::LaunchPlan`] with `sandbox-exec` in exactly one function,
@@ -253,10 +278,16 @@ pub fn sandboxed(
     .with_extra_ro_paths(&config.sandbox_ro_paths);
     // A job worktree is a linked worktree of the project's private bare repo,
     // which the sandbox hides with every other repo under `repos_root`: without
-    // this grant git inside the job fails ("not a git repository"). Only the
-    // job's OWN project repo is re-exposed (never another project's).
-    if let Some(repo) = job_project_repo(&meta.worktree_path, &config.repos_root) {
-        base_policy.rw.push(repo);
+    // these grants git inside the job fails ("not a git repository"). Only the
+    // job's OWN project repo is re-exposed (never another project's), and only
+    // its writable parts: the repo config, hooks and info stay read-only, so a
+    // filter, hook or gpg.program the job plants can only ever run inside the
+    // job sandbox (without credentials), and the worker-side repo git never
+    // reads them from a job-writable place.
+    if let Some((repo, entry)) = job_project_repo(&meta.worktree_path, &config.repos_root) {
+        let (rw, ro) = project_repo_grants(&repo, &entry);
+        base_policy.rw.extend(rw);
+        base_policy.ro.extend(ro);
     }
 
     let use_per_job_data =
@@ -323,6 +354,21 @@ pub fn sandboxed(
     for (k, _) in &run_cred_env {
         if !base_policy.env_allow.contains(k) {
             base_policy.env_allow.push(k.clone());
+        }
+    }
+
+    // The git hardening variables the worker sets for every git call in a job
+    // worktree (`git_hardening_env`) only reach the in-sandbox git when the
+    // policy allows them: GIT_CONFIG_GLOBAL/SYSTEM pin git's config to
+    // /dev/null (a planted global/system config or hook path is ignored),
+    // GIT_TERMINAL_PROMPT forbids interactive credential prompts.
+    for v in [
+        "GIT_CONFIG_GLOBAL",
+        "GIT_CONFIG_SYSTEM",
+        "GIT_TERMINAL_PROMPT",
+    ] {
+        if !base_policy.env_allow.iter().any(|e| e == v) {
+            base_policy.env_allow.push(v.to_string());
         }
     }
 
@@ -1641,11 +1687,13 @@ fn retain_job_memory(
     let final_response =
         crate::engine::EngineRegistry::job_response(config, meta, log_content).unwrap_or_default();
     let repository = job_project_repo(&meta.worktree_path, &config.repos_root)
-        .and_then(|p| p.file_name().map(|s| s.to_string_lossy().into_owned()))
+        .and_then(|(repo, _)| repo.file_name().map(|s| s.to_string_lossy().into_owned()))
         .unwrap_or_default();
     let agent = std::env::var("KUBEADP_AGENT_NAME").unwrap_or_default();
     let engine = meta.engine.clone().unwrap_or_default();
-    let changed = crate::core::git::worktree_status(&meta.worktree_path, &[], &[])
+    // Read-only status after the job: the job's policy file may already be
+    // gone (retention), and `git status` executes no worktree programs.
+    let changed = crate::core::git::worktree_status(&meta.worktree_path, &[], &[], None)
         .map(|v| v.into_iter().map(|f| f.path).collect::<Vec<_>>())
         .unwrap_or_default();
     let (content, context, tags) = crate::core::hindsight::build_job_retain_document(
@@ -1832,8 +1880,12 @@ mod tests {
             format!("gitdir: {}\n", repo.join("worktrees").join("j1").display()),
         )
         .unwrap();
-        let got = job_project_repo(&wt, &repos).unwrap();
-        assert_eq!(got, std::fs::canonicalize(&repo).unwrap());
+        let (got_repo, got_entry) = job_project_repo(&wt, &repos).unwrap();
+        assert_eq!(got_repo, std::fs::canonicalize(&repo).unwrap());
+        assert_eq!(
+            got_entry,
+            std::fs::canonicalize(repo.join("worktrees").join("j1")).unwrap()
+        );
         // A pointer outside repos_root yields no grant.
         let other = tmp.path().join("elsewhere");
         std::fs::create_dir_all(other.join("x.git").join("worktrees").join("j2")).unwrap();
@@ -1852,6 +1904,51 @@ mod tests {
         let wt3 = tmp.path().join("jobs").join("j3");
         std::fs::create_dir_all(wt3.join(".git")).unwrap();
         assert!(job_project_repo(&wt3, &repos).is_none());
+    }
+
+    #[test]
+    fn project_repo_grants_are_the_writable_parts_only() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path().join("proj.git");
+        let entry = repo.join("worktrees").join("j1");
+        std::fs::create_dir_all(&entry).unwrap();
+        let (rw, ro) = project_repo_grants(&repo, &entry);
+        // Writable: the object store, the refs, the reflogs and the job's
+        // own worktree entry -- and nothing else.
+        for want in [
+            repo.join("objects"),
+            repo.join("refs"),
+            repo.join("logs"),
+            entry.clone(),
+        ] {
+            assert!(rw.contains(&want), "missing rw grant {want:?}: {rw:?}");
+        }
+        assert_eq!(
+            rw.len(),
+            4,
+            "no packed-refs grant while the file is missing: {rw:?}"
+        );
+        for denied in ["config", "hooks", "info"] {
+            assert!(
+                !rw.iter()
+                    .any(|p| p.file_name().map(|s| s == denied).unwrap_or(false)),
+                "the repo {denied} must never be job-writable: {rw:?}"
+            );
+        }
+        // Read-only: the config, the hooks and the info (where a planted
+        // filter, hook or gpg.program would live).
+        assert_eq!(
+            ro,
+            vec![repo.join("config"), repo.join("hooks"), repo.join("info")]
+        );
+        // A packed-refs file that exists is granted writable (as a file).
+        std::fs::write(repo.join("packed-refs"), "ref\n").unwrap();
+        let (rw2, _) = project_repo_grants(&repo, &entry);
+        assert!(
+            rw2.contains(&repo.join("packed-refs")),
+            "an existing packed-refs file must be granted: {rw2:?}"
+        );
+        assert_eq!(rw2.len(), 5);
     }
 
     use super::*;

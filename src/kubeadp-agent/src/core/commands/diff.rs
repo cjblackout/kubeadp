@@ -1,5 +1,6 @@
 use anyhow::Result;
 use serde_json::{json, Value};
+use std::path::Path;
 
 use crate::core::args::DiffArgs;
 use crate::core::config::Config;
@@ -32,12 +33,21 @@ pub fn fallback_note(meta: &JobMetadata) -> String {
 /// Computes the diff text for a job's worktree: uncommitted changes, or --
 /// if there are none -- the committed diff against the job's base ref.
 /// Returns the text and whether the committed fallback was used.
-pub fn job_diff_text(meta: &JobMetadata) -> Result<(String, bool)> {
-    let uncommitted = run_diff(&meta.worktree_path, None, &[], &[])?;
+pub fn job_diff_text(meta: &JobMetadata, state_root: &Path) -> Result<(String, bool)> {
+    // Git in the job's worktree runs in the job's sandbox (its own policy
+    // file; fail-closed when it is missing).
+    let policy = crate::core::git::job_policy_path(state_root, &meta.job_id);
+    let uncommitted = run_diff(&meta.worktree_path, None, &[], &[], Some(&policy))?;
     if uncommitted.is_empty() {
         // If no uncommitted changes, check committed diff against base_ref
         Ok((
-            run_diff(&meta.worktree_path, Some(&meta.base_ref), &[], &[])?,
+            run_diff(
+                &meta.worktree_path,
+                Some(&meta.base_ref),
+                &[],
+                &[],
+                Some(&policy),
+            )?,
             true,
         ))
     } else {
@@ -113,6 +123,9 @@ pub fn run(config: &Config, args: &DiffArgs) -> Result<CommandOutput> {
             &crate::core::git::expected_worktree_roots(config, &meta.project),
         )?;
     }
+    // Git in the job's worktree runs in the job's sandbox (its own policy
+    // file; fail-closed when it is missing).
+    let policy = crate::core::git::job_policy_path(&config.state_root, &meta.job_id);
 
     if args.stat {
         let files = if args.base {
@@ -124,9 +137,15 @@ pub fn run(config: &Config, args: &DiffArgs) -> Result<CommandOutput> {
                 &meta.base_ref,
                 &args.only,
                 &args.exclude,
+                Some(&policy),
             )?
         } else {
-            worktree_status(&meta.worktree_path, &args.only, &args.exclude)?
+            worktree_status(
+                &meta.worktree_path,
+                &args.only,
+                &args.exclude,
+                Some(&policy),
+            )?
         };
         // The `data["diff"]` field is a PATCH-ALIKE TEXT, so it is
         // newline-terminated exactly like the non-stat raw diff: one trailing
@@ -160,16 +179,23 @@ pub fn run(config: &Config, args: &DiffArgs) -> Result<CommandOutput> {
                 Some(&meta.base_ref),
                 &args.only,
                 &args.exclude,
+                Some(&policy),
             )?,
             false,
         )
     } else if args.only.is_empty() && args.exclude.is_empty() {
-        job_diff_text(&meta)?
+        job_diff_text(&meta, &config.state_root)?
     } else {
         // Selection: same fallback as the unselected path (empty uncommitted
         // diff -> the committed diff against the base ref), restricted to the
         // selection in both directions.
-        let uncommitted = run_diff(&meta.worktree_path, None, &args.only, &args.exclude)?;
+        let uncommitted = run_diff(
+            &meta.worktree_path,
+            None,
+            &args.only,
+            &args.exclude,
+            Some(&policy),
+        )?;
         if uncommitted.is_empty() {
             (
                 run_diff(
@@ -177,6 +203,7 @@ pub fn run(config: &Config, args: &DiffArgs) -> Result<CommandOutput> {
                     Some(&meta.base_ref),
                     &args.only,
                     &args.exclude,
+                    Some(&policy),
                 )?,
                 true,
             )
@@ -311,6 +338,26 @@ mod tests {
             continuation_count: 0,
         };
         meta.save(state_root).unwrap();
+
+        // The job's sandbox policy (written at job start): the diff's git
+        // commands run in the job's sandbox, with the worktree as the job's
+        // writable path.
+        let log_dir = crate::core::job::JobMetadata::log_dir(state_root);
+        std::fs::create_dir_all(&log_dir).unwrap();
+        let policy =
+            crate::sandbox::SandboxPolicy::for_job(job_id, worktree, None, None, Some(vec![]));
+        crate::sandbox::SandboxPolicy::write_policy_file(
+            &policy,
+            &crate::core::git::job_policy_path(state_root, job_id),
+        )
+        .unwrap();
+        // The tests' git runs through the job sandbox: the harness is not the
+        // agent binary, so point the launcher at the built one (same value in
+        // every fixture, so the process-global variable cannot race).
+        std::env::set_var(
+            "KUBEADP_SANDBOX_LAUNCHER",
+            crate::core::git::test_support::agent_binary_for_tests(),
+        );
         meta
     }
 
