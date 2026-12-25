@@ -621,8 +621,9 @@ impl AntigravityEngine {
             StdinMode::Pipe { first_line } => first_line.clone(),
             _ => None,
         };
-        let (mut cmd, policy_path, _) = crate::core::runner::sandboxed(plan, &config, &meta)
-            .map_err(|e| {
+        let (mut cmd, policy_path, _) =
+            crate::core::runner::sandboxed_with_policy_tag(plan, &config, &meta, Some("compact"))
+                .map_err(|e| {
                 EngineError::Internal(format!("build antigravity compaction start: {e}"))
             })?;
         cmd.current_dir(&meta.worktree_path);

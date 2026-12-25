@@ -418,8 +418,9 @@ fn build_serve_command(
         stdin: crate::engine::StdinMode::Null,
         pty: false,
     };
-    let (mut cmd, policy_path, _) = crate::core::runner::sandboxed(plan, config, meta)
-        .map_err(|e| format!("opencode serve launch setup failed: {e}"))?;
+    let (mut cmd, policy_path, _) =
+        crate::core::runner::sandboxed_with_policy_tag(plan, config, meta, Some("compact"))
+            .map_err(|e| format!("opencode serve launch setup failed: {e}"))?;
     cmd.current_dir(&meta.worktree_path);
     // The serve process must be its own process-group leader so the whole
     // group (the sandbox wrapper and anything opencode spawns) can be killed.

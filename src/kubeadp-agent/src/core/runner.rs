@@ -234,6 +234,23 @@ pub fn sandboxed(
     config: &Config,
     meta: &JobMetadata,
 ) -> Result<(Command, std::path::PathBuf, Option<String>)> {
+    sandboxed_with_policy_tag(plan, config, meta, None)
+}
+
+/// Wraps a [`crate::engine::LaunchPlan`] with `sandbox-exec`, using an explicit
+/// policy-file suffix instead of the job's own `<job_id>.policy.json`.
+///
+/// The job's sandbox policy file is owned by the JOB: git in a job worktree runs
+/// only inside the job sandbox and reads that file. A short-lived helper process
+/// (a compaction child) must write its OWN policy file (deleted when it ends) so
+/// that ending it never removes the job's policy file; otherwise a job that was
+/// compacted would have no diff, no commit and no export until its next start.
+pub fn sandboxed_with_policy_tag(
+    plan: crate::engine::LaunchPlan,
+    config: &Config,
+    meta: &JobMetadata,
+    policy_tag: Option<&str>,
+) -> Result<(Command, std::path::PathBuf, Option<String>)> {
     let mut base_policy = crate::sandbox::SandboxPolicy::for_job(
         &meta.job_id,
         &meta.worktree_path,
@@ -455,8 +472,10 @@ pub fn sandboxed(
     } else {
         policy
     };
-    let policy_path =
-        JobMetadata::log_dir(&config.state_root).join(format!("{}.policy.json", meta.job_id));
+    let policy_path = JobMetadata::log_dir(&config.state_root).join(match policy_tag {
+        Some(tag) if !tag.is_empty() => format!("{}.{}.policy.json", meta.job_id, tag),
+        _ => format!("{}.policy.json", meta.job_id),
+    });
     if let Err(e) = std::fs::create_dir_all(JobMetadata::log_dir(&config.state_root)) {
         bail!(
             "failed to create job log directory for sandbox policy '{}': {e}",
@@ -4573,5 +4592,60 @@ mod wiped_state_and_shutdown_tests {
             envs.get("XDG_CACHE_HOME").map(String::as_str),
             Some(xdg_a.cache.to_str().unwrap())
         );
+    }
+
+    #[test]
+    fn test_sandboxed_policy_tag_writes_a_separate_policy_file() {
+        let dir = TempDir::new().unwrap();
+        let state_root = dir.path().join("state");
+        let sandbox_home = dir.path().join("sandbox-home");
+        std::fs::create_dir_all(&sandbox_home).unwrap();
+        let wt = dir.path().join("wt");
+        std::fs::create_dir_all(&wt).unwrap();
+        let config = Config {
+            state_root: state_root.clone(),
+            sandbox_home: sandbox_home.clone(),
+            ..Default::default()
+        };
+        let meta = {
+            let mut m = super::tests::test_meta_overrides();
+            m.job_id = "job-compact".to_string();
+            m.worktree_path = wt.clone();
+            m.engine = Some("opencode".to_string());
+            m
+        };
+        let make_plan = || crate::engine::LaunchPlan {
+            program: std::path::PathBuf::from("opencode"),
+            args: vec![],
+            env: vec![],
+            stdin: crate::engine::StdinMode::Null,
+            pty: false,
+        };
+
+        // The job's own launch writes <id>.policy.json.
+        let (_job_cmd, job_policy, _) = sandboxed(make_plan(), &config, &meta).unwrap();
+        let job_policy_name = job_policy
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        assert_eq!(job_policy_name, "job-compact.policy.json");
+        let job_policy_bytes = std::fs::read(&job_policy).unwrap();
+
+        // A compaction child must NOT reuse (and thereby later delete) the job's
+        // policy file: it writes its own <id>.<tag>.policy.json.
+        let (_compact_cmd, compact_policy, _) =
+            sandboxed_with_policy_tag(make_plan(), &config, &meta, Some("compact")).unwrap();
+        let compact_policy_name = compact_policy
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        assert_eq!(compact_policy_name, "job-compact.compact.policy.json");
+        assert_ne!(compact_policy, job_policy);
+
+        // Deleting the compaction child's policy file leaves the job's intact.
+        let _ = std::fs::remove_file(&compact_policy);
+        assert!(std::fs::read(&job_policy).unwrap() == job_policy_bytes);
     }
 }
