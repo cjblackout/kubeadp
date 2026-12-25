@@ -464,6 +464,10 @@ pub fn sandboxed_with_policy_tag(
         }
     }
 
+    // Only the server that compacts a job is started with `serve`; a job runs `run`.
+    base_policy.serve_password =
+        policy_tag == Some("compact") && plan.args.first().is_some_and(|a| a == "serve");
+
     let mut policy = base_policy
         // Every pod credential (operator token, jobset root key, the mesh
         // token directory) is hidden; runs authenticate with their own

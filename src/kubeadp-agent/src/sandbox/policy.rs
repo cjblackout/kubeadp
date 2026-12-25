@@ -95,6 +95,10 @@ pub struct SandboxPolicy {
     /// runc-Landlock children unshare user+network namespaces).
     #[serde(default = "default_net")]
     pub net: String,
+    /// The program is an `opencode serve` the worker started itself (to compact
+    /// a job): it gets the password the worker talks to it with. A job never does.
+    #[serde(default)]
+    pub serve_password: bool,
 }
 
 fn default_tmp() -> String {
@@ -244,6 +248,7 @@ impl Default for SandboxPolicy {
             secret: None,
             env_allow: default_env_allow(),
             net: default_net(),
+            serve_password: false,
         }
     }
 }
@@ -453,9 +458,9 @@ impl SandboxPolicy {
         // Hard deny check: operator tokens, root keys, git credentials, and operator secret files.
         // Exception: supervised session processes (`PolicyRole::Session`) may receive
         // `OPENCODE_PASSWORD` / `OPENCODE_SERVER_PASSWORD` when explicitly granted so
-        // `opencode serve` starts with the supervisor's per-session password; worker jobs
-        // (`PolicyRole::Worker`) still hard-deny both.
-        let session_opencode_pw = self.role == PolicyRole::Session
+        // `opencode serve` starts with the supervisor's per-session password, and so does the
+        // server the worker starts to compact a job; jobs still hard-deny both.
+        let session_opencode_pw = (self.role == PolicyRole::Session || self.serve_password)
             && (var_name == "OPENCODE_PASSWORD" || var_name == "OPENCODE_SERVER_PASSWORD");
         if !session_opencode_pw && is_env_denied(var_name) {
             return false;

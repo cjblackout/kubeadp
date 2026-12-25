@@ -2043,7 +2043,20 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let config = serve_test_config(&dir);
         let meta = serve_test_meta(&dir);
-        let (cmd, _policy) = build_serve_command(&config, &meta, 39001, "pw").unwrap();
+        let (cmd, policy) = build_serve_command(&config, &meta, 39001, "pw").unwrap();
+
+        // The wrapper filters the environment by the policy file: without the
+        // password there opencode makes one up and answers every request 401.
+        let policy: crate::sandbox::SandboxPolicy =
+            serde_json::from_str(&std::fs::read_to_string(&policy).unwrap()).unwrap();
+        for name in ["OPENCODE_SERVER_PASSWORD", "OPENCODE_PASSWORD"] {
+            assert!(policy.is_env_allowed(name), "{name} is filtered out");
+        }
+        let job = crate::sandbox::SandboxPolicy {
+            serve_password: false,
+            ..policy
+        };
+        assert!(!job.is_env_allowed("OPENCODE_SERVER_PASSWORD"));
 
         let mut keys: Vec<String> = cmd
             .get_envs()
