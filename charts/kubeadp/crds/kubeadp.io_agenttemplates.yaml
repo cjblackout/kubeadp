@@ -97,9 +97,8 @@ spec:
                   rule: '!(has(self.configMapRef) && has(self.secretRef))'
               compaction:
                 description: |-
-                  Compaction configures conversation compaction for every session and every job of
-                  each Agent that uses this template, on every engine. A field that is not set is
-                  inherited from KubeadpConfig.spec.agentDefaults, then the built-in default.
+                  Compaction provides default compaction settings for Agents using this template.
+                  An Agent's own compaction settings win per field.
                 properties:
                   auto:
                     description: |-
@@ -126,7 +125,8 @@ spec:
                     minimum: 0
                     type: integer
                   model:
-                    description: Model is the model that writes the compaction summary. Maximum 256.
+                    description: Model is the model that writes the compaction summary.
+                      Maximum 256.
                     maxLength: 256
                     type: string
                   thresholdTokens:
@@ -139,7 +139,8 @@ spec:
                 type: object
                 x-kubernetes-validations:
                 - message: keepTokens must be smaller than thresholdTokens
-                  rule: 'self.keepTokens == null || self.thresholdTokens == null || self.keepTokens < self.thresholdTokens'
+                  rule: self.keepTokens == null || self.thresholdTokens == null ||
+                    self.keepTokens < self.thresholdTokens
               config:
                 description: |-
                   Config provides OpenCode configuration as an inline object.

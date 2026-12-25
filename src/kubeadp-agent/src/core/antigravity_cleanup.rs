@@ -51,6 +51,8 @@ pub fn cleanup_conversation(antigravity_root: &Path, conversation_id: &str) {
     if conversation_id.trim().is_empty() {
         tracing::warn!(
             component = "antigravity-cleanup",
+            error = "empty conversation_id",
+            action = "ignored",
             "refusing to clean up an empty conversation_id"
         );
         return;
@@ -59,6 +61,8 @@ pub fn cleanup_conversation(antigravity_root: &Path, conversation_id: &str) {
         tracing::warn!(
             component = "antigravity-cleanup",
             conversation_id = %conversation_id,
+            error = "invalid conversation_id",
+            action = "ignored",
             "refusing to clean up invalid conversation_id"
         );
         return;
@@ -89,6 +93,7 @@ fn cleanup_summary_db_row(root: &Path, conversation_id: &str) {
             conversation_id = %conversation_id,
             path = %db_path.display(),
             error = %e,
+            action = "degraded",
             "failed to clean up conversation_summary row"
         );
     }
@@ -137,6 +142,8 @@ fn delete_summary_row(db_path: &Path, conversation_id: &str) -> Result<SummaryRo
             component = "antigravity-cleanup",
             conversation_id = %conversation_id,
             referenced = referenced,
+            error = "row still referenced by other conversations",
+            action = "ignored",
             "keeping conversation_summary row referenced by other conversations"
         );
         return Ok(SummaryRowOutcome::Kept);
@@ -166,7 +173,7 @@ fn cleanup_raw_conversation_files(root: &Path, conversation_id: &str) {
             continue;
         }
         if let Err(e) = fs::remove_file(&path) {
-            tracing::warn!(component = "antigravity-cleanup", path = %path.display(), error = %e, "failed to remove file");
+            tracing::warn!(component = "antigravity-cleanup", path = %path.display(), error = %e, action = "degraded", "failed to remove file");
         }
     }
 }
@@ -178,7 +185,7 @@ fn cleanup_brain_dir(root: &Path, conversation_id: &str) {
         return;
     }
     if let Err(e) = fs::remove_dir_all(&brain_dir) {
-        tracing::warn!(component = "antigravity-cleanup", path = %brain_dir.display(), error = %e, "failed to remove brain directory");
+        tracing::warn!(component = "antigravity-cleanup", path = %brain_dir.display(), error = %e, action = "degraded", "failed to remove brain directory");
     }
 }
 
@@ -196,6 +203,7 @@ fn cleanup_last_conversations_cache(root: &Path, conversation_id: &str) {
                 component = "antigravity-cleanup",
                 path = %cache_path.display(),
                 error = %e,
+                action = "ignored",
                 "could not read cache file; skipping cache update"
             );
             return;
@@ -208,6 +216,7 @@ fn cleanup_last_conversations_cache(root: &Path, conversation_id: &str) {
                 component = "antigravity-cleanup",
                 path = %cache_path.display(),
                 error = %e,
+                action = "ignored",
                 "could not parse cache file; leaving it untouched"
             );
             return;
@@ -234,13 +243,14 @@ fn cleanup_last_conversations_cache(root: &Path, conversation_id: &str) {
             tracing::warn!(
                 component = "antigravity-cleanup",
                 error = %e,
+                action = "degraded",
                 "could not serialize updated last_conversations.json"
             );
             return;
         }
     };
     if let Err(e) = fs::write(&cache_path, new_content) {
-        tracing::warn!(component = "antigravity-cleanup", path = %cache_path.display(), error = %e, "could not update cache file");
+        tracing::warn!(component = "antigravity-cleanup", path = %cache_path.display(), error = %e, action = "degraded", "could not update cache file");
     }
 }
 

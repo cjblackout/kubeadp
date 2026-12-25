@@ -399,7 +399,7 @@ Effective precedence is: `agent.<volume>.deletionPolicy`, then `agent.deletionPo
 | `kubeadp-cli --remote http://127.0.0.1:4096 job retry <job-id>` | `kubeadp-cli job retry <job-name>` |
 | `kubeadp-cli --remote http://127.0.0.1:4096 job review <job-id>` | `kubeadp-cli job review <job-name>` |
 | `kubeadp-cli --remote http://127.0.0.1:4096 quota show` | `kubeadp-cli agent quota <agent>` |
-| `kubeadp-cli --remote http://127.0.0.1:4096 worker models` | `kubeadp-cli --agent <agent> worker models` |
+| `kubeadp-cli --remote http://127.0.0.1:4096 worker models` | `kubeadp-cli agent models <agent>` |
 
 Inside an Agent, session, or job pod, `kubeadp-cli` automatically reads `KUBEADP_SERVER`, `KUBEADP_SERVER_CA_FILE`, and `KUBEADP_TOKEN_FILE`; no `auth login` is needed.
 

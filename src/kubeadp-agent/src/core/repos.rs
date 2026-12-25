@@ -743,6 +743,7 @@ pub fn auto_repair_worktree(config: &Config, meta: &JobMetadata) {
                 component = "repos",
                 job = %meta.job_id,
                 error = %e,
+                action = "degraded",
                 "automatic worktree repair failed"
             );
         }

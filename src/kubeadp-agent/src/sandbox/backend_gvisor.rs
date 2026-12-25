@@ -756,6 +756,22 @@ pub fn plan_mounts(spec: &MountSpec) -> (Vec<MountOp>, Option<PathBuf>) {
         }
     }
 
+    // 3c. Bind every explicit read-only source -> dest pair (per-run mountPath
+    //     credentials) while the root tree is still writable so missing
+    //     mountpoints can be created, then lock each target read-only. Because
+    //     Linux keeps the underlying inode bound even after step 8 hides the
+    //     source directory, renewals (in-place for files, rename for dirs)
+    //     remain visible at dest.
+    for bind in &spec.policy.ro_binds {
+        plan.push(MountOp::BindRec {
+            src: bind.source.clone(),
+            target: bind.dest.clone(),
+        });
+        plan.push(MountOp::RemountRo {
+            target: bind.dest.clone(),
+        });
+    }
+
     // 4. Default-deny (the Kata equivalent): remount every mount in the tree
     //    read-only, one mount at a time (a recursive MS_REMOUNT is a no-op
     plan.push(MountOp::TreeReadOnly {
@@ -2979,5 +2995,31 @@ mod tests {
             }
             let _ = fs::remove_dir_all(&root);
         }
+    }
+
+    #[test]
+    fn plan_mounts_emits_ro_binds_before_tree_readonly() {
+        let mut policy = SandboxPolicy::default();
+        let src = PathBuf::from("/run/kubeadp-agent/jobs/j1/creds/files/api");
+        let dest = PathBuf::from("/etc/kubeadp-run/api-token");
+        policy.ro_binds.push(crate::sandbox::policy::RoBind {
+            source: src.clone(),
+            dest: dest.clone(),
+        });
+        let (plan, _) = plan_mounts(&MountSpec::from_policy(policy));
+        let bind_idx = plan
+            .iter()
+            .position(|op| matches!(op, MountOp::BindRec { src: s, target: t } if s == &src && t == &dest))
+            .expect("missing BindRec for ro_bind");
+        let ro_idx = plan
+            .iter()
+            .position(|op| matches!(op, MountOp::RemountRo { target } if target == &dest))
+            .expect("missing RemountRo for ro_bind");
+        let tree_ro_idx = plan
+            .iter()
+            .position(|op| matches!(op, MountOp::TreeReadOnly { .. }))
+            .expect("missing TreeReadOnly");
+        assert!(bind_idx < ro_idx);
+        assert!(ro_idx < tree_ro_idx);
     }
 }

@@ -136,7 +136,7 @@ pub struct StartArgs {
 
     /// Run a read-only investigation: the agent must not modify files (plan
     /// mode). The job and its log are kept after `kubeadp-cli job result`; remove
-    /// it explicitly with `kubeadp-cli job clean <id>` or let `kubeadp-cli worker gc`
+    /// it explicitly with `kubeadp-cli job clean <name>` or let `kubeadp-cli agent gc <agent>`
     /// reclaim it later.
     #[arg(long)]
     pub plan: bool,
@@ -163,6 +163,11 @@ pub struct StartArgs {
     /// (API only; materialized as per-run files before the launch).
     #[arg(skip)]
     pub access: Option<crate::core::access_token::AccessTokenPayload>,
+
+    /// Per-run credentials the operator delivered for this run
+    /// (API only; materialized in the per-run directory before the launch).
+    #[arg(skip)]
+    pub credentials: Option<crate::core::run_creds::RunCredsPayload>,
 }
 
 #[derive(serde::Deserialize)]
@@ -237,6 +242,7 @@ impl<'de> serde::Deserialize<'de> for StartArgs {
             engine: raw.engine,
             contexts: Default::default(),
             access: None,
+            credentials: None,
         })
     }
 }
@@ -272,6 +278,11 @@ pub struct RetryArgs {
     /// Allowed on `done` jobs as well (a plain retry still refuses them).
     #[arg(long)]
     pub prompt: Option<String>,
+
+    /// Per-run credentials delivered inline with the retry request (API only).
+    /// A `Some` empty payload clears the expected-credentials marker.
+    #[arg(skip)]
+    pub credentials: Option<crate::core::run_creds::RunCredsPayload>,
 }
 
 #[derive(serde::Deserialize)]
@@ -288,6 +299,8 @@ struct RetryArgsDeserialize {
     pub compact_before_retry: Option<bool>,
     #[serde(default)]
     pub prompt: Option<String>,
+    #[serde(default)]
+    pub credentials: Option<crate::core::run_creds::RunCredsPayload>,
 }
 
 impl<'de> serde::Deserialize<'de> for RetryArgs {
@@ -303,6 +316,7 @@ impl<'de> serde::Deserialize<'de> for RetryArgs {
             hindsight_turn_sync: raw.hindsight_turn_sync,
             compact_before_retry: raw.compact_before_retry,
             prompt: raw.prompt,
+            credentials: raw.credentials,
         })
     }
 }
@@ -634,7 +648,7 @@ pub struct QuotaArgs {
 #[derive(Debug, Args, Clone, serde::Deserialize)]
 pub struct ModelsArgs {}
 
-/// Server health + capability snapshot (`kubeadp-cli worker info`).
+/// Server health + capability snapshot (`kubeadp-cli agent info <agent>`).
 ///
 /// No flags: the snapshot is computed entirely from server state.
 #[derive(Debug, Args, Clone, Default, serde::Deserialize)]

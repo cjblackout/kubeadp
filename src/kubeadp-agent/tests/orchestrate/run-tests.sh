@@ -559,16 +559,18 @@ EOF
     local spid=$!
     ACTIVE_PIDS+=("$spid")
 
+    # One call gives the states and the exit code: separate calls could fall
+    # on both sides of the end of the cooldown on a slow machine.
+    local snapshot="" probe_rc=0
     for _ in $(seq 1 80); do
-        if state_json "$tdir" | grep -q '"status": "failed"'; then break; fi
+        probe_rc=0
+        snapshot=$(HOME="$tdir/home" "$BIN" status --config "$cfg_file" 2>/dev/null) || probe_rc=$?
+        if grep -q '"status": "failed"' <<<"$snapshot"; then break; fi
         sleep 0.05
     done
 
-    local status_fail=$(state_json "$tdir" | grep -A 8 '"failing_session"' | grep '"status"' | tr -d '", ' | cut -d: -f2 || true)
-    local status_ok=$(state_json "$tdir" | grep -A 8 '"healthy_session"' | grep '"status"' | tr -d '", ' | cut -d: -f2 || true)
-
-    local probe_rc=0
-    HOME="$tdir/home" "$BIN" status --config "$cfg_file" >/dev/null 2>&1 || probe_rc=$?
+    local status_fail=$(grep -A 8 '"failing_session"' <<<"$snapshot" | grep '"status"' | tr -d '", ' | cut -d: -f2 || true)
+    local status_ok=$(grep -A 8 '"healthy_session"' <<<"$snapshot" | grep '"status"' | tr -d '", ' | cut -d: -f2 || true)
 
     # Remove the failure trigger so the retry succeeds
     rm -f "$tdir/control_fail/action_exit1"

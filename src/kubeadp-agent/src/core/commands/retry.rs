@@ -40,6 +40,7 @@ pub fn resume_paused_job(config: &Config, job_id: &str) -> Result<CommandOutput>
         hindsight_turn_sync: None,
         compact_before_retry: None,
         prompt: Some(PAUSED_RESUME_PROMPT.to_string()),
+        credentials: None,
     };
     run_inner(config, &args, true)
 }
@@ -104,6 +105,33 @@ fn run_inner(config: &Config, args: &RetryArgs, allow_paused: bool) -> Result<Co
         .into());
     }
     let hindsight_query = validate_hindsight_query(&args.hindsight_query)?;
+
+    // Handle per-run credentials carried inline with the retry request:
+    //   - Some(empty) => job has no credentials left; clear expected marker
+    //   - Some(non-empty) => install credentials before launching
+    //   - None => refuse if credentials are expected but absent, marking waiting
+    if let Some(ref creds) = args.credentials {
+        if creds.items.is_empty() {
+            crate::core::run_creds::remove_job_creds_and_marks(&config.state_root, &meta.job_id);
+        } else {
+            crate::core::run_creds::install_job_creds(&config.state_root, &meta.job_id, creds)
+                .map_err(|e| {
+                    crate::core::error::AgentRunError::invalid(
+                        "run_creds_install_failed",
+                        format!("cannot write the run's credentials: {e}"),
+                    )
+                })?;
+        }
+    } else if crate::core::run_creds::has_job_creds_expected(&config.state_root, &meta.job_id)
+        && !crate::core::run_creds::has_job_creds(&meta.job_id)
+    {
+        crate::core::run_creds::set_job_creds_awaiting(&config.state_root, &meta.job_id);
+        return Err(crate::core::error::AgentRunError::invalid(
+            "run_creds_missing",
+            "waiting for credentials: per-run credentials are expected for this job but have not been delivered yet",
+        )
+        .into());
+    }
 
     // Only valid for jobs whose status is self-terminated, failed, or killed
     // (or paused when invoked by resume_paused_job).

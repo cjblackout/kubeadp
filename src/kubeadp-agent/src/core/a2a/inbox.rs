@@ -590,7 +590,12 @@ impl InboxStore {
         match Self::try_from_env() {
             Ok(opt) => opt,
             Err(e) => {
-                tracing::error!(component = "a2a", error = %e, "a2a inbox error");
+                tracing::error!(
+                    component = "a2a",
+                    error = %e,
+                    action = "degraded",
+                    "a2a inbox error"
+                );
                 None
             }
         }

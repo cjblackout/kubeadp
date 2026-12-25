@@ -123,6 +123,9 @@ type StartRequest struct {
 	// Access carries the run's own Kubernetes API token when the Job CR has
 	// spec.access and access was granted. Nil for runs without access.
 	Access *AccessTokenSpec `json:"access,omitempty"`
+	// Credentials carries the run's resolved per-run credentials (project + job).
+	// Nil when the run has no per-run credentials.
+	Credentials *RunCredsPayload `json:"credentials,omitempty"`
 }
 
 // Job represents the job record returned by Start, Get, and List.
@@ -692,6 +695,9 @@ type RetryOptions struct {
 	// value starts the retry without compaction. Nil uses the compaction rules
 	// of the Job and Agent.
 	Compact *bool
+	// Credentials carries the per-run credentials for this retry attempt.
+	// A non-nil empty payload clears the daemon's expected-credentials marker.
+	Credentials *RunCredsPayload
 }
 
 // Retry retries a job with an optional follow-up prompt.
@@ -714,6 +720,9 @@ func (c *Client) RetryWithOptions(ctx context.Context, jobID string, prompt stri
 	}
 	if opts.Compact != nil {
 		body["compact"] = *opts.Compact
+	}
+	if opts.Credentials != nil {
+		body["credentials"] = opts.Credentials
 	}
 	_, err := c.do(ctx, http.MethodPost, path, nil, body, nil)
 	return err

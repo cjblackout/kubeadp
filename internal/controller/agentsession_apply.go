@@ -61,8 +61,9 @@ func (r *AgentSessionReconciler) removeSessionFinalizer(ctx context.Context, ses
 }
 
 func (r *AgentSessionReconciler) reconcileSessionDeletion(ctx context.Context, session *kubeadpv1alpha1.AgentSession) (ctrl.Result, error) {
-	// The token of a deleted run is removed with the access bindings.
+	// The token and per-run credentials of a deleted run are removed with the access bindings.
 	clearRunAccessToken(ctx, r.Client, sessionAccessTokenRun(session))
+	clearRunCreds(ctx, r.Client, sessionRunCredsRun(session))
 	// Clean up all access bindings and owned roles labeled for this session
 	// before removing the access finalizer.
 	if controllerutil.ContainsFinalizer(session, AccessFinalizer) {
@@ -293,6 +294,13 @@ func (r *AgentSessionReconciler) reconcileSessionLiveApply(
 		run.setIssued()
 		if err := run.record(ctx, r.Client, applyBody.AccessToken, agentBootID(agent)); err != nil {
 			log.FromContext(ctx).V(1).Info("recording the access token annotations failed", "error", err)
+		}
+	}
+	if applyBody.Credentials != nil {
+		run := sessionRunCredsRun(session)
+		run.setCondition(metav1.ConditionTrue, runCredsReasonDelivered, "Per-run credentials were delivered")
+		if err := run.record(ctx, r.Client, applyBody.credsHash, agentBootID(agent)); err != nil {
+			log.FromContext(ctx).V(1).Info("recording the per-run credential annotations failed", "error", err)
 		}
 	}
 	meta.SetStatusCondition(&session.Status.Conditions, metav1.Condition{

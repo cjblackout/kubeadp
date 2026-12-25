@@ -281,9 +281,15 @@ pub fn terminate_process(
 ) -> Result<()> {
     let mut emit = |stderr: bool, line: String| {
         if stderr {
-            eprintln!("{line}");
+            tracing::warn!(
+                component = "kill",
+                job = %job_id,
+                error = %line,
+                action = "degraded",
+                "terminate_process warning"
+            );
         } else {
-            println!("{line}");
+            tracing::info!(component = "kill", job = %job_id, "{line}");
         }
     };
     terminate_process_to(

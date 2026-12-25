@@ -4,10 +4,10 @@ This document covers operational health diagnostics, retention policies, state r
 
 ## Health and Capacity Inspection
 
-- `kubeadp-cli worker info`: Inspects server runtime status, active configuration values, disk space on `/workspace` and state roots, memory allocation, and toolchain versions.
-- `kubeadp-cli worker projects`: Displays repository projects under `/workspace`, showing current tracking branch, HEAD commit hash, and active/total job counts.
-- `kubeadp-cli quota show`: Reads cached unified quota snapshots (`QuotaSnapshot`) and policy admission decision (`QuotaDecision`) from `GET /api/v1/quota` (read-only; never calls upstream providers). Use `POST /api/v1/quota/refresh` (rate-limited 1/5s per account) to refresh snapshots on demand, or `GET /api/v1/quota/decisions` to inspect the last 100 admission decisions. Pass `--fresh` to `kubeadp-cli quota show` to bypass the 60-second local CLI cache.
-- `kubeadp-cli worker models`: Queries the underlying engine binary to verify model availability and system aliases.
+- `kubeadp-cli agent info <agent>`: Inspects server runtime status, active configuration values, disk space on `/workspace` and state roots, memory allocation, and toolchain versions.
+- `kubeadp-cli agent projects <agent>`: Displays repository projects under `/workspace`, showing current tracking branch, HEAD commit hash, and active/total job counts.
+- `kubeadp-cli agent quota <agent>`: Reads quota snapshots and policy admission decision from the kubeadp server (`GET /api/v1/namespaces/{ns}/agents/{agent}/quota`). Use `kubeadp-cli agent quota-refresh <agent>` to refresh snapshots on demand.
+- `kubeadp-cli agent models <agent>`: Queries the underlying engine binary to verify model availability and system aliases.
 
 ## Logs and State Management
 
@@ -21,7 +21,7 @@ This document covers operational health diagnostics, retention policies, state r
   - Refusal: Refuses deletion if the job is `Running` or contains uncommitted modifications/untracked files, unless `--force` is supplied.
   - Kept-worktree rule: If `git worktree remove` fails and non-git files remain, the directory is preserved, a warning is emitted with manual `rm -rf` instructions, and the database record remains intact.
   - Log retention: Retains `<id>.log` unless `--purge-log` is specified.
-- **Garbage collection (`kubeadp-cli worker gc`)**:
+- **Garbage collection (`kubeadp-cli agent gc <agent>`)**:
   - Scans terminal jobs older than `--older-than` (default 14 days).
   - Skips dirty worktrees without force.
   - Preserves logs of non-`Done` jobs unless `--purge-logs` is explicitly passed.
@@ -45,7 +45,7 @@ This document covers operational health diagnostics, retention policies, state r
 ## Disk and Resource Considerations
 
 - **Kata VM memory**: The Kata VM RAM backing the server resides in the host node's `/dev/shm`. The memory limit in the worker manifest is set to 4Gi to avoid filling `/dev/shm` on nodes hosting multiple sandboxes.
-- **Disk growth**: Long-running test builds or uncleaned worktrees consume space on `/workspace` (50Gi PVC). Regularly run `kubeadp-cli worker gc --older-than 7d` to prune unneeded worktrees.
+- **Disk growth**: Long-running test builds or uncleaned worktrees consume space on `/workspace` (50Gi PVC). Regularly run `kubeadp-cli agent gc <agent> --older-than 7d` to prune unneeded worktrees.
 
 ## Monitoring Signals
 
@@ -58,7 +58,7 @@ This document covers operational health diagnostics, retention policies, state r
 Deployments use `strategy: Recreate` due to ReadWriteOnce volume attachments:
 1. Update the container image in the worker manifest.
 2. Allow up to 60 seconds (`terminationGracePeriodSeconds`) for `AGENT_RUN_SHUTDOWN_GRACE` (default 25s) to signal active `antigravity` processes to persist conversation state before the pod terminates.
-3. Verify new pod startup with `kubeadp-cli worker info`.
+3. Verify new pod startup with `kubeadp-cli agent info <agent>`.
 
 ## Remote Control Operation
 
@@ -66,10 +66,10 @@ Remote control allows the server host to appear in the Antigravity instance list
 
 - **Deployment configuration**: Enabled by setting `AGENT_RUN_REMOTE_CONTROL="true"` on the server Deployment container in the worker manifest. The built-in code default remains `false`. Setting the environment variable permits remote control management.
 - **Autostart and supervision**: When `AGENT_RUN_REMOTE_CONTROL_AUTOSTART="true"` is set alongside `AGENT_RUN_REMOTE_CONTROL`, the server launches an asynchronous background supervisor once the server listener is active. The supervisor executes the idempotent enable logic at boot and periodically polls daemon health every `AGENT_RUN_REMOTE_CONTROL_CHECK_SECS` (default 60s, minimum 10s). If the daemon crashes or terminates, the supervisor automatically restarts it. Command errors invoke exponential backoff capped at 5 minutes (300s). Log entries are emitted exclusively on state transitions (`started`, `found inactive and restarted`, `error`), suppressing per-tick output.
-- **Suppression by disable**: A manual `kubeadp-cli worker remote-control disable` request sets an in-memory suppression flag on the API server. While suppressed, the supervisor leaves the daemon stopped. Calling `kubeadp-cli worker remote-control enable` clears the suppression flag and re-arms supervision. Container or server restarts clear the in-memory flag, allowing autostart to bring up the daemon upon reboot.
+- **Suppression by disable**: A manual `kubeadp-cli agent remote-control <agent> disable` request sets an in-memory suppression flag on the API server. While suppressed, the supervisor leaves the daemon stopped. Calling `kubeadp-cli agent remote-control <agent> enable` clears the suppression flag and re-arms supervision. Container or server restarts clear the in-memory flag, allowing autostart to bring up the daemon upon reboot.
 - **Cold-start latency**: Initial engine `remote-control` start and `status` invocations following an idle period incur cold-start latency between 30 and 60 seconds (subsequent invocations complete in 1–2 seconds). Internal execution timeouts are set to 180 seconds server-side, and CLI client read timeouts are enforced at a minimum of 200 seconds to prevent premature transport aborts.
 - **Instance naming on rollout**: The instance name is derived from the server pod hostname (e.g. `agent-run-api-7dd98d589f-9hbdd`) and changes whenever the pod is replaced on rollout. With autostart enabled, the supervisor automatically registers the new pod hostname upon startup.
 - **Commands**:
-  - `kubeadp-cli worker remote-control enable`: Starts and registers the background engine `remote-control` daemon under the current pod hostname, clearing supervisor suppression.
-  - `kubeadp-cli worker remote-control disable`: Stops the background daemon and engages in-memory supervisor suppression.
-  - `kubeadp-cli worker remote-control status`: Queries daemon status, reporting active state, PID, assigned instance name, and message.
+  - `kubeadp-cli agent remote-control <agent> enable`: Starts and registers the background engine `remote-control` daemon under the current pod hostname, clearing supervisor suppression.
+  - `kubeadp-cli agent remote-control <agent> disable`: Stops the background daemon and engages in-memory supervisor suppression.
+  - `kubeadp-cli agent remote-control <agent> status`: Queries daemon status, reporting active state, PID, assigned instance name, and message.

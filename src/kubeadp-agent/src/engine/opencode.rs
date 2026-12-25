@@ -539,6 +539,8 @@ impl Engine for OpenCodeEngine {
         if instructions.is_some() {
             tracing::warn!(
                 run_id = %run.id,
+                error = "per-run instructions unsupported by opencode compaction",
+                action = "ignored",
                 "opencode compaction ignores per-run instructions; using the engine default"
             );
         }
@@ -1582,9 +1584,13 @@ impl Engine for OpenCodeEngine {
                     serve::WARMUP_DEADLINE,
                     std::time::Duration::from_millis(500),
                 ) {
-                    crate::orchestrate::logging::log_event(
-                        &session_name,
-                        &format!("opencode serve warm-up failed: {e}"),
+                    tracing::warn!(
+                        component = "supervisor",
+                        session = %session_name,
+                        engine = "opencode",
+                        error = %e,
+                        action = "retry",
+                        "opencode serve warm-up failed"
                     );
                 }
             });
@@ -1797,7 +1803,7 @@ fn run_opencode_models_bounded(
                 engine = "opencode",
                 "no prebaked opencode dependency tree to seed from (opencode will install at first start)"
             ),
-            Err(e) => tracing::warn!(component = "engine", engine = "opencode", error = %e, "opencode dependency seed failed (continuing)"),
+            Err(e) => tracing::warn!(component = "engine", engine = "opencode", error = %e, action = "degraded", "opencode dependency seed failed (continuing)"),
             Ok(true) => {}
         }
     }

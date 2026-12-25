@@ -225,6 +225,7 @@ func (h *JobHandler) Create(w http.ResponseWriter, r *http.Request) {
 	}
 
 	job.Spec.Access = normalizeAccessSpec(req.Access)
+	job.Spec.Credentials = req.Credentials
 
 	// Set description if provided
 	if req.Description != "" {
@@ -627,6 +628,8 @@ func jobToResponse(job *kubeadpv1alpha1.Job) types.JobResponse {
 	resp.Generation = job.Generation
 	resp.Access = job.Spec.Access
 	resp.AccessStatus = job.Status.Access
+	resp.Credentials = job.Spec.Credentials
+	resp.CredentialsStatus = job.Status.Credentials
 	resp.TrackerTask = job.Annotations[kubeadpv1alpha1.AnnotationTrackerTask]
 	resp.TrackerURL = job.Annotations[kubeadpv1alpha1.AnnotationTrackerURL]
 	if job.Status.QuotaNextCheck != nil {

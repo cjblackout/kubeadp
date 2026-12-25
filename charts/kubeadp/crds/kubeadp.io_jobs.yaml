@@ -173,8 +173,9 @@ spec:
                       type: string
                     compact:
                       description: |-
-                        Compact compacts the conversation before a retry is started. A false value starts the
-                        retry without compaction. An unset value uses the compaction rules of the Job and Agent.
+                        Compact controls whether a retry compacts the conversation before it starts.
+                        Only used by the retry action: unset follows the rule (the effective
+                        compaction.beforeRetry), false starts the retry without a compaction.
                       type: boolean
                     exclude:
                       description: Exclude excludes these file paths from commit.
@@ -271,6 +272,18 @@ spec:
                     type: string
                 required:
                 - name
+                type: object
+              compaction:
+                description: |-
+                  Compaction configures compaction for this Job only. It only carries beforeRetry
+                  and overrides the value of the Agent for this Job; a field that is not set
+                  follows the Agent. A CronJob reaches it through spec.jobTemplate.spec.compaction.
+                properties:
+                  beforeRetry:
+                    description: |-
+                      BeforeRetry compacts the conversation before this Job is continued with a
+                      retry. An unset value follows the Agent's compaction.beforeRetry.
+                    type: boolean
                 type: object
               contexts:
                 description: |-
@@ -588,18 +601,78 @@ spec:
                   - message: mountPath is required for Git context type
                     rule: self.type != 'Git' || has(self.mountPath)
                 type: array
-              compaction:
+              credentials:
                 description: |-
-                  Compaction overrides the compaction of the Job for this Job alone. Only BeforeRetry is
-                  available on a Job: it compacts the conversation before the Job is continued with a retry.
-                  An unset value is inherited from the Agent.
-                properties:
-                  beforeRetry:
-                    description: |-
-                      BeforeRetry compacts the conversation before the Job is continued with a retry. An
-                      unset value is inherited from the Agent.
-                    type: boolean
-                type: object
+                  Credentials attach Secrets of the namespace to this Job only, over the
+                  daemon's private per-run directory. They are never mounted into the Agent
+                  pod, stored in the state database, or written to logs.
+                items:
+                  description: |-
+                    Credential represents a secret that should be available to the agent.
+                    Each credential references a Kubernetes Secret and specifies how to expose it.
+
+                    Mounting behavior depends on whether SecretRef.Key is specified:
+
+                    1. No Key specified + No MountPath: entire Secret as environment variables
+                    2. No Key specified + MountPath: entire Secret as directory (each key becomes a file)
+                    3. Key specified + Env: single key as environment variable
+                    4. Key specified + MountPath: single key as file
+                  properties:
+                    env:
+                      description: |-
+                        Env specifies the environment variable name to expose the secret value.
+                        Only applicable when SecretRef.Key is specified.
+                        If specified, the secret key's value is set as this environment variable.
+                        Example: "GITHUB_TOKEN" for GitHub API access
+                      type: string
+                    fileMode:
+                      description: |-
+                        FileMode specifies the permission mode for mounted files.
+                        Only applicable when MountPath is specified.
+                        Defaults to 0600 (read/write for owner only) for security.
+                        Use 0400 for read-only files like SSH keys.
+                      format: int32
+                      type: integer
+                    mountPath:
+                      description: |-
+                        MountPath specifies where to mount the secret.
+                        - If SecretRef.Key is specified: mounts the single key's value as a file at this path.
+                          Example: "/home/agent/.ssh/id_rsa" for SSH keys
+                        - If SecretRef.Key is not specified: mounts the entire Secret as a directory,
+                          where each key in the Secret becomes a file in the directory.
+                          Example: "/etc/ssl/certs" for a Secret containing ca.crt, client.crt, client.key
+                      type: string
+                    name:
+                      description: Name is a descriptive name for this credential
+                        (for documentation purposes).
+                      type: string
+                    secretRef:
+                      description: SecretRef references the Kubernetes Secret containing
+                        the credential.
+                      properties:
+                        key:
+                          description: |-
+                            Key of the Secret to select.
+                            If not specified, the entire Secret is used:
+                            - With MountPath: mounted as a directory (each key becomes a file)
+                            - Without MountPath: all keys become environment variables
+                            When Key is omitted, the Env field on the Credential is ignored.
+                          type: string
+                        name:
+                          description: Name of the Secret.
+                          type: string
+                      required:
+                      - name
+                      type: object
+                  required:
+                  - name
+                  - secretRef
+                  type: object
+                  x-kubernetes-validations:
+                  - message: env can only be set when secretRef.key is specified
+                    rule: '!has(self.env) || has(self.secretRef.key)'
+                maxItems: 12
+                type: array
               description:
                 description: |-
                   Description is the job instruction/prompt.
@@ -980,6 +1053,53 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
+              credentials:
+                description: |-
+                  Credentials reports the effective per-run credentials and their origins
+                  (project or job). Secret values are never stored here.
+                items:
+                  description: |-
+                    RunCredentialStatus reports the effective metadata and origin of a credential
+                    delivered to a single run. Secret values are never stored here.
+                  properties:
+                    env:
+                      description: Env is the environment variable name exposed to
+                        the run, if any.
+                      type: string
+                    key:
+                      description: Key is the referenced Secret key, if a single key
+                        was selected.
+                      type: string
+                    message:
+                      description: Message explains a pending, missing, or invalid
+                        credential (never a value).
+                      type: string
+                    mountPath:
+                      description: MountPath is the requested file or directory path,
+                        if any.
+                      type: string
+                    name:
+                      description: Name is the credential name.
+                      type: string
+                    origin:
+                      description: Origin records whether the credential came from
+                        project, session, or job.
+                      type: string
+                    secretName:
+                      description: SecretName is the referenced Kubernetes Secret
+                        name.
+                      type: string
+                    state:
+                      description: State is the delivery state of this credential.
+                      type: string
+                  required:
+                  - name
+                  - origin
+                  - secretName
+                  - state
+                  type: object
+                type: array
+                x-kubernetes-list-type: atomic
               hindsightBank:
                 description: HindsightBank is the effective Hindsight memory bank
                   for this Job (from its Project).

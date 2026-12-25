@@ -98,12 +98,26 @@ async function runSection(page, h, ctx) {
     h.assert(/ui-demo-session/.test(after) && /created/.test(after), 'Expected a success confirmation for the new session');
   });
 
-  await h.step('ui_session_create_form_non_orchestrator', async () => {
-    await page.goto(`${ctx.baseUrl}/agents/${ns}/worker-opencode`, { waitUntil: 'domcontentloaded' });
-    await page.getByRole('heading', { name: /^worker-opencode$/ }).first().waitFor({ state: 'visible', timeout: 10000 });
-    h.assert((await page.getByRole('button', { name: 'New session' }).count()) === 0, 'Expected no session action on a worker agent');
-    h.assert((await page.getByRole('link', { name: 'Create Job' }).count()) > 0, 'Expected a Create Job action on a worker agent');
-    h.assert((await page.locator('[data-testid="session-drawer"]').count()) === 0, 'Expected no session drawer on a worker agent');
+  await h.step('ui_agent_actions_follow_hosts', async () => {
+    const open = async (agent) => {
+      await page.goto(`${ctx.baseUrl}/agents/${ns}/${agent}`, { waitUntil: 'domcontentloaded' });
+      await page.getByRole('heading', { name: agent, exact: true }).first().waitFor({ state: 'visible', timeout: 10000 });
+    };
+    const newSession = page.getByRole('button', { name: 'New Session' });
+    const createJob = page.getByRole('link', { name: 'Create Job' });
+
+    await open('worker-claude');
+    h.assert((await createJob.count()) > 0, 'Expected a Create Job action on an agent that hosts jobs');
+    h.assert((await newSession.count()) === 0, 'Expected no session action on an agent that hosts only jobs');
+    h.assert((await page.locator('[data-testid="session-drawer"]').count()) === 0, 'Expected no session drawer on an agent that hosts only jobs');
+
+    await open('worker-opencode');
+    h.assert((await createJob.count()) > 0, 'Expected a Create Job action on an agent that hosts both');
+    h.assert((await newSession.count()) > 0, 'Expected a session action on an agent that hosts both');
+
+    await open('orch-antigravity');
+    h.assert((await newSession.count()) > 0, 'Expected a session action on an agent that hosts sessions');
+    h.assert((await createJob.count()) === 0, 'Expected no Create Job action on an agent that hosts only sessions');
   });
 
   await h.step('ui_hindsight_no_bank_field', async () => {

@@ -1477,14 +1477,16 @@ export interface LogEvent {
 export class ApiError extends Error {
   readonly status: number;
   readonly code?: string;
+  readonly requestId?: string;
   /** Seconds from a Retry-After response header, when present. */
   retryAfter?: number;
 
-  constructor(status: number, message: string, code?: string) {
+  constructor(status: number, message: string, code?: string, requestId?: string) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.code = code;
+    this.requestId = requestId;
   }
 }
 
@@ -1502,6 +1504,7 @@ export function isForbiddenError(error: unknown): boolean {
 async function httpError(res: Response): Promise<ApiError> {
   // The server answers with JSON ({message|error, code}) or, for authorization refusals, plain text.
   const raw = await res.text().catch(() => '');
+  const requestId = res.headers?.get('X-Request-Id')?.trim() || undefined;
   let message = '';
   let code: string | undefined;
   try {
@@ -1511,7 +1514,7 @@ async function httpError(res: Response): Promise<ApiError> {
   } catch {
     message = raw.trim().slice(0, 300);
   }
-  return new ApiError(res.status, message || `HTTP ${res.status}`, code);
+  return new ApiError(res.status, message || `HTTP ${res.status}`, code, requestId);
 }
 
 /** react-query retry policy: never retry a 4xx answer or 501 Not Implemented (nothing will change), retry others twice. */

@@ -741,6 +741,7 @@ impl EmulatingEngine {
                             hindsight_turn_sync: None,
                             compact_before_retry: None,
                             prompt: Some(summary.next_prompt.clone()),
+                            credentials: None,
                         },
                     ) {
                         Ok(_) => {}

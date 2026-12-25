@@ -341,6 +341,42 @@ If an Agent pod with `spec.persistence.workspace` or `spec.persistence.sessions`
 
 ### Reading Agent Daemon Logs
 
-The `worker`, `orchestrator`, and `repo-sync` daemon processes write one structured JSON line per event to stderr with `time` (RFC 3339 UTC), `level`, `component`, optional `job` or `session`, `message`, and additional fields. Secrets are redacted and message content (prompts, answers, tool output, terminal streams) is never written to the daemon log; use the Job or Agent Session log tab for transcripts.
+The `worker`, `orchestrator`, and `repo-sync` daemon processes write one structured JSON line per event to stderr, using the same field names as the server and controller:
 
-Set `KUBEADP_LOG_LEVEL` (default `info`; falls back to `RUST_LOG`) to `trace`, `debug`, `info`, `warn`, `error`, or `off`. The console shows this log on the Agent's Logs tab and on the Logs page. The legacy agent `/api/v1/logs` control-plane log endpoint has been removed.
+| Field | Meaning |
+|---|---|
+| `time` | RFC 3339 timestamp in UTC with milliseconds |
+| `level` | `trace`, `debug`, `info`, `warn`, or `error` (set explicitly by the caller, never guessed from wording) |
+| `component` | Subsystem that emitted the line (`http`, `server`, `supervisor`, `orchestrator`, `worker`, `runner`, `gc`, `quota`, `a2a`, `mcp-a2a`, `liveness`, `panic`, ...) |
+| `message` | Fixed operation text describing what happened |
+| `error` | Full cause chain (up to 4 KiB) with secrets masked and line breaks escaped |
+| `action` | Consequence for the operation: `retry`, `gave-up`, `degraded`, or `ignored` |
+| `attempt`, `nextRetry` | Retry attempt number (1-based) and wait before the next attempt |
+| `hint` | One actionable sentence an administrator can follow |
+| `job`, `session`, `engine`, `project` | Workload identity when applicable |
+| `objectKind`, `namespace`, `objectName` | Kubernetes object identity when applicable |
+| `method`, `route`, `status`, `user`, `requestId` | HTTP request fields; `requestId` matches the `X-Request-Id` response header shown by the console and `kubeadp-cli` |
+| `suppressed`, `failureEnded`, `total`, `failedFor` | Repetition control fields (first failure logs immediately, changed causes log immediately, repeats at most once per 10 minutes, closing line on recovery) |
+| `stack` | Masked, truncated (8 KiB) panic backtrace |
+
+Secrets (JSON tokens, query parameters, `Basic`/`Bearer` headers, `ghp_`/`github_pat_`/`sk-`/JWT tokens, PEM private keys, and URL passwords) are masked in one place before every line is written. Missing Secret names stay readable. Query strings and share-link tokens (`/s/[redacted]`) are never logged.
+
+Message content (prompts, answers, tool output, terminal streams) is never written to the daemon log; use the Job or Agent Session log tab for transcripts.
+
+Set `KUBEADP_LOG_LEVEL` (default `info`; falls back to `RUST_LOG`) to `trace`, `debug`, `info`, `warn`, `error`, or `off`. The console shows this log on the Agent's Logs tab and on the Logs page.
+
+#### Common Log Messages, Causes, and Remedies
+
+| Message | Level | Cause | Remedy |
+|---|---|---|---|
+| `request failed` | `error` | HTTP 5xx while handling a request on the server or daemon | Match `requestId` across server and daemon logs, read `error` for the full cause chain |
+| `request rejected` | `info` | Client error (4xx such as 400, 401, 403, 404) | Check the caller's request, token, or RBAC permissions for the named `route` |
+| `request conflict` | `debug` | Optimistic-locking conflict (409) | Normal; caller retries |
+| `session marked failed` | `error` | Session exceeded `max_crashes` in the crash window or has an unkillable child process | Check the session log and engine health; supervisor waits `nextRetry` before retrying |
+| `cannot bind the delivery socket` | `error` | Per-session Unix delivery socket failed to bind | Check volume permissions and free disk space under `AGENT_RUN_STATE_ROOT` |
+| `server-backed message delivery failed` | `error` | OpenCode serve process rejected or failed to accept a message | Inspect the OpenCode session status and `error` field |
+| `opencode serve warm-up failed` | `warn` | Background warm-up of `opencode serve` did not become ready before the deadline | Supervisor retries (`action: retry`); check image and provider credentials |
+| `failed to write supervisor state` | `error` | Persisting `state.sqlite`/state file failed | Check PVC free space, read-only mount, and file ownership (`fsGroup: 1000`) |
+| `periodic GC failed` | `error` | Background garbage collection failed | Inspect `error`; GC retries automatically (`nextRetry: 6h`) |
+| `inbox drain failed` | `warn` | MCP A2A tool could not reach the pod-local inbox | Messages remain queued until the inbox answers again; check daemon health |
+| `panic in daemon thread` | `error` | Unhandled Rust panic inside a daemon thread | File a bug with `error` and `stack` fields |

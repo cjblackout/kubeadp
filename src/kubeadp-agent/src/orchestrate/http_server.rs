@@ -59,9 +59,11 @@ fn build_router_with_rc(
     #[cfg(feature = "a2a")]
     let controls = api_state.controls.clone();
     let core_config = Arc::new(crate::core::config::Config::load().unwrap_or_else(|e| {
-        crate::orchestrate::logging::log_event(
-            "supervisor",
-            &format!("kubeadp-agent config load failed ({}); using defaults", e),
+        tracing::warn!(
+            component = "orchestrator",
+            error = %e,
+            action = "degraded",
+            "kubeadp-agent config load failed; using defaults"
         );
         crate::core::config::Config::default()
     }));
@@ -302,27 +304,32 @@ pub fn spawn_http_server_with_state(
             {
                 Ok(rt) => rt,
                 Err(e) => {
-                    crate::orchestrate::logging::log_event(
-                        "supervisor",
-                        &format!("failed to start tokio runtime for HTTP server: {e}"),
+                    tracing::error!(
+                        component = "orchestrator",
+                        error = %e,
+                        action = "gave-up",
+                        "failed to start tokio runtime for HTTP server"
                     );
                     return;
                 }
             };
             rt.block_on(async move {
                 if let Err(e) = run_server_with_state(api_state, shutdown, &listen).await {
-                    crate::orchestrate::logging::log_event(
-                        "supervisor",
-                        &format!("HTTP server error: {e:#}"),
+                    tracing::error!(
+                        component = "orchestrator",
+                        error = %format!("{e:#}"),
+                        action = "gave-up",
+                        "HTTP server error"
                     );
                 }
             });
         })
         .with_context(|| "failed to spawn HTTP server thread")?;
 
-    crate::orchestrate::logging::log_event(
-        "supervisor",
-        &format!("sessions HTTP API listening on {listen_log}"),
+    tracing::info!(
+        component = "orchestrator",
+        listen = %listen_log,
+        "sessions HTTP API listening"
     );
     Ok(thread)
 }
@@ -361,7 +368,12 @@ async fn run_server_with_state(
         effective_engine,
     );
     if let Some(msg) = warning {
-        crate::orchestrate::logging::log_event("supervisor", &format!("remote-control: {msg}"));
+        tracing::warn!(
+            component = "orchestrator",
+            error = %msg,
+            action = "degraded",
+            "remote-control warning"
+        );
     }
     let rc_supervisor_handle = if start_rc_supervisor {
         Some(crate::worker::supervisor::start_supervisor_with_session(

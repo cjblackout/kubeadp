@@ -231,3 +231,44 @@ case_errorlogging_07_live_log_and_terminal() {
 
   wait_job_phase stress-log-live-job Completed 240 || return 1
 }
+
+# A failing call through the operator server forwards X-Request-Id to the agent,
+# echoes it in the response header, and writes the same requestId in both the
+# server log line and the agent daemon log line.
+case_errorlogging_08_request_id_propagates_to_agent() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+  cleanup_init
+  trap cleanup_run RETURN
+  require_agent_ready "stress-worker" || return 1
+
+  local rid="stress-req-$(date +%s)"
+  local hdrs code got_rid
+  hdrs="$(mktemp)"; cleanup_register "rm -f ${hdrs}"
+  code="$(curl -sS -m 15 -D "$hdrs" -o /dev/null -w '%{http_code}' \
+    -H "Authorization: Bearer ${ROLE_TOKENS[admin]:-}" \
+    -H "X-Request-Id: ${rid}" \
+    "${STRESS_BASE_URL}/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/jobs/no-such-job-reqid" 2>/dev/null || true)"
+  assert_ne "200" "$code" "the unknown worker job call fails" || return 1
+  got_rid="$(awk 'tolower($1)=="x-request-id:"{gsub(/\r/,"",$2); print $2}' "$hdrs" | tail -1)"
+  assert_eq "$rid" "$got_rid" "the response echoes the X-Request-Id header" || return 1
+
+  local srv_line=""
+  _srv_has_rid() {
+    srv_line="$(kctl -n "$STRESS_OPERATOR_NS" logs deploy/"$STRESS_SERVER_DEPLOY" --since=5m 2>/dev/null \
+      | jq -c --arg r "$rid" 'select(.requestId == $r)' 2>/dev/null | tail -1)"
+    [[ -n "$srv_line" ]]
+  }
+  poll_until 30 2 "the server log carries requestId ${rid}" _srv_has_rid || return 1
+
+  local agent_pod agent_line=""
+  agent_pod="$(kctl -n "$STRESS_NS" get pods -l kubeadp.io/agent=stress-worker -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)"
+  assert_ne "" "$agent_pod" "the stress-worker pod exists" || return 1
+  _agent_has_rid() {
+    agent_line="$(kctl -n "$STRESS_NS" logs "$agent_pod" --since=5m 2>/dev/null \
+      | jq -c --arg r "$rid" 'select(.requestId == $r)' 2>/dev/null | tail -1)"
+    [[ -n "$agent_line" ]]
+  }
+  poll_until 30 2 "the agent log carries requestId ${rid}" _agent_has_rid || return 1
+  assert_jq "$srv_line" ".requestId == \"${rid}\"" "the server line records the shared requestId" || return 1
+  assert_jq "$agent_line" ".requestId == \"${rid}\"" "the agent line records the shared requestId" || return 1
+}

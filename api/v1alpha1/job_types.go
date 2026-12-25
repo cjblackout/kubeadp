@@ -509,6 +509,13 @@ type JobSpec struct {
 	// +optional
 	Compaction *JobCompaction `json:"compaction,omitempty"`
 
+	// Credentials attach Secrets of the namespace to this Job only, over the
+	// daemon's private per-run directory. They are never mounted into the Agent
+	// pod, stored in the state database, or written to logs.
+	// +optional
+	// +kubebuilder:validation:MaxItems=12
+	Credentials []Credential `json:"credentials,omitempty"`
+
 	// Access declares the Kubernetes access granted to this Job's own
 	// ServiceAccount. The accessed role bindings must exist before the Job
 	// starts. The referenced Agent's access is not inherited.
@@ -939,6 +946,12 @@ type JobExecutionStatus struct {
 	// +listType=map
 	// +listMapKey=type
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
+
+	// Credentials reports the effective per-run credentials and their origins
+	// (project or job). Secret values are never stored here.
+	// +optional
+	// +listType=atomic
+	Credentials []RunCredentialStatus `json:"credentials,omitempty"`
 
 	// Access reports the observed state of the Kubernetes access granted to
 	// this Job's ServiceAccount.

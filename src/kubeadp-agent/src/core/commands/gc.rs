@@ -70,9 +70,15 @@ pub fn prune_single_job(
 ) -> Result<PruneOutcome> {
     let mut emit = |stderr: bool, line: String| {
         if stderr {
-            eprintln!("{line}");
+            tracing::warn!(
+                component = "gc",
+                job = %job.job_id,
+                error = %line,
+                action = "degraded",
+                "prune job warning"
+            );
         } else {
-            println!("{line}");
+            tracing::info!(component = "gc", job = %job.job_id, "{line}");
         }
     };
     prune_single_job_opts_to(config, job, status, &PruneOptions::default(), &mut emit)
@@ -501,9 +507,14 @@ pub fn prune_single_job_opts_to(
 pub fn prune_orphan_logs(config: &Config) -> Result<u32> {
     let mut emit = |stderr: bool, line: String| {
         if stderr {
-            eprintln!("{line}");
+            tracing::warn!(
+                component = "gc",
+                error = %line,
+                action = "degraded",
+                "prune orphan logs warning"
+            );
         } else {
-            println!("{line}");
+            tracing::info!(component = "gc", "{line}");
         }
     };
     prune_orphan_logs_to(config, None, false, &mut emit)

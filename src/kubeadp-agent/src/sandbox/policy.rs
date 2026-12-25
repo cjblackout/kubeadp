@@ -45,6 +45,14 @@ pub struct GrantsConfig {
     pub env: Vec<String>,
 }
 
+/// Read-only bind mount from a private host `source` onto `dest` inside the
+/// sandbox namespace (used for per-run `mountPath` credentials).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RoBind {
+    pub source: PathBuf,
+    pub dest: PathBuf,
+}
+
 /// Sandbox policy matching CONTRACT v1:
 /// Unknown policy keys are an error (`deny_unknown_fields`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -62,6 +70,8 @@ pub struct SandboxPolicy {
     pub rw: Vec<PathBuf>,
     #[serde(default)]
     pub ro: Vec<PathBuf>,
+    #[serde(default)]
+    pub ro_binds: Vec<RoBind>,
     #[serde(default)]
     pub shared_rw: Vec<PathBuf>,
     #[serde(default)]
@@ -209,6 +219,7 @@ impl Default for SandboxPolicy {
                 PathBuf::from("/etc"),
                 PathBuf::from("/opt/tools"),
             ],
+            ro_binds: Vec::new(),
             shared_rw: default_shared_rw(),
             hide: default_hide(),
             tmp: default_tmp(),
@@ -296,6 +307,24 @@ impl SandboxPolicy {
         }
         if let Some(ref sec) = self.secret {
             validate_policy_secret_dest(&sec.dest)?;
+        }
+        for bind in &self.ro_binds {
+            for (label, p) in [("source", &bind.source), ("dest", &bind.dest)] {
+                if !p.is_absolute() {
+                    return Err(format!("ro_binds.{label} {:?} must be absolute", p));
+                }
+                if p.components()
+                    .any(|c| matches!(c, std::path::Component::ParentDir))
+                {
+                    return Err(format!(
+                        "ro_binds.{label} {:?} must not contain parent traversal",
+                        p
+                    ));
+                }
+                if p.as_os_str().to_string_lossy().contains('\0') {
+                    return Err(format!("ro_binds.{label} {:?} must not contain NUL", p));
+                }
+            }
         }
         Ok(())
     }

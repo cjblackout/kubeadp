@@ -145,7 +145,8 @@ spec:
                     minimum: 0
                     type: integer
                   model:
-                    description: Model is the model that writes the compaction summary. Maximum 256.
+                    description: Model is the model that writes the compaction summary.
+                      Maximum 256.
                     maxLength: 256
                     type: string
                   thresholdTokens:
@@ -158,7 +159,8 @@ spec:
                 type: object
                 x-kubernetes-validations:
                 - message: keepTokens must be smaller than thresholdTokens
-                  rule: 'self.keepTokens == null || self.thresholdTokens == null || self.keepTokens < self.thresholdTokens'
+                  rule: self.keepTokens == null || self.thresholdTokens == null ||
+                    self.keepTokens < self.thresholdTokens
               config:
                 description: |-
                   Config provides OpenCode configuration as an inline object.

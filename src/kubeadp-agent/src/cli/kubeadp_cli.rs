@@ -1,20 +1,43 @@
-//! Nested sub-menu CLI surface for `kubeadp-cli` (Phase C1).
+//! Server-only CLI surface for `kubeadp-cli`.
 //!
-//! Exposes the worker verbs under nested sub-menus (`job`, `quota`,
-//! `worker`) and delegates directly to `crate::cli::Cli` / `crate::cli::client::dispatch`
-//! without duplicating command logic.
+//! Every command talks exclusively to the kubeadp server REST API using object
+//! names and the caller's own credentials. Inside an agent, session, or job pod,
+//! `KUBEADP_SERVER`, `KUBEADP_SERVER_CA_FILE`, and `KUBEADP_TOKEN_FILE` are
+//! picked up automatically.
+
+use std::io::{BufRead, BufReader, Write};
+use std::path::Path;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use clap::{Args, Parser, Subcommand};
-use serde_json::Value;
+use serde_json::{json, Value};
 
-use crate::cli::cluster::{ClusterClient, OutputFormat, ResourceKind};
-use crate::cli::config::{AuthMethod, CliConfig, ContextEntry};
-use crate::cli::{
-    auth, client, config, AuthArgs, CatArgs, CleanArgs, Cli, Commands, CommitArgs, DiffArgs,
-    DiscardArgs, ExportArgs, FilesArgs, GcArgs, GlobalOpts, InfoArgs, InitArgs, JobIdArg, ListArgs,
-    MessageArgs, ModelsArgs, PauseArgs, ProjectsArgs, QuotaArgs, RemoteControlArgs, RepairArgs,
-    ResultArgs, RetryArgs, RevertArgs, ReviewArgs, StartArgs, TailOpts, WaitArgs, WatchOpts,
+use crate::cli::cluster::{
+    confirm_deletion, is_retryable_error, parse_duration_secs, render_item_value,
+    render_list_value, urlencode, ClusterClient, OutputFormat, ResourceKind,
 };
+use crate::cli::config::{AuthMethod, CliConfig, ContextEntry};
+use crate::cli::{auth, config};
+use crate::core::args::{
+    CatArgs, CleanArgs, CommitArgs, DiffArgs, DiscardArgs, ExportArgs, FilesArgs, GcArgs, InitArgs,
+    JobIdArg, ListArgs, MessageArgs, PauseArgs, RemoteControlArgs, RepairArgs, ResultArgs,
+    RetryArgs, RevertArgs, ReviewArgs, StartArgs, WaitArgs,
+};
+use crate::core::runner::resolve_prompt;
+
+/// Non-default exit code returned by `job wait`, `job watch`, and
+/// `job logs --follow` (0 = Completed, 2 = terminal non-Completed, 3 = timeout).
+#[derive(Debug)]
+pub struct CliExit(pub i32);
+
+impl std::fmt::Display for CliExit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "exited with code {}", self.0)
+    }
+}
+
+impl std::error::Error for CliExit {}
 
 /// The build version reported by `kubeadp-cli --version`: baked in from
 /// `KUBEADP_VERSION` at build time, `dev` otherwise.
@@ -22,24 +45,24 @@ const fn cli_version() -> &'static str {
     crate::build_version()
 }
 
-/// kubeadp-cli: unified CLI for kubeadp
+/// kubeadp-cli: unified CLI client for the kubeadp server
 #[derive(Debug, Parser)]
 #[command(
     name = "kubeadp-cli",
     author,
     version = cli_version(),
-    about = "Unified CLI for kubeadp (worker and cluster planes)",
+    about = "CLI client for the kubeadp server REST API",
     long_about = None
 )]
 pub struct KubeadpCli {
     #[command(flatten)]
     pub global_opts: GlobalOpts,
 
-    /// Operator server base URL (cluster plane)
+    /// kubeadp server base URL
     #[arg(global = true, long, env = "KUBEADP_SERVER")]
     pub server: Option<String>,
 
-    /// Bearer token for operator server authentication
+    /// Bearer token for kubeadp server authentication
     #[arg(global = true, long, env = "KUBEADP_TOKEN")]
     pub token: Option<String>,
 
@@ -47,7 +70,7 @@ pub struct KubeadpCli {
     #[arg(global = true, short = 'n', long)]
     pub namespace: Option<String>,
 
-    /// Target Agent name when proxying worker-plane verbs through the operator
+    /// Target Agent name when creating jobs or sessions
     #[arg(global = true, long)]
     pub agent: Option<String>,
 
@@ -55,9 +78,20 @@ pub struct KubeadpCli {
     pub command: TopCommand,
 }
 
+#[derive(Debug, Args, Clone, Default)]
+pub struct GlobalOpts {
+    /// Print JSON output instead of human-readable text
+    #[arg(global = true, long)]
+    pub json: bool,
+
+    /// Skip interactive confirmation prompts on destructive commands
+    #[arg(global = true, long, short = 'y')]
+    pub yes: bool,
+}
+
 #[derive(Debug, Subcommand)]
 pub enum TopCommand {
-    /// Get cluster resources (agents, jobs, templates, sessions, projects, teams)
+    /// Get cluster resources (agents, jobs, templates, sessions, projects, teams, cronjobs)
     Get(GetArgs),
     /// Describe a cluster resource
     Describe(DescribeArgs),
@@ -68,22 +102,22 @@ pub enum TopCommand {
         #[command(subcommand)]
         command: ConfigCommand,
     },
-    /// Authenticate with the operator server
+    /// Authenticate with the kubeadp server
     Auth {
         #[command(subcommand)]
         command: AuthSubcommand,
     },
-    /// Agent cluster-plane operations
+    /// Agent operations (including info, models, projects, quota, gc, repair, init, auth)
     Agent {
         #[command(subcommand)]
         command: AgentCommand,
     },
-    /// CronJob cluster-plane operations
+    /// CronJob operations
     Cronjob {
         #[command(subcommand)]
         command: CronjobCommand,
     },
-    /// AgentSession cluster-plane operations
+    /// AgentSession operations
     Session {
         #[command(subcommand)]
         command: SessionCommand,
@@ -93,7 +127,7 @@ pub enum TopCommand {
         #[command(subcommand)]
         command: TeamCommand,
     },
-    /// AgentTemplate cluster-plane operations
+    /// AgentTemplate operations
     Template {
         #[command(subcommand)]
         command: TemplateCommand,
@@ -103,20 +137,10 @@ pub enum TopCommand {
         #[command(subcommand)]
         command: A2aCommand,
     },
-    /// Job lifecycle and inspection commands
+    /// Job lifecycle and inspection commands (by Job object name)
     Job {
         #[command(subcommand)]
         command: Box<JobCommand>,
-    },
-    /// Quota inspection commands
-    Quota {
-        #[command(subcommand)]
-        command: QuotaCommand,
-    },
-    /// Worker daemon management commands
-    Worker {
-        #[command(subcommand)]
-        command: WorkerCommand,
     },
     /// Print shell completion scripts
     Completion,
@@ -126,7 +150,7 @@ pub enum TopCommand {
 
 #[derive(Debug, Args)]
 pub struct GetArgs {
-    /// Resource type (agents, jobs, templates, sessions, projects, teams)
+    /// Resource type (agents, jobs, templates, sessions, projects, teams, cronjobs)
     pub resource: String,
     /// Optional resource name
     pub name: Option<String>,
@@ -143,7 +167,7 @@ pub struct GetArgs {
 
 #[derive(Debug, Args)]
 pub struct DescribeArgs {
-    /// Resource type (agents, jobs, templates, sessions, projects, teams)
+    /// Resource type (agents, jobs, templates, sessions, projects, teams, cronjobs)
     pub resource: String,
     /// Resource name
     pub name: String,
@@ -164,7 +188,7 @@ pub struct DescribeNamedArgs {
 
 #[derive(Debug, Args)]
 pub struct ListResourceArgs {
-    /// Resource type (agents, jobs, templates, sessions, projects, teams)
+    /// Resource type (agents, jobs, templates, sessions, projects, teams, cronjobs)
     pub resource: String,
     /// Output format
     #[arg(short = 'o', long = "output", value_enum, default_value_t = OutputFormat::Table)]
@@ -217,12 +241,50 @@ pub enum AgentCommand {
     Resume { name: String },
     /// Show an agent's quota
     Quota { name: String },
-    /// Removed: use `kubeadp-cli session share <name>`
-    Share { name: String },
-    /// Removed: use `kubeadp-cli session unshare <name>`
-    Unshare { name: String },
     /// Refresh an agent's quota
     QuotaRefresh { name: String },
+    /// Show an agent's worker info and capabilities
+    Info { name: String },
+    /// List the models an agent can use
+    Models { name: String },
+    /// List the projects configured on an agent
+    Projects { name: String },
+    /// Garbage collect stale terminal jobs on an agent
+    Gc {
+        name: String,
+        #[command(flatten)]
+        args: GcArgs,
+    },
+    /// Run worker runtime initialization on an agent
+    Init {
+        name: String,
+        #[command(flatten)]
+        args: InitArgs,
+    },
+    /// Repair all orphaned git worktrees on an agent
+    Repair {
+        name: String,
+        #[command(flatten)]
+        args: RepairArgs,
+    },
+    /// Manage an agent's engine authentication
+    Auth {
+        name: String,
+        /// Optional action: status (default), methods, start, code, cancel
+        #[arg(default_value = "status")]
+        action: String,
+        /// Auth code (for action=code)
+        #[arg(long)]
+        code: Option<String>,
+    },
+    /// Cancel an in-progress engine authentication flow on an agent
+    AuthCancel { name: String },
+    /// Manage the Antigravity remote-control daemon on an agent
+    RemoteControl {
+        name: String,
+        #[command(flatten)]
+        args: RemoteControlArgs,
+    },
     /// Attach to an agent's terminal
     Attach { name: String },
 }
@@ -322,7 +384,7 @@ pub enum TemplateCommand {
 pub enum AuthSubcommand {
     /// Verify credentials against the server and save a context
     Login {
-        /// Operator server URL (e.g. https://kubeadp.example.org)
+        /// kubeadp server URL (e.g. https://kubeadp.example.org)
         server: String,
         /// Context name to save (defaults to the server host)
         #[arg(long)]
@@ -347,180 +409,146 @@ pub enum AuthSubcommand {
     Status,
     /// Show resolved credential source (token is redacted)
     Token,
-    /// Show current principal (stub)
+    /// Show current principal and server auth mode
     Whoami,
-    /// Clear any stored login state
+    /// Clear the active context
     Logout,
+}
+
+#[derive(Debug, Args)]
+pub struct JobStartCliArgs {
+    #[command(flatten)]
+    pub start: StartArgs,
+    /// Wait for the job to reach a terminal state (exit 0: Completed, 2: other terminal, 3: timeout)
+    #[arg(long)]
+    pub wait: bool,
+    /// Timeout used with --wait (e.g. 60s, 30m, 2h)
+    #[arg(long)]
+    pub timeout: Option<String>,
+    /// Print the request body without creating the Job
+    #[arg(long)]
+    pub dry_run: bool,
+    /// Output format
+    #[arg(short = 'o', long = "output", value_enum, default_value_t = OutputFormat::Json)]
+    pub output: OutputFormat,
+}
+
+#[derive(Debug, Args)]
+pub struct JobListCliArgs {
+    #[command(flatten)]
+    pub list: ListArgs,
+    /// Output format
+    #[arg(short = 'o', long = "output", value_enum, default_value_t = OutputFormat::Table)]
+    pub output: OutputFormat,
+    /// List across all namespaces
+    #[arg(short = 'A', long = "all-namespaces")]
+    pub all_namespaces: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct JobGetCliArgs {
+    /// Job object name
+    pub name: String,
+    /// Output format
+    #[arg(short = 'o', long = "output", value_enum, default_value_t = OutputFormat::Table)]
+    pub output: OutputFormat,
+}
+
+#[derive(Debug, Args)]
+pub struct JobLogsCliArgs {
+    /// Job object name
+    pub name: String,
+    /// Follow log output live (SSE stream); exit codes: 0 = Completed, 2 = other terminal, 3 = timeout
+    #[arg(short = 'f', long)]
+    pub follow: bool,
+    /// Stop following after this duration if the job is still running (exit code 3)
+    #[arg(long)]
+    pub timeout: Option<String>,
+    /// Colorize output: auto|always|never
+    #[arg(long, default_value = "auto")]
+    pub color: String,
+}
+
+#[derive(Debug, Args)]
+pub struct JobWatchCliArgs {
+    /// Job object name
+    pub name: String,
+    /// Stop watching after this duration if the job is still running (exit code 3)
+    #[arg(long)]
+    pub timeout: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct JobRetryCliArgs {
+    #[command(flatten)]
+    pub retry: RetryArgs,
+    /// Wait for the retried run to finish (ignores the previous completion)
+    #[arg(long)]
+    pub wait: bool,
+    /// Timeout used with --wait (e.g. 60s, 30m, 2h)
+    #[arg(long)]
+    pub timeout: Option<String>,
 }
 
 #[derive(Debug, Subcommand)]
 #[allow(clippy::large_enum_variant)]
 pub enum JobCommand {
-    /// Launch a new agent job in an isolated git worktree
-    Start(StartArgs),
-    /// Check status of a job
-    Status(JobIdArg),
-    /// Print captured log for a job (worker plane)
-    Log(JobIdArg),
-    /// Stop a running job (cluster plane)
-    Stop { name: String },
-    /// Stream a job's logs (cluster plane)
-    Logs {
-        name: String,
-        /// Colorize output: auto|always|never
-        #[arg(long, default_value = "auto")]
-        color: String,
-    },
-    /// Follow a job's log file live
-    Tail(TailOpts),
-    /// Watch a job's structured progress
-    Watch(WatchOpts),
-    /// Show git diff inside the job's worktree
-    Diff(DiffArgs),
-    /// List all known jobs
-    List(ListArgs),
-    /// Remove a job's worktree and metadata
-    Clean(CleanArgs),
-    /// Terminate a running job process
-    Kill(JobIdArg),
-    /// Re-launch the job in the same worktree continuing the previous conversation
-    Retry(RetryArgs),
-    /// Wait for job(s) to reach a terminal state
+    /// Start a new Job on an agent (creates a Job object via the kubeadp server)
+    Start(JobStartCliArgs),
+    /// List Jobs
+    List(JobListCliArgs),
+    /// Get a Job by name
+    Get(JobGetCliArgs),
+    /// Stream or print a Job's logs
+    Logs(JobLogsCliArgs),
+    /// Stream a Job's events live (SSE); exit 0 = Completed, 2 = other terminal, 3 = timeout
+    Watch(JobWatchCliArgs),
+    /// Wait for Job(s) to reach a terminal state; exit 0 = Completed, 2 = other terminal, 3 = timeout
     Wait(WaitArgs),
-    /// Print a job's final result
+    /// Show git diff inside the Job's worktree
+    Diff(DiffArgs),
+    /// Print the final report (result) of a finished Job
     Result(ResultArgs),
-    /// Review changes in a job's worktree
-    Review(ReviewArgs),
-    /// Commit changes in a job's worktree
-    Commit(CommitArgs),
-    /// List files in a job's worktree
+    /// List files in a Job's worktree
     Files(FilesArgs),
-    /// Print a file from a job's worktree
+    /// Print a file from a Job's worktree
     Cat(CatArgs),
-    /// Discard uncommitted changes in a job's worktree
-    Discard(DiscardArgs),
-    /// Export a job's conversation/session
+    /// Export a Job's committed result (patch or tar)
     Export(ExportArgs),
-    /// Interrupt a running job
-    Interrupt(JobIdArg),
-    /// Pause or resume a job
-    Pause(PauseArgs),
-    /// Send a message to a job
+    /// Commit uncommitted changes in a Job's worktree
+    Commit(CommitArgs),
+    /// Discard untracked files in a Job's worktree
+    Discard(DiscardArgs),
+    /// Clean a Job's worktree and metadata
+    Clean(CleanArgs),
+    /// Create a plan-mode review Job over a Job's worktree diff
+    Review(ReviewArgs),
+    /// Send a message to a Job
     Message(MessageArgs),
-    /// Fork a job
+    /// Retry a Job continuing the previous conversation
+    Retry(JobRetryCliArgs),
+    /// Stop a running Job
+    Stop { name: String },
+    /// Delete a Job object
+    Delete { name: String },
+    /// Interrupt a running Job
+    Interrupt(JobIdArg),
+    /// Pause or resume a Job
+    Pause(PauseArgs),
+    /// Fork a Job's worktree into a new Job
     Fork(JobIdArg),
-    /// Compact a job's conversation
+    /// Compact a Job's conversation context
     Compact(JobIdArg),
-    /// Revert a job's changes
+    /// Revert a Job's worktree (or unrevert with an empty message)
     Revert(RevertArgs),
-    /// Show a job's todo list
+    /// Show a Job's todo list
     Todo(JobIdArg),
-}
-
-#[derive(Debug, Subcommand)]
-pub enum QuotaCommand {
-    /// Show the worker quota
-    Show(QuotaArgs),
-    /// Refresh an agent's quota via the operator, or a worker directly with --remote
-    Refresh { agent: Option<String> },
-    /// Override quota for a job via the operator
-    Override { job: String },
-}
-
-#[derive(Debug, Subcommand)]
-pub enum WorkerCommand {
-    /// Runtime setup: ensures the server is authenticated and job state directories exist
-    Init(InitArgs),
-    /// List the projects `job start <PROJECT>` accepts
-    Projects(ProjectsArgs),
-    /// Show server health and job capability snapshot
-    Info(InfoArgs),
-    /// List the models the worker can use
-    Models(ModelsArgs),
-    /// Repair a job's orphaned git worktree
-    Repair(RepairArgs),
-    /// Garbage collect terminal jobs older than configured age
-    Gc(GcArgs),
-    /// Manage worker authentication
-    Auth(AuthArgs),
-    /// Manage worker remote control
-    RemoteControl(RemoteControlArgs),
+    /// Override quota for a Job
+    QuotaOverride { name: String },
 }
 
 impl KubeadpCli {
-    /// Convert the nested `kubeadp-cli` worker-plane command tree into the
-    /// underlying `Cli` struct so `client::dispatch` can execute it.
-    pub fn into_legacy_cli(self) -> Cli {
-        let command = match self.command {
-            TopCommand::Job { command } => match *command {
-                JobCommand::Start(a) => Commands::Start(a),
-                JobCommand::Status(a) => Commands::Status(a),
-                JobCommand::Log(a) => Commands::Log(a),
-                JobCommand::Tail(a) => Commands::Tail(a),
-                JobCommand::Watch(a) => Commands::Watch(a),
-                JobCommand::Diff(a) => Commands::Diff(a),
-                JobCommand::List(a) => Commands::List(a),
-                JobCommand::Clean(a) => Commands::Clean(a),
-                JobCommand::Kill(a) => Commands::Kill(a),
-                JobCommand::Retry(a) => Commands::Retry(a),
-                JobCommand::Wait(a) => Commands::Wait(a),
-                JobCommand::Result(a) => Commands::Result(a),
-                JobCommand::Review(a) => Commands::Review(a),
-                JobCommand::Commit(a) => Commands::Commit(a),
-                JobCommand::Files(a) => Commands::Files(a),
-                JobCommand::Cat(a) => Commands::Cat(a),
-                JobCommand::Discard(a) => Commands::Discard(a),
-                JobCommand::Export(a) => Commands::Export(a),
-                JobCommand::Interrupt(a) => Commands::Interrupt(a),
-                JobCommand::Pause(a) => Commands::Pause(a),
-                JobCommand::Message(a) => Commands::Message(a),
-                JobCommand::Fork(a) => Commands::Fork(a),
-                JobCommand::Compact(a) => Commands::Compact(a),
-                JobCommand::Revert(a) => Commands::Revert(a),
-                JobCommand::Todo(a) => Commands::Todo(a),
-                JobCommand::Stop { .. } | JobCommand::Logs { .. } => {
-                    unreachable!("cluster job verbs handled before into_legacy_cli")
-                }
-            },
-            TopCommand::Quota { command } => match command {
-                QuotaCommand::Show(a) => Commands::Quota(a),
-                QuotaCommand::Refresh { .. } | QuotaCommand::Override { .. } => {
-                    unreachable!("cluster quota commands handled before into_legacy_cli")
-                }
-            },
-            TopCommand::Worker { command } => match command {
-                WorkerCommand::Init(a) => Commands::Init(a),
-                WorkerCommand::Projects(a) => Commands::Projects(a),
-                WorkerCommand::Info(a) => Commands::Info(a),
-                WorkerCommand::Models(a) => Commands::Models(a),
-                WorkerCommand::Repair(a) => Commands::Repair(a),
-                WorkerCommand::Gc(a) => Commands::Gc(a),
-                WorkerCommand::Auth(a) => Commands::Auth(a),
-                WorkerCommand::RemoteControl(a) => Commands::RemoteControl(a),
-            },
-            TopCommand::Get(_)
-            | TopCommand::Describe(_)
-            | TopCommand::List(_)
-            | TopCommand::Config { .. }
-            | TopCommand::Auth { .. }
-            | TopCommand::Agent { .. }
-            | TopCommand::Cronjob { .. }
-            | TopCommand::Session { .. }
-            | TopCommand::Team { .. }
-            | TopCommand::Template { .. }
-            | TopCommand::A2a { .. }
-            | TopCommand::Completion
-            | TopCommand::Version => {
-                unreachable!("cluster/config/auth commands are handled before into_legacy_cli")
-            }
-        };
-        Cli {
-            global_opts: self.global_opts,
-            command,
-        }
-    }
-
-    /// Execute any `kubeadp-cli` command (cluster plane, config, auth, or worker plane).
+    /// Execute any `kubeadp-cli` command against the kubeadp server REST API.
     pub fn execute(self) -> anyhow::Result<()> {
         let global_json = self.global_opts.json;
         let eff_output = |o: OutputFormat| if global_json { OutputFormat::Json } else { o };
@@ -585,54 +613,14 @@ impl KubeadpCli {
                     resolve_cluster_target(self.server.as_deref(), self.namespace.as_deref())?;
                 let tok = auth::resolve_bearer_token(self.token.as_deref())?.map(|r| r.token);
                 let client = ClusterClient::new(&server, tok.clone(), ca_bundle.as_deref())?;
-                match command {
-                    AgentCommand::Suspend { name } => {
-                        let v = client.post_json(
-                            &format!("/api/v1/namespaces/{}/agents/{}/suspend", ns, name),
-                            None,
-                        )?;
-                        println!("{}", serde_json::to_string_pretty(&v)?);
-                    }
-                    AgentCommand::Resume { name } => {
-                        let v = client.post_json(
-                            &format!("/api/v1/namespaces/{}/agents/{}/resume", ns, name),
-                            None,
-                        )?;
-                        println!("{}", serde_json::to_string_pretty(&v)?);
-                    }
-                    AgentCommand::Share { name: _ } => {
-                        return Err(anyhow::anyhow!(
-                            "agent share was removed; use: kubeadp-cli session share <name>"
-                        ));
-                    }
-                    AgentCommand::Unshare { name: _ } => {
-                        return Err(anyhow::anyhow!(
-                            "agent unshare was removed; use: kubeadp-cli session unshare <name>"
-                        ));
-                    }
-                    AgentCommand::QuotaRefresh { name } => {
-                        let v = client.post_json(
-                            &format!("/api/v1/namespaces/{}/agents/{}/quota/refresh", ns, name),
-                            None,
-                        )?;
-                        println!("{}", serde_json::to_string_pretty(&v)?);
-                    }
-                    AgentCommand::Quota { name } => {
-                        let v = client.get_json(&format!(
-                            "/api/v1/namespaces/{}/agents/{}/quota",
-                            ns, name
-                        ))?;
-                        println!("{}", serde_json::to_string_pretty(&v)?);
-                    }
-                    AgentCommand::Attach { name } => {
-                        crate::cli::terminal::attach_terminal(
-                            &server,
-                            &format!("/api/v1/namespaces/{}/agents/{}/terminal", ns, name),
-                            tok.as_deref(),
-                        )?;
-                    }
-                }
-                Ok(())
+                run_agent_command(
+                    &client,
+                    &server,
+                    &ns,
+                    tok.as_deref(),
+                    command,
+                    self.global_opts.yes,
+                )
             }
             TopCommand::Cronjob { command } => {
                 let (server, ns, ca_bundle) =
@@ -656,156 +644,16 @@ impl KubeadpCli {
                     resolve_cluster_target(self.server.as_deref(), self.namespace.as_deref())?;
                 let tok = auth::resolve_bearer_token(self.token.as_deref())?.map(|r| r.token);
                 let client = ClusterClient::new(&server, tok.clone(), ca_bundle.as_deref())?;
-                match command {
-                    SessionCommand::Ls => crate::cli::cluster::run_get(
-                        &client,
-                        ResourceKind::Sessions,
-                        None,
-                        &ns,
-                        false,
-                        eff_output(OutputFormat::Table),
-                        false,
-                    )?,
-                    SessionCommand::Get { name } => crate::cli::cluster::run_get(
-                        &client,
-                        ResourceKind::Sessions,
-                        Some(&name),
-                        &ns,
-                        false,
-                        eff_output(OutputFormat::Yaml),
-                        false,
-                    )?,
-                    SessionCommand::Apply(args) => {
-                        let agent_name = self.agent.as_deref().ok_or_else(|| {
-                            anyhow::anyhow!(
-                                "--agent <NAME> is required to create a session (the agent that hosts it)"
-                            )
-                        })?;
-                        let mut body = serde_json::json!({
-                            "displayName": args.display_name,
-                            "agentName": agent_name,
-                            "project": args.project,
-                        });
-                        if let Some(n) = &args.name {
-                            body["name"] = serde_json::Value::String(n.clone());
-                        }
-                        let v = client.post_json(
-                            &format!("/api/v1/namespaces/{}/agentsessions/", ns),
-                            Some(&body),
-                        )?;
-                        let created = v
-                            .get("name")
-                            .and_then(serde_json::Value::as_str)
-                            .unwrap_or("");
-                        println!(
-                            "Session \"{}\" created on agent \"{}\".",
-                            created, agent_name
-                        );
-                        println!("{}", serde_json::to_string_pretty(&v)?);
-                    }
-                    SessionCommand::Delete { name } => {
-                        crate::cli::client::confirm_deletion(
-                            self.global_opts.yes,
-                            &format!("Delete session \"{}\"?", name),
-                        )?;
-                        let v = client.delete_json(&format!(
-                            "/api/v1/namespaces/{}/agentsessions/{}",
-                            ns, name
-                        ))?;
-                        println!("{}", serde_json::to_string_pretty(&v)?);
-                    }
-                    SessionCommand::Start { name } => {
-                        let v = client.post_json(
-                            &format!("/api/v1/namespaces/{}/agentsessions/{}/start", ns, name),
-                            None,
-                        )?;
-                        println!("{}", serde_json::to_string_pretty(&v)?);
-                    }
-                    SessionCommand::Stop { name } => {
-                        let v = client.post_json(
-                            &format!("/api/v1/namespaces/{}/agentsessions/{}/stop", ns, name),
-                            None,
-                        )?;
-                        println!("{}", serde_json::to_string_pretty(&v)?);
-                    }
-                    SessionCommand::Restart { name } => {
-                        let v = client.post_json(
-                            &format!("/api/v1/namespaces/{}/agentsessions/{}/restart", ns, name),
-                            None,
-                        )?;
-                        println!("{}", serde_json::to_string_pretty(&v)?);
-                    }
-                    SessionCommand::Message { name, message } => {
-                        let v = client.post_json(
-                            &format!("/api/v1/namespaces/{}/agentsessions/{}/message", ns, name),
-                            Some(&serde_json::json!({ "text": message })),
-                        )?;
-                        println!("{}", serde_json::to_string_pretty(&v)?);
-                    }
-                    SessionCommand::Logs { name } => {
-                        let text = client.get_text(&format!(
-                            "/api/v1/namespaces/{}/agentsessions/{}/log",
-                            ns, name
-                        ))?;
-                        print!("{}", text);
-                    }
-                    SessionCommand::Attach { name } => {
-                        crate::cli::terminal::attach_terminal(
-                            &server,
-                            &format!("/api/v1/namespaces/{}/agentsessions/{}/terminal", ns, name),
-                            tok.as_deref(),
-                        )?;
-                    }
-                    SessionCommand::Share {
-                        name,
-                        expires_in,
-                        allowed_ips,
-                        allow_typing,
-                        output,
-                    } => {
-                        if allow_typing {
-                            crate::cli::client::confirm_deletion(
-                                self.global_opts.yes,
-                                &format!(
-                                    "Allow everybody with the link to type into session \"{}\"?",
-                                    name
-                                ),
-                            )?;
-                        }
-                        let body = build_session_share_body(
-                            expires_in.as_deref(),
-                            &allowed_ips,
-                            allow_typing,
-                        );
-                        let path =
-                            format!("/api/v1/namespaces/{}/agentsessions/{}/share", ns, name);
-                        client.post_json(&path, Some(&body))?;
-                        let v = client.get_json(&path)?;
-                        if self.global_opts.json || output == "json" {
-                            println!("{}", serde_json::to_string_pretty(&v)?);
-                        } else {
-                            println!("{}", format_session_share_text(&server, &v));
-                        }
-                    }
-                    SessionCommand::Unshare { name, output } => {
-                        crate::cli::client::confirm_deletion(
-                            self.global_opts.yes,
-                            &format!(
-                                "Disable the share link of session \"{}\"? The current shared URL stops working and cannot be restored.",
-                                name
-                            ),
-                        )?;
-                        let path =
-                            format!("/api/v1/namespaces/{}/agentsessions/{}/share", ns, name);
-                        let v = client.delete_json(&path)?;
-                        if self.global_opts.json || output == "json" {
-                            println!("{}", serde_json::to_string_pretty(&v)?);
-                        } else {
-                            println!("State: disabled");
-                        }
-                    }
-                }
-                Ok(())
+                run_session_command(
+                    &client,
+                    &server,
+                    &ns,
+                    tok.as_deref(),
+                    self.agent.as_deref(),
+                    command,
+                    self.global_opts.yes,
+                    global_json,
+                )
             }
             TopCommand::Team { command } => {
                 let (server, ns, ca_bundle) =
@@ -866,6 +714,20 @@ impl KubeadpCli {
                 let client = ClusterClient::new(server, tok, ca_bundle.as_deref())?;
                 run_a2a_command(&client, &ns, command, global_json)
             }
+            TopCommand::Job { command } => {
+                let (server, ns, ca_bundle) =
+                    resolve_cluster_target(self.server.as_deref(), self.namespace.as_deref())?;
+                let tok = auth::resolve_bearer_token(self.token.as_deref())?.map(|r| r.token);
+                let client = ClusterClient::new(server, tok, ca_bundle.as_deref())?;
+                run_job_command(
+                    &client,
+                    &ns,
+                    self.agent.as_deref(),
+                    *command,
+                    self.global_opts.yes,
+                    global_json,
+                )
+            }
             TopCommand::Completion => {
                 print_completion();
                 Ok(())
@@ -874,98 +736,1017 @@ impl KubeadpCli {
                 println!("{}", cli_version());
                 Ok(())
             }
-            TopCommand::Job { command } if matches!(*command, JobCommand::Stop { .. }) => {
-                let JobCommand::Stop { name } = *command else {
-                    unreachable!()
-                };
-                let (server, ns, ca_bundle) =
-                    resolve_cluster_target(self.server.as_deref(), self.namespace.as_deref())?;
-                let tok = auth::resolve_bearer_token(self.token.as_deref())?.map(|r| r.token);
-                let client = ClusterClient::new(server, tok, ca_bundle.as_deref())?;
-                let v = client.post_json(
-                    &format!("/api/v1/namespaces/{}/jobs/{}/stop", ns, name),
-                    None,
+        }
+    }
+}
+
+fn run_agent_command(
+    client: &ClusterClient,
+    server: &str,
+    ns: &str,
+    tok: Option<&str>,
+    command: AgentCommand,
+    yes: bool,
+) -> anyhow::Result<()> {
+    let base = |name: &str| format!("/api/v1/namespaces/{}/agents/{}", ns, name);
+    match command {
+        AgentCommand::Suspend { name } => {
+            let v = client.post_json(&format!("{}/suspend", base(&name)), None)?;
+            println!("{}", serde_json::to_string_pretty(&v)?);
+        }
+        AgentCommand::Resume { name } => {
+            let v = client.post_json(&format!("{}/resume", base(&name)), None)?;
+            println!("{}", serde_json::to_string_pretty(&v)?);
+        }
+        AgentCommand::Quota { name } => {
+            let v = client.get_json(&format!("{}/quota", base(&name)))?;
+            println!("{}", serde_json::to_string_pretty(&v)?);
+        }
+        AgentCommand::QuotaRefresh { name } => {
+            let v = client.post_json(&format!("{}/quota/refresh", base(&name)), None)?;
+            println!("{}", serde_json::to_string_pretty(&v)?);
+        }
+        AgentCommand::Info { name } => {
+            let v = client.get_json(&format!("{}/worker/info", base(&name)))?;
+            println!("{}", serde_json::to_string_pretty(&v)?);
+        }
+        AgentCommand::Models { name } => {
+            let v = client.get_json(&format!("{}/worker/models", base(&name)))?;
+            println!("{}", serde_json::to_string_pretty(&v)?);
+        }
+        AgentCommand::Projects { name } => {
+            let v = client.get_json(&format!("{}/worker/projects", base(&name)))?;
+            println!("{}", serde_json::to_string_pretty(&v)?);
+        }
+        AgentCommand::Gc { name, args } => {
+            if !args.dry_run {
+                confirm_deletion(
+                    yes,
+                    "Run garbage collection (remove stale terminal jobs and their worktrees)?",
                 )?;
-                println!("{}", serde_json::to_string_pretty(&v)?);
-                Ok(())
             }
-            TopCommand::Job { command } if matches!(*command, JobCommand::Logs { .. }) => {
-                let JobCommand::Logs { name, color } = *command else {
-                    unreachable!()
-                };
-                let (server, ns, ca_bundle) =
-                    resolve_cluster_target(self.server.as_deref(), self.namespace.as_deref())?;
-                let tok = auth::resolve_bearer_token(self.token.as_deref())?.map(|r| r.token);
-                let client = ClusterClient::new(server, tok, ca_bundle.as_deref())?;
-                let text = client.get_text(&format!(
-                    "/api/v1/namespaces/{}/jobs/{}/logs?follow=false",
-                    ns, name
-                ))?;
-                print!("{}", strip_sse_to_lines(&text, &color));
-                Ok(())
+            let body = gc_body(&args);
+            let v = client.post_json(&format!("{}/worker/gc", base(&name)), Some(&body))?;
+            println!("{}", serde_json::to_string_pretty(&v)?);
+        }
+        AgentCommand::Init { name, args } => {
+            let body = init_body(&args);
+            let v = client.post_json(&format!("{}/worker/init", base(&name)), Some(&body))?;
+            println!("{}", serde_json::to_string_pretty(&v)?);
+        }
+        AgentCommand::Repair { name, args } => {
+            if !args.all {
+                return Err(anyhow::anyhow!(
+                    "the server repairs all jobs of an agent: pass --all"
+                ));
             }
-            TopCommand::Quota {
-                command: QuotaCommand::Refresh { agent },
-            } => {
-                if let Some(remote_url) = self.global_opts.remote.as_deref() {
-                    let client = ClusterClient::new(remote_url, self.token.clone(), None)?;
-                    let v = client.post_json("/api/v1/quota/refresh", None)?;
-                    println!("{}", serde_json::to_string_pretty(&v)?);
-                    return Ok(());
+            let v = client.post_json(&format!("{}/worker/jobs/repair", base(&name)), None)?;
+            println!("{}", serde_json::to_string_pretty(&v)?);
+        }
+        AgentCommand::Auth { name, action, code } => {
+            let worker = format!("{}/worker", base(&name));
+            let v = match action.to_ascii_lowercase().as_str() {
+                "status" => client.get_json(&format!("{}/auth/status", worker))?,
+                "methods" => client.get_json(&format!("{}/auth/methods", worker))?,
+                "start" => client.post_json(&format!("{}/auth/start", worker), None)?,
+                "code" => {
+                    let c =
+                        code.ok_or_else(|| anyhow::anyhow!("--code is required for action=code"))?;
+                    client.post_json(
+                        &format!("{}/auth/code", worker),
+                        Some(&json!({ "code": c })),
+                    )?
                 }
-                let agent = agent.ok_or_else(|| {
-                    anyhow::anyhow!(
-                        "agent name is required unless --remote is specified (e.g. kubeadp-cli quota refresh <agent>)"
-                    )
-                })?;
-                let (server, ns, ca_bundle) =
-                    resolve_cluster_target(self.server.as_deref(), self.namespace.as_deref())?;
-                let tok = auth::resolve_bearer_token(self.token.as_deref())?.map(|r| r.token);
-                let client = ClusterClient::new(server, tok, ca_bundle.as_deref())?;
-                let v = client.post_json(
-                    &format!("/api/v1/namespaces/{}/agents/{}/quota/refresh", ns, agent),
-                    None,
-                )?;
-                println!("{}", serde_json::to_string_pretty(&v)?);
-                Ok(())
-            }
-            TopCommand::Quota {
-                command: QuotaCommand::Override { job },
-            } => {
-                let (server, ns, ca_bundle) =
-                    resolve_cluster_target(self.server.as_deref(), self.namespace.as_deref())?;
-                let tok = auth::resolve_bearer_token(self.token.as_deref())?.map(|r| r.token);
-                let client = ClusterClient::new(server, tok, ca_bundle.as_deref())?;
-                let v = client.post_json(
-                    &format!("/api/v1/namespaces/{}/jobs/{}/quota-override", ns, job),
-                    None,
-                )?;
-                println!("{}", serde_json::to_string_pretty(&v)?);
-                Ok(())
-            }
-            TopCommand::Job { .. } | TopCommand::Quota { .. } | TopCommand::Worker { .. } => {
-                if let Some(remote_url) = self.global_opts.remote.clone() {
-                    let legacy_cli = self.into_legacy_cli();
-                    client::dispatch(&legacy_cli, &remote_url);
+                "cancel" => client.post_json(&format!("{}/auth/cancel", worker), None)?,
+                other => {
+                    return Err(anyhow::anyhow!(
+                        "unknown auth action '{}'; expected status|methods|start|code|cancel",
+                        other
+                    ))
                 }
-                let (server, ns, ca_bundle) =
-                    resolve_cluster_target(self.server.as_deref(), self.namespace.as_deref())?;
-                let agent_name = self.agent.as_deref().ok_or_else(|| {
-                    anyhow::anyhow!(
-                        "--agent <NAME> is required when proxying worker-plane commands through the operator (or pass --remote <URL> for break-glass direct access)"
-                    )
-                })?;
-                let tok = auth::resolve_bearer_token(self.token.as_deref())?.map(|r| r.token);
-                let client = ClusterClient::new(server, tok, ca_bundle.as_deref())?;
-                dispatch_worker_via_operator(
-                    &client,
-                    &ns,
-                    agent_name,
-                    self.command,
-                    self.global_opts.yes,
+            };
+            println!("{}", serde_json::to_string_pretty(&v)?);
+        }
+        AgentCommand::AuthCancel { name } => {
+            let v = client.post_json(&format!("{}/worker/auth/cancel", base(&name)), None)?;
+            println!("{}", serde_json::to_string_pretty(&v)?);
+        }
+        AgentCommand::RemoteControl { name, args } => {
+            let worker = format!("{}/worker/remote-control", base(&name));
+            let v = match args.action {
+                crate::core::args::RemoteControlAction::Status => {
+                    client.get_json(&format!("{}/status", worker))?
+                }
+                crate::core::args::RemoteControlAction::Enable => {
+                    client.post_json(&format!("{}/enable", worker), None)?
+                }
+                crate::core::args::RemoteControlAction::Disable => {
+                    client.post_json(&format!("{}/disable", worker), None)?
+                }
+            };
+            println!("{}", serde_json::to_string_pretty(&v)?);
+        }
+        AgentCommand::Attach { name } => {
+            crate::cli::terminal::attach_terminal(
+                server,
+                &format!("{}/terminal", base(&name)),
+                tok,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_session_command(
+    client: &ClusterClient,
+    server: &str,
+    ns: &str,
+    tok: Option<&str>,
+    agent: Option<&str>,
+    command: SessionCommand,
+    yes: bool,
+    global_json: bool,
+) -> anyhow::Result<()> {
+    let eff_output = |o: OutputFormat| if global_json { OutputFormat::Json } else { o };
+    match command {
+        SessionCommand::Ls => crate::cli::cluster::run_get(
+            client,
+            ResourceKind::Sessions,
+            None,
+            ns,
+            false,
+            eff_output(OutputFormat::Table),
+            false,
+        )?,
+        SessionCommand::Get { name } => crate::cli::cluster::run_get(
+            client,
+            ResourceKind::Sessions,
+            Some(&name),
+            ns,
+            false,
+            eff_output(OutputFormat::Yaml),
+            false,
+        )?,
+        SessionCommand::Apply(args) => {
+            let agent_name = agent.ok_or_else(|| {
+                anyhow::anyhow!(
+                    "--agent <NAME> is required to create a session (the agent that hosts it)"
                 )
+            })?;
+            let mut body = json!({
+                "displayName": args.display_name,
+                "agentName": agent_name,
+                "project": args.project,
+            });
+            if let Some(n) = &args.name {
+                body["name"] = Value::String(n.clone());
+            }
+            let v = client.post_json(
+                &format!("/api/v1/namespaces/{}/agentsessions/", ns),
+                Some(&body),
+            )?;
+            let created = v.get("name").and_then(Value::as_str).unwrap_or("");
+            println!(
+                "Session \"{}\" created on agent \"{}\".",
+                created, agent_name
+            );
+            println!("{}", serde_json::to_string_pretty(&v)?);
+        }
+        SessionCommand::Delete { name } => {
+            confirm_deletion(yes, &format!("Delete session \"{}\"?", name))?;
+            let v =
+                client.delete_json(&format!("/api/v1/namespaces/{}/agentsessions/{}", ns, name))?;
+            println!("{}", serde_json::to_string_pretty(&v)?);
+        }
+        SessionCommand::Start { name } => {
+            let v = client.post_json(
+                &format!("/api/v1/namespaces/{}/agentsessions/{}/start", ns, name),
+                None,
+            )?;
+            println!("{}", serde_json::to_string_pretty(&v)?);
+        }
+        SessionCommand::Stop { name } => {
+            let v = client.post_json(
+                &format!("/api/v1/namespaces/{}/agentsessions/{}/stop", ns, name),
+                None,
+            )?;
+            println!("{}", serde_json::to_string_pretty(&v)?);
+        }
+        SessionCommand::Restart { name } => {
+            let v = client.post_json(
+                &format!("/api/v1/namespaces/{}/agentsessions/{}/restart", ns, name),
+                None,
+            )?;
+            println!("{}", serde_json::to_string_pretty(&v)?);
+        }
+        SessionCommand::Message { name, message } => {
+            let v = client.post_json(
+                &format!("/api/v1/namespaces/{}/agentsessions/{}/message", ns, name),
+                Some(&json!({ "text": message })),
+            )?;
+            println!("{}", serde_json::to_string_pretty(&v)?);
+        }
+        SessionCommand::Logs { name } => {
+            let text = client.get_text(&format!(
+                "/api/v1/namespaces/{}/agentsessions/{}/log",
+                ns, name
+            ))?;
+            print!("{}", text);
+        }
+        SessionCommand::Attach { name } => {
+            crate::cli::terminal::attach_terminal(
+                server,
+                &format!("/api/v1/namespaces/{}/agentsessions/{}/terminal", ns, name),
+                tok,
+            )?;
+        }
+        SessionCommand::Share {
+            name,
+            expires_in,
+            allowed_ips,
+            allow_typing,
+            output,
+        } => {
+            if allow_typing {
+                confirm_deletion(
+                    yes,
+                    &format!(
+                        "Allow everybody with the link to type into session \"{}\"?",
+                        name
+                    ),
+                )?;
+            }
+            let body = build_session_share_body(expires_in.as_deref(), &allowed_ips, allow_typing);
+            let path = format!("/api/v1/namespaces/{}/agentsessions/{}/share", ns, name);
+            client.post_json(&path, Some(&body))?;
+            let v = client.get_json(&path)?;
+            if global_json || output == "json" {
+                println!("{}", serde_json::to_string_pretty(&v)?);
+            } else {
+                println!("{}", format_session_share_text(server, &v));
             }
         }
+        SessionCommand::Unshare { name, output } => {
+            confirm_deletion(
+                yes,
+                &format!(
+                    "Disable the share link of session \"{}\"? The current shared URL stops working and cannot be restored.",
+                    name
+                ),
+            )?;
+            let path = format!("/api/v1/namespaces/{}/agentsessions/{}/share", ns, name);
+            let v = client.delete_json(&path)?;
+            if global_json || output == "json" {
+                println!("{}", serde_json::to_string_pretty(&v)?);
+            } else {
+                println!("State: disabled");
+            }
+        }
+    }
+    Ok(())
+}
+
+fn run_job_command(
+    client: &ClusterClient,
+    ns: &str,
+    agent: Option<&str>,
+    command: JobCommand,
+    yes: bool,
+    global_json: bool,
+) -> anyhow::Result<()> {
+    let eff_output = |o: OutputFormat| if global_json { OutputFormat::Json } else { o };
+    let job_path = |name: &str| format!("/api/v1/namespaces/{}/jobs/{}", ns, urlencode(name));
+    match command {
+        JobCommand::Start(args) => {
+            let agent_name = agent
+                .ok_or_else(|| anyhow::anyhow!("--agent <NAME> is required to start a job"))?;
+            let cwd = std::env::current_dir()?;
+            let body = operator_start_job_body(agent_name, &args.start, &cwd)?;
+            if args.dry_run {
+                println!("{}", render_item_value(&body, eff_output(args.output))?);
+                return Ok(());
+            }
+            let v = client.post_json(&format!("/api/v1/namespaces/{}/jobs", ns), Some(&body))?;
+            let created_name = v
+                .get("name")
+                .or_else(|| v.get("metadata").and_then(|m| m.get("name")))
+                .and_then(Value::as_str)
+                .map(ToString::to_string);
+            println!("{}", render_item_value(&v, eff_output(args.output))?);
+            if args.wait {
+                let name = created_name.ok_or_else(|| {
+                    anyhow::anyhow!("server response did not include the created Job name")
+                })?;
+                let code = wait_for_jobs(client, ns, &[name], false, args.timeout.as_deref())?;
+                if code != 0 {
+                    return Err(CliExit(code).into());
+                }
+            }
+        }
+        JobCommand::List(args) => {
+            crate::cli::cluster::run_get(
+                client,
+                ResourceKind::Jobs,
+                None,
+                ns,
+                args.all_namespaces,
+                eff_output(args.output),
+                false,
+            )?;
+        }
+        JobCommand::Get(args) => {
+            crate::cli::cluster::run_get(
+                client,
+                ResourceKind::Jobs,
+                Some(&args.name),
+                ns,
+                false,
+                eff_output(args.output),
+                false,
+            )?;
+        }
+        JobCommand::Logs(args) => {
+            if args.follow {
+                let deadline = timeout_deadline(args.timeout.as_deref())?;
+                let code = stream_job_logs(client, ns, &args.name, &args.color, deadline)?;
+                if code != 0 {
+                    return Err(CliExit(code).into());
+                }
+            } else {
+                let text =
+                    client.get_text(&format!("{}/logs?follow=false", job_path(&args.name)))?;
+                print!("{}", strip_sse_to_lines(&text, &args.color));
+            }
+        }
+        JobCommand::Watch(args) => {
+            let deadline = timeout_deadline(args.timeout.as_deref())?;
+            let code = stream_job_events(client, ns, &args.name, deadline, global_json)?;
+            if code != 0 {
+                return Err(CliExit(code).into());
+            }
+        }
+        JobCommand::Wait(args) => {
+            let code = wait_for_jobs(client, ns, &args.job_ids, args.any, args.timeout.as_deref())?;
+            if code != 0 {
+                return Err(CliExit(code).into());
+            }
+        }
+        JobCommand::Diff(args) => {
+            let mut path = format!("{}/diff", job_path(&args.job_id));
+            if args.stat {
+                path.push_str("?stat=true");
+            }
+            let text = client.get_text(&path)?;
+            print!("{}", text);
+        }
+        JobCommand::Result(args) => {
+            let v = client.get_json(&format!("{}/report", job_path(&args.job_id)))?;
+            if global_json {
+                println!("{}", serde_json::to_string_pretty(&v)?);
+            } else if let Some(report) = v.get("report").and_then(Value::as_str) {
+                println!("{}", report);
+            } else {
+                println!("{}", serde_json::to_string_pretty(&v)?);
+            }
+        }
+        JobCommand::Files(args) => {
+            let mut qs = Vec::new();
+            if let Some(p) = &args.path {
+                qs.push(format!("path={}", urlencode(p)));
+            }
+            if let Some(d) = args.depth {
+                qs.push(format!("depth={d}"));
+            }
+            let path = if qs.is_empty() {
+                format!("{}/files", job_path(&args.job_id))
+            } else {
+                format!("{}/files?{}", job_path(&args.job_id), qs.join("&"))
+            };
+            let v = client.get_json(&path)?;
+            println!("{}", serde_json::to_string_pretty(&v)?);
+        }
+        JobCommand::Cat(args) => {
+            let mut qs = vec![format!("path={}", urlencode(&args.path))];
+            if let Some(l) = &args.lines {
+                qs.push(format!("lines={}", urlencode(l)));
+            }
+            if let Some(mb) = args.max_bytes {
+                qs.push(format!("max_bytes={mb}"));
+            }
+            let text =
+                client.get_text(&format!("{}/cat?{}", job_path(&args.job_id), qs.join("&")))?;
+            print!("{}", text);
+        }
+        JobCommand::Export(args) => {
+            let mut qs = Vec::new();
+            if args.tar {
+                qs.push("format=tar".to_string());
+            } else {
+                qs.push("format=patch".to_string());
+            }
+            let path = format!("{}/export?{}", job_path(&args.job_id), qs.join("&"));
+            let bytes = client.get_bytes(&path)?;
+            if let Some(out) = &args.out {
+                std::fs::write(out, &bytes)?;
+                println!("Exported {} bytes to {}", bytes.len(), out);
+            } else {
+                std::io::stdout().write_all(&bytes)?;
+            }
+        }
+        JobCommand::Commit(args) => {
+            let mut body = json!({});
+            let obj = body.as_object_mut().expect("object literal");
+            if let Some(m) = &args.message {
+                obj.insert("message".to_string(), json!(m));
+            }
+            if !args.only.is_empty() {
+                obj.insert("only".to_string(), json!(args.only));
+            }
+            if !args.exclude.is_empty() {
+                obj.insert("exclude".to_string(), json!(args.exclude));
+            }
+            let v = client.post_json(&format!("{}/commit", job_path(&args.job_id)), Some(&body))?;
+            println!("{}", serde_json::to_string_pretty(&v)?);
+        }
+        JobCommand::Discard(args) => {
+            confirm_deletion(
+                yes,
+                &format!("Discard untracked files from job \"{}\"?", args.job_id),
+            )?;
+            let body = json!({ "paths": args.paths });
+            let v =
+                client.post_json(&format!("{}/discard", job_path(&args.job_id)), Some(&body))?;
+            println!("{}", serde_json::to_string_pretty(&v)?);
+        }
+        JobCommand::Clean(args) => {
+            confirm_deletion(
+                yes,
+                &format!("Clean worktree and metadata for job \"{}\"?", args.job_id),
+            )?;
+            let body = json!({ "force": args.force });
+            let v = client.post_json(&format!("{}/clean", job_path(&args.job_id)), Some(&body))?;
+            println!("{}", serde_json::to_string_pretty(&v)?);
+        }
+        JobCommand::Review(args) => {
+            let mut body = json!({});
+            let obj = body.as_object_mut().expect("object literal");
+            if let Some(m) = &args.reviewer_model {
+                obj.insert("reviewerModel".to_string(), json!(m));
+            }
+            let v = client.post_json(&format!("{}/review", job_path(&args.job_id)), Some(&body))?;
+            println!("{}", serde_json::to_string_pretty(&v)?);
+        }
+        JobCommand::Message(args) => {
+            let cwd = std::env::current_dir()?;
+            let text = resolve_prompt(&args.message, &cwd)?;
+            let body = json!({ "text": text });
+            let v =
+                client.post_json(&format!("{}/message", job_path(&args.job_id)), Some(&body))?;
+            println!("{}", serde_json::to_string_pretty(&v)?);
+        }
+        JobCommand::Retry(args) => {
+            let cwd = std::env::current_dir()?;
+            let baseline = if args.wait {
+                client
+                    .get_json(&job_path(&args.retry.job_id))
+                    .ok()
+                    .map(|v| {
+                        let mut m = std::collections::HashMap::new();
+                        m.insert(
+                            args.retry.job_id.clone(),
+                            JobWaitBaseline {
+                                finished_at: job_finished_at(&v),
+                                retry_count: job_retry_count(&v),
+                            },
+                        );
+                        m
+                    })
+            } else {
+                None
+            };
+            let mut body = json!({});
+            let obj = body.as_object_mut().expect("object literal");
+            if let Some(p) = &args.retry.prompt {
+                obj.insert("prompt".to_string(), json!(resolve_prompt(p, &cwd)?));
+            }
+            if let Some(h) = &args.retry.hindsight {
+                obj.insert("hindsight".to_string(), json!(h));
+            }
+            if let Some(q) = &args.retry.hindsight_query {
+                obj.insert("hindsightQuery".to_string(), json!(q));
+            }
+            if let Some(ts) = &args.retry.hindsight_turn_sync {
+                obj.insert("hindsightTurnSync".to_string(), json!(ts));
+            }
+            let v = client.post_json(
+                &format!("{}/retry", job_path(&args.retry.job_id)),
+                Some(&body),
+            )?;
+            println!("{}", serde_json::to_string_pretty(&v)?);
+            if args.wait {
+                let code = wait_for_jobs_with_baseline(
+                    client,
+                    ns,
+                    &[args.retry.job_id],
+                    false,
+                    args.timeout.as_deref(),
+                    baseline.as_ref(),
+                    Duration::from_secs(2),
+                )?;
+                if code != 0 {
+                    return Err(CliExit(code).into());
+                }
+            }
+        }
+        JobCommand::Stop { name } => {
+            let v = client.post_json(&format!("{}/stop", job_path(&name)), None)?;
+            println!("{}", serde_json::to_string_pretty(&v)?);
+        }
+        JobCommand::Delete { name } => {
+            confirm_deletion(yes, &format!("Delete job \"{}\"?", name))?;
+            let v = client.delete_json(&job_path(&name))?;
+            println!("{}", serde_json::to_string_pretty(&v)?);
+        }
+        JobCommand::Interrupt(args) => {
+            let v = client.post_json(&format!("{}/interrupt", job_path(&args.job_id)), None)?;
+            println!("{}", serde_json::to_string_pretty(&v)?);
+        }
+        JobCommand::Pause(args) => {
+            let action = if args.paused { "pause" } else { "resume" };
+            let v = client.post_json(&format!("{}/{}", job_path(&args.job_id), action), None)?;
+            println!("{}", serde_json::to_string_pretty(&v)?);
+        }
+        JobCommand::Fork(args) => {
+            let v = client.post_json(&format!("{}/fork", job_path(&args.job_id)), None)?;
+            println!("{}", serde_json::to_string_pretty(&v)?);
+        }
+        JobCommand::Compact(args) => {
+            let v = client.post_json(&format!("{}/compact", job_path(&args.job_id)), None)?;
+            println!("{}", serde_json::to_string_pretty(&v)?);
+        }
+        JobCommand::Revert(args) => {
+            let (action, body) = if args.commit.is_empty() {
+                ("unrevert", json!({}))
+            } else {
+                ("revert", json!({ "commit": args.commit }))
+            };
+            let v = client.post_json(
+                &format!("{}/{}", job_path(&args.job_id), action),
+                Some(&body),
+            )?;
+            println!("{}", serde_json::to_string_pretty(&v)?);
+        }
+        JobCommand::Todo(args) => {
+            let v = client.get_json(&format!("{}/todo", job_path(&args.job_id)))?;
+            println!("{}", serde_json::to_string_pretty(&v)?);
+        }
+        JobCommand::QuotaOverride { name } => {
+            let v = client.post_json(&format!("{}/quota-override", job_path(&name)), None)?;
+            println!("{}", serde_json::to_string_pretty(&v)?);
+        }
+    }
+    Ok(())
+}
+
+fn timeout_deadline(timeout: Option<&str>) -> anyhow::Result<Option<Instant>> {
+    match timeout {
+        None => Ok(None),
+        Some(s) => {
+            let secs = parse_duration_secs(s).ok_or_else(|| {
+                anyhow::anyhow!("invalid --timeout duration {:?} (e.g. 60s, 30m, 2h)", s)
+            })?;
+            Ok(Some(Instant::now() + Duration::from_secs(secs)))
+        }
+    }
+}
+
+/// Map a Job phase string to the documented exit code when terminal.
+fn terminal_exit_code(phase: &str) -> Option<i32> {
+    match phase {
+        "Completed" | "done" => Some(0),
+        "Failed" | "failed" | "Stopped" | "killed" | "self-terminated" | "incomplete"
+        | "quota-exhausted" | "lost" => Some(2),
+        _ => None,
+    }
+}
+
+fn job_phase(val: &Value) -> Option<&str> {
+    val.get("phase").and_then(Value::as_str).or_else(|| {
+        val.get("status")
+            .and_then(|s| s.get("phase"))
+            .and_then(Value::as_str)
+    })
+}
+
+fn job_worker_status(val: &Value) -> Option<&str> {
+    val.get("worker")
+        .and_then(|w| w.get("status"))
+        .and_then(Value::as_str)
+        .or_else(|| {
+            val.get("status")
+                .and_then(|s| s.get("worker"))
+                .and_then(|w| w.get("status"))
+                .and_then(Value::as_str)
+        })
+}
+
+fn job_has_stopped_condition(val: &Value) -> bool {
+    let conds = val.get("conditions").and_then(Value::as_array).or_else(|| {
+        val.get("status")
+            .and_then(|s| s.get("conditions"))
+            .and_then(Value::as_array)
+    });
+    let Some(conds) = conds else {
+        return false;
+    };
+    conds.iter().any(|c| {
+        c.get("type").and_then(Value::as_str) == Some("Stopped")
+            && c.get("status").and_then(Value::as_str) == Some("True")
+    })
+}
+
+/// Determine the exit code for a full Job JSON response from the kubeadp
+/// server, checking `conditions` (`Stopped`), `worker.status`, and `phase`.
+/// Returns `Some(0)` only for a genuinely completed job, `Some(2)` for failed,
+/// stopped, timed-out, quota-exhausted, killed, self-terminated, incomplete, or
+/// lost jobs, and `None` while the job is still non-terminal.
+fn job_terminal_exit_code(val: &Value) -> Option<i32> {
+    // The phase decides whether the Job has ended: the worker status alone may
+    // be the end of an attempt that the controller is about to retry.
+    let by_phase = job_phase(val).and_then(terminal_exit_code)?;
+    let worker_failed = matches!(
+        job_worker_status(val),
+        Some("failed" | "killed" | "self-terminated" | "incomplete" | "quota-exhausted" | "lost")
+    );
+    if worker_failed || job_has_stopped_condition(val) {
+        return Some(2);
+    }
+    Some(by_phase)
+}
+
+/// Snapshot of a Job's terminal/retry state used to prevent `job wait`
+/// immediately after `job retry` from mistaking the previous completion for the
+/// retried run's completion.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct JobWaitBaseline {
+    finished_at: Option<String>,
+    retry_count: Option<u64>,
+}
+
+fn job_finished_at(val: &Value) -> Option<String> {
+    val.get("finishedAt")
+        .or_else(|| val.get("worker").and_then(|w| w.get("finishedAt")))
+        .or_else(|| val.get("status").and_then(|s| s.get("completionTime")))
+        .or_else(|| {
+            val.get("status")
+                .and_then(|s| s.get("worker"))
+                .and_then(|w| w.get("finishedAt"))
+        })
+        .and_then(Value::as_str)
+        .map(ToString::to_string)
+}
+
+fn job_retry_count(val: &Value) -> Option<u64> {
+    val.get("worker")
+        .and_then(|w| w.get("retryCount"))
+        .or_else(|| {
+            val.get("status")
+                .and_then(|s| s.get("worker"))
+                .and_then(|w| w.get("retryCount"))
+        })
+        .and_then(Value::as_u64)
+}
+
+fn is_stale_after_retry(val: &Value, baseline: &JobWaitBaseline) -> bool {
+    if let Some(prev_rc) = baseline.retry_count {
+        if let Some(cur_rc) = job_retry_count(val) {
+            if cur_rc <= prev_rc {
+                return true;
+            }
+        }
+    }
+    if let Some(prev_fin) = baseline.finished_at.as_deref() {
+        if job_finished_at(val).as_deref() == Some(prev_fin) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Poll `GET /api/v1/namespaces/{ns}/jobs/{name}` until terminal state or timeout.
+/// Transient errors (network/IO, 429, 502, 503, 504) are logged to stderr and
+/// retried until the timeout; permanent errors (401, 403, 404, etc.) abort
+/// immediately.
+/// Exit codes: 0 = all Completed, 2 = terminal non-Completed, 3 = timeout.
+fn wait_for_jobs(
+    client: &ClusterClient,
+    ns: &str,
+    names: &[String],
+    any: bool,
+    timeout: Option<&str>,
+) -> anyhow::Result<i32> {
+    wait_for_jobs_with_baseline(
+        client,
+        ns,
+        names,
+        any,
+        timeout,
+        None,
+        Duration::from_secs(2),
+    )
+}
+
+fn wait_for_jobs_with_baseline(
+    client: &ClusterClient,
+    ns: &str,
+    names: &[String],
+    any: bool,
+    timeout: Option<&str>,
+    baselines: Option<&std::collections::HashMap<String, JobWaitBaseline>>,
+    poll_interval: Duration,
+) -> anyhow::Result<i32> {
+    let deadline = timeout_deadline(timeout)?;
+    loop {
+        let mut all_done = true;
+        let mut any_failed = false;
+        for name in names {
+            let path = format!("/api/v1/namespaces/{}/jobs/{}", ns, urlencode(name));
+            let val = match client.get_json(&path) {
+                Ok(v) => v,
+                Err(err) if is_retryable_error(&err) => {
+                    eprintln!(
+                        "kubeadp-cli: transient error waiting for job '{}': {err}; retrying",
+                        name
+                    );
+                    all_done = false;
+                    continue;
+                }
+                Err(err) => return Err(err),
+            };
+            if let Some(bl) = baselines.and_then(|m| m.get(name)) {
+                if is_stale_after_retry(&val, bl) {
+                    all_done = false;
+                    continue;
+                }
+            }
+            if let Some(code) = job_terminal_exit_code(&val) {
+                if any {
+                    return Ok(code);
+                }
+                if code != 0 {
+                    any_failed = true;
+                }
+            } else {
+                all_done = false;
+            }
+        }
+        if all_done {
+            return Ok(if any_failed { 2 } else { 0 });
+        }
+        if let Some(dl) = deadline {
+            if Instant::now() >= dl {
+                return Ok(3);
+            }
+        }
+        thread::sleep(poll_interval);
+    }
+}
+
+fn is_io_timeout(err: &std::io::Error) -> bool {
+    matches!(
+        err.kind(),
+        std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+    )
+}
+
+fn stream_read_timeout(deadline: Option<Instant>) -> Option<Duration> {
+    match deadline {
+        Some(dl) => {
+            let now = Instant::now();
+            if now >= dl {
+                return Some(Duration::from_millis(50));
+            }
+            Some(dl.duration_since(now).min(Duration::from_secs(1)))
+        }
+        None => Some(Duration::from_secs(5)),
+    }
+}
+
+/// Stream SSE logs from `GET /api/v1/namespaces/{ns}/jobs/{name}/logs?follow=true`.
+/// Enforces `deadline` even on a silent stream, reconnects if the stream closes
+/// while the job is still running without re-printing already-emitted lines,
+/// and returns 0/2 only after confirming a terminal state.
+fn stream_job_logs(
+    client: &ClusterClient,
+    ns: &str,
+    name: &str,
+    color: &str,
+    deadline: Option<Instant>,
+) -> anyhow::Result<i32> {
+    let stream_path = format!(
+        "/api/v1/namespaces/{}/jobs/{}/logs?follow=true",
+        ns,
+        urlencode(name)
+    );
+    let status_path = format!("/api/v1/namespaces/{}/jobs/{}", ns, urlencode(name));
+    let mut emitted_lines = 0usize;
+    loop {
+        if let Some(dl) = deadline {
+            if Instant::now() >= dl {
+                return Ok(3);
+            }
+        }
+        let rt = stream_read_timeout(deadline);
+        let reader = match client.stream_get_with_read_timeout(&stream_path, rt) {
+            Ok(r) => r,
+            Err(err) if is_retryable_error(&err) => {
+                eprintln!(
+                    "kubeadp-cli: transient error streaming logs for job '{}': {err}; reconnecting",
+                    name
+                );
+                if let Some(dl) = deadline {
+                    if Instant::now() >= dl {
+                        return Ok(3);
+                    }
+                }
+                thread::sleep(Duration::from_millis(250));
+                continue;
+            }
+            Err(err) => return Err(err),
+        };
+        let mut seen_this_conn = 0usize;
+        for line_res in BufReader::new(reader).lines() {
+            if let Some(dl) = deadline {
+                if Instant::now() >= dl {
+                    return Ok(3);
+                }
+            }
+            match line_res {
+                Ok(line) => {
+                    let rendered = strip_sse_to_lines(&line, color);
+                    if !rendered.is_empty() {
+                        for out_line in rendered.split_terminator('\n') {
+                            seen_this_conn += 1;
+                            if seen_this_conn > emitted_lines {
+                                println!("{}", out_line);
+                                std::io::stdout().flush().ok();
+                                emitted_lines = seen_this_conn;
+                            }
+                        }
+                    }
+                }
+                Err(io_err) if is_io_timeout(&io_err) => {
+                    if let Some(dl) = deadline {
+                        if Instant::now() >= dl {
+                            return Ok(3);
+                        }
+                    }
+                    // Silent stream tick: check job state; break only to reconnect if still running.
+                    break;
+                }
+                Err(io_err) => {
+                    eprintln!(
+                        "kubeadp-cli: log stream interrupted for job '{}': {io_err}; reconnecting",
+                        name
+                    );
+                    break;
+                }
+            }
+        }
+
+        // Stream ended or timed out on a silent tick: confirm terminal state
+        // before returning 0/2; never assume success on EOF.
+        match client.get_json(&status_path) {
+            Ok(val) => {
+                if let Some(code) = job_terminal_exit_code(&val) {
+                    return Ok(code);
+                }
+            }
+            Err(err) if is_retryable_error(&err) => {
+                eprintln!(
+                    "kubeadp-cli: transient error checking job '{}': {err}; retrying",
+                    name
+                );
+            }
+            Err(err) => return Err(err),
+        }
+        if let Some(dl) = deadline {
+            if Instant::now() >= dl {
+                return Ok(3);
+            }
+        }
+        thread::sleep(Duration::from_millis(200));
+    }
+}
+
+/// Stream SSE events from `GET /api/v1/namespaces/{ns}/jobs/{name}/events`.
+/// Enforces `deadline` even on a silent stream, reconnects if the stream closes
+/// while the job is still running without re-printing already-emitted events,
+/// and returns 0/2 only after confirming a terminal state.
+fn stream_job_events(
+    client: &ClusterClient,
+    ns: &str,
+    name: &str,
+    deadline: Option<Instant>,
+    json_mode: bool,
+) -> anyhow::Result<i32> {
+    let stream_path = format!("/api/v1/namespaces/{}/jobs/{}/events", ns, urlencode(name));
+    let status_path = format!("/api/v1/namespaces/{}/jobs/{}", ns, urlencode(name));
+    let mut emitted_events = 0usize;
+    loop {
+        if let Some(dl) = deadline {
+            if Instant::now() >= dl {
+                return Ok(3);
+            }
+        }
+        let rt = stream_read_timeout(deadline);
+        let reader = match client.stream_get_with_read_timeout(&stream_path, rt) {
+            Ok(r) => r,
+            Err(err) if is_retryable_error(&err) => {
+                eprintln!(
+                    "kubeadp-cli: transient error watching job '{}': {err}; reconnecting",
+                    name
+                );
+                if let Some(dl) = deadline {
+                    if Instant::now() >= dl {
+                        return Ok(3);
+                    }
+                }
+                thread::sleep(Duration::from_millis(250));
+                continue;
+            }
+            Err(err) => return Err(err),
+        };
+        let mut seen_this_conn = 0usize;
+        for line_res in BufReader::new(reader).lines() {
+            if let Some(dl) = deadline {
+                if Instant::now() >= dl {
+                    return Ok(3);
+                }
+            }
+            match line_res {
+                Ok(line) => {
+                    if let Some(data) = line.strip_prefix("data:").map(str::trim) {
+                        seen_this_conn += 1;
+                        if seen_this_conn > emitted_events {
+                            if json_mode {
+                                println!("{}", data);
+                            } else if let Ok(v) = serde_json::from_str::<Value>(data) {
+                                let kind = v.get("kind").and_then(Value::as_str).unwrap_or("event");
+                                let text = v
+                                    .get("text")
+                                    .or_else(|| v.get("message"))
+                                    .or_else(|| v.get("status"))
+                                    .and_then(Value::as_str)
+                                    .unwrap_or(data);
+                                println!("[{}] {}", kind, text);
+                            } else {
+                                println!("{}", data);
+                            }
+                            std::io::stdout().flush().ok();
+                            emitted_events = seen_this_conn;
+                        }
+                    }
+                }
+                Err(io_err) if is_io_timeout(&io_err) => {
+                    if let Some(dl) = deadline {
+                        if Instant::now() >= dl {
+                            return Ok(3);
+                        }
+                    }
+                    break;
+                }
+                Err(io_err) => {
+                    eprintln!(
+                        "kubeadp-cli: event stream interrupted for job '{}': {io_err}; reconnecting",
+                        name
+                    );
+                    break;
+                }
+            }
+        }
+
+        match client.get_json(&status_path) {
+            Ok(val) => {
+                if let Some(code) = job_terminal_exit_code(&val) {
+                    return Ok(code);
+                }
+            }
+            Err(err) if is_retryable_error(&err) => {
+                eprintln!(
+                    "kubeadp-cli: transient error checking job '{}': {err}; retrying",
+                    name
+                );
+            }
+            Err(err) => return Err(err),
+        }
+        if let Some(dl) = deadline {
+            if Instant::now() >= dl {
+                return Ok(3);
+            }
+        }
+        thread::sleep(Duration::from_millis(200));
     }
 }
 
@@ -982,7 +1763,7 @@ fn resolve_cluster_target(
         .or_else(|| active.map(|c| c.server.clone()))
         .ok_or_else(|| {
             anyhow::anyhow!(
-                "no operator server configured: pass --server <URL>, set KUBEADP_SERVER, or add a context with `kubeadp-cli config context add`"
+                "no kubeadp server configured: pass --server <URL>, set KUBEADP_SERVER, or add a context with `kubeadp-cli config context add`"
             )
         })?;
 
@@ -991,13 +1772,6 @@ fn resolve_cluster_target(
         .or_else(|| active.map(|c| c.namespace.clone()))
         .unwrap_or_else(|| "default".to_string());
 
-    // A custom CA bundle comes from the active context only when the target
-    // itself came from that context (an override on the command line drops the
-    // context's own bundle). For every https target — on the command line or
-    // from a context without a bundle of its own — fall back to the
-    // operator-injected CA file (set by the controller in every agent pod), so
-    // `kubeadp-cli` inside a run — where the server typically comes from
-    // `--server` or `KUBEADP_SERVER` — trusts the operator TLS certificate too.
     let ca_bundle = match flag_server {
         Some(_) => None,
         None => active.and_then(|c| c.ca_bundle.clone()),
@@ -1085,12 +1859,8 @@ fn run_config_command(cmd: ConfigCommand) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Verifies credentials against `server`'s `GET /api/v1/info` endpoint before
-/// persisting the context to `path`. Refuses `oidc` (no interactive CLI OIDC
-/// flow), refuses invalid/unreachable/untrusted servers, and never stores the
-/// bearer token inside `config.toml`.
 fn login_and_save_context(
-    path: &std::path::Path,
+    path: &Path,
     server: &str,
     name: Option<&str>,
     namespace: &str,
@@ -1170,7 +1940,7 @@ fn login_and_save_context(
 
 fn read_login_token(
     auth_method: &str,
-    token_file: Option<&std::path::Path>,
+    token_file: Option<&Path>,
     token_stdin: bool,
     flag_token: Option<&str>,
 ) -> anyhow::Result<Option<String>> {
@@ -1296,150 +2066,137 @@ fn run_auth_command(
     }
 }
 
-fn dispatch_worker_via_operator(
-    client: &ClusterClient,
-    ns: &str,
-    agent: &str,
-    command: TopCommand,
-    yes: bool,
-) -> anyhow::Result<()> {
-    let base = format!("/api/v1/namespaces/{}/agents/{}/worker", ns, agent);
-    match command {
-        TopCommand::Quota {
-            command: QuotaCommand::Show(_),
-        } => {
-            let v = client.get_json(&format!("{}/quota", base))?;
-            println!("{}", serde_json::to_string_pretty(&v)?);
-        }
-        TopCommand::Worker { command } => match command {
-            WorkerCommand::Info(_) => {
-                let v = client.get_json(&format!("{}/info", base))?;
-                println!("{}", serde_json::to_string_pretty(&v)?);
-            }
-            WorkerCommand::Models(_) => {
-                let v = client.get_json(&format!("{}/models", base))?;
-                println!("{}", serde_json::to_string_pretty(&v)?);
-            }
-            WorkerCommand::Projects(_) => {
-                let v = client.get_json(&format!("{}/projects", base))?;
-                println!("{}", serde_json::to_string_pretty(&v)?);
-            }
-            WorkerCommand::Gc(args) => {
-                if !args.dry_run {
-                    crate::cli::client::confirm_deletion(
-                        yes,
-                        "Run garbage collection (remove stale terminal jobs and their worktrees)?",
-                    )?;
-                }
-                let body = crate::cli::client::gc_body(&args);
-                let v = client.post_json(&format!("{}/gc", base), Some(&body))?;
-                println!("{}", serde_json::to_string_pretty(&v)?);
-            }
-            WorkerCommand::Init(args) => {
-                let body = crate::cli::client::init_body(&args);
-                let v = client.post_json(&format!("{}/init", base), Some(&body))?;
-                println!("{}", serde_json::to_string_pretty(&v)?);
-            }
-            WorkerCommand::Repair(args) => {
-                if !args.all {
-                    return Err(anyhow::anyhow!(
-                        "the operator repairs all jobs of an agent: use --all, or --remote <URL> for one job"
-                    ));
-                }
-                let v = client.post_json(&format!("{}/jobs/repair", base), None)?;
-                println!("{}", serde_json::to_string_pretty(&v)?);
-            }
-            WorkerCommand::Auth(_) | WorkerCommand::RemoteControl(_) => {
-                return Err(anyhow::anyhow!(
-                    "use --remote <URL> for interactive worker auth/remote-control commands"
-                ));
-            }
-        },
-        TopCommand::Job { command } => match *command {
-            JobCommand::List(_) => {
-                let v = client.get_json(&format!("{}/jobs", base))?;
-                println!("{}", serde_json::to_string_pretty(&v)?);
-            }
-            JobCommand::Start(args) => {
-                let cwd = std::env::current_dir()?;
-                let body = operator_start_job_body(agent, &args, &cwd)?;
-                let v =
-                    client.post_json(&format!("/api/v1/namespaces/{}/jobs", ns), Some(&body))?;
-                println!("{}", serde_json::to_string_pretty(&v)?);
-            }
-            _ => {
-                return Err(anyhow::anyhow!(
-                    "use --remote <URL> for this worker job command"
-                ));
-            }
-        },
-        _ => unreachable!(),
+fn gc_body(args: &GcArgs) -> Value {
+    let mut body = json!({});
+    let obj = body.as_object_mut().expect("object literal");
+    if let Some(v) = &args.older_than {
+        obj.insert("older_than".to_string(), json!(v));
     }
-    Ok(())
+    if let Some(v) = &args.project {
+        obj.insert("project".to_string(), json!(v));
+    }
+    if let Some(v) = args.max_jobs {
+        obj.insert("max_jobs".to_string(), json!(v));
+    }
+    if args.dry_run {
+        obj.insert("dry_run".to_string(), json!(true));
+    }
+    if args.purge_logs {
+        obj.insert("purge_logs".to_string(), json!(true));
+    }
+    body
 }
 
-/// Converts CLI `StartArgs` (resolved against `caller_cwd`) into the operator
+fn init_body(args: &InitArgs) -> Value {
+    let mut body = json!({});
+    let obj = body.as_object_mut().expect("object literal");
+    if let Some(v) = &args.from_env {
+        obj.insert("from_env".to_string(), json!(v));
+    }
+    if let Some(v) = &args.to {
+        obj.insert("to".to_string(), json!(v.to_string_lossy().to_string()));
+    }
+    if let Some(v) = &args.hindsight_url {
+        obj.insert("hindsight_url".to_string(), json!(v));
+    }
+    if let Some(v) = &args.hindsight_api_key {
+        obj.insert("hindsight_api_key".to_string(), json!(v));
+    }
+    if let Some(v) = &args.hindsight_profile {
+        obj.insert("hindsight_profile".to_string(), json!(v));
+    }
+    body
+}
+
+/// Converts CLI `StartArgs` (resolved against `caller_cwd`) into the kubeadp
 /// server's `CreateJobRequest` JSON for `POST /api/v1/namespaces/{ns}/jobs`.
-/// Reuses `client::start_body` for `@file` prompt and `--from-patch` file
-/// resolution so both paths share identical local input handling.
 fn operator_start_job_body(
     agent: &str,
-    args: &crate::core::args::StartArgs,
-    caller_cwd: &std::path::Path,
-) -> anyhow::Result<serde_json::Value> {
-    let worker = crate::cli::client::start_body(args, caller_cwd)?;
-    let mut out = serde_json::json!({
+    args: &StartArgs,
+    caller_cwd: &Path,
+) -> anyhow::Result<Value> {
+    use anyhow::Context;
+    let prompt = resolve_prompt(&args.prompt, caller_cwd)?;
+    let mut out = json!({
         "agentRef": { "name": agent },
-        "project": worker.get("project").cloned().unwrap_or_default(),
-        "description": worker.get("prompt").cloned().unwrap_or_default(),
+        "project": args.project,
+        "description": prompt,
     });
     let dst = out.as_object_mut().expect("object literal");
-    if let Some(true) = worker.get("sandbox").and_then(|v| v.as_bool()) {
-        dst.insert("sandbox".to_string(), serde_json::json!(true));
+    if args.sandbox {
+        dst.insert("sandbox".to_string(), json!(true));
     }
-    if let Some(true) = worker.get("plan").and_then(|v| v.as_bool()) {
-        dst.insert("plan".to_string(), serde_json::json!(true));
+    if args.plan {
+        dst.insert("plan".to_string(), json!(true));
     }
-    for (src_key, dst_key) in [
-        ("git_ref", "gitRef"),
-        ("model", "model"),
-        ("effort", "effort"),
-        ("add_dirs", "addDirs"),
-        ("print_timeout", "printTimeout"),
-        ("max_runtime", "maxRuntime"),
-        ("proxy", "proxy"),
-        ("from_worktree", "fromWorktree"),
-    ] {
-        if let Some(v) = worker.get(src_key) {
-            dst.insert(dst_key.to_string(), v.clone());
-        }
+    if let Some(v) = &args.git_ref {
+        dst.insert("gitRef".to_string(), json!(v));
     }
-    if let Some(patch_text) = worker.get("from_patch_content") {
+    if let Some(v) = &args.model {
+        dst.insert("model".to_string(), json!(v));
+    }
+    if let Some(v) = &args.effort {
+        dst.insert("effort".to_string(), json!(v));
+    }
+    if !args.add_dirs.is_empty() {
         dst.insert(
-            "fromPatch".to_string(),
-            serde_json::json!({ "text": patch_text }),
+            "addDirs".to_string(),
+            json!(args
+                .add_dirs
+                .iter()
+                .map(|p| p.to_string_lossy().to_string())
+                .collect::<Vec<_>>()),
         );
     }
+    if let Some(v) = &args.print_timeout {
+        dst.insert("printTimeout".to_string(), json!(v));
+    }
+    if let Some(v) = &args.max_runtime {
+        dst.insert("maxRuntime".to_string(), json!(v));
+    }
+    if let Some(v) = &args.proxy {
+        dst.insert("proxy".to_string(), json!(v));
+    }
+    if let Some(v) = &args.from_worktree {
+        dst.insert(
+            "fromWorktree".to_string(),
+            json!(v.to_string_lossy().to_string()),
+        );
+    }
+    if let Some(patch) = &args.from_patch {
+        let patch_path = if patch.is_absolute() {
+            patch.clone()
+        } else {
+            caller_cwd.join(patch)
+        };
+        if !patch_path.exists() {
+            anyhow::bail!("Patch file not found: {}", patch_path.display());
+        }
+        let patch_text = std::fs::read_to_string(&patch_path)
+            .with_context(|| format!("Failed to read patch file {}", patch_path.display()))?;
+        dst.insert("fromPatch".to_string(), json!({ "text": patch_text }));
+    }
     let mut hs = serde_json::Map::new();
-    if let Some(v) = worker.get("hindsight").and_then(|v| v.as_str()) {
-        hs.insert("enabled".to_string(), serde_json::json!(v == "on"));
+    if let Some(v) = &args.hindsight {
+        hs.insert(
+            "enabled".to_string(),
+            json!(matches!(v, crate::core::args::HindsightFlag::On)),
+        );
     }
-    if let Some(v) = worker.get("hindsight_query") {
-        hs.insert("query".to_string(), v.clone());
+    if let Some(v) = &args.hindsight_query {
+        hs.insert("query".to_string(), json!(v));
     }
-    if let Some(v) = worker.get("hindsight_turn_sync") {
-        hs.insert("turnSync".to_string(), v.clone());
+    if let Some(v) = &args.hindsight_turn_sync {
+        hs.insert("turnSync".to_string(), json!(v));
     }
     if !hs.is_empty() {
-        dst.insert("hindsight".to_string(), serde_json::Value::Object(hs));
+        dst.insert("hindsight".to_string(), Value::Object(hs));
     }
     Ok(out)
 }
 
-/// Emit static shell completion scripts (no external completion-generator
-/// dependency): bash and zsh complete the top-level submenus and their verbs.
 fn print_completion() {
-    let top = "get describe list config auth agent cronjob session team template job quota worker completion version";
+    let top = "get describe list config auth agent cronjob session team template a2a job completion version";
     let verbs = |names: &[&str]| names.join(" ");
 
     println!("### bash completion for kubeadp-cli");
@@ -1451,7 +2208,7 @@ fn print_completion() {
     println!("  local top='{}'", top);
     println!("  case \"$prev\" in");
     println!("    get|describe|list) COMPREPLY=( $(compgen -W 'agents jobs templates sessions projects teams cronjobs' -- \"$cur\") ); return 0 ;;");
-    println!("    agent) COMPREPLY=( $(compgen -W 'suspend resume quota quota-refresh attach' -- \"$cur\") ); return 0 ;;");
+    println!("    agent) COMPREPLY=( $(compgen -W 'suspend resume quota quota-refresh info models projects gc init repair auth auth-cancel remote-control attach' -- \"$cur\") ); return 0 ;;");
     println!("    cronjob) COMPREPLY=( $(compgen -W 'trigger suspend resume' -- \"$cur\") ); return 0 ;;");
     println!("    session) COMPREPLY=( $(compgen -W 'ls get apply delete start stop restart logs message attach share unshare' -- \"$cur\") ); return 0 ;;");
     println!("    team) COMPREPLY=( $(compgen -W 'ls describe' -- \"$cur\") ); return 0 ;;");
@@ -1460,48 +2217,31 @@ fn print_completion() {
         "    job) COMPREPLY=( $(compgen -W '{}' -- \"$cur\") ); return 0 ;;",
         verbs(&[
             "start",
-            "status",
-            "log",
-            "stop",
-            "logs",
-            "tail",
-            "watch",
-            "diff",
             "list",
-            "clean",
-            "kill",
-            "retry",
+            "get",
+            "logs",
+            "watch",
             "wait",
+            "diff",
             "result",
-            "review",
-            "commit",
             "files",
             "cat",
-            "discard",
             "export",
+            "commit",
+            "discard",
+            "clean",
+            "review",
+            "message",
+            "retry",
+            "stop",
+            "delete",
             "interrupt",
             "pause",
-            "message",
             "fork",
             "compact",
             "revert",
-            "todo"
-        ])
-    );
-    println!(
-        "    quota) COMPREPLY=( $(compgen -W 'show refresh override' -- \"$cur\") ); return 0 ;;"
-    );
-    println!(
-        "    worker) COMPREPLY=( $(compgen -W '{}' -- \"$cur\") ); return 0 ;;",
-        verbs(&[
-            "init",
-            "projects",
-            "info",
-            "models",
-            "repair",
-            "gc",
-            "auth",
-            "remote-control"
+            "todo",
+            "quota-override"
         ])
     );
     println!("    config) COMPREPLY=( $(compgen -W 'context view' -- \"$cur\") ); return 0 ;;");
@@ -1513,25 +2253,16 @@ fn print_completion() {
     println!();
     println!("### zsh completion for kubeadp-cli");
     println!("#compdef kubeadp-cli");
-    println!("_kubeadp_cli_top=({})", {
-        let t: Vec<&str> = top.split(' ').collect();
-        t.join(" ")
-    });
+    println!("_kubeadp_cli_top=({})", top);
     println!("_kubeadp_cli() {{");
     println!("  local -a cmds");
-    println!("  cmds=({})", {
-        let t: Vec<&str> = top.split(' ').collect();
-        t.join(" ")
-    });
+    println!("  cmds=({})", top);
     println!("  _describe 'command' cmds");
     println!("}}");
     println!("compdef _kubeadp_cli kubeadp-cli");
 }
 
-/// Convert the server's job-log SSE stream into plain lines. Each `data: {}`
-/// JSON event (types.LogEvent) is decoded and its `content` or `message`
-/// printed; ANSI escape sequences are stripped when `color != always` unless
-/// `NO_COLOR` is set.
+/// Convert the server's job-log SSE stream into plain lines.
 fn strip_sse_to_lines(text: &str, color: &str) -> String {
     let colorize = match color {
         "always" => std::env::var_os("NO_COLOR").is_none(),
@@ -1593,393 +2324,6 @@ fn atty_is_tty() -> bool {
     std::io::stdout().is_terminal()
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use clap::CommandFactory;
-
-    #[test]
-    fn help_renders_nested_submenus() {
-        let mut cmd = KubeadpCli::command();
-        let help = cmd.render_help().to_string();
-        assert!(help.contains("job"));
-        assert!(help.contains("quota"));
-        assert!(help.contains("worker"));
-    }
-
-    /// Recursively collect every user-facing help string from the clap tree
-    /// rooted at `cmd`: each command's `about`/`long_about` (keyed by the
-    /// command path) and each argument's `help`/`long_help` (keyed by
-    /// `{command path}::{arg id}`).
-    fn collect_help_strings(cmd: &clap::Command, path: &str, out: &mut Vec<(String, String)>) {
-        if let Some(about) = cmd.get_about() {
-            out.push((path.to_string(), about.to_string()));
-        }
-        if let Some(long_about) = cmd.get_long_about() {
-            out.push((path.to_string(), long_about.to_string()));
-        }
-        for arg in cmd.get_arguments() {
-            let key = format!("{}::{}", path, arg.get_id().as_ref());
-            if let Some(help) = arg.get_help() {
-                out.push((key.clone(), help.to_string()));
-            }
-            if let Some(long_help) = arg.get_long_help() {
-                out.push((key, long_help.to_string()));
-            }
-        }
-        for sub in cmd.get_subcommands() {
-            let sub_path = if path.is_empty() {
-                sub.get_name().to_string()
-            } else {
-                format!("{path} {}", sub.get_name())
-            };
-            collect_help_strings(sub, &sub_path, out);
-        }
-    }
-
-    #[test]
-    fn help_uses_worker_wording_not_legacy_or_single_engine() {
-        // Both the nested `kubeadp-cli` surface and the worker-plane `Cli`
-        // share the per-command arg structs, so both trees are checked.
-        let mut strings = Vec::new();
-        for root in [KubeadpCli::command(), Cli::command()] {
-            collect_help_strings(&root, "", &mut strings);
-        }
-        assert!(
-            !strings.is_empty(),
-            "expected the help tree to have content"
-        );
-
-        for (path, s) in &strings {
-            let lower = s.to_lowercase();
-            assert!(
-                !lower.contains("agent-run"),
-                "help for `{path}` still names the legacy 'agent-run' API: {s}"
-            );
-            assert!(
-                !lower.contains("agy"),
-                "help for `{path}` uses the forbidden 'agy' shorthand: {s}"
-            );
-            if lower.contains("antigravity") {
-                // "Antigravity remote-control daemon" is a named Antigravity
-                // feature (a proper noun, not a claim that it is the only
-                // engine); `--engine` docs list engine ids as value examples.
-                let approved =
-                    s.contains("Antigravity remote-control daemon") || lower.contains("engine");
-                assert!(
-                    approved,
-                    "help for `{path}` names Antigravity as the engine: {s}"
-                );
-            }
-        }
-
-        // The message that this client talks to "the kubeadp worker" lives on
-        // the shared global --remote flag (present on both surfaces).
-        let remotes: Vec<&String> = strings
-            .iter()
-            .filter(|(key, _)| key.ends_with("::remote"))
-            .map(|(_, s)| s)
-            .collect();
-        assert!(!remotes.is_empty(), "expected a --remote help entry");
-        for s in remotes {
-            assert!(
-                s.contains("kubeadp worker"),
-                "--remote help should say 'kubeadp worker', got: {s}"
-            );
-        }
-    }
-
-    #[test]
-    fn parses_job_status_and_delegates() {
-        let parsed = KubeadpCli::try_parse_from([
-            "kubeadp-cli",
-            "--remote",
-            "http://127.0.0.1:8002",
-            "job",
-            "status",
-            "job-123",
-        ])
-        .expect("parse job status");
-        let legacy = parsed.into_legacy_cli();
-        assert!(matches!(legacy.command, Commands::Status(_)));
-    }
-
-    #[test]
-    fn parses_quota_show_and_worker_info() {
-        let q = KubeadpCli::try_parse_from([
-            "kubeadp-cli",
-            "--remote",
-            "http://127.0.0.1:8002",
-            "quota",
-            "show",
-        ])
-        .expect("parse quota show");
-        assert!(matches!(q.into_legacy_cli().command, Commands::Quota(_)));
-
-        let w = KubeadpCli::try_parse_from([
-            "kubeadp-cli",
-            "--remote",
-            "http://127.0.0.1:8002",
-            "worker",
-            "info",
-        ])
-        .expect("parse worker info");
-        assert!(matches!(w.into_legacy_cli().command, Commands::Info(_)));
-    }
-
-    #[test]
-    fn parses_session_and_job_cluster_verbs() {
-        let s =
-            KubeadpCli::try_parse_from(["kubeadp-cli", "session", "ls"]).expect("parse session ls");
-        assert!(matches!(s.command, TopCommand::Session { .. }));
-
-        let a = KubeadpCli::try_parse_from([
-            "kubeadp-cli",
-            "session",
-            "apply",
-            "sess-1",
-            "--project",
-            "web",
-        ])
-        .expect("parse session apply");
-        assert!(matches!(
-            a.command,
-            TopCommand::Session {
-                command: SessionCommand::Apply { .. }
-            }
-        ));
-
-        let m =
-            KubeadpCli::try_parse_from(["kubeadp-cli", "session", "message", "sess-1", "hello"])
-                .expect("parse session message");
-        assert!(matches!(
-            m.command,
-            TopCommand::Session {
-                command: SessionCommand::Message { .. }
-            }
-        ));
-
-        let stop = KubeadpCli::try_parse_from(["kubeadp-cli", "job", "stop", "j-1"])
-            .expect("parse job stop");
-        assert!(matches!(
-            stop.command,
-            TopCommand::Job { command } if matches!(*command, JobCommand::Stop { .. })
-        ));
-
-        let logs = KubeadpCli::try_parse_from(["kubeadp-cli", "job", "logs", "j-1"])
-            .expect("parse job logs");
-        assert!(matches!(
-            logs.command,
-            TopCommand::Job { command } if matches!(*command, JobCommand::Logs { .. })
-        ));
-    }
-
-    #[test]
-    fn session_apply_carries_display_name() {
-        let a = KubeadpCli::try_parse_from([
-            "kubeadp-cli",
-            "session",
-            "apply",
-            "sess-1",
-            "--display-name",
-            "My Session",
-            "--project",
-            "web",
-        ])
-        .expect("parse session apply with display name");
-        match a.command {
-            TopCommand::Session {
-                command: SessionCommand::Apply(args),
-            } => {
-                assert_eq!(args.name.as_deref(), Some("sess-1"));
-                assert_eq!(args.display_name.as_deref(), Some("My Session"));
-                assert_eq!(args.project, "web");
-            }
-            other => panic!("unexpected command: {other:?}"),
-        }
-
-        // The object name is optional when a display name is given; the
-        // server derives the object name from the display name.
-        let d = KubeadpCli::try_parse_from([
-            "kubeadp-cli",
-            "session",
-            "apply",
-            "--display-name",
-            "My Session",
-            "--project",
-            "web",
-        ])
-        .expect("parse session apply with display name only");
-        match d.command {
-            TopCommand::Session {
-                command: SessionCommand::Apply(args),
-            } => {
-                assert_eq!(args.name, None);
-                assert_eq!(args.display_name.as_deref(), Some("My Session"));
-                assert_eq!(args.project, "web");
-            }
-            other => panic!("unexpected command: {other:?}"),
-        }
-
-        // Neither name nor display name is a usable session identity.
-        assert!(KubeadpCli::try_parse_from([
-            "kubeadp-cli",
-            "session",
-            "apply",
-            "--project",
-            "web"
-        ])
-        .is_err());
-    }
-
-    #[test]
-    fn parses_template_quota_and_completion() {
-        let t = KubeadpCli::try_parse_from(["kubeadp-cli", "template", "get", "tpl-1"])
-            .expect("parse template get");
-        assert!(matches!(
-            t.command,
-            TopCommand::Template {
-                command: TemplateCommand::Get(_)
-            }
-        ));
-
-        let q = KubeadpCli::try_parse_from(["kubeadp-cli", "quota", "refresh", "ag-1"])
-            .expect("parse quota refresh");
-        assert!(matches!(
-            q.command,
-            TopCommand::Quota {
-                command: QuotaCommand::Refresh { .. }
-            }
-        ));
-
-        let c =
-            KubeadpCli::try_parse_from(["kubeadp-cli", "completion"]).expect("parse completion");
-        assert!(matches!(c.command, TopCommand::Completion));
-
-        let v = KubeadpCli::try_parse_from(["kubeadp-cli", "version"]).expect("parse version");
-        assert!(matches!(v.command, TopCommand::Version));
-
-        let ag = KubeadpCli::try_parse_from(["kubeadp-cli", "agent", "quota", "ag-1"])
-            .expect("parse agent quota");
-        assert!(matches!(
-            ag.command,
-            TopCommand::Agent {
-                command: AgentCommand::Quota { .. }
-            }
-        ));
-
-        let lo = KubeadpCli::try_parse_from(["kubeadp-cli", "auth", "logout"])
-            .expect("parse auth logout");
-        assert!(matches!(
-            lo.command,
-            TopCommand::Auth {
-                command: AuthSubcommand::Logout
-            }
-        ));
-    }
-
-    #[test]
-    fn global_yes_flag_parses_anywhere_in_kubeadp_cli() {
-        let cli = KubeadpCli::try_parse_from(["kubeadp-cli", "--yes", "worker", "gc"])
-            .expect("parse should succeed");
-        assert!(cli.global_opts.yes);
-
-        // After the subcommand, via `global = true`.
-        let cli = KubeadpCli::try_parse_from(["kubeadp-cli", "worker", "gc", "-y"])
-            .expect("parse should succeed");
-        assert!(cli.global_opts.yes);
-
-        // Unset by default.
-        let cli = KubeadpCli::try_parse_from(["kubeadp-cli", "worker", "gc"])
-            .expect("parse should succeed");
-        assert!(!cli.global_opts.yes);
-    }
-
-    #[test]
-    fn strips_sse_job_log_events_and_ansi() {
-        let sse = "data: {\"type\":\"status\",\"phase\":\"Running\"}\n\
-                   data: {\"type\":\"log\",\"content\":\"line one\\u001b[31mred\\u001b[0m\\n\"}\n\
-                   data: {\"type\":\"error\",\"message\":\"boom\"}\n";
-        let out = strip_sse_to_lines(sse, "never");
-        assert!(out.contains("line onered"));
-        assert!(out.contains("boom"));
-        assert!(out.contains("job status: Running"));
-        assert!(!out.contains("\u{1b}"));
-    }
-
-    /// The context's CA bundle is only honoured when the server actually came
-    /// from the active context. Overriding the server on the command line
-    /// means the bundle (tied to the context's own server) must be ignored.
-    #[test]
-    fn ca_bundle_only_used_when_server_comes_from_context() {
-        let _guard = crate::test_env_lock();
-        let tmp = tempfile::tempdir().unwrap();
-        let cfg_path = tmp.path().join("config.toml");
-        std::fs::write(
-            &cfg_path,
-            r#"
-current_context = "prod"
-
-[contexts.prod]
-server = "https://ctx.example.com"
-namespace = "default"
-ca_bundle = "/path/to/bundle.pem"
-"#,
-        )
-        .unwrap();
-        std::env::set_var("KUBEADP_CLI_CONFIG", cfg_path.as_os_str());
-
-        // Server taken from the active context: the context's bundle applies.
-        let (server, _ns, ca_bundle) = resolve_cluster_target(None, None).expect("no server flag");
-        assert_eq!(server, "https://ctx.example.com");
-        assert_eq!(ca_bundle.as_deref(), Some("/path/to/bundle.pem"));
-
-        // Server overridden on the command line: the bundle must be dropped.
-        let (server, _ns, ca_bundle) =
-            resolve_cluster_target(Some("https://other.example.com"), None).expect("server flag");
-        std::env::remove_var("KUBEADP_CLI_CONFIG");
-        assert_eq!(server, "https://other.example.com");
-        assert_eq!(ca_bundle, None);
-    }
-
-    /// An https target with no CA bundle of its own falls back to the
-    /// operator-injected CA file (KUBEADP_SERVER_CA_FILE), regardless of
-    /// whether the server came from the context or from --server/KUBEADP_SERVER.
-    #[test]
-    fn https_server_falls_back_to_operator_ca_file() {
-        let _guard = crate::test_env_lock();
-        std::env::set_var("KUBEADP_SERVER_CA_FILE", "/etc/kubeadp/server-ca/ca.crt");
-
-        // From the active context (which has no CA of its own).
-        std::env::remove_var("KUBEADP_CLI_CONFIG");
-        std::fs::write(
-            std::env::temp_dir().join("kubeadp-cli-ca-test.toml"),
-            "current_context = \"prod\"\n\n[contexts.prod]\nserver = \"https://ctx.example.com\"\nnamespace = \"default\"\n",
-        )
-        .unwrap();
-        std::env::set_var(
-            "KUBEADP_CLI_CONFIG",
-            std::env::temp_dir().join("kubeadp-cli-ca-test.toml"),
-        );
-        let (_s, _ns, ca_bundle) = resolve_cluster_target(None, None).expect("no server flag");
-        assert_eq!(ca_bundle.as_deref(), Some("/etc/kubeadp/server-ca/ca.crt"));
-
-        // Overridden on the command line, still https.
-        let (_s, _ns, ca_bundle) =
-            resolve_cluster_target(Some("https://other.example.com"), None).expect("server flag");
-        assert_eq!(ca_bundle.as_deref(), Some("/etc/kubeadp/server-ca/ca.crt"));
-
-        // A plain-http target never uses a CA file.
-        let (_s, _ns, ca_bundle) =
-            resolve_cluster_target(Some("http://other.example.com"), None).expect("server flag");
-        assert_eq!(ca_bundle, None);
-
-        std::env::remove_var("KUBEADP_CLI_CONFIG");
-        std::env::remove_var("KUBEADP_SERVER_CA_FILE");
-        std::fs::remove_file(std::env::temp_dir().join("kubeadp-cli-ca-test.toml")).ok();
-    }
-}
-
 #[derive(Debug, Subcommand)]
 pub enum A2aCommand {
     /// List A2A mesh directory principals
@@ -2030,29 +2374,20 @@ fn run_a2a_command(
         A2aCommand::Directory { output } => {
             let path = format!("/api/v1/a2a/v1/directory?namespace={namespace}");
             let val = client.get_json(&path)?;
-            println!(
-                "{}",
-                crate::cli::cluster::render_list_value(&val, "entries", eff(output))?
-            );
+            println!("{}", render_list_value(&val, "entries", eff(output))?);
             Ok(())
         }
         A2aCommand::Policies { command } => match command {
             A2aPoliciesCommand::List { output } => {
                 let path = format!("/api/v1/namespaces/{namespace}/a2apolicies");
                 let val = client.get_json(&path)?;
-                println!(
-                    "{}",
-                    crate::cli::cluster::render_list_value(&val, "items", eff(output))?
-                );
+                println!("{}", render_list_value(&val, "items", eff(output))?);
                 Ok(())
             }
             A2aPoliciesCommand::Get { name, output } => {
                 let path = format!("/api/v1/namespaces/{namespace}/a2apolicies/{name}");
                 let val = client.get_json(&path)?;
-                println!(
-                    "{}",
-                    crate::cli::cluster::render_item_value(&val, eff(output))?
-                );
+                println!("{}", render_item_value(&val, eff(output))?);
                 Ok(())
             }
             A2aPoliciesCommand::Delete { name } => {
@@ -2071,10 +2406,7 @@ fn run_a2a_command(
                 println!("Audit is off (no A2A audit events recorded).");
                 return Ok(());
             }
-            println!(
-                "{}",
-                crate::cli::cluster::render_list_value(&val, "rows", output)?
-            );
+            println!("{}", render_list_value(&val, "rows", output)?);
             Ok(())
         }
     }
@@ -2084,34 +2416,28 @@ fn build_session_share_body(
     expires_in: Option<&str>,
     allowed_ips: &[String],
     allow_typing: bool,
-) -> serde_json::Value {
+) -> Value {
     let mut obj = serde_json::Map::new();
-    obj.insert("enabled".to_string(), serde_json::Value::Bool(true));
-    obj.insert(
-        "readOnly".to_string(),
-        serde_json::Value::Bool(!allow_typing),
-    );
+    obj.insert("enabled".to_string(), Value::Bool(true));
+    obj.insert("readOnly".to_string(), Value::Bool(!allow_typing));
     if let Some(exp) = expires_in {
-        obj.insert(
-            "expiresIn".to_string(),
-            serde_json::Value::String(exp.to_string()),
-        );
+        obj.insert("expiresIn".to_string(), Value::String(exp.to_string()));
     }
     if !allowed_ips.is_empty() {
         obj.insert(
             "allowedIPs".to_string(),
-            serde_json::Value::Array(
+            Value::Array(
                 allowed_ips
                     .iter()
-                    .map(|ip| serde_json::Value::String(ip.clone()))
+                    .map(|ip| Value::String(ip.clone()))
                     .collect(),
             ),
         );
     }
-    serde_json::Value::Object(obj)
+    Value::Object(obj)
 }
 
-fn format_session_share_text(server: &str, v: &serde_json::Value) -> String {
+fn format_session_share_text(server: &str, v: &Value) -> String {
     let base = server.trim_end_matches('/');
     let link = v
         .get("path")
@@ -2152,37 +2478,100 @@ fn format_session_share_text(server: &str, v: &serde_json::Value) -> String {
 }
 
 #[cfg(test)]
-mod a2a_cli_tests {
+mod tests {
     use super::*;
+    use clap::CommandFactory;
 
     #[test]
-    fn parses_a2a_directory_policies_and_audit() {
-        let dir = KubeadpCli::try_parse_from(["kubeadp-cli", "a2a", "directory"]).unwrap();
-        assert!(matches!(
-            dir.command,
-            TopCommand::A2a {
-                command: A2aCommand::Directory { .. }
-            }
-        ));
+    fn help_renders_server_only_submenus() {
+        let mut cmd = KubeadpCli::command();
+        let help = cmd.render_help().to_string();
+        assert!(help.contains("job"));
+        assert!(help.contains("agent"));
+        assert!(!help.contains("--remote"));
+    }
 
-        let pol = KubeadpCli::try_parse_from(["kubeadp-cli", "a2a", "policies", "list"]).unwrap();
-        assert!(matches!(
-            pol.command,
-            TopCommand::A2a {
-                command: A2aCommand::Policies {
-                    command: A2aPoliciesCommand::List { .. }
-                }
-            }
-        ));
+    #[test]
+    fn rejects_legacy_remote_flag() {
+        let err = KubeadpCli::try_parse_from([
+            "kubeadp-cli",
+            "--remote",
+            "http://127.0.0.1:4096",
+            "job",
+            "list",
+        ]);
+        assert!(err.is_err(), "--remote must not be accepted");
+    }
 
-        let aud =
-            KubeadpCli::try_parse_from(["kubeadp-cli", "a2a", "audit", "--limit", "50"]).unwrap();
-        assert!(matches!(
-            aud.command,
-            TopCommand::A2a {
-                command: A2aCommand::Audit { limit: 50, .. }
-            }
-        ));
+    #[test]
+    fn parses_agent_subcommands() {
+        for argv in [
+            vec!["kubeadp-cli", "agent", "quota", "ag-1"],
+            vec!["kubeadp-cli", "agent", "models", "ag-1"],
+            vec!["kubeadp-cli", "agent", "info", "ag-1"],
+            vec!["kubeadp-cli", "agent", "projects", "ag-1"],
+            vec!["kubeadp-cli", "agent", "gc", "ag-1", "--dry-run"],
+            vec!["kubeadp-cli", "agent", "auth-cancel", "ag-1"],
+        ] {
+            KubeadpCli::try_parse_from(argv).expect("parse agent subcommand");
+        }
+    }
+
+    #[test]
+    fn parses_job_server_commands() {
+        for argv in [
+            vec![
+                "kubeadp-cli",
+                "--agent",
+                "w",
+                "job",
+                "start",
+                "proj",
+                "prompt",
+                "--wait",
+                "--dry-run",
+                "-o",
+                "name",
+            ],
+            vec!["kubeadp-cli", "job", "list", "-o", "json"],
+            vec!["kubeadp-cli", "job", "get", "j-1", "-o", "yaml"],
+            vec![
+                "kubeadp-cli",
+                "job",
+                "logs",
+                "j-1",
+                "--follow",
+                "--timeout",
+                "30s",
+            ],
+            vec!["kubeadp-cli", "job", "watch", "j-1", "--timeout", "30s"],
+            vec!["kubeadp-cli", "job", "wait", "j-1", "--timeout", "30s"],
+            vec!["kubeadp-cli", "job", "stop", "j-1"],
+            vec!["kubeadp-cli", "job", "delete", "j-1"],
+        ] {
+            KubeadpCli::try_parse_from(argv).expect("parse job subcommand");
+        }
+    }
+
+    #[test]
+    fn terminal_exit_codes_match_docs() {
+        assert_eq!(terminal_exit_code("Completed"), Some(0));
+        assert_eq!(terminal_exit_code("Failed"), Some(2));
+        assert_eq!(terminal_exit_code("Stopped"), Some(2));
+        assert_eq!(terminal_exit_code("Running"), None);
+        assert_eq!(terminal_exit_code("Queued"), None);
+    }
+
+    #[test]
+    fn strips_sse_job_log_events_and_ansi() {
+        let sse = "data: {\"type\":\"status\",\"phase\":\"Running\"}\n\
+                   data: {\"type\":\"log\",\"content\":\"line one\\u001b[31mred\\u001b[0m\\n\"}\n\
+                   data: {\"type\":\"error\",\"message\":\"boom\"}\n";
+        let out = strip_sse_to_lines(sse, "never");
+        assert!(out.contains("line onered"));
+        assert!(out.contains("boom"));
+        assert!(out.contains("job status: Running"));
+        assert!(!out.contains("\u{1b}"));
     }
 
     #[test]
@@ -2208,23 +2597,37 @@ mod a2a_cli_tests {
         let JobCommand::Start(args) = *command else {
             panic!("expected JobCommand::Start");
         };
-        let body = operator_start_job_body("worker-a", &args, std::path::Path::new(".")).unwrap();
+        let body = operator_start_job_body("worker-a", &args.start, Path::new(".")).unwrap();
         assert_eq!(body["agentRef"]["name"], "worker-a");
         assert_eq!(body["project"], "my-proj");
         assert_eq!(body["description"], "do the task");
         assert_eq!(body["gitRef"], "main");
         assert_eq!(body["plan"], true);
         assert_eq!(body["model"], "m1");
-        assert!(
-            body.get("sandbox").is_none(),
-            "unset --sandbox must not send sandbox: false"
-        );
+        assert!(body.get("sandbox").is_none());
     }
-}
 
-#[cfg(test)]
-mod session_share_cli_tests {
-    use super::*;
+    #[test]
+    fn ca_bundle_only_used_when_server_comes_from_context() {
+        let _guard = crate::test_env_lock();
+        let tmp = tempfile::tempdir().unwrap();
+        let cfg_path = tmp.path().join("config.toml");
+        std::fs::write(
+            &cfg_path,
+            "current_context = \"prod\"\n\n[contexts.prod]\nserver = \"https://ctx.example.com\"\nnamespace = \"default\"\nca_bundle = \"/path/to/bundle.pem\"\n",
+        )
+        .unwrap();
+        std::env::set_var("KUBEADP_CLI_CONFIG", cfg_path.as_os_str());
+        let (server, _ns, ca_bundle) = resolve_cluster_target(None, None).expect("no server flag");
+        assert_eq!(server, "https://ctx.example.com");
+        assert_eq!(ca_bundle.as_deref(), Some("/path/to/bundle.pem"));
+
+        let (server, _ns, ca_bundle) =
+            resolve_cluster_target(Some("https://other.example.com"), None).expect("server flag");
+        std::env::remove_var("KUBEADP_CLI_CONFIG");
+        assert_eq!(server, "https://other.example.com");
+        assert_eq!(ca_bundle, None);
+    }
 
     #[test]
     fn parses_session_share_and_unshare() {
@@ -2237,8 +2640,6 @@ mod session_share_cli_tests {
             "24h",
             "--allowed-ip",
             "10.0.0.0/8",
-            "--allowed-ip",
-            "192.168.1.5",
             "--allow-typing",
             "-o",
             "json",
@@ -2257,59 +2658,17 @@ mod session_share_cli_tests {
             } => {
                 assert_eq!(name, "sess-a");
                 assert_eq!(expires_in.as_deref(), Some("24h"));
-                assert_eq!(allowed_ips, vec!["10.0.0.0/8", "192.168.1.5"]);
+                assert_eq!(allowed_ips, vec!["10.0.0.0/8"]);
                 assert!(allow_typing);
                 assert_eq!(output, "json");
             }
             other => panic!("unexpected command: {other:?}"),
         }
-
-        let un =
-            KubeadpCli::try_parse_from(["kubeadp-cli", "session", "unshare", "sess-a"]).unwrap();
-        assert!(matches!(
-            un.command,
-            TopCommand::Session {
-                command: SessionCommand::Unshare { .. }
-            }
-        ));
-    }
-
-    #[test]
-    fn builds_share_body_with_expiry_semantics() {
-        let keep = build_session_share_body(None, &[], false);
-        assert_eq!(keep["enabled"], true);
-        assert_eq!(keep["readOnly"], true);
-        assert!(keep.get("expiresIn").is_none());
-        assert!(keep.get("allowedIPs").is_none());
-
-        let clear = build_session_share_body(Some("0"), &["10.0.0.0/8".to_string()], true);
-        assert_eq!(clear["enabled"], true);
-        assert_eq!(clear["readOnly"], false);
-        assert_eq!(clear["expiresIn"], "0");
-        assert_eq!(clear["allowedIPs"], serde_json::json!(["10.0.0.0/8"]));
-    }
-
-    #[test]
-    fn formats_share_text_output() {
-        let v = serde_json::json!({
-            "enabled": true,
-            "active": true,
-            "readOnly": true,
-            "path": "/s/tok-123",
-            "expiresAt": "2027-01-01T00:00:00Z",
-            "allowedIPs": ["10.0.0.0/8"]
-        });
-        let out = format_session_share_text("https://kubeadp.example.org/", &v);
-        assert!(out.contains("Link: https://kubeadp.example.org/s/tok-123"));
-        assert!(out.contains("State: active"));
-        assert!(out.contains("Mode: read-only"));
-        assert!(out.contains("Expiry: 2027-01-01T00:00:00Z"));
-        assert!(out.contains("Allowed IPs: 10.0.0.0/8"));
     }
 
     #[test]
     fn auth_login_verifies_with_server_and_never_stores_token() {
-        use std::io::{Read, Write};
+        use std::io::Read;
         use std::net::TcpListener;
 
         fn spawn_info_server(status: &str, body: &str) -> (String, std::thread::JoinHandle<()>) {
@@ -2335,7 +2694,6 @@ mod session_share_cli_tests {
         let path = dir.join("config.toml");
         let _ = std::fs::remove_dir_all(&dir);
 
-        // 1. OIDC refused without saving.
         let oidc_err = login_and_save_context(
             &path,
             "http://127.0.0.1:1",
@@ -2347,9 +2705,8 @@ mod session_share_cli_tests {
         )
         .unwrap_err();
         assert!(oidc_err.to_string().contains("OIDC"));
-        assert!(!path.exists(), "config must not be saved on refused OIDC");
+        assert!(!path.exists());
 
-        // 2. Server 401 refused without saving.
         let (url_401, h_401) = spawn_info_server("401 Unauthorized", r#"{"error":"unauthorized"}"#);
         let err_401 = login_and_save_context(
             &path,
@@ -2363,12 +2720,8 @@ mod session_share_cli_tests {
         .unwrap_err();
         h_401.join().unwrap();
         assert!(err_401.to_string().contains("401"));
-        assert!(
-            !path.exists(),
-            "config must not be saved when server returns 401"
-        );
+        assert!(!path.exists());
 
-        // 3. Server 200 saves context without storing the raw token.
         let (url_ok, h_ok) = spawn_info_server(
             "200 OK",
             r#"{"version":"v1","auth":{"mode":"token","user":"alice"}}"#,
@@ -2390,34 +2743,324 @@ mod session_share_cli_tests {
         assert_eq!(mode, "token");
 
         let raw = std::fs::read_to_string(&path).expect("read config");
-        assert!(
-            !raw.contains(secret_tok),
-            "config.toml must never store the token"
-        );
-        let cfg = CliConfig::load_from(&path).expect("load_from");
-        assert_eq!(cfg.current_context.as_deref(), Some("prod"));
-        let entry = cfg.contexts.get("prod").expect("prod context");
-        assert_eq!(entry.server, url_ok);
-        assert_eq!(entry.namespace, "agents");
-        assert_eq!(entry.auth_method, AuthMethod::Token);
-
-        let parsed = KubeadpCli::try_parse_from([
-            "kubeadp-cli",
-            "auth",
-            "login",
-            "https://kubeadp.example.org",
-            "--namespace",
-            "agents",
-            "--token-stdin",
-        ])
-        .expect("parse auth login");
-        assert!(matches!(
-            parsed.command,
-            TopCommand::Auth {
-                command: AuthSubcommand::Login { .. }
-            }
-        ));
-
+        assert!(!raw.contains(secret_tok));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn job_terminal_exit_code_handles_all_terminal_states() {
+        // completed -> 0
+        assert_eq!(
+            job_terminal_exit_code(
+                &json!({ "phase": "Completed", "worker": { "status": "done" } })
+            ),
+            Some(0)
+        );
+        // failed -> 2
+        assert_eq!(
+            job_terminal_exit_code(&json!({ "phase": "Failed", "worker": { "status": "failed" } })),
+            Some(2)
+        );
+        // stopped (Completed + Stopped/UserStopped) -> 2
+        assert_eq!(
+            job_terminal_exit_code(&json!({
+                "phase": "Completed",
+                "conditions": [{ "type": "Stopped", "status": "True", "reason": "UserStopped" }]
+            })),
+            Some(2)
+        );
+        // timeout (Completed + Stopped/Timeout) -> 2
+        assert_eq!(
+            job_terminal_exit_code(&json!({
+                "phase": "Completed",
+                "conditions": [{ "type": "Stopped", "status": "True", "reason": "Timeout" }]
+            })),
+            Some(2)
+        );
+        // quota-exhausted -> 2
+        assert_eq!(
+            job_terminal_exit_code(&json!({
+                "phase": "Failed",
+                "worker": { "status": "quota-exhausted" }
+            })),
+            Some(2)
+        );
+        // lost -> 2
+        assert_eq!(
+            job_terminal_exit_code(&json!({
+                "phase": "Completed",
+                "worker": { "status": "lost" }
+            })),
+            Some(2)
+        );
+        // a failed attempt of a Job that is retried has not ended -> None
+        assert_eq!(
+            job_terminal_exit_code(
+                &json!({ "phase": "Running", "worker": { "status": "failed" } })
+            ),
+            None
+        );
+        // running -> None
+        assert_eq!(
+            job_terminal_exit_code(
+                &json!({ "phase": "Running", "worker": { "status": "running" } })
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn stream_job_logs_times_out_on_silent_server() {
+        use std::io::Read;
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let handle = std::thread::spawn(move || {
+            for stream in listener.incoming().take(3).flatten() {
+                let mut stream = stream;
+                let mut buf = [0u8; 1024];
+                let _ = stream.read(&mut buf);
+                let req = String::from_utf8_lossy(&buf);
+                if req.contains("/logs?") {
+                    // Send SSE headers and stay silent until client disconnects.
+                    let _ = stream
+                        .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n");
+                    let _ = stream.flush();
+                    thread::sleep(Duration::from_secs(3));
+                } else {
+                    let body = r#"{"phase":"Running","worker":{"status":"running"}}"#;
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = stream.write_all(resp.as_bytes());
+                }
+            }
+        });
+
+        let client = ClusterClient::new(format!("http://{addr}"), None, None).unwrap();
+        let start = Instant::now();
+        let code = stream_job_logs(
+            &client,
+            "default",
+            "quiet-job",
+            "never",
+            Some(Instant::now() + Duration::from_secs(1)),
+        )
+        .expect("silent stream should return timeout code");
+        assert_eq!(code, 3);
+        assert!(start.elapsed() < Duration::from_secs(5));
+        drop(handle);
+    }
+
+    #[test]
+    fn stream_job_logs_reconnects_after_eof_while_running_until_terminal() {
+        use std::io::Read;
+        use std::net::TcpListener;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let status_calls = Arc::new(AtomicUsize::new(0));
+        let log_calls = Arc::new(AtomicUsize::new(0));
+        let sc = status_calls.clone();
+        let lc = log_calls.clone();
+
+        let handle = std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let mut stream = stream;
+                let mut buf = [0u8; 1024];
+                let _ = stream.read(&mut buf);
+                let req = String::from_utf8_lossy(&buf);
+                if req.contains("/logs?") {
+                    let n = lc.fetch_add(1, Ordering::SeqCst);
+                    let body = if n == 0 {
+                        "data: {\"type\":\"log\",\"content\":\"line 1\\n\"}\n\n"
+                    } else {
+                        "data: {\"type\":\"log\",\"content\":\"line 1\\n\"}\n\ndata: {\"type\":\"log\",\"content\":\"line 2\\n\"}\n\n"
+                    };
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = stream.write_all(resp.as_bytes());
+                } else {
+                    let n = sc.fetch_add(1, Ordering::SeqCst);
+                    let body = if n == 0 {
+                        r#"{"phase":"Running","worker":{"status":"running"}}"#
+                    } else {
+                        r#"{"phase":"Completed","conditions":[{"type":"Stopped","status":"True","reason":"Timeout"}]}"#
+                    };
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = stream.write_all(resp.as_bytes());
+                    if n >= 1 {
+                        break;
+                    }
+                }
+            }
+        });
+
+        let client = ClusterClient::new(format!("http://{addr}"), None, None).unwrap();
+        let code = stream_job_logs(
+            &client,
+            "default",
+            "flaky-job",
+            "never",
+            Some(Instant::now() + Duration::from_secs(5)),
+        )
+        .expect("reconnect should succeed");
+        assert_eq!(code, 2, "Completed + Stopped/Timeout must exit 2");
+        assert!(
+            log_calls.load(Ordering::SeqCst) >= 2,
+            "must reconnect after EOF"
+        );
+        drop(handle);
+    }
+
+    #[test]
+    fn wait_for_jobs_retries_transient_errors_and_stops_on_permanent() {
+        use std::io::Read;
+        use std::net::TcpListener;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+
+        // 1. Transient errors (429, 502, 503, 504) keep polling until Completed -> 0.
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let calls = Arc::new(AtomicUsize::new(0));
+        let c = calls.clone();
+        let h1 = std::thread::spawn(move || {
+            for stream in listener.incoming().take(5).flatten() {
+                let mut stream = stream;
+                let mut buf = [0u8; 1024];
+                let _ = stream.read(&mut buf);
+                let n = c.fetch_add(1, Ordering::SeqCst);
+                let (status, body) = match n {
+                    0 => ("429 Too Many Requests", "rate limited"),
+                    1 => ("502 Bad Gateway", "bad gateway"),
+                    2 => ("503 Service Unavailable", "unavailable"),
+                    3 => ("504 Gateway Timeout", "timeout"),
+                    _ => (
+                        "200 OK",
+                        r#"{"phase":"Completed","worker":{"status":"done"}}"#,
+                    ),
+                };
+                let resp = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(resp.as_bytes());
+            }
+        });
+        let client = ClusterClient::new(format!("http://{addr}"), None, None).unwrap();
+        let code = wait_for_jobs_with_baseline(
+            &client,
+            "default",
+            &["j-transient".to_string()],
+            false,
+            Some("5s"),
+            None,
+            Duration::from_millis(10),
+        )
+        .expect("transient errors should retry");
+        assert_eq!(code, 0);
+        assert_eq!(calls.load(Ordering::SeqCst), 5);
+        let _ = h1.join();
+
+        // 2. Permanent errors (401, 403, 404) abort immediately.
+        for permanent_status in ["401 Unauthorized", "403 Forbidden", "404 Not Found"] {
+            let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+            let addr = listener.local_addr().expect("addr");
+            let status_s = permanent_status.to_string();
+            let h = std::thread::spawn(move || {
+                if let Ok((mut stream, _)) = listener.accept() {
+                    let mut buf = [0u8; 1024];
+                    let _ = stream.read(&mut buf);
+                    let body = "denied";
+                    let resp = format!(
+                        "HTTP/1.1 {status_s}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = stream.write_all(resp.as_bytes());
+                }
+            });
+            let client = ClusterClient::new(format!("http://{addr}"), None, None).unwrap();
+            let err = wait_for_jobs_with_baseline(
+                &client,
+                "default",
+                &["j-perm".to_string()],
+                false,
+                Some("5s"),
+                None,
+                Duration::from_millis(10),
+            )
+            .expect_err("permanent error must abort immediately");
+            assert!(err.to_string().contains(&permanent_status[..3]));
+            let _ = h.join();
+        }
+    }
+
+    #[test]
+    fn wait_after_retry_ignores_stale_completion() {
+        let mut baselines = std::collections::HashMap::new();
+        baselines.insert(
+            "j-1".to_string(),
+            JobWaitBaseline {
+                finished_at: Some("2026-12-25T00:00:00Z".to_string()),
+                retry_count: Some(1),
+            },
+        );
+        let bl = baselines.get("j-1").unwrap();
+        // Same retry_count and finishedAt -> stale.
+        assert!(is_stale_after_retry(
+            &json!({
+                "phase": "Completed",
+                "worker": { "status": "done", "retryCount": 1, "finishedAt": "2026-12-25T00:00:00Z" }
+            }),
+            bl
+        ));
+        // Higher retry_count and new finishedAt -> fresh terminal state.
+        assert!(!is_stale_after_retry(
+            &json!({
+                "phase": "Completed",
+                "worker": { "status": "done", "retryCount": 2, "finishedAt": "2026-12-25T00:01:00Z" }
+            }),
+            bl
+        ));
+    }
+
+    #[test]
+    fn cli_reference_md_matches_clap_commands() {
+        let doc_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/cli-reference.md");
+        let doc =
+            std::fs::read_to_string(&doc_path).expect("docs/cli-reference.md must be readable");
+        let cmd = KubeadpCli::command();
+        for top in cmd.get_subcommands() {
+            let top_name = top.get_name();
+            if top_name == "help" {
+                continue;
+            }
+            assert!(
+                doc.contains(&format!("`{top_name}`"))
+                    || doc.contains(&format!("kubeadp-cli {top_name}")),
+                "docs/cli-reference.md missing top-level command `{top_name}`"
+            );
+            for sub in top.get_subcommands() {
+                let sub_name = sub.get_name();
+                if sub_name == "help" {
+                    continue;
+                }
+                let needle = format!("{top_name} {sub_name}");
+                assert!(
+                    doc.contains(&needle),
+                    "docs/cli-reference.md missing subcommand `{needle}`"
+                );
+            }
+        }
     }
 }

@@ -236,6 +236,8 @@ pub fn parse_config_toml(path: &str, content: &str) -> Result<HashMap<String, St
                     tracing::warn!(
                         component = "config",
                         path,
+                        error = "removed key quota.on_stale",
+                        action = "ignored",
                         "ignoring removed key 'quota.on_stale': a stale or unreadable provider quota no longer admits starts"
                     );
                     continue;

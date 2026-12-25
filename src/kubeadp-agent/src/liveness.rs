@@ -104,19 +104,36 @@ pub fn spawn(
                 .enable_all()
                 .build()
             else {
-                eprintln!("liveness: failed to build runtime");
+                tracing::error!(
+                    component = "liveness",
+                    error = "failed to build tokio runtime",
+                    action = "gave-up",
+                    "liveness probe failed to start"
+                );
                 return;
             };
             rt.block_on(async move {
                 let Ok(listener) = tokio::net::TcpListener::bind(listen).await else {
-                    eprintln!("liveness: failed to bind {listen}");
+                    tracing::error!(
+                        component = "liveness",
+                        addr = %listen,
+                        error = "failed to bind liveness listener",
+                        action = "gave-up",
+                        "liveness probe failed to bind"
+                    );
                     return;
                 };
                 if let Some(tx) = bound {
                     let _ = tx.send(listener.local_addr().unwrap_or(listen));
                 }
                 if let Err(e) = axum::serve(listener, router(heartbeat, max_age)).await {
-                    eprintln!("liveness: server error: {e}");
+                    tracing::error!(
+                        component = "liveness",
+                        addr = %listen,
+                        error = %e,
+                        action = "gave-up",
+                        "liveness probe server exited"
+                    );
                 }
             });
         })
