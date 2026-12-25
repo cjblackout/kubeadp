@@ -74,7 +74,7 @@ async function runSection(page, h, ctx) {
       const btns = document.querySelectorAll('nav[aria-label="Form sections"] button');
       const last = btns[btns.length - 1];
       return last && last.getAttribute('aria-current') === 'location';
-    }, { timeout: 5000 });
+    }, undefined, { timeout: 5000 });
 
     const lastAriaCurrent = await navButtons.nth(navCount - 1).getAttribute('aria-current');
     h.assert(
@@ -95,7 +95,7 @@ async function runSection(page, h, ctx) {
     await page.waitForFunction(() => {
       const first = document.querySelector('nav[aria-label="Form sections"] button');
       return first && first.getAttribute('aria-current') === 'location';
-    }, { timeout: 5000 });
+    }, undefined, { timeout: 5000 });
 
     const firstAriaCurrent = await navButtons.first().getAttribute('aria-current');
     h.assert(

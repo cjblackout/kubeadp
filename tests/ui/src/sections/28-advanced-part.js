@@ -216,15 +216,16 @@ async function runSection(page, h, ctx) {
     await page.locator('#agent-namespace').first().waitFor({ state: 'visible', timeout: 5000 });
 
     // The projects and teams of the picked namespace must be loaded first.
+    await openCollapsible(page, 'section-projects-team');
     await page.waitForFunction(
       () => {
         const el = document.getElementById('agent-team');
         return !!el && el.textContent.includes('Select team...');
       },
+      undefined,
       { timeout: 10000 },
     );
 
-    await openCollapsible(page, 'section-projects-team');
     await page.locator('#agent-projects').first().click();
     await page.locator('[data-portal="true"] button').filter({ hasText: /^web-app$/ }).first().click();
     await page.locator('#agent-team').first().click();

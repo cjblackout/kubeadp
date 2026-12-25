@@ -84,15 +84,15 @@ async function runSection(page, h, ctx) {
     h.assert((await nameInput.count()) > 0, 'Expected a session name field');
     h.assert((await page.locator('input#session-sandbox').count()) > 0, 'Expected the sandbox toggle');
     h.assert(/Run in Sandbox/i.test(body), 'Expected the sandbox checkbox label');
-    h.assert((await page.getByRole('button', { name: 'Create' }).count()) > 0, 'Expected a Create button');
+    h.assert((await page.getByTestId('session-drawer').getByRole('button', { name: 'Create' }).count()) > 0, 'Expected a Create button');
     h.assert((await page.getByRole('button', { name: 'Cancel' }).count()) > 0, 'Expected a Cancel button');
 
     // The display name is required; without it nothing is created.
     await nameInput.fill('ui-demo-session');
-    await page.getByRole('button', { name: 'Create' }).click();
+    await page.getByTestId('session-drawer').getByRole('button', { name: 'Create' }).click();
     await page.getByText('Display name is required.').first().waitFor({ state: 'visible', timeout: 10000 });
     await page.locator('#session-display-name').fill('UI Demo');
-    await page.getByRole('button', { name: 'Create' }).click();
+    await page.getByTestId('session-drawer').getByRole('button', { name: 'Create' }).click();
     await page.getByText(/ui-demo-session/).first().waitFor({ state: 'visible', timeout: 10000 });
     const after = await page.locator('body').innerText();
     h.assert(/ui-demo-session/.test(after) && /created/.test(after), 'Expected a success confirmation for the new session');

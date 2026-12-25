@@ -47,9 +47,12 @@ async function runSection(page, h, ctx) {
 
     // The fixture session reports a live remote control: the state chip,
     // the name the engine reports, and the link (https, new tab) in the row.
-    const rcChip = page.locator('span.bg-emerald-100', { hasText: /^On$/ });
-    await rcChip.first().waitFor({ state: 'visible', timeout: 10000 });
-    await waitForText(page, /rc-name/, { timeout: 10000 });
+    // A phone shows the link only; state and name stand in the opened row.
+    if (page.viewportSize().width >= 640) {
+      const rcChip = page.locator('span.bg-emerald-100', { hasText: /^On$/ });
+      await rcChip.first().waitFor({ state: 'visible', timeout: 10000 });
+      await waitForText(page, /rc-name/, { timeout: 10000 });
+    }
     const rcLink = page.getByRole('link', { name: /Open remote control/i });
     await rcLink.first().waitFor({ state: 'visible', timeout: 10000 });
     h.assert(

@@ -55,10 +55,11 @@ async function runSection(page, h, ctx) {
 
   await h.step('ui_project_form_run_settings_sections', async () => {
     await gotoAndWaitReady(page, `${ctx.baseUrl}/projects/create`);
-    await page.getByRole('button', { name: /MCP Servers \(0\)/ }).first().waitFor({ state: 'visible', timeout: 10000 });
-    h.assert((await page.getByRole('button', { name: /MCP Servers \(0\)/ }).count()) > 0, 'Project form must render an MCP Servers section');
-    h.assert((await page.getByRole('button', { name: 'Instructions', exact: true }).count()) > 0, 'Project form must render an Instructions section');
-    h.assert((await page.getByRole('button', { name: 'Sandbox Grants', exact: true }).count()) > 0, 'Project form must render a Sandbox Grants section');
+    await expandAllSections(page);
+    const titles = await sectionTitles(page);
+    for (const t of ['MCP Servers', 'Instructions', 'Sandbox Grants']) {
+      h.assert(titles.includes(t), `Project form must have a ${t} section, got: ${titles.join(', ')}`);
+    }
   });
 
   await h.step('ui_job_detail_effective_settings', async () => {
