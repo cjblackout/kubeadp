@@ -170,7 +170,7 @@ function DashboardPage() {
   }, [jobs, jobStats.completed, jobStats.running, jobStats.failed]);
 
   const statCards = [
-    { label: 'Total', value: jobStats.total, color: 'bg-slate-50 border-slate-200 text-slate-700', accent: 'text-slate-900' },
+    { label: 'Total', value: jobStats.total, color: 'bg-stone-50 border-stone-200 text-stone-600', accent: 'text-stone-900' },
     { label: 'Running', value: jobStats.running, color: runningStatCardClasses.color, accent: runningStatCardClasses.accent },
     { label: 'Queued', value: jobStats.queued, color: 'bg-amber-50/80 border-amber-200 text-amber-700', accent: 'text-amber-900' },
     { label: 'Completed', value: jobStats.completed, color: 'bg-emerald-50/80 border-emerald-200 text-emerald-700', accent: 'text-emerald-900' },

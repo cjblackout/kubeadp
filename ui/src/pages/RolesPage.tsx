@@ -181,7 +181,7 @@ export default function RolesPage() {
               item.availableForAccess === null
                 ? 'text-stone-400'
                 : item.availableForAccess
-                  ? 'text-green-700'
+                  ? 'text-emerald-700'
                   : 'text-stone-500'
             }
             title={item.availableError || undefined}
