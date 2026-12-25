@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import api, { Agent, Project, ProjectSpec, formatHosts, engineDisplayName } from '../api/client';
+import { EngineLabel } from '../components/EngineLabel';
 import ContextList from '../components/ContextList';
 import type { ContextInfo, ProjectContextSpec } from '../api/client';
 import { useListAll, LIST_PAGE_SIZE } from '../hooks/useListAll';
@@ -514,7 +515,7 @@ export const ProjectDetailPage: React.FC = () => {
                               <td className="px-4 py-2.5 font-mono text-xs text-stone-600">
                                 {agent ? (
                                   <>
-                                    {engineDisplayName(agent.engine || 'opencode')}
+                                    <EngineLabel engine={agent.engine || 'opencode'} />
                                     {agent.engineSource === 'default' && (
                                       <span className="text-stone-400 ml-1">(default)</span>
                                     )}

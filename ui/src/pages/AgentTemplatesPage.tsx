@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import api, { AgentTemplate, engineDisplayName } from '../api/client';
+import { EngineLabel } from '../components/EngineLabel';
 import { templateScope } from '../utils/templates';
 import TimeAgo from '../components/TimeAgo';
 import EmptyState, { TemplateIcon } from '../components/EmptyState';
@@ -84,7 +85,7 @@ function AgentTemplatesPage() {
         sortValue: (t) => (t.engine ? engineDisplayName(t.engine) : ''),
         render: (t) => (
           <span className="text-xs font-mono text-stone-700">
-            {t.engine ? engineDisplayName(t.engine) : '—'}
+            {t.engine ? <EngineLabel engine={t.engine} /> : '—'}
           </span>
         ),
       },

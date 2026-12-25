@@ -5,6 +5,7 @@ import { useDropdownPosition } from '../hooks/useDropdownPosition';
 export interface SelectOption {
   value: string;
   label: string;
+  icon?: React.ReactNode;
   disabled?: boolean;
   /** Group heading rendered above the first option of the group. */
   group?: string;
@@ -185,7 +186,8 @@ function Select({
     }
   };
 
-  const selectedLabel = options.find((o) => o.value === value)?.label || '';
+  const selectedOption = options.find((o) => o.value === value);
+  const selectedLabel = selectedOption?.label || '';
 
   const sizeClasses =
     size === 'sm'
@@ -226,8 +228,9 @@ function Select({
           ${value ? 'text-stone-700' : 'text-stone-400'}
         `}
       >
-        <span className={`truncate ${value ? '' : 'text-stone-400'}`}>
-          {selectedLabel || placeholder}
+        <span className={`inline-flex items-center gap-1.5 min-w-0 ${value ? '' : 'text-stone-400'}`}>
+          {selectedOption?.icon}
+          <span className="truncate">{selectedLabel || placeholder}</span>
         </span>
         <svg
           className={`w-4 h-4 text-stone-400 shrink-0 transition-transform duration-200 ${open ? 'rotate-180' : ''}`}
@@ -298,7 +301,10 @@ function Select({
                                   : 'text-stone-600 hover:bg-stone-50'
                           }`}
                         >
-                          <span className="truncate">{option.label}</span>
+                          <span className="inline-flex items-center gap-1.5 min-w-0">
+                            {option.icon}
+                            <span className="truncate">{option.label}</span>
+                          </span>
                           {isSelected && (
                             <svg className="w-3.5 h-3.5 text-primary-600 dark:text-primary-400 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
                               <polyline points="20 6 9 17 4 12" strokeLinecap="round" strokeLinejoin="round" />

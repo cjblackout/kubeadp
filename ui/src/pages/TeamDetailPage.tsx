@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import api, { Job, TeamSpec, formatHosts, engineDisplayName } from '../api/client';
+import api, { Job, TeamSpec, formatHosts } from '../api/client';
+import { EngineLabel } from '../components/EngineLabel';
 import Breadcrumbs from '../components/Breadcrumbs';
 import { ErrorState } from '../components/ErrorState';
 import { teamHealth } from '../utils/teamHealth';
@@ -388,7 +389,7 @@ function TeamDetailPage() {
                                 </div>
                               </td>
                               <td className="px-5 py-3.5 whitespace-nowrap text-xs font-mono text-stone-500">
-                                {engineDisplayName(engine)}
+                                <EngineLabel engine={engine} />
                                 {m.engineSource === 'default' && (
                                   <span className="text-stone-400 ml-1">(default)</span>
                                 )}

@@ -1,7 +1,8 @@
 import React, { useMemo, useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { useQueries } from '@tanstack/react-query';
-import api, { Agent, agentHostsSessions, AgentSession, engineDisplayName } from '../api/client';
+import api, { Agent, agentHostsSessions, AgentSession } from '../api/client';
+import { EngineLabel } from '../components/EngineLabel';
 import { useNamespace } from '../contexts/NamespaceContext';
 import { useListAll, fetchAllPages, LIST_PAGE_SIZE } from '../hooks/useListAll';
 import SessionDrawer from '../components/SessionDrawer';
@@ -180,7 +181,7 @@ export default function SessionsPage() {
                   Session Host
                 </span>
                 <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-mono whitespace-nowrap bg-stone-100 text-stone-700 border border-stone-200/70">
-                  {engineDisplayName(agent.engine || 'opencode')}
+                  <EngineLabel engine={agent.engine || 'opencode'} />
                   {agent.engineSource === 'default' && (
                     <span className="text-stone-400 ml-1">(default)</span>
                   )}

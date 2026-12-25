@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import api, { AgentSession, AgentSessionSpec, engineDisplayName } from '../api/client';
+import api, { AgentSession, AgentSessionSpec } from '../api/client';
+import { EngineLabel } from './EngineLabel';
 import { useToast } from '../contexts/ToastContext';
 import { useListAll, LIST_PAGE_SIZE } from '../hooks/useListAll';
 import SessionTerminal from './SessionTerminal';
@@ -363,7 +364,7 @@ export default function SessionDrawer({
                       </Link>
                     )}
                     <span className="hidden sm:inline text-xs text-stone-500 font-mono">
-                      {s.engine ? engineDisplayName(s.engine) : 'default engine'}
+                      {s.engine ? <EngineLabel engine={s.engine} /> : 'default engine'}
                     </span>
                     {s.project && (
                       <span className="hidden lg:inline text-xs font-mono">
