@@ -284,8 +284,8 @@ var basicAuthPattern = regexp.MustCompile(`(?i)\bbasic\s+[A-Za-z0-9+/=]{8,}`)
 // jwtPattern matches a JSON web token: three base64url parts.
 var jwtPattern = regexp.MustCompile(`\beyJ[A-Za-z0-9_-]+\.?[A-Za-z0-9_-]*\.?[A-Za-z0-9_-]*\b`)
 
-// gitHubTokenPattern matches GitHub token formats.
-var gitHubTokenPattern = regexp.MustCompile(`\b(?:gh[posur]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,})\b`)
+// gitHubTokenPattern matches GitHub, GitLab, AWS access key, and age secret key formats.
+var gitHubTokenPattern = regexp.MustCompile(`\b(?:gh[posur]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,}|glpat-[A-Za-z0-9_-]{16,}|AKIA[A-Z0-9]{16}|AGE-SECRET-KEY-[A-Za-z0-9]+)\b`)
 
 // skKeyPattern matches API keys of the sk-... shape.
 var skKeyPattern = regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{16,}\b`)

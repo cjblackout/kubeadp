@@ -228,14 +228,29 @@ pub async fn run() -> Result<()> {
                         config: Some(&cfg),
                         job_proxy: None,
                     };
-                    let result = crate::core::hindsight_queue::drain_queued(&cfg.state_root, &exec);
-                    if let Ok(report) = result {
-                        if report.sent > 0 {
-                            tracing::info!(
-                                component = "hindsight",
-                                sent = report.sent,
-                                remaining = report.remaining,
-                                "hindsight retain queue flushed"
+                    match crate::core::hindsight_queue::drain_queued(&cfg.state_root, &exec) {
+                        Ok(report) => {
+                            crate::logging::succeeded("hindsight:retain-queue");
+                            if report.sent > 0 {
+                                tracing::info!(
+                                    component = "hindsight",
+                                    sent = report.sent,
+                                    remaining = report.remaining,
+                                    "hindsight retain queue flushed"
+                                );
+                            }
+                        }
+                        Err(e) => {
+                            crate::logging::fail_event(
+                                tracing::Level::WARN,
+                                "hindsight:retain-queue",
+                                &crate::logging::FailureContext {
+                                    component: "hindsight",
+                                    msg: "hindsight retain queue flush failed",
+                                    ..Default::default()
+                                },
+                                "retry",
+                                &format!("{e:#}"),
                             );
                         }
                     }
@@ -286,12 +301,16 @@ pub async fn run() -> Result<()> {
                         );
                     }
                     Err(e) => {
-                        tracing::warn!(
-                            component = "gc",
-                            error = %e,
-                            action = "retry",
-                            next_retry = "6h",
-                            "periodic GC task was cancelled"
+                        crate::logging::fail_event(
+                            tracing::Level::WARN,
+                            "gc:periodic",
+                            &crate::logging::FailureContext {
+                                component: "gc",
+                                msg: "periodic GC task was cancelled",
+                                ..Default::default()
+                            },
+                            "retry",
+                            &e.to_string(),
                         );
                     }
                 }
