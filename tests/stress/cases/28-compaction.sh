@@ -90,8 +90,8 @@ EOF
     "kubeadp.io/retry-compact=banana" "kubeadp.io/retry=1" --overwrite >/dev/null 2>&1 \
     || { fail_case "annotate job" "error" "annotate retry"; return 1; }
   _invalid_retry_refused() {
-    kctl -n "$STRESS_NS" get events --field-selector \
-      "involvedObject.name=stress-compaction-job,reason=InvalidRetryCompact" >/dev/null 2>&1
+    [[ -n "$(kctl -n "$STRESS_NS" get events -o name --field-selector \
+      "involvedObject.name=stress-compaction-job,reason=InvalidRetryCompact" 2>/dev/null)" ]]
   }
   poll_until 45 2 "invalid retry-compact refused with an event" _invalid_retry_refused \
     || { fail_case "InvalidRetryCompact event" "absent" "kubectl get events"; return 1; }

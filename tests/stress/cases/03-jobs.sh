@@ -774,7 +774,7 @@ print("%s %s" % (r[-1]["seq"], r[-1]["bytes"]) if r else "0 0")
   local compact_seen=0 row
   for _ in $(seq 1 90); do
     row="$(mock_reqs)"
-    if printf '%s\n' "$row" | grep -q '"is_compact_summary": true'; then
+    if printf '%s\n' "$row" | jq -es --argjson last "$last_seq" 'any(.[]; .is_compact_summary and .seq > $last)' >/dev/null; then
       compact_seen=1
       break
     fi
@@ -808,7 +808,7 @@ print('%s %s' % (after[0]['bytes'], after[0].get('has_summary',False)) if after 
     echo "expected the first retry request to be smaller than the last pre-compaction request (${retry_first_bytes}<${last_bytes})" >&2
     return 1
   fi
-  assert_eq "1" "$retry_first_summary" "the first retry request must contain the compaction summary" || return 1
+  assert_eq "True" "$retry_first_summary" "the first retry request must contain the compaction summary" || return 1
 }
 
 # A compaction is reported as failed, with the program's own text, when the
@@ -837,15 +837,15 @@ EOF
   fi
 
   # The WRONG_SUMMARY marker travels in the conversation into the compaction
-  # summary request, so the mock answers with a short body and the engine
-  # reports the compaction as failed with its own message (not a 2xx).
+  # request, so the mock answers with a short body and the action fails with the
+  # text of the program.
   rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/jobs/${name}/compact" ''
-  if [[ "$REST_STATUS" == 2* ]]; then
-    echo "expected the OpenCode compaction to fail when the summary is wrong, got ${REST_STATUS} ${REST_BODY}" >&2
-    return 1
-  fi
-  assert_contains "$REST_BODY" "did not match" \
-    "the compaction failure must carry the program's text" || return 1
+  assert_http_in "200 202" "POST compact" || return 1
+  _compact_failed() {
+    kctl -n "$STRESS_NS" get jobs.kubeadp.io "$name" \
+      -o jsonpath='{.status.actions[?(@.type=="compact")].error}' 2>/dev/null | grep -q "did not match"
+  }
+  poll_until 180 2 "the compaction fails with the text of the program" _compact_failed || return 1
 }
 
 # A Job must name a Project (spec.project) attached to its Agent. Missing it is
