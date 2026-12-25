@@ -24,6 +24,7 @@ describe('SessionShareDialog', () => {
       expect(updateSpy).toHaveBeenCalledWith('default', 'sess-1', {
         enabled: true,
         readOnly: true,
+        allowedIPs: [],
         expiresIn: '24h',
       }),
     );
@@ -34,6 +35,7 @@ describe('SessionShareDialog', () => {
       enabled: true,
       active: true,
       readOnly: true,
+      allowedIPs: [],
       path: '/s/tok-1',
       expiresAt: '2027-01-01T00:00:00Z',
     });
@@ -48,6 +50,7 @@ describe('SessionShareDialog', () => {
       expect(updateSpy).toHaveBeenCalledWith('default', 'sess-1', {
         enabled: true,
         readOnly: true,
+        allowedIPs: [],
       }),
     );
   });
