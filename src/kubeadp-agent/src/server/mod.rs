@@ -1877,9 +1877,21 @@ async fn log_job(
                             cur_offset = new_offset;
                             idle_ticks = 0;
                             let text = String::from_utf8_lossy(&bytes);
-                            let engine = JobMetadata::resolve(&cfg.state_root, &jid)
-                                .ok()
-                                .and_then(|m| eng_reg.for_job(&m).ok());
+                            // The job's engine comes from the state store
+                            // (SQLite): resolve it on the blocking pool so a
+                            // busy state store cannot stall a worker thread
+                            // for the whole poll interval.
+                            let c = Arc::clone(&cfg);
+                            let id = jid.clone();
+                            let reg = Arc::clone(&eng_reg);
+                            let engine = run_blocking(move || {
+                                Ok(JobMetadata::resolve(&c.state_root, &id)
+                                    .ok()
+                                    .and_then(|m| reg.for_job(&m).ok()))
+                            })
+                            .await
+                            .ok()
+                            .flatten();
                             for line in text.lines() {
                                 if line.trim().is_empty() {
                                     continue;

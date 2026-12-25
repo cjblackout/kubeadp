@@ -50,7 +50,24 @@ pub async fn events_job(
     ApiPath(job_id): ApiPath<String>,
     ApiQuery(query): ApiQuery<EventsQuery>,
 ) -> AxumResponse {
-    events_response(&config, &job_id, &query)
+    // Job resolution and the initial status computation are synchronous
+    // (SQLite + /proc). Run them on the blocking pool so a burst of event
+    // streams cannot stall the runtime's worker threads and delay the
+    // health routes.
+    let config = Arc::clone(&config);
+    let job_id = job_id.clone();
+    tokio::task::spawn_blocking(move || events_response(&config, &job_id, &query))
+        .await
+        .unwrap_or_else(|_| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({
+                    "error": "event stream failed to start",
+                    "code": "internal_error"
+                })),
+            )
+                .into_response()
+        })
 }
 
 /// SSE content type (event streams are never compressed or cached).
