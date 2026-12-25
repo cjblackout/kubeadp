@@ -386,20 +386,15 @@ pub fn wait_ready(
     ))
 }
 
-/// Starts a fresh `opencode serve` for a job's stored conversation, compacts
-/// it, and ALWAYS stops the server again (also on error or at the time limit)
-/// so no process or port is left behind.
-///
-/// The serve process is launched exactly as a retry of this job is launched --
+/// Builds the `opencode serve` command that compacts a job's stored
+/// conversation, launched exactly as a retry of this job would be launched --
 /// through [`crate::core::runner::sandboxed`] -- so it runs under the same
 /// sandbox policy with the same cleaned environment (HOME, per-job XDG data
 /// dirs, proxy, A2A) and the same working directory, and none of the agent
 /// program's API or Git tokens leak into it. The process is started as its own
 /// process-group leader and the whole group is killed at the end. `session_id`
-/// is the job's opencode conversation id. Returns the outcome once the serve
-/// Builds the `opencode serve` command that compacts a job's conversation,
-/// launching it exactly as a retry of the job would be launched. See
-/// [`compact_job_serve`].
+/// is the job's opencode conversation id. Returns the command (with its
+/// referenced sandbox policy file) to the caller.
 fn build_serve_command(
     config: &crate::core::config::Config,
     meta: &crate::core::job::JobMetadata,
