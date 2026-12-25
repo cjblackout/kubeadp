@@ -45,8 +45,7 @@ spec:
         request.userInfo.username ==
         "system:serviceaccount:{{ .Release.Namespace }}:{{ include "kubeadp.controller.serviceAccountName" . }}"
   validations:
-    - name: quota-override-right
-      expression: >-
+    - expression: >-
         !variables.overrideAdded ||
         variables.isOperator ||
         authorizer.group("kubeadp.io").resource("jobs").subresource("quota-override").namespace(variables.ns).check("update").allowed()
@@ -86,12 +85,14 @@ spec:
       expression: "object.metadata.namespace"
     - name: templateOverride
       expression: >-
+        has(object.spec.jobTemplate.metadata) &&
         has(object.spec.jobTemplate.metadata.annotations) &&
         'kubeadp.io/quota-override' in object.spec.jobTemplate.metadata.annotations &&
         object.spec.jobTemplate.metadata.annotations['kubeadp.io/quota-override'] == 'true'
     - name: templateHadOverride
       expression: >-
         request.operation == "UPDATE" &&
+        has(oldObject.spec.jobTemplate.metadata) &&
         has(oldObject.spec.jobTemplate.metadata.annotations) &&
         'kubeadp.io/quota-override' in oldObject.spec.jobTemplate.metadata.annotations &&
         oldObject.spec.jobTemplate.metadata.annotations['kubeadp.io/quota-override'] == 'true'
@@ -102,8 +103,7 @@ spec:
         request.userInfo.username ==
         "system:serviceaccount:{{ .Release.Namespace }}:{{ include "kubeadp.controller.serviceAccountName" . }}"
   validations:
-    - name: quota-override-right
-      expression: >-
+    - expression: >-
         !variables.templateOverrideAdded ||
         variables.isOperator ||
         authorizer.group("kubeadp.io").resource("jobs").subresource("quota-override").namespace(variables.ns).check("update").allowed()
