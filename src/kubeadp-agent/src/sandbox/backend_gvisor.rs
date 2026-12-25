@@ -30,7 +30,7 @@ use super::exec::exec_target;
 use super::init_shim::{
     arm_pdeathsig, close_fds_above_2, install_shim_signal_handlers, run_init_shim, zeroize_bytes,
 };
-use super::policy::{GrantsConfig, SandboxPolicy};
+use super::policy::SandboxPolicy;
 use super::relay as relay_lib;
 use std::env;
 use std::ffi::CString;
@@ -43,22 +43,25 @@ use std::path::{Path, PathBuf};
 const AGENT_TMP_OPTS: &str = "size=64m,mode=0700";
 const SHM_PRIVATE_OPTS: &str = "size=64m,mode=0700";
 
-/// Returns one `(what, reason)` pair per path grant this backend cannot apply.
-/// The gVisor namespace sandbox enforces the filesystem policy with mounts
-/// (private tmp, hide overmounts, ro bind-remounts), not Landlock, so path
-/// grants (`ro_paths`, `rw_paths`) are not enforceable and are dropped with a
-/// warning instead of aborting the session. Env grants are not listed:
-/// `build_agent_env` applies them through `filter_env`.
-fn gvisor_grant_warnings(g: &GrantsConfig) -> Vec<(String, String)> {
-    const REASON: &str = "the gvisor backend cannot enforce path grants (no Landlock)";
-    let mut warnings = Vec::new();
-    for p in &g.ro_paths {
-        warnings.push((format!("ro {}", p.display()), REASON.to_string()));
+/// Applies a session's path grants to the policy so the mount plan enforces
+/// them (matching the Kata backend, which applies grants through Landlock):
+pub fn apply_grants(policy: SandboxPolicy) -> Result<SandboxPolicy, String> {
+    let mut policy = policy;
+    if let Some(ref g) = policy.grants {
+        for p in &g.ro_paths {
+            crate::sandbox::policy::validate_policy_grant_path(p, "ro_paths")?;
+            if !policy.ro.iter().any(|existing| existing == p) {
+                policy.ro.push(p.clone());
+            }
+        }
+        for p in &g.rw_paths {
+            crate::sandbox::policy::validate_policy_grant_path(p, "rw_paths")?;
+            if !policy.rw.iter().any(|existing| existing == p) {
+                policy.rw.push(p.clone());
+            }
+        }
     }
-    for p in &g.rw_paths {
-        warnings.push((format!("rw {}", p.display()), REASON.to_string()));
-    }
-    warnings
+    Ok(policy)
 }
 
 /// Executes a command in the gVisor sandbox backend.
@@ -69,15 +72,27 @@ pub fn execute_gvisor(
     args: &[String],
     env: &[(String, String)],
 ) -> Result<i32, String> {
-    // Grants are optional extras on top of the base policy, and a dropped
-    // grant only ever means LESS access: a grant this backend cannot apply
-    // must never abort the session (that would crash-loop it over one
-    // optional path). Path grants are dropped with one warning each; env
-    // grants ARE applied (build_agent_env honours grants.env). The base
-    // mount policy below stays fail-closed.
-    if let Some(ref g) = policy.grants {
-        for (what, reason) in gvisor_grant_warnings(g) {
-            eprintln!("kubeadp-agent: sandbox grant dropped ({what}): {reason}");
+    // Session grants are applied as mounts (matching the Kata backend):
+    // ro_paths stay readable (the tree is read-only), rw_paths are re-opened
+    let policy_owned = apply_grants(policy.clone())?;
+    let policy = &policy_owned;
+    // The staging tmpfs is mounted over /var/tmp before the default-deny
+    // remount and would hide any granted path living there for the whole
+    {
+        let staging = staging_root_path();
+        let pt = policy.private_tmp_path();
+        let clashes = policy
+            .rw
+            .iter()
+            .chain(policy.shared_rw.iter())
+            .chain(policy.ro.iter())
+            .chain(policy.hide.iter())
+            .map(|p| policy.normalize_policy_path(p, pt.as_deref()))
+            .any(|p| p == staging || p.starts_with(&staging));
+        if pt.as_deref() == Some(staging.as_path()) || clashes {
+            return Err(format!(
+                "a policy path collides with the staging root {staging:?} (fail closed)"
+            ));
         }
     }
     // Network mode: fail closed on an unknown value; `relay` opts into the
@@ -140,6 +155,10 @@ pub fn execute_gvisor(
     } else {
         None
     };
+
+    // 3c. Resolve the mount spec HERE, in the launcher, while this process
+    // still has the pod's environment: MountSpec::from_policy reads the
+    let mount_spec = MountSpec::from_policy(policy.clone());
 
     // 4. Fork child process which will be PID 1 in the new PID namespace
     let pid1 = unsafe { libc::fork() };
@@ -230,8 +249,11 @@ pub fn execute_gvisor(
 
     // Perform mount setup: the full filesystem policy (private /tmp + /dev/shm,
     // ro binds, hide overmounts incl. the derived state/jobs/repos roots).
+    // The spec was resolved by the launcher while the pod environment was
+    // still present (see step 3c); re-resolving it here, after clearenv,
+    // would pick the built-in default roots instead of the pod's real ones.
     // Any failure aborts the launch (exit 125) -- isolation is never partial.
-    let spec = MountSpec::from_policy(policy.clone());
+    let spec = mount_spec;
     let (plan, private_tmp) = plan_mounts(&spec);
     if let Err(e) = apply_mount_plan(&plan) {
         eprintln!("kubeadp-agent sandbox setup error: {e}");
@@ -413,6 +435,12 @@ pub enum MountOp {
     RootPrivate,
     /// Mount a fresh procfs over `/proc` (only PIDs in our namespace are visible).
     Proc,
+    /// Remount every read-write mount of this namespace read-only
+    /// (default-deny), one mount at a time. This is the gVisor equivalent of
+    TreeReadOnly { writable: Vec<PathBuf> },
+    /// Create the directory `path` (and any missing parents) on the current
+    /// tree. Used for the per-process staging root (before the tree is
+    Mkdir { path: PathBuf },
     /// Mount a private tmpfs over `target` (optionally capped with `size`).
     Tmpfs {
         target: PathBuf,
@@ -422,13 +450,8 @@ pub enum MountOp {
     BindRec { src: PathBuf, target: PathBuf },
     /// Remount the filesystem at `target` read-only (must follow a bind).
     RemountRo { target: PathBuf },
-    /// Rebinds `target` (a policy `rw` path nested under a `ro` path) onto
-    /// itself as its own writable mount and remounts it read-write, so the
-    /// agent keeps write access to it even though a `ro` ancestor was
-    /// remounted read-only. `nosuid`/`nodev` are preserved by the remount so
-    /// the re-opened mount is never less restricted than its parent.
-    /// (Must follow the `ro` remounts of every ancestor, so a deeper path is
-    /// always applied after its parent.)
+    /// Rebinds `target` (a policy `rw` / `shared_rw` path) onto itself as its
+    /// own mount and remounts it read-write
     RemountRw { target: PathBuf },
     /// Bind-mount the real `src` into a staging mountpoint `stage` (used to
     /// preserve an `rw` path that lives inside a hidden directory).
@@ -551,63 +574,64 @@ pub fn plan_mounts(spec: &MountSpec) -> (Vec<MountOp>, Option<PathBuf>) {
     let mut plan = Vec::new();
     let norm = |p: &Path| spec.policy.normalize_policy_path(p, private_tmp.as_deref());
 
-    // 1. Root private + fresh /proc: the isolation baseline.
-    plan.push(MountOp::RootPrivate);
-    plan.push(MountOp::Proc);
+    let mut next_stage = 0usize;
+    let mut stage_dirs: Vec<PathBuf> = Vec::new();
 
-    // 2. The agent's private tmp as a tmpfs (if it is not /tmp itself) so the
-    //    agent's scratch is isolated from other agents. A fresh tmpfs over
-    //    /tmp itself is deliberately NOT mounted: it would wipe every existing
-    //    /tmp path (this agent's own rw worktree, the state root and the
-    //    launched binary when they live under /tmp), and the preserve/hide
-    //    steps that need those paths still present would then fail closed.
-    //    /tmp keeps its real contents, which the ro/hide policy already hides
-    //    as needed; only the agent's own private tmp is overmounted (owner-only).
-    if let Some(pt) = private_tmp.as_ref() {
-        if pt != Path::new("/tmp") {
-            plan.push(MountOp::Tmpfs {
-                target: pt.clone(),
-                size: Some(AGENT_TMP_OPTS.to_string()),
-            });
+    // ------------------------------------------------------------------
+    // Compute (pure): the derived path sets the plan is built from.
+
+    // 1. Paths that live under the pod's shared /tmp and must stay visible
+    //    to the agent: its rw / shared_rw / ro policy paths (a worktree, the
+    let mut tmp_preserved: Vec<(PathBuf, PathBuf)> = Vec::new();
+    {
+        let mut cands: Vec<PathBuf> = Vec::new();
+        for p in spec
+            .policy
+            .rw
+            .iter()
+            .chain(spec.policy.shared_rw.iter())
+            .chain(spec.policy.ro.iter())
+        {
+            let r = norm(p);
+            if !cands.contains(&r) {
+                cands.push(r);
+            }
+        }
+        cands.sort();
+        for p in cands {
+            if p == Path::new("/tmp") || !p.starts_with(Path::new("/tmp")) {
+                continue;
+            }
+            if private_tmp.as_ref() == Some(&p) {
+                continue;
+            }
+            let stage = staging_path(next_stage);
+            next_stage += 1;
+            stage_dirs.push(stage.clone());
+            tmp_preserved.push((p, stage));
         }
     }
 
-    // 3. Private /dev/shm (a failure here is a launch failure, not ignored).
-    plan.push(MountOp::Tmpfs {
-        target: PathBuf::from("/dev/shm"),
-        size: Some(SHM_PRIVATE_OPTS.to_string()),
-    });
-
-    // 4. Read-only enforcement: bind each `ro` path, then remount it ro. A ro
-    //    path that is itself (or an ancestor of) one of the agent's rw paths is
-    //    skipped: remounting it read-only would revoke the write access the rw
-    //    path needs (a rw worktree cannot live under a read-only remount), so
-    //    enforcing ro there would defeat the rw. In production no default ro
-    //    path is an ancestor of a worktree, so this only fires in the tests,
-    //    where the launched binary and the worktree share a scratch dir.
-    for ro in &spec.policy.ro {
-        let p = norm(ro);
-        let shadows_rw = spec.policy.rw.iter().any(|rw| {
-            let r = norm(rw);
-            r == p || r.starts_with(&p)
-        });
-        if shadows_rw {
-            continue;
-        }
-        plan.push(MountOp::BindRec {
-            src: p.clone(),
-            target: p.clone(),
-        });
-        plan.push(MountOp::RemountRo { target: p });
-    }
-
-    // 5. Hide: policy hide + derived roots (state root, jobs root, repos root).
+    // 2. Hide: policy hide + derived roots (state root, jobs root, repos
+    //    root), with the preserved children of each (computed here so every
     let mut hide_targets: Vec<PathBuf> = spec.policy.hide.clone();
     for cand in [&spec.state_root, &spec.jobs_root, &spec.repos_root] {
         if !hide_targets.iter().any(|h| h == cand) {
             hide_targets.push(cand.clone());
         }
     }
+    let ro_sources: std::collections::HashSet<PathBuf> =
+        spec.policy.ro.iter().map(|p| norm(p)).collect();
+    // The writable policy paths (rw + shared_rw), normalized: decide which
+    // paths preserved through a hide must be re-opened writable after the
+    let writable_sources: std::collections::HashSet<PathBuf> = spec
+        .policy
+        .rw
+        .iter()
+        .chain(spec.policy.shared_rw.iter())
+        .map(|p| norm(p))
+        .collect();
+    let mut hides: Vec<(PathBuf, Vec<Preserved>)> = Vec::new();
     for hide in &hide_targets {
         let hide_real = norm(hide);
         // If ANY path the agent must keep (rw, shared_rw, or ro) equals the
@@ -653,85 +677,190 @@ pub fn plan_mounts(spec: &MountSpec) -> (Vec<MountOp>, Option<PathBuf>) {
         // repeat across the lists; dedupe by source path keeping first.
         all.sort_by_key(|(idx, _)| *idx);
         let mut seen = std::collections::HashSet::new();
-        for (idx, p) in all {
+        for (_idx, p) in all {
             let real = norm(p);
             if let Ok(rel) = real.strip_prefix(&hide_real) {
                 if !rel.as_os_str().is_empty() && seen.insert(real.clone()) {
+                    let stage = staging_path(next_stage);
+                    next_stage += 1;
+                    stage_dirs.push(stage.clone());
                     preserved.push(Preserved {
                         src: real.clone(),
                         rel: rel.to_path_buf(),
-                        stage: staging_path(idx),
+                        stage,
                     });
                 }
             }
         }
-        if !preserved.is_empty() {
-            for pre in &preserved {
-                plan.push(MountOp::PreserveBind {
-                    src: pre.src.clone(),
-                    stage: pre.stage.clone(),
-                });
-            }
-        }
-        plan.push(MountOp::Hide {
-            target: hide.clone(),
-            preserved: preserved.clone(),
-        });
-        // ro paths that were preserved through the hide must be re-mounted
-        // read-only after the bind-back so the agent cannot write them.
-        let ro_sources: std::collections::HashSet<PathBuf> =
-            spec.policy.ro.iter().map(|p| norm(p)).collect();
-        for pre in &preserved {
-            if ro_sources.contains(&pre.src) {
-                plan.push(MountOp::RemountRo {
-                    target: hide.join(&pre.rel),
-                });
-            }
-        }
-        for pre in &preserved {
-            plan.push(MountOp::Umount {
-                target: pre.stage.clone(),
-            });
-        }
+        hides.push((hide.clone(), preserved));
     }
 
-    // 6. Writable-path rescue: a policy `rw` path nested under a `ro` path
-    //    (e.g. `.../a2a-inbox/<job>/injected` under a read-only inbox dir)
-    //    ends up inside a read-only bind-remount -- either the section-4
-    //    self-bind of an unrelated `ro` path or the section-5 hide-preservation
-    //    remount of an `ro` source that shadows it. The rw declaration is
-    //    explicit policy, so the nested path must stay WRITABLE: rebind it
-    //    onto itself as its own mount and remount it without MS_RDONLY
-    //    (keeping nosuid/nodev). Applied shallowest-first so a deeper path is
-    //    mounted on top of its re-opened parent. A rw path not under any ro
-    //    path needs no extra mount (nothing read-only was applied to it).
-    let nested_rw: Vec<PathBuf> = {
-        let norm = |p: &Path| spec.policy.normalize_policy_path(p, private_tmp.as_deref());
-        let ro_roots: Vec<PathBuf> = spec.policy.ro.iter().map(|p| norm(p)).collect();
+    // 3. Every writable policy path (rw + shared_rw), deduped and ordered
+    //    shallowest-first: after the recursive read-only remount every mount
+    let writable: Vec<PathBuf> = {
         let mut out: Vec<PathBuf> = Vec::new();
-        for rw in spec.policy.rw.iter() {
-            let r = norm(rw);
-            let under_ro = ro_roots.iter().any(|ro| r != *ro && r.starts_with(ro));
-            if under_ro && !out.contains(&r) {
-                out.push(r);
+        for p in spec.policy.rw.iter().chain(spec.policy.shared_rw.iter()) {
+            let r = norm(p);
+            if r == Path::new("/tmp") || out.contains(&r) {
+                continue;
             }
+            out.push(r);
         }
         // Shallowest first: the parent's writable bind must precede any mount
         // under it, so the deeper bind lands on top of the re-opened parent.
         out.sort_by_key(|p| p.components().count());
         out
     };
-    for rw in &nested_rw {
-        plan.push(MountOp::RemountRw { target: rw.clone() });
+
+    // ------------------------------------------------------------------
+    // Emit the plan in execution order.
+
+    // 1. Root private: no mount of the plan leaves this namespace.
+    plan.push(MountOp::RootPrivate);
+
+    // 2. Mount the staging tmpfs (owner-only) over /var/tmp while the tree
+    //    is still writable, and create every staging mountpoint on it (they
+    plan.push(MountOp::Tmpfs {
+        target: staging_root_path(),
+        size: Some(AGENT_TMP_OPTS.to_string()),
+    });
+    for d in &stage_dirs {
+        plan.push(MountOp::Mkdir { path: d.clone() });
     }
+
+    // 3. Bind the /tmp-resident policy paths into the staging root while the
+    //    real /tmp is still visible.
+    for (p, stage) in &tmp_preserved {
+        plan.push(MountOp::BindRec {
+            src: p.clone(),
+            target: stage.clone(),
+        });
+    }
+
+    // 3b. Bind every hide-preserved path into its staging mountpoint while
+    //     the staging tmpfs is still writable: a bind onto a read-only mount
+    for (_hide, preserved) in &hides {
+        for pre in preserved {
+            plan.push(MountOp::PreserveBind {
+                src: pre.src.clone(),
+                stage: pre.stage.clone(),
+            });
+        }
+    }
+
+    // 4. Default-deny (the Kata equivalent): remount every mount in the tree
+    //    read-only, one mount at a time (a recursive MS_REMOUNT is a no-op
+    plan.push(MountOp::TreeReadOnly {
+        writable: writable.clone(),
+    });
+
+    // 4b. The fresh /proc comes after the default-deny: mounted before it, it
+    //     covers the /proc of the pod, a remount by path then reaches only the
+    //     upper mount, and the covered one stays read-write in mountinfo.
+    plan.push(MountOp::Proc);
+
+    // 5. A fresh, empty tmpfs over the pod's shared /tmp: the agent only ever
+    //    sees its own temp files there (other jobs' scratch is wiped). The
+    plan.push(MountOp::Tmpfs {
+        target: PathBuf::from("/tmp"),
+        size: Some(AGENT_TMP_OPTS.to_string()),
+    });
+    if let Some(pt) = private_tmp.as_ref() {
+        if pt != Path::new("/tmp") {
+            plan.push(MountOp::Tmpfs {
+                target: pt.clone(),
+                size: Some(AGENT_TMP_OPTS.to_string()),
+            });
+        }
+    }
+    plan.push(MountOp::Tmpfs {
+        target: PathBuf::from("/dev/shm"),
+        size: Some(SHM_PRIVATE_OPTS.to_string()),
+    });
+
+    // 6. Re-expose the /tmp-resident policy paths on the fresh /tmp (a path
+    //    under the private tmp lands on the private tmpfs, which is mounted
+    for (p, stage) in &tmp_preserved {
+        plan.push(MountOp::Mkdir { path: p.clone() });
+        plan.push(MountOp::BindRec {
+            src: stage.clone(),
+            target: p.clone(),
+        });
+    }
+
+    // 7. Re-open every writable policy path: after the default-deny remount
+    //    every mount is read-only, so each rw / shared_rw path is re-bound
+    for p in &writable {
+        if hides.iter().any(|(h, _)| {
+            let hr = norm(h);
+            p == &hr || p.starts_with(&hr)
+        }) {
+            continue;
+        }
+        plan.push(MountOp::RemountRw { target: p.clone() });
+    }
+
+    // 8. Hides (computed above; their preserved paths are already bound into
+    //    their staging mountpoints in step 3b): overmount the hide target
+    for (hide, preserved) in &hides {
+        let preserved_ro: Vec<&Preserved> = preserved
+            .iter()
+            .filter(|pre| ro_sources.contains(&pre.src))
+            .collect();
+        plan.push(MountOp::Hide {
+            target: hide.clone(),
+            preserved: preserved.clone(),
+        });
+        // ro paths that were preserved through the hide must be re-mounted
+        // read-only after the bind-back so the agent cannot write them.
+        for pre in &preserved_ro {
+            plan.push(MountOp::RemountRo {
+                target: hide.join(&pre.rel),
+            });
+        }
+        // Writable paths preserved through the hide are re-opened AFTER the
+        // hide: their bind-back instance starts with the read-only flags of
+        let mut preserved_rw: Vec<&Preserved> = preserved
+            .iter()
+            .filter(|pre| writable_sources.contains(&pre.src))
+            .collect();
+        preserved_rw.sort_by_key(|pre| pre.rel.components().count());
+        for pre in &preserved_rw {
+            plan.push(MountOp::RemountRw {
+                target: hide.join(&pre.rel),
+            });
+        }
+        for pre in preserved {
+            plan.push(MountOp::Umount {
+                target: pre.stage.clone(),
+            });
+        }
+    }
+
+    // 9. Drop the /tmp re-exposure staging mounts and detach the staging
+    //    tmpfs itself: the original, now read-only, /var/tmp reappears (the
+    for (_p, stage) in &tmp_preserved {
+        plan.push(MountOp::Umount {
+            target: stage.clone(),
+        });
+    }
+    plan.push(MountOp::Umount {
+        target: staging_root_path(),
+    });
 
     (plan, private_tmp)
 }
 
-/// A unique, per-process staging mountpoint under the (still-original) `/tmp`
-/// used to hold `rw` binds while a hide overmount is being built.
+/// The staging root for the sandbox's internal mount machinery: a staging
+/// tmpfs (see the plan) mounted over a directory that exists in every
+fn staging_root_path() -> PathBuf {
+    PathBuf::from("/var/tmp")
+}
+
+/// A unique staging mountpoint under the staging root, used to hold binds
+/// while the fresh /tmp is built and while hide overmounts are being built.
 fn staging_path(idx: usize) -> PathBuf {
-    PathBuf::from(format!("/tmp/.kubeadp_staging_{}", std::process::id())).join(idx.to_string())
+    staging_root_path().join(idx.to_string())
 }
 
 fn cstr(p: &Path) -> Result<CString, String> {
@@ -771,6 +900,89 @@ pub fn apply_mount_plan(plan: &[MountOp]) -> Result<(), String> {
     Ok(())
 }
 
+/// One entry of `/proc/self/mountinfo`: the mount point and the flags the
+/// mount carries that the default-deny remount must preserve.
+struct MountEntry {
+    mount_point: PathBuf,
+    rw: bool,
+    has_nosuid: bool,
+    has_nodev: bool,
+    has_noexec: bool,
+}
+
+/// Decodes the octal-escaped mount point of a `/proc/self/mountinfo` line
+/// (`\040` space, `\011` tab, `\012` newline, `\134` backslash). The escapes
+fn decode_mountinfo_path(s: &str) -> Result<String, String> {
+    let bytes = s.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' && i + 3 < bytes.len() {
+            let digit = |c: u8| (c as char).to_digit(8);
+            if let (Some(a), Some(b), Some(c)) = (
+                digit(bytes[i + 1]),
+                digit(bytes[i + 2]),
+                digit(bytes[i + 3]),
+            ) {
+                let v = a * 64 + b * 8 + c;
+                if v > u8::MAX as u32 {
+                    return Err(format!("invalid octal escape in mount point: {s:?}"));
+                }
+                out.push(v as u8);
+                i += 4;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8(out).map_err(|e| format!("non-UTF-8 mount point: {e}"))
+}
+
+/// Reads the current mount tree of this (private) mount namespace from
+/// `/proc/self/mountinfo`. Fails closed: an unreadable or empty file means
+fn read_mountinfo() -> Result<Vec<MountEntry>, String> {
+    let data = fs::read_to_string("/proc/self/mountinfo")
+        .map_err(|e| format!("read /proc/self/mountinfo: {e}"))?;
+    let mut out = Vec::new();
+    for line in data.lines() {
+        // Fields before " - ": id, parent_id, major:minor, root,
+        // mount_point, options (comma list). The raw mount point is escaped
+        let Some(head) = line.split(" - ").next() else {
+            continue;
+        };
+        let fields: Vec<&str> = head.split_whitespace().collect();
+        if fields.len() < 6 {
+            continue;
+        }
+        let mount_point = decode_mountinfo_path(fields[4])?;
+        let mut rw = false;
+        let mut nosuid = false;
+        let mut nodev = false;
+        let mut noexec = false;
+        for opt in fields[5].split(',') {
+            match opt {
+                "rw" => rw = true,
+                "nosuid" => nosuid = true,
+                "nodev" => nodev = true,
+                "noexec" => noexec = true,
+                _ => {}
+            }
+        }
+        out.push(MountEntry {
+            mount_point: PathBuf::from(mount_point),
+            rw,
+            has_nosuid: nosuid,
+            has_nodev: nodev,
+            has_noexec: noexec,
+        });
+    }
+    if out.is_empty() {
+        return Err("empty /proc/self/mountinfo".to_string());
+    }
+    Ok(out)
+}
+
 /// Applies a single mount operation, failing closed on the first error.
 fn apply_mount_op(op: &MountOp) -> Result<(), String> {
     match op {
@@ -804,6 +1016,73 @@ fn apply_mount_op(op: &MountOp) -> Result<(), String> {
                 ));
             }
         },
+        MountOp::TreeReadOnly { writable } => unsafe {
+            // Per-mount read-only remount (the default-deny). A recursive
+            // remount of `/` is not a valid operation for this: `MS_REC` has
+            const EXEMPT: [&str; 4] = ["/dev", "/dev/pts", "/sys", "/sys/fs/cgroup"];
+            for m in read_mountinfo()? {
+                let name = m.mount_point.to_str().unwrap_or("");
+                if EXEMPT.contains(&name) {
+                    continue;
+                }
+                if !m.rw {
+                    continue;
+                }
+                let mut flags = libc::MS_REMOUNT | libc::MS_BIND | libc::MS_RDONLY;
+                if m.has_nosuid {
+                    flags |= libc::MS_NOSUID;
+                }
+                if m.has_nodev {
+                    flags |= libc::MS_NODEV;
+                }
+                if m.has_noexec {
+                    flags |= libc::MS_NOEXEC;
+                }
+                let mp = cstr(&m.mount_point)?;
+                if libc::mount(
+                    std::ptr::null(),
+                    mp.as_ptr(),
+                    std::ptr::null(),
+                    flags,
+                    std::ptr::null(),
+                ) != 0
+                {
+                    return Err(format!(
+                        "remount {} read-only failed (fail closed): {}",
+                        m.mount_point.display(),
+                        std::io::Error::last_os_error()
+                    ));
+                }
+            }
+            // Post-check: re-read the tree and refuse the start if any mount
+            // outside the exempt list and outside the policy's writable paths
+            for m in read_mountinfo()? {
+                if !m.rw {
+                    continue;
+                }
+                let name = m.mount_point.to_str().unwrap_or("");
+                if EXEMPT.contains(&name) {
+                    continue;
+                }
+                if writable
+                    .iter()
+                    .any(|w| &m.mount_point == w || m.mount_point.starts_with(w))
+                {
+                    continue;
+                }
+                return Err(format!(
+                    "mount {} is still read-write after the default-deny remount (fail closed)",
+                    m.mount_point.display()
+                ));
+            }
+        },
+        MountOp::Mkdir { path } => {
+            // Create the directory and any missing parents; a path that
+            // already exists as a regular file needs no directory creation
+            if !fs::metadata(path).map(|m| m.is_file()).unwrap_or(false) {
+                fs::create_dir_all(path).map_err(|e| format!("create dir {:?}: {e}", path))?;
+            }
+        }
         MountOp::Tmpfs { target, size } => {
             // Ensure the mountpoint exists on the current tree before
             // mounting (idempotent; the target is created on whatever the
@@ -901,17 +1180,15 @@ fn apply_mount_op(op: &MountOp) -> Result<(), String> {
                     ));
                 }
             }
-            // Remount without MS_RDONLY to re-open the write path, keeping the
-            // bind's nosuid/nodev so a writable nested path is never less
-            // restricted than its ro parent (fail closed on any error).
-            let data = CString::new("nosuid,nodev").map_err(|e| e.to_string())?;
+            // Remount without MS_RDONLY to re-open the write path. Verified
+            // in real gVisor pods: `MS_REMOUNT|MS_BIND` re-opens the mount
             unsafe {
                 if libc::mount(
                     std::ptr::null(),
                     target_c.as_ptr(),
                     std::ptr::null(),
-                    libc::MS_REMOUNT | libc::MS_NOSUID | libc::MS_NODEV,
-                    data.as_ptr() as *const libc::c_void,
+                    libc::MS_REMOUNT | libc::MS_BIND,
+                    std::ptr::null(),
                 ) != 0
                 {
                     return Err(format!(
@@ -1020,6 +1297,24 @@ fn apply_mount_op(op: &MountOp) -> Result<(), String> {
                     }
                 }
             }
+            // The empty tmpfs over the hidden root must itself be read-only:
+            // default-deny refuses writes anywhere under a hidden root, not
+            unsafe {
+                if libc::mount(
+                    std::ptr::null(),
+                    target_c.as_ptr(),
+                    std::ptr::null(),
+                    libc::MS_REMOUNT | libc::MS_RDONLY,
+                    std::ptr::null(),
+                ) != 0
+                {
+                    return Err(format!(
+                        "remount hide tmpfs {} read-only failed: {}",
+                        target.display(),
+                        std::io::Error::last_os_error()
+                    ));
+                }
+            }
         }
         MountOp::Umount { target } => {
             let target_c = cstr(target)?;
@@ -1092,8 +1387,8 @@ mod tests {
     use super::super::init_shim::status_to_exit_code;
     use super::super::policy::SandboxPolicy;
     use super::{
-        build_agent_env, execute_gvisor, gvisor_grant_warnings, hide_is_file, plan_mounts,
-        relay_mount_plan, MountOp, MountSpec, AGENT_TMP_OPTS, SHM_PRIVATE_OPTS,
+        apply_grants, build_agent_env, execute_gvisor, hide_is_file, plan_mounts, relay_mount_plan,
+        staging_root_path, MountOp, MountSpec, AGENT_TMP_OPTS, SHM_PRIVATE_OPTS,
     };
     use std::collections::BTreeMap;
     use std::env;
@@ -1312,6 +1607,66 @@ mod tests {
         }
     }
 
+    // The launcher resolves the mount spec while the pod environment is still
+    // present (before the shim's clearenv). This test follows that exact
+    #[test]
+    fn test_launcher_order_state_root_hidden_despite_clearenv() {
+        let _lock = crate::test_env_lock();
+        let dir = tempfile::tempdir().unwrap();
+        let real_state_root = dir.path().join(".agent-run");
+        std::fs::create_dir_all(&real_state_root).unwrap();
+        let job_data_dir = real_state_root.join("job-data").join("job-l");
+
+        let old_state = env::var_os("AGENT_RUN_STATE_ROOT");
+        env::set_var("AGENT_RUN_STATE_ROOT", &real_state_root);
+
+        // 1. Launcher: the spec is resolved while the pod env is present.
+        let mut policy = SandboxPolicy::for_job(
+            "job-l",
+            Path::new("/agent-ws/.agent-jobs/job-l"),
+            None,
+            None,
+            Some(vec![PathBuf::from("/home/agent")]),
+        );
+        policy.rw.push(job_data_dir.clone());
+        let spec = MountSpec::from_policy(policy.clone());
+        assert_eq!(spec.state_root, real_state_root);
+
+        // 2. Shim: the environment is dropped before the plan is applied.
+        env::remove_var("AGENT_RUN_STATE_ROOT");
+
+        // 3. The plan from the launcher's spec hides the real root...
+        let (plan, _) = plan_mounts(&spec);
+        let hides = hide_targets(&plan);
+        assert!(
+            hides.iter().any(|t| t == &real_state_root),
+            "the launcher-resolved state root must be hidden: {hides:?}"
+        );
+        // ...and the job's own data dir under it survives as a preserved
+        // child of the hide.
+        let preserved = hide_preserved(&plan, &real_state_root);
+        assert!(
+            preserved.iter().any(|p| p == &job_data_dir),
+            "the job's own data dir must be preserved through the hide: {preserved:?}"
+        );
+        // ...while the default root a post-clearenv resolution would pick is
+        // not hidden by the plan at all.
+        let default_root = MountSpec::from_policy(policy).state_root;
+        assert_ne!(
+            default_root, real_state_root,
+            "the cleared env must resolve a different (default) root"
+        );
+        assert!(
+            !hides.iter().any(|t| t == &default_root),
+            "the post-clearenv default root must not be hidden: {hides:?}"
+        );
+
+        match old_state {
+            Some(v) => env::set_var("AGENT_RUN_STATE_ROOT", v),
+            None => env::remove_var("AGENT_RUN_STATE_ROOT"),
+        }
+    }
+
     fn hide_preserved(plan: &[MountOp], hide: &Path) -> Vec<PathBuf> {
         plan.iter()
             .filter_map(|op| match op {
@@ -1347,13 +1702,19 @@ mod tests {
             t.contains(&PathBuf::from("/dev/shm")),
             "no private /dev/shm: {t:?}"
         );
-        // /tmp itself is NOT overmounted with a fresh tmpfs: doing so would wipe
-        // every existing /tmp path (the agent's rw worktree, the state root and
-        // the launched binary when they live under /tmp) and make the preserve/
-        // hide steps that need those paths fail closed.
-        assert!(
-            !t.contains(&PathBuf::from("/tmp")),
-            "a fresh tmpfs over /tmp would wipe existing /tmp paths: {t:?}"
+        // /tmp IS overmounted with a fresh tmpfs: the agent only ever sees
+        // its own temp files in the shared /tmp (other jobs' scratch is
+        let tmp_root_opts = plan
+            .iter()
+            .find_map(|op| match op {
+                MountOp::Tmpfs { target, size } if target == Path::new("/tmp") => size.clone(),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("a fresh tmpfs over /tmp is missing: {plan:?}"));
+        assert_eq!(
+            tmp_root_opts.as_str(),
+            AGENT_TMP_OPTS,
+            "/tmp opts: {tmp_root_opts:?}"
         );
 
         // The private agent tmp and /dev/shm are both owner-only.
@@ -1388,8 +1749,166 @@ mod tests {
         );
     }
 
+    // The fresh /tmp tmpfs keeps the pod's shared /tmp out of reach: without
+    // /tmp-resident policy paths nothing from it is re-exposed (a job only
     #[test]
-    fn test_plan_enforces_ro_paths_with_bind_then_remount() {
+    fn test_plan_fresh_tmp_has_no_foreign_reexposure() {
+        let (plan, _) = plan_mounts(&spec(SandboxPolicy::default()));
+        assert!(
+            plan.iter().any(
+                |op| matches!(op, MountOp::Tmpfs { target, .. } if target == Path::new("/tmp"))
+            ),
+            "a fresh tmpfs over the shared /tmp is required: {plan:?}"
+        );
+        let reexposed: Vec<&Path> = plan
+            .iter()
+            .filter_map(|op| match op {
+                MountOp::BindRec { target, .. } if target.starts_with(Path::new("/tmp")) => {
+                    Some(target.as_path())
+                }
+                _ => None,
+            })
+            .collect();
+        assert!(
+            reexposed.is_empty(),
+            "no path from the pod's shared /tmp may be re-exposed: {reexposed:?}"
+        );
+    }
+
+    // A worktree under the pod's shared /tmp must keep working through the
+    // fresh /tmp tmpfs: staged out while the real /tmp is visible, re-exposed
+    #[test]
+    fn test_plan_preserves_tmp_resident_rw_path_through_fresh_tmp() {
+        let worktree = PathBuf::from("/tmp/ws/.agent-jobs/job1");
+        let policy = SandboxPolicy {
+            rw: vec![worktree.clone()],
+            ..Default::default()
+        };
+        let (plan, _) = plan_mounts(&spec(policy));
+        let tmp_pos = plan
+            .iter()
+            .position(
+                |op| matches!(op, MountOp::Tmpfs { target, .. } if target == Path::new("/tmp")),
+            )
+            .unwrap_or_else(|| panic!("a fresh tmpfs over /tmp is required: {plan:?}"));
+        // The worktree is bound out of the real /tmp into staging BEFORE the
+        // fresh /tmp covers it...
+        let out_pos = plan
+            .iter()
+            .position(|op| matches!(op, MountOp::BindRec { src, .. } if src == worktree.as_path()))
+            .unwrap_or_else(|| panic!("the /tmp worktree must be staged out: {plan:?}"));
+        assert!(
+            out_pos < tmp_pos,
+            "the staging bind must precede the fresh /tmp"
+        );
+        // ...and is re-exposed at the same path on the fresh /tmp (a bind
+        // from the staging mountpoint back to the original path).
+        let back_pos = plan
+            .iter()
+            .position(
+                |op| matches!(op, MountOp::BindRec { target, .. } if target == worktree.as_path()),
+            )
+            .unwrap_or_else(|| panic!("the /tmp worktree must be re-exposed: {plan:?}"));
+        assert!(
+            tmp_pos < back_pos,
+            "the re-exposure must follow the fresh /tmp"
+        );
+        // ...and is re-opened writable (the rw declaration wins over the tree
+        // remount).
+        assert!(
+            rw_rescue_targets(&plan).contains(&worktree),
+            "the /tmp worktree must be re-opened writable: {plan:?}"
+        );
+    }
+
+    // The staging root is a fresh tmpfs over a directory every image
+    // provides (/var/tmp): it is mounted while the tree is still writable
+    #[test]
+    fn test_plan_staging_root_mounted_before_remount_and_detached() {
+        assert_eq!(
+            staging_root_path(),
+            PathBuf::from("/var/tmp"),
+            "the staging root must be a directory every image provides"
+        );
+        let (plan, _) = plan_mounts(&spec(SandboxPolicy::default()));
+        let staging = staging_root_path();
+        let tmpfs_pos = plan
+            .iter()
+            .position(|op| matches!(op, MountOp::Tmpfs { target, .. } if target == &staging))
+            .unwrap_or_else(|| panic!("the staging tmpfs must be mounted: {plan:?}"));
+        let tree_pos = plan
+            .iter()
+            .position(|op| matches!(op, MountOp::TreeReadOnly { .. }))
+            .unwrap_or_else(|| panic!("the tree remount is missing: {plan:?}"));
+        assert!(
+            tmpfs_pos < tree_pos,
+            "the staging tmpfs must be mounted before the tree is read-only"
+        );
+        let umount_pos = plan
+            .iter()
+            .position(|op| matches!(op, MountOp::Umount { target } if target == &staging))
+            .unwrap_or_else(|| panic!("the staging tmpfs must be detached: {plan:?}"));
+        assert!(
+            umount_pos > tree_pos,
+            "the staging tmpfs must be detached after the tree remount"
+        );
+        // The staging root is a tmpfs target (never mkdir'ed) and is detached
+        // (never hidden): the agent only ever sees the original, read-only
+        assert!(
+            !plan
+                .iter()
+                .any(|op| matches!(op, MountOp::Mkdir { path } if path == &staging)),
+            "the staging root must not be mkdir'ed: {plan:?}"
+        );
+        assert!(
+            !plan
+                .iter()
+                .any(|op| matches!(op, MountOp::Hide { target, .. } if target == &staging)),
+            "the staging root must not be hidden: {plan:?}"
+        );
+    }
+
+    // Every staging bind (PreserveBind) must be applied while the staging
+    // tmpfs is still writable: a bind onto a read-only mount fails, so all
+    #[test]
+    fn test_plan_preserve_binds_precede_the_tree_remount() {
+        // A hidden root with a preserved writable child (the state-root
+        // shape: a worktree under the auto-hidden state root).
+        let policy = SandboxPolicy {
+            rw: vec![PathBuf::from(
+                "/home/agent/.agent-run/a2a-inbox/job1/injected",
+            )],
+            ..Default::default()
+        };
+        let (plan, _) = plan_mounts(&spec(policy));
+        let tree_pos = plan
+            .iter()
+            .position(|op| matches!(op, MountOp::TreeReadOnly { .. }))
+            .unwrap_or_else(|| panic!("the tree remount is missing: {plan:?}"));
+        let binds: Vec<usize> = plan
+            .iter()
+            .enumerate()
+            .filter_map(|(i, op)| match op {
+                MountOp::PreserveBind { .. } => Some(i),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            !binds.is_empty(),
+            "the preserved child must be staged: {plan:?}"
+        );
+        for &b in &binds {
+            assert!(
+                b < tree_pos,
+                "a staging bind ({b}) must precede the tree remount ({tree_pos}): {plan:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_plan_enforces_ro_paths_through_tree_remount() {
+        // Read-only is now a property of the whole tree (TreeReadOnly), not a
+        // per-path bind-remount: an ro path needs no mount of its own and
         let policy = SandboxPolicy {
             ro: vec![
                 PathBuf::from("/usr"),
@@ -1399,68 +1918,63 @@ mod tests {
             ..Default::default()
         };
         let (plan, _) = plan_mounts(&spec(policy));
-        // Every ro path is a read-only remount target.
-        let ro = ro_targets(&plan);
-        assert_eq!(
-            ro,
-            vec![
-                PathBuf::from("/usr"),
-                PathBuf::from("/etc"),
-                PathBuf::from("/opt/tools"),
-            ],
-            "ro remount targets: {ro:?}"
+        assert!(
+            plan.iter()
+                .any(|op| matches!(op, MountOp::TreeReadOnly { .. })),
+            "the whole tree must be remounted read-only: {plan:?}"
         );
-        // For each ro target there is a bind of the same path onto itself, and
-        // the bind strictly precedes the remount (remount applies to the bind).
-        for p in &ro {
-            let bind_pos = plan
-                .iter()
-                .position(
-                    |op| matches!(op, MountOp::BindRec { src, target } if src == p && target == p),
-                )
-                .unwrap_or_else(|| panic!("no self-bind for ro path {p:?}"));
-            let ro_pos = plan
-                .iter()
-                .position(|op| matches!(op, MountOp::RemountRo { target } if target == p))
-                .unwrap_or_else(|| panic!("no remount-ro for ro path {p:?}"));
+        // No per-ro self-bind or remount anymore: the tree remount covers
+        // every ro path.
+        for p in ["/usr", "/etc", "/opt/tools"] {
             assert!(
-                bind_pos < ro_pos,
-                "bind ({bind_pos}) must precede remount-ro ({ro_pos}) for {p:?}"
+                !plan
+                    .iter()
+                    .any(|op| matches!(op, MountOp::BindRec { src, .. } if src == Path::new(p))),
+                "no per-ro self-bind for {p}: {plan:?}"
+            );
+            assert!(
+                !plan.iter().any(
+                    |op| matches!(op, MountOp::RemountRo { target } if target == Path::new(p))
+                ),
+                "no per-ro remount for {p}: {plan:?}"
             );
         }
     }
 
     #[test]
-    fn test_plan_skips_ro_that_shadows_an_rw_path() {
-        // A read-only path that is an ancestor of an rw path must NOT be
-        // remounted read-only: doing so would revoke the write access the rw
-        // path needs. A ro path that does not shadow an rw path is still
-        // remounted read-only (the rule must not weaken the normal case).
+    fn test_plan_ro_shadows_rw_path_rw_stays_writable() {
+        // A read-only path that is an ancestor of an rw path: the tree
+        // remount makes the ancestor read-only, and the rw path is re-opened
         let policy = SandboxPolicy {
             ro: vec![
-                // ancestor of the rw worktree -> must be skipped
+                // ancestor of the rw worktree -> read-only via the tree
                 PathBuf::from("/scratch"),
-                // unrelated ro path -> still enforced
+                // unrelated ro path -> read-only via the tree
                 PathBuf::from("/usr"),
             ],
             rw: vec![PathBuf::from("/scratch/ws/.agent-jobs/job1")],
             ..Default::default()
         };
         let (plan, _) = plan_mounts(&spec(policy));
-        let ro = ro_targets(&plan);
+        let tree_pos = plan
+            .iter()
+            .position(|op| matches!(op, MountOp::TreeReadOnly { .. }))
+            .unwrap_or_else(|| panic!("the tree remount is missing: {plan:?}"));
+        let rw_pos = plan
+            .iter()
+            .position(|op| {
+                matches!(
+                    op,
+                    MountOp::RemountRw { target }
+                        if target == Path::new("/scratch/ws/.agent-jobs/job1")
+                )
+            })
+            .unwrap_or_else(|| {
+                panic!("the rw path under the ro ancestor must be re-opened writable: {plan:?}")
+            });
         assert!(
-            !ro.contains(&PathBuf::from("/scratch")),
-            "a ro path that shadows an rw path must not be remounted ro: {ro:?}"
-        );
-        assert!(
-            !plan.iter().any(
-                |op| matches!(op, MountOp::BindRec { src, .. } if src == Path::new("/scratch"))
-            ),
-            "a ro path that shadows an rw path must not be bind-mounted either"
-        );
-        assert!(
-            ro.contains(&PathBuf::from("/usr")),
-            "an unrelated ro path must still be remounted ro: {ro:?}"
+            tree_pos < rw_pos,
+            "the tree remount must precede the writable re-open"
         );
     }
 
@@ -1473,14 +1987,13 @@ mod tests {
             .collect()
     }
 
-    // : a policy `rw` path nested under a `ro` path would stay inside a
-    // read-only bind-remount (the section-4 self-bind or the section-5
-    // hide-preservation remount). The rw declaration is explicit policy, so a
-    // nested rw path must be re-opened writable by the plan.
+    // A policy `rw` path nested under a `ro` path stays inside the read-only
+    // tree. The rw declaration is explicit policy, so a nested rw path must be
     #[test]
-    fn test_plan_reopens_nested_rw_under_ro_after_ro_remount() {
+    fn test_plan_reopens_nested_rw_under_ro_after_tree_remount() {
         // The a2a-inbox shape: the inbox dir is ro, the `injected` marker dir
-        // is a rw CHILD of it.
+        // is a rw CHILD of it (both under the state root, which is hidden).
+        // The rw child is re-opened writable AFTER the hide: the hide covers
         let policy = SandboxPolicy {
             ro: vec![PathBuf::from("/home/agent/.agent-run/a2a-inbox/job1")],
             rw: vec![PathBuf::from(
@@ -1489,56 +2002,69 @@ mod tests {
             ..Default::default()
         };
         let (plan, _) = plan_mounts(&spec(policy));
-        // The nested rw path gets a writable rescue mount...
-        let rescue = rw_rescue_targets(&plan);
-        assert_eq!(
-            rescue,
-            vec![PathBuf::from(
-                "/home/agent/.agent-run/a2a-inbox/job1/injected"
-            )],
-            "nested rw must be re-opened writable: {rescue:?}"
-        );
-        // ...and it is emitted AFTER the ro remount of the inbox (the parent),
-        // so the writable bind lands on top of the read-only mount.
-        let ro_pos = match plan.iter().position(|op| {
-            matches!(op, MountOp::RemountRo { target } if target == Path::new("/home/agent/.agent-run/a2a-inbox/job1"))
-        }) {
-            Some(p) => p,
-            None => {
-                // The inbox ro path may be preserved through the state-root
-                // hide (see test below); accept either an explicit RemountRo
-                // or a Hide-op remount that shadows it.
-                let pos = plan.iter().position(|op| {
-                    matches!(op, MountOp::Hide { target, .. } if target == Path::new("/home/agent/.agent-run"))
-                });
-                pos.expect("the ro inbox must be enforced one way or another")
-            }
-        };
+        let injected = Path::new("/home/agent/.agent-run/a2a-inbox/job1/injected");
+        let inbox = Path::new("/home/agent/.agent-run/a2a-inbox/job1");
+        let tree_pos = plan
+            .iter()
+            .position(|op| matches!(op, MountOp::TreeReadOnly { .. }))
+            .unwrap_or_else(|| panic!("the tree remount is missing: {plan:?}"));
         let rw_pos = plan
             .iter()
+            .position(|op| matches!(op, MountOp::RemountRw { target } if target == injected))
+            .unwrap_or_else(|| panic!("nested rw must be re-opened writable: {plan:?}"));
+        // The state-root hide covers the rw child; its re-open must come
+        // AFTER the hide (the agent sees the bind-back instance), not before.
+        let hide_pos = plan
+            .iter()
             .position(|op| {
-                matches!(op, MountOp::RemountRw { target } if target == Path::new("/home/agent/.agent-run/a2a-inbox/job1/injected"))
+                matches!(op, MountOp::Hide { target, .. } if target == Path::new("/home/agent/.agent-run"))
             })
-            .unwrap();
+            .unwrap_or_else(|| panic!("state root must be hidden: {plan:?}"));
         assert!(
-            ro_pos < rw_pos,
-            "the ro enforcement ({ro_pos}) must precede the writable rescue ({rw_pos})"
+            tree_pos < hide_pos,
+            "the default-deny remount must precede the hide"
+        );
+        assert!(
+            hide_pos < rw_pos,
+            "the writable re-open must follow the hide (the agent sees the bind-back instance)"
+        );
+        assert!(
+            plan.iter()
+                .take(hide_pos)
+                .all(|op| !matches!(op, MountOp::RemountRw { target } if target == injected)),
+            "the nested rw must not be re-opened before its hide: {plan:?}"
+        );
+        // The preserved ro inbox is remounted read-only after the hide op
+        // (the bind-back).
+        let ro_pos = plan
+            .iter()
+            .position(|op| matches!(op, MountOp::RemountRo { target } if target == inbox))
+            .unwrap_or_else(|| panic!("preserved ro inbox must be remounted read-only: {plan:?}"));
+        assert!(
+            hide_pos < ro_pos,
+            "the ro remount must follow the hide bind-back"
         );
     }
 
     #[test]
-    fn test_plan_rw_not_under_ro_produces_no_rescue_mount() {
-        // A rw path with no ro ancestor (the normal worktree case) must NOT
-        // get an extra writable mount: nothing was remounted read-only over it.
+    fn test_plan_reopens_every_writable_path_after_tree_remount() {
+        // After the recursive read-only remount EVERY writable policy path
+        // (both `rw` and `shared_rw`) needs a re-open, ro ancestor or not
         let policy = SandboxPolicy {
             ro: vec![PathBuf::from("/usr"), PathBuf::from("/opt/tools")],
             rw: vec![PathBuf::from("/workspace/some-project")],
+            shared_rw: vec![PathBuf::from("/workspace/some-project/shared")],
             ..Default::default()
         };
         let (plan, _) = plan_mounts(&spec(policy));
+        let reopens = rw_rescue_targets(&plan);
         assert!(
-            rw_rescue_targets(&plan).is_empty(),
-            "a non-nested rw path must not get a rescue mount: {plan:?}"
+            reopens.contains(&PathBuf::from("/workspace/some-project")),
+            "a plain rw path must be re-opened writable: {reopens:?}"
+        );
+        assert!(
+            reopens.contains(&PathBuf::from("/workspace/some-project/shared")),
+            "a shared_rw path must be re-opened writable: {reopens:?}"
         );
     }
 
@@ -1557,22 +2083,100 @@ mod tests {
         };
         let (plan, _) = plan_mounts(&spec(policy));
         let rescue = rw_rescue_targets(&plan);
-        assert_eq!(
-            rescue,
-            vec![
-                PathBuf::from("/data/ro-root/a"),
-                PathBuf::from("/data/ro-root/a/b"),
-            ],
+        let a = rescue
+            .iter()
+            .position(|p| p == &PathBuf::from("/data/ro-root/a"))
+            .unwrap_or_else(|| panic!("shallow rw not re-opened: {rescue:?}"));
+        let b = rescue
+            .iter()
+            .position(|p| p == &PathBuf::from("/data/ro-root/a/b"))
+            .unwrap_or_else(|| panic!("deep rw not re-opened: {rescue:?}"));
+        assert!(
+            a < b,
             "nested rw rescues must be ordered shallowest-first: {rescue:?}"
         );
     }
 
+    // The default-deny op carries the set of writable policy paths (rw +
+    // shared_rw): its post-remount check refuses to start when a mount that
     #[test]
-    fn test_plan_nested_rw_under_hide_preserved_ro_gets_rescue() {
+    fn test_plan_tree_read_only_carries_the_writable_set() {
+        let policy = SandboxPolicy {
+            rw: vec![PathBuf::from("/workspace/proj-a")],
+            shared_rw: vec![PathBuf::from("/workspace/proj-a/shared")],
+            ..Default::default()
+        };
+        let (plan, _) = plan_mounts(&spec(policy));
+        let writable = plan
+            .iter()
+            .find_map(|op| match op {
+                MountOp::TreeReadOnly { writable } => Some(writable.clone()),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("the default-deny op is missing: {plan:?}"));
+        assert!(
+            writable.contains(&PathBuf::from("/workspace/proj-a")),
+            "the rw path must be in the writable set: {writable:?}"
+        );
+        assert!(
+            writable.contains(&PathBuf::from("/workspace/proj-a/shared")),
+            "the shared_rw path must be in the writable set: {writable:?}"
+        );
+        assert_eq!(writable.len(), 2, "unexpected writable set: {writable:?}");
+    }
+
+    // A writable path preserved through a hide is re-opened AFTER the hide
+    // (at the bind-back location, which is the instance the agent sees),
+    #[test]
+    fn test_plan_preserved_rw_under_hide_reopened_post_hide() {
+        let policy = SandboxPolicy {
+            rw: vec![
+                // under the state root (a derived hide root) -> re-opened by the hide
+                PathBuf::from("/home/agent/.agent-run/a2a-inbox/job1/injected"),
+                // plain path -> re-opened before the hides
+                PathBuf::from("/workspace/proj-a"),
+            ],
+            ..Default::default()
+        };
+        let (plan, _) = plan_mounts(&spec(policy));
+        let injected = Path::new("/home/agent/.agent-run/a2a-inbox/job1/injected");
+        let plain = Path::new("/workspace/proj-a");
+        let hide_pos = plan
+            .iter()
+            .position(|op| {
+                matches!(op, MountOp::Hide { target, .. } if target == Path::new("/home/agent/.agent-run"))
+            })
+            .unwrap_or_else(|| panic!("state root must be hidden: {plan:?}"));
+        let plain_pos = plan
+            .iter()
+            .position(|op| matches!(op, MountOp::RemountRw { target } if target == plain))
+            .unwrap_or_else(|| panic!("plain rw path must be re-opened: {plan:?}"));
+        assert!(
+            plain_pos < hide_pos,
+            "a plain rw path is re-opened before the hides: {plan:?}"
+        );
+        let rw_pos = plan
+            .iter()
+            .position(|op| matches!(op, MountOp::RemountRw { target } if target == injected))
+            .unwrap_or_else(|| panic!("preserved rw path must be re-opened: {plan:?}"));
+        assert!(
+            rw_pos > hide_pos,
+            "a preserved rw path is re-opened after its hide: {plan:?}"
+        );
+        assert!(
+            plan.iter()
+                .take(hide_pos)
+                .all(|op| !matches!(op, MountOp::RemountRw { target } if target == injected)),
+            "the preserved rw path must not be re-opened before its hide: {plan:?}"
+        );
+    }
+
+    #[test]
+    fn test_plan_nested_rw_under_hide_preserved_ro_stays_writable() {
         // The a2a shape in a derived-root hide (the live failure): the state
         // root is auto-hidden, the inbox ro path is preserved through the
-        // hide and re-mounted read-only, and the nested `injected` rw path
-        // must then be re-opened writable AFTER that ro remount.
+        // hide and re-mounted read-only after the bind-back, and the nested
+        // `injected` rw path must be re-opened writable AFTER the hide: the
         let policy = SandboxPolicy {
             rw: vec![PathBuf::from(
                 "/home/agent/.agent-run/a2a-inbox/job1/injected",
@@ -1581,31 +2185,35 @@ mod tests {
             ..Default::default()
         };
         let (plan, _) = plan_mounts(&spec(policy));
+        let injected = Path::new("/home/agent/.agent-run/a2a-inbox/job1/injected");
+        let inbox = Path::new("/home/agent/.agent-run/a2a-inbox/job1");
         // The ro inbox is preserved through the state-root hide and remounted
-        // read-only (the section-5 RemountRo path).
-        let preserved_ro = plan.iter().any(|op| {
-            matches!(op, MountOp::RemountRo { target } if target == Path::new("/home/agent/.agent-run/a2a-inbox/job1"))
-        });
-        assert!(
-            preserved_ro,
-            "the preserved ro inbox must be remounted read-only: {plan:?}"
-        );
-        // The nested rw path is rescued AFTER that remount.
+        // read-only after the hide's bind-back.
         let ro_pos = plan
             .iter()
-            .position(|op| {
-                matches!(op, MountOp::RemountRo { target } if target == Path::new("/home/agent/.agent-run/a2a-inbox/job1"))
-            })
-            .unwrap();
+            .position(|op| matches!(op, MountOp::RemountRo { target } if target == inbox))
+            .unwrap_or_else(|| {
+                panic!("the preserved ro inbox must be remounted read-only: {plan:?}")
+            });
+        // The nested rw path is re-opened writable AFTER the hide (its
+        // bind-back instance); the ro remount above targets the inbox, not
         let rw_pos = plan
             .iter()
+            .position(|op| matches!(op, MountOp::RemountRw { target } if target == injected))
+            .unwrap_or_else(|| panic!("nested rw must be re-opened writable: {plan:?}"));
+        let hide_pos = plan
+            .iter()
             .position(|op| {
-                matches!(op, MountOp::RemountRw { target } if target == Path::new("/home/agent/.agent-run/a2a-inbox/job1/injected"))
+                matches!(op, MountOp::Hide { target, .. } if target == Path::new("/home/agent/.agent-run"))
             })
-            .unwrap();
+            .unwrap_or_else(|| panic!("state root must be hidden: {plan:?}"));
         assert!(
-            ro_pos < rw_pos,
-            "the preserved-ro remount ({ro_pos}) must precede the writable rescue ({rw_pos})"
+            rw_pos > hide_pos,
+            "the writable re-open must follow the hide (the agent sees the bind-back instance)"
+        );
+        assert!(
+            hide_pos < ro_pos,
+            "the preserved-ro remount must follow the hide bind-back"
         );
     }
 
@@ -1834,11 +2442,15 @@ mod tests {
 
     #[test]
     fn test_plan_is_deterministic_and_ordered() {
-        // Root private and fresh /proc must be the first two ops, so the
-        // sandbox's mount/proc view is established before any policy mount.
+        // Root private comes first; the fresh /proc must follow the
+        // default-deny, which could not reach the /proc it covers.
         let (plan, _) = plan_mounts(&spec(SandboxPolicy::default()));
         assert!(matches!(plan[0], MountOp::RootPrivate));
-        assert!(matches!(plan[1], MountOp::Proc));
+        let ro = plan
+            .iter()
+            .position(|op| matches!(op, MountOp::TreeReadOnly { .. }))
+            .expect("default-deny in plan");
+        assert!(matches!(plan[ro + 1], MountOp::Proc));
         // Determinism: the same policy yields the same plan.
         let again = plan_mounts(&spec(SandboxPolicy::default())).0;
         assert_eq!(plan, again, "plan must be deterministic");
@@ -1905,10 +2517,10 @@ mod tests {
                 .any(|t| t == Path::new("/tmp/agent-sandbox-agent")),
             "no agent tmp should be mounted when tmp is empty: {plan2:?}"
         );
-        // /dev/shm is still private even without a private tmp (and /tmp is
-        // never overmounted with a fresh tmpfs, so it is not a tmpfs target).
+        // /dev/shm is still private even without a private tmp, and the
+        // shared /tmp is overmounted with a fresh tmpfs even without a
         assert!(tmpfs_targets(&plan2).contains(&PathBuf::from("/dev/shm")));
-        assert!(!tmpfs_targets(&plan2).contains(&PathBuf::from("/tmp")));
+        assert!(tmpfs_targets(&plan2).contains(&PathBuf::from("/tmp")));
     }
 
     #[test]
@@ -1951,35 +2563,55 @@ mod tests {
     }
 
     #[test]
-    fn test_gvisor_drops_path_grants_with_one_warning_each() {
-        // Path grants are not enforceable in the gVisor mount sandbox: each is
-        // dropped with one warning naming the grant (the session starts with
-        // strictly less access). Env grants are NOT listed -- build_agent_env
-        // applies them.
+    fn test_gvisor_applies_path_grants_to_the_policy() {
+        // Path grants are applied as mounts (not dropped): ro_paths and
+        // rw_paths are merged into the policy's ro/rw lists (deduped).
         use super::super::policy::GrantsConfig;
         let grants = GrantsConfig {
-            ro_paths: vec![PathBuf::from("/opt/tools")],
-            rw_paths: vec![PathBuf::from("/workspace"), PathBuf::from("/no/such/path")],
+            ro_paths: vec![PathBuf::from("/opt/tools"), PathBuf::from("/opt/tools")],
+            rw_paths: vec![PathBuf::from("/scratch/writable")],
             env: vec!["GH_TOKEN".to_string(), "EXAMPLE_*".to_string()],
         };
-        let warnings = gvisor_grant_warnings(&grants);
+        let policy = SandboxPolicy::for_session("s-grant", Path::new("/tmp/workdir"), Some(grants));
+        let policy = apply_grants(policy).expect("grants must apply");
+        // The ro grant is merged exactly once (deduped)...
+        let ro_count = policy
+            .ro
+            .iter()
+            .filter(|p| p.as_path() == Path::new("/opt/tools"))
+            .count();
         assert_eq!(
-            warnings.len(),
-            3,
-            "one warning per path grant: {warnings:?}"
+            ro_count, 1,
+            "the ro grant must be merged exactly once: {policy:?}"
         );
-        let whats: Vec<&str> = warnings.iter().map(|(w, _)| w.as_str()).collect();
-        assert!(whats.contains(&"ro /opt/tools"), "{whats:?}");
-        assert!(whats.contains(&"rw /workspace"), "{whats:?}");
-        assert!(whats.contains(&"rw /no/such/path"), "{whats:?}");
+        // ...the rw grant is merged...
         assert!(
-            warnings
+            policy
+                .rw
                 .iter()
-                .all(|(_, r)| r.contains("cannot enforce path grants")),
-            "{warnings:?}"
+                .any(|p| p.as_path() == Path::new("/scratch/writable")),
+            "the rw grant must be merged: {policy:?}"
         );
-        // No grants -> no warnings.
-        assert!(gvisor_grant_warnings(&GrantsConfig::default()).is_empty());
+        // A grant-free policy is unchanged.
+        let plain = SandboxPolicy::for_session("s-plain", Path::new("/tmp/workdir"), None);
+        let plain = apply_grants(plain.clone()).expect("no grants: must apply");
+        assert_eq!(
+            plain,
+            SandboxPolicy::for_session("s-plain", Path::new("/tmp/workdir"), None)
+        );
+        // An invalid grant path fails the launch (fail closed).
+        let bad = SandboxPolicy::for_session(
+            "s-bad",
+            Path::new("/tmp/workdir"),
+            Some(GrantsConfig {
+                rw_paths: vec![PathBuf::from("relative/path")],
+                ..Default::default()
+            }),
+        );
+        assert!(
+            apply_grants(bad).is_err(),
+            "a relative grant path must fail closed"
+        );
     }
 
     #[test]
@@ -2013,5 +2645,278 @@ mod tests {
             None,
             "ungranted var must stay filtered"
         );
+    }
+
+    // Applies the plan for real, not just inspects the list: a forked child
+    // in its own user + mount namespace (mirroring the production unshare
+    #[test]
+    fn test_apply_mount_plan_enforces_default_deny_for_real() {
+        use super::apply_mount_plan;
+        use std::ffi::CString;
+        use std::os::fd::AsRawFd;
+        use std::os::fd::FromRawFd;
+        use std::os::unix::ffi::OsStrExt;
+        use std::sync::OnceLock;
+
+        // The test root must not live under /tmp (the plan's fresh /tmp tmpfs
+        // would hide it) or under /var/tmp (the staging tmpfs covers it while
+        let home = env::var("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| env::current_dir().expect("current dir for the apply test root"));
+        let root = home.join(format!(".kubeadp-sbx-apply-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let token = root.join("secrets/api-token");
+        fs::create_dir_all(token.parent().unwrap()).expect("create the secrets dir");
+        fs::write(&token, b"secret-token").expect("write the hidden token");
+
+        let ws = root.join("ws");
+        let jobs = ws.join(".agent-jobs");
+        let job1 = jobs.join("job1");
+        let p1 = ws.join("projects/p1");
+        let state = root.join("state");
+        let jd1 = state.join("job-data/job1");
+        let mnspec = MountSpec {
+            policy: SandboxPolicy {
+                rw: vec![job1.clone(), jd1.clone()],
+                hide: vec![root.join("secrets")],
+                ..Default::default()
+            },
+            state_root: state.clone(),
+            jobs_root: jobs.clone(),
+            repos_root: ws.join(".agent-repos"),
+        };
+        let (plan, _) = plan_mounts(&mnspec);
+        static PLAN: OnceLock<Vec<MountOp>> = OnceLock::new();
+        PLAN.set(plan).expect("one apply test per process");
+
+        let mut fds = [0i32; 2];
+        assert_eq!(
+            unsafe { libc::pipe(fds.as_mut_ptr()) },
+            0,
+            "pipe for the apply test"
+        );
+        let child = unsafe { libc::fork() };
+        assert!(child >= 0, "fork for the apply test");
+
+        if child == 0 {
+            // ===== child: single-threaded after the fork =====
+            // Every failure path writes a marker and _exits; the parent
+            unsafe {
+                let fd = fds[1]; // the pipe's WRITE end (the child only writes)
+                libc::setsid(); // already a session leader: ignore EPERM
+                if libc::unshare(libc::CLONE_NEWUSER) != 0 {
+                    let msg = format!("UNSHARE:newuser:{}\n", std::io::Error::last_os_error());
+                    libc::write(fd, msg.as_ptr() as *const _, msg.len());
+                    libc::_exit(1);
+                }
+                let _ = fs::write("/proc/self/setgroups", "deny\n");
+                let uid = libc::getuid();
+                let gid = libc::getgid();
+                let _ = fs::write("/proc/self/uid_map", format!("{uid} {uid} 1\n"));
+                let _ = fs::write("/proc/self/gid_map", format!("{gid} {gid} 1\n"));
+                let ns = libc::CLONE_NEWNS
+                    | libc::CLONE_NEWPID
+                    | libc::CLONE_NEWIPC
+                    | libc::CLONE_NEWUTS;
+                if libc::unshare(ns) != 0 {
+                    let msg = format!("UNSHARE:namespaces:{}\n", std::io::Error::last_os_error());
+                    libc::write(fd, msg.as_ptr() as *const _, msg.len());
+                    libc::_exit(1);
+                }
+                // Keep the private mount namespace private before any mount
+                // of ours (the plan's RootPrivate op repeats this, idempotent).
+                if libc::mount(
+                    std::ptr::null(),
+                    c"/".as_ptr(),
+                    std::ptr::null(),
+                    libc::MS_REC | libc::MS_PRIVATE,
+                    std::ptr::null(),
+                ) != 0
+                {
+                    let msg = format!(
+                        "SETUP:make root private:{}\n",
+                        std::io::Error::last_os_error()
+                    );
+                    libc::write(fd, msg.as_ptr() as *const _, msg.len());
+                    libc::_exit(1);
+                }
+                // Several NESTED volume mounts: A on $root/ws, B nested in A
+                // on $root/ws/.agent-jobs, C on $root/state.
+                let mount_tmpfs = |target: &Path| -> Result<(), String> {
+                    let t =
+                        CString::new(target.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
+                    if libc::mount(
+                        c"tmpfs".as_ptr(),
+                        t.as_ptr(),
+                        c"tmpfs".as_ptr(),
+                        0,
+                        c"size=64m,mode=0755".as_ptr() as *const libc::c_void,
+                    ) != 0
+                    {
+                        Err(format!(
+                            "mount tmpfs {target:?}: {}",
+                            std::io::Error::last_os_error()
+                        ))
+                    } else {
+                        Ok(())
+                    }
+                };
+                if fs::create_dir_all(&jobs).is_err()
+                    || fs::create_dir_all(ws.join(".agent-repos")).is_err()
+                    || fs::create_dir_all(&p1).is_err()
+                    || fs::write(p1.join("p1.txt"), b"p1").is_err()
+                    || fs::create_dir_all(&state).is_err()
+                {
+                    let msg = "SETUP:pre-mount dirs failed\n".to_string();
+                    libc::write(fd, msg.as_ptr() as *const _, msg.len());
+                    libc::_exit(1);
+                }
+                if let Err(e) = mount_tmpfs(&ws) {
+                    let msg = format!("SETUP:{e}\n");
+                    libc::write(fd, msg.as_ptr() as *const _, msg.len());
+                    libc::_exit(1);
+                }
+                // Volume A hides the pre-mount dirs: recreate them on A.
+                if fs::create_dir_all(&jobs).is_err()
+                    || fs::create_dir_all(ws.join(".agent-repos")).is_err()
+                    || fs::create_dir_all(&p1).is_err()
+                    || fs::write(p1.join("p1.txt"), b"p1").is_err()
+                {
+                    let msg = "SETUP:volume A dirs failed\n".to_string();
+                    libc::write(fd, msg.as_ptr() as *const _, msg.len());
+                    libc::_exit(1);
+                }
+                if let Err(e) = mount_tmpfs(&jobs) {
+                    let msg = format!("SETUP:{e}\n");
+                    libc::write(fd, msg.as_ptr() as *const _, msg.len());
+                    libc::_exit(1);
+                }
+                // Volume B (nested in A): the own worktree + a foreign one.
+                if fs::create_dir_all(&job1).is_err()
+                    || fs::write(job1.join("wt.txt"), b"wt").is_err()
+                    || fs::create_dir_all(jobs.join("job2")).is_err()
+                    || fs::write(jobs.join("job2/j2.txt"), b"j2").is_err()
+                {
+                    let msg = "SETUP:volume B dirs failed\n".to_string();
+                    libc::write(fd, msg.as_ptr() as *const _, msg.len());
+                    libc::_exit(1);
+                }
+                if let Err(e) = mount_tmpfs(&state) {
+                    let msg = format!("SETUP:{e}\n");
+                    libc::write(fd, msg.as_ptr() as *const _, msg.len());
+                    libc::_exit(1);
+                }
+                // Volume C: the state database + the per-job data dirs.
+                if fs::write(state.join("state.sqlite"), b"secret-state").is_err()
+                    || fs::create_dir_all(&jd1).is_err()
+                    || fs::create_dir_all(state.join("job-data/job2")).is_err()
+                {
+                    let msg = "SETUP:volume C dirs failed\n".to_string();
+                    libc::write(fd, msg.as_ptr() as *const _, msg.len());
+                    libc::_exit(1);
+                }
+                let plan = PLAN.get().expect("the parent sets the plan before forking");
+                if let Err(e) = apply_mount_plan(plan) {
+                    let msg = format!("PLAN:{e}\n");
+                    libc::write(fd, msg.as_ptr() as *const _, msg.len());
+                    libc::_exit(1);
+                }
+                // Probes from inside: writes the policy must refuse, writes
+                // it must allow, and the hidden token (unreadable = absent or
+                let probe = |name: &str, p: &Path| {
+                    let ok = fs::OpenOptions::new()
+                        .create_new(true)
+                        .write(true)
+                        .open(p)
+                        .is_ok();
+                    let msg = format!("{name}:{}\n", if ok { "ok" } else { "deny" });
+                    libc::write(fd, msg.as_ptr() as *const _, msg.len());
+                };
+                probe("WRITEJOB2", &jobs.join("job2/.probe"));
+                probe("WRITEPROJ", &p1.join(".probe"));
+                probe("WRITESTATE", &state.join(".probe"));
+                probe("WRITEJOBS", &jobs.join(".probe"));
+                probe("WRITEOWN", &job1.join(".probe"));
+                probe("WRITEJOBDATA", &jd1.join(".probe"));
+                probe("WRITETMP", Path::new("/tmp/.kubeadp-sbx-probe"));
+                let read = match fs::metadata(&token) {
+                    Err(_) => "deny",
+                    Ok(m) if m.is_file() && m.len() == 0 => "deny",
+                    _ => "leak",
+                };
+                let msg = format!("READTOKEN:{read}\n");
+                libc::write(fd, msg.as_ptr() as *const _, msg.len());
+                libc::_exit(0);
+            }
+        } else {
+            // ===== parent =====
+            unsafe { libc::close(fds[1]) }; // write end; the child's copy keeps the pipe open until it exits (the read loop then ends at EOF)
+            let mut out = Vec::new();
+            {
+                let f = unsafe { fs::File::from_raw_fd(fds[0]) }; // the READ end
+                let mut buf = [0u8; 512];
+                loop {
+                    let n =
+                        unsafe { libc::read(f.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len()) };
+                    if n <= 0 {
+                        break;
+                    }
+                    out.extend_from_slice(&buf[..n as usize]);
+                }
+            }
+            let mut status = 0i32;
+            assert_eq!(
+                unsafe { libc::waitpid(child, &mut status, 0) },
+                child,
+                "waitpid"
+            );
+            let text = String::from_utf8_lossy(&out).to_string();
+            if let Some(i) = text.find("UNSHARE:") {
+                panic!(
+                    "the machine does not allow user namespaces, which this test requires (failing loudly, no skip): {}",
+                    &text[i..]
+                );
+            }
+            if let Some(i) = text.find("SETUP:") {
+                panic!(
+                    "the apply-test environment could not be prepared: {}",
+                    &text[i..]
+                );
+            }
+            if let Some(i) = text.find("PLAN:") {
+                panic!(
+                    "the mount plan refused to apply (fail closed, as designed): {}",
+                    &text[i..]
+                );
+            }
+            let exit = if libc::WIFEXITED(status) {
+                libc::WEXITSTATUS(status)
+            } else {
+                -1
+            };
+            assert_eq!(
+                exit, 0,
+                "the apply-test child must finish all its probes: {text}"
+            );
+            let got: BTreeMap<&str, &str> =
+                text.lines().filter_map(|l| l.split_once(':')).collect();
+            for (k, v) in [
+                ("WRITEJOB2", "deny"),
+                ("WRITEPROJ", "deny"),
+                ("WRITESTATE", "deny"),
+                ("WRITEJOBS", "deny"),
+                ("WRITEOWN", "ok"),
+                ("WRITEJOBDATA", "ok"),
+                ("WRITETMP", "ok"),
+                ("READTOKEN", "deny"),
+            ] {
+                assert_eq!(
+                    got.get(k).copied(),
+                    Some(v),
+                    "probe {k} (expected {v}): {text}"
+                );
+            }
+            let _ = fs::remove_dir_all(&root);
+        }
     }
 }

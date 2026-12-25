@@ -308,7 +308,10 @@ pub fn sandboxed(
     }
 
     let mut policy = base_policy
-        .hide_operator_token_file()
+        // Every pod credential (operator token, jobset root key, the mesh
+        // token directory) is hidden; runs authenticate with their own
+        // per-run credentials only.
+        .hide_agent_credentials()
         // Every run hides the access directories of all runs; its own one,
         // granted read-only above, stays visible.
         .with_hidden_path(Some(&crate::core::access_token::access_root()))

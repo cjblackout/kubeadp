@@ -208,16 +208,15 @@ fn refusal_for_runtime(runtime: SandboxRuntime) -> Option<&'static str> {
 
 /// Finalizes a hand-run `sandbox-exec` policy the same way the in-process
 /// launchers (the job runner and the orchestrator session supervisor) do: it
-/// hides the operator token file and the jobset root key file so a hand-run
-/// sandbox cannot read either credential. Both builder methods are no-ops when
-/// the corresponding env path (`KUBEADP_API_TOKEN_FILE` /
-/// `KUBEADP_JOBSET_ROOT_KEY_FILE`) is not configured, so nothing else changes.
-/// Finally, non-existent `ro` paths are skipped with a warning on stderr so that
-/// missing `ro` entries do not cause setup failure.
+/// hides every pod credential the policy knows about (operator token file,
+/// jobset root key file, the mesh token directory) so a hand-run sandbox
+/// cannot read any of them. Each part is a no-op when the corresponding env
+/// path (`KUBEADP_API_TOKEN_FILE`, `KUBEADP_JOBSET_ROOT_KEY_FILE`,
+/// `KUBEADP_A2A_SA_TOKEN_FILE`, `KUBEADP_TOKEN_FILE`) is not configured, so
+/// nothing else changes. Finally, non-existent `ro` paths are skipped with a
+/// warning on stderr so that missing `ro` entries do not cause setup failure.
 fn finish_policy(policy: SandboxPolicy) -> SandboxPolicy {
-    let mut policy = policy
-        .hide_operator_token_file()
-        .hide_jobset_root_key_file();
+    let mut policy = policy.hide_agent_credentials();
     if let Ok(raw) = std::env::var("KUBEADP_SANDBOX_ENV_ALLOW") {
         if let Ok(extra) = super::policy::parse_sandbox_env_allow(&raw) {
             policy = policy.with_extra_env_allow(&extra);
@@ -349,20 +348,26 @@ mod tests {
     }
 
     #[test]
-    fn test_finish_policy_adds_both_hides_when_configured() {
+    fn test_finish_policy_hides_all_credentials_when_configured() {
         // `finish_policy` is the policy-finishing step `sandbox-exec` applies to
-        // a hand-run policy: it hides the operator token file and the jobset
-        // root key file (the same two builder methods the in-process launchers
-        // call), so a hand-run sandbox cannot read either credential.
+        // a hand-run policy: it hides every pod credential the policy knows
+        // about (`hide_agent_credentials`, the same builder the in-process
+        // launchers call) - the operator token file and the jobset root key
+        // file as files, the mesh and server tokens as their containing
+        // directory - so a hand-run sandbox cannot read any of them.
         //
         // We READ the env-resolved paths and never mutate the process env, so
         // this cannot race the CLI token tests or the jobset tests that set
         // these same vars (they use their own, per-module locks). For whatever
         // the host has configured, the finished policy must hide each of the
-        // two paths when present, preserve the existing hide list, and change
-        // nothing else. (The deterministic "adds both" mechanic, independent of
-        // the host env, is proven by the `with_hidden_path` test below.)
-        use crate::sandbox::policy::operator_token_file_path;
+        // credential paths when present, preserve the existing hide list, and
+        // change nothing else. (The deterministic "adds them all" mechanic,
+        // independent of the host env, is proven by the
+        // `hide_agent_credentials` tests in `policy.rs`.)
+        use crate::sandbox::policy::{
+            expand_hidden_path, jobset_root_key_file_path, mesh_token_file_path,
+            operator_token_file_path, server_token_file_path,
+        };
 
         let base = SandboxPolicy::for_job(
             "job-cli",
@@ -371,16 +376,33 @@ mod tests {
             None,
             None,
         );
-        let token = operator_token_file_path();
         let finished = finish_policy(base.clone());
 
-        // The finished policy must contain the configured credential paths and any expanded
-        // symlink / secret volume indirections, non-existent ro paths skipped, and nothing else changed.
+        // The finished policy must contain the configured credential paths
+        // (operator token and jobset root key as files; the mesh and server
+        // tokens as their containing directory), non-existent ro paths
+        // skipped, and nothing else changed.
         let mut expected = base.hide.clone();
-        if let Some(t) = &token {
-            for p in crate::sandbox::policy::expand_hidden_path(t) {
-                if !expected.contains(&p) {
-                    expected.push(p);
+        for p in [
+            operator_token_file_path(),
+            jobset_root_key_file_path(),
+            mesh_token_file_path()
+                .as_deref()
+                .and_then(std::path::Path::parent)
+                .filter(|d| !d.as_os_str().is_empty())
+                .map(std::path::PathBuf::from),
+            server_token_file_path()
+                .as_deref()
+                .and_then(std::path::Path::parent)
+                .filter(|d| !d.as_os_str().is_empty())
+                .map(std::path::PathBuf::from),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            for ep in expand_hidden_path(&p) {
+                if !expected.contains(&ep) {
+                    expected.push(ep);
                 }
             }
         }
@@ -405,13 +427,15 @@ mod tests {
     }
 
     #[test]
-    fn test_finish_policy_adds_both_hides_mechanics() {
-        // Deterministic proof of the "adds both hides" mechanic without touching
-        // the (globally shared, race-prone) env. `finish_policy` composes the
-        // two builder methods, each of which calls the pure `with_hidden_path`
-        // on the configured path; `with_hidden_path` adds each distinct path
-        // exactly once. With two distinct configured paths both appear and the
-        // count grows by two; a repeat pass is idempotent.
+    fn test_finish_policy_hides_mechanics() {
+        // Deterministic proof of the "hides all credentials" mechanic without
+        // touching the (globally shared, race-prone) env. `finish_policy` calls
+        // `hide_agent_credentials`, which calls the pure `with_hidden_path` on
+        // each configured path; `with_hidden_path` adds each distinct path
+        // exactly once. With two distinct files and one shared token directory
+        // all three appear and the count grows by three; a repeat pass (what
+        // happens when the mesh and server tokens share one directory) is
+        // idempotent.
         use std::path::Path;
 
         let base = SandboxPolicy::for_job(
@@ -423,30 +447,35 @@ mod tests {
         );
         let token_file = Path::new("/run/secrets/api-token");
         let key_file = Path::new("/run/secrets/jobset-root-key");
+        let mesh_dir = Path::new("/run/secrets/mesh");
 
-        // The exact composition `finish_policy` performs, with the two paths a
-        // configured host would resolve to (two real, distinct files).
+        // The exact composition `finish_policy` performs, with the paths a
+        // configured host would resolve to (two files and one shared
+        // directory).
         let finished = base
             .clone()
             .with_hidden_path(Some(token_file))
-            .with_hidden_path(Some(key_file));
+            .with_hidden_path(Some(key_file))
+            .with_hidden_path(Some(mesh_dir));
         let hide: Vec<&Path> = finished.hide.iter().map(|h| h.as_path()).collect();
         assert!(hide.contains(&token_file), "token file must be hidden");
         assert!(hide.contains(&key_file), "root key file must be hidden");
+        assert!(hide.contains(&mesh_dir), "mesh directory must be hidden");
         assert_eq!(
             finished.hide.len(),
-            base.hide.len() + 2,
-            "both configured paths added once each"
+            base.hide.len() + 3,
+            "all configured paths added once each"
         );
 
-        // Idempotent: re-applying both does not duplicate them.
+        // Idempotent: re-applying all of them does not duplicate them.
         let again = finished
             .clone()
             .with_hidden_path(Some(token_file))
-            .with_hidden_path(Some(key_file));
+            .with_hidden_path(Some(key_file))
+            .with_hidden_path(Some(mesh_dir));
         assert_eq!(
             again.hide.len(),
-            base.hide.len() + 2,
+            base.hide.len() + 3,
             "repeat must not duplicate"
         );
     }
