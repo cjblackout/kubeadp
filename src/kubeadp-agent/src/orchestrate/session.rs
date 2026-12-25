@@ -4170,7 +4170,7 @@ exit 0\n"
                 "antigravity",
                 |root| {
                     format!(
-                        "#!/bin/sh\nreadlink -f \"$HOME/.gemini/antigravity-cli\" > '{0}.tmp'\nmv '{0}.tmp' '{0}'\nexec sleep 30\n",
+                        "#!/bin/sh\n# The program is also asked for its version and plugins.\ncase \" $* \" in *\" --prompt-interactive \"*) ;; *) exit 0 ;; esac\nreadlink -f \"$HOME/.gemini/antigravity-cli\" > '{0}.tmp'\nmv '{0}.tmp' '{0}'\nexec sleep 30\n",
                         root.join("seen").display()
                     )
                 },
