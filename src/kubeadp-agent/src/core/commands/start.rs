@@ -67,11 +67,11 @@ pub fn check_parallel_limit(config: &Config) -> Result<()> {
 }
 
 /// Returns the branch name checked out in `worktree_path`, or an empty string
-/// for a detached HEAD.
+/// for a detached HEAD. The worktree may be a finished run's worktree (a
+/// place a run can write), so the read runs through `one_command_git` (the
+/// one-command sandbox there), never plain worker-privilege git.
 fn current_branch_name(worktree_path: &std::path::Path) -> String {
-    let Ok(mut c) = crate::core::git::hardened_git(worktree_path) else {
-        // A run can write this worktree: the guarded command refuses. The
-        // external-worktree resolution checks the path before calling here.
+    let Ok(mut c) = crate::core::git::one_command_git(worktree_path) else {
         return String::new();
     };
     crate::core::reaper::output_tracked(&mut {
@@ -92,12 +92,11 @@ fn current_branch_name(worktree_path: &std::path::Path) -> String {
 /// worktree sits on; storing the literal "HEAD" would make `diff`/`review`
 /// later resolve HEAD to whatever the worktree's HEAD is at that time,
 /// hiding all committed work. Returns "HEAD" as a fallback when the worktree
-/// cannot be queried (the previous behavior).
+/// cannot be queried (the previous behavior). The worktree may be a finished
+/// run's worktree (a place a run can write), so the read runs through
+/// `one_command_git` (the one-command sandbox there).
 pub fn resolve_external_base_ref(worktree_path: &std::path::Path) -> String {
-    let Ok(mut c) = crate::core::git::hardened_git(worktree_path) else {
-        // A run can write this worktree: the guarded command refuses (the
-        // fallback "HEAD" applies); the external-worktree resolution checks
-        // the path before calling here.
+    let Ok(mut c) = crate::core::git::one_command_git(worktree_path) else {
         return "HEAD".to_string();
     };
     crate::core::reaper::output_tracked(&mut {
@@ -483,7 +482,7 @@ fn prepare_worktree(
         // one in its worktree's gitdir. The read must run in the source
         // job's sandbox, so a gone policy file (retention removes it long
         // after the job ended) refuses the fork.
-        let source_policy = crate::core::git::job_policy_path(&config.state_root, &source_job_id);
+        let source_policy = crate::core::git::job_policy_path(&config.state_root, source_job_id);
         if !source_policy.is_file() {
             bail!(
                 "cannot fork from job '{source_job_id}': its sandbox policy file {} is gone (the job ended long ago), so its uncommitted changes cannot be read safely; re-run the job and fork from it while it is recent",
@@ -699,11 +698,13 @@ pub fn run(config: &Config, args: &StartArgs) -> Result<CommandOutput> {
                     source_job_id: job.job_id,
                 })
             } else {
-                // An external worktree must lie outside of everything a run
-                // can write: a live job's worktree or a session's workdir is
-                // refused (its uncommitted state is read through the
-                // BranchFromJob flow instead, in the run's sandbox).
-                crate::core::git::assert_worktree_run_unwritable(&resolved)?;
+                // Adoptable only while no run is live in the place: a live
+                // job's worktree or a live session's workdir is refused (its
+                // uncommitted state is read through the BranchFromJob flow
+                // instead, in the run's sandbox). A finished run's worktree
+                // is adopted: the worker-side git that reads it afterwards
+                // runs in the one-command sandbox.
+                crate::core::git::assert_worktree_adoptable(&resolved)?;
                 Some(FromWorktreeSource::AdoptExternal(resolved))
             }
         }
@@ -2582,6 +2583,14 @@ mod tests {
     fn test_start_from_worktree_job_id_and_path_carry_over_changes() {
         use tempfile::tempdir;
 
+        // The fork read path runs git in the source job's worktree (a place
+        // a run can write) with the source job's policy: point the launcher
+        // at the built agent binary. The test body touches the
+        // process-global KUBEADP_SANDBOX_LAUNCHER variable, so hold the
+        // guard for the whole body.
+        let _launcher_guard = crate::core::git::test_support::launcher_guard();
+        crate::core::git::test_support::point_launcher_at_agent_binary_for_tests();
+
         let temp_dir = tempdir().unwrap();
         let workspace_root = temp_dir.path().join("workspace");
         let project_dir = workspace_root.join("test-repo");
@@ -2660,6 +2669,15 @@ mod tests {
             continuation_count: 0,
         };
         src_meta.insert_new(&state_root, None).unwrap();
+        // The fork read path refuses when the source job's sandbox policy
+        // file is gone: give the fixture the policy a real finished job
+        // would still have.
+        crate::core::git::test_support::write_job_policy_file_for_tests(
+            &state_root,
+            "src12345",
+            &src_wt,
+            Some(&private_repo),
+        );
 
         // 1. Start by job ID.
         let by_id = run(

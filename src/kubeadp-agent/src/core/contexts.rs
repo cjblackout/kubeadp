@@ -126,7 +126,7 @@ fn git(dir: &Path, config: &[String], args: &[&str]) -> Result<()> {
     let mut cmd = if crate::core::git::is_under_jobs_root(crate::core::git::worker_config()?, dir) {
         crate::core::git::fresh_worktree_git(dir)?
     } else {
-        crate::core::git::hardened_git(dir)?
+        hardened_git(dir)?
     };
     let out = crate::core::reaper::output_tracked(cmd.args(config).args(args))
         .context("Failed to execute git")?;

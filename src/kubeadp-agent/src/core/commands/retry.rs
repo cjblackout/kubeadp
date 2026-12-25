@@ -1005,6 +1005,12 @@ mod tests {
         // A fresh fork has no conversation of its own. A retry WITH a prompt
         // must start a fresh conversation whose first prompt is the compact
         // summary of the source worktree followed by the new prompt (SPEC 3.6).
+        // The summary reads the SOURCE job's worktree in the source job's
+        // sandbox: point the launcher at the built agent binary and hold the
+        // guard for the whole body (process-global launcher variable).
+        let _launcher_guard = crate::core::git::test_support::launcher_guard();
+        crate::core::git::test_support::point_launcher_at_agent_binary_for_tests();
+
         let temp = tempdir().unwrap();
         let forkwt = temp.path().join("forkwt");
         // The source worktree the fork was copied from: a plain directory, not
@@ -1029,6 +1035,15 @@ mod tests {
             Some(0),
             Some("11111111-1111-1111-1111-111111111111"),
             &srcwt,
+        );
+        // The source summary refuses to run without the source job's policy
+        // file (the fork would then retry with the bare prompt): give the
+        // fixture the policy a real finished job would still have.
+        crate::core::git::test_support::write_job_policy_file_for_tests(
+            &config.state_root,
+            "fsrc",
+            &srcwt,
+            None,
         );
         // The fresh FORK record (no conversation of its own).
         save_fork_job(&config.state_root, "ffork2", "fsrc", &forkwt);

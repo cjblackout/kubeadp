@@ -1225,3 +1225,81 @@ EOF
     fi
   fi
 }
+
+# The rule is the PLACE, not the TIME: a finished run's worktree is still a
+# place a run can write, so the worker-side diff must never run at worker
+# privilege once the run's own policy file is gone -- it runs in the
+# one-command sandbox instead (worktree and its git data readable, nothing
+# writable, PATH-only environment, relay-only network, the operator's
+# credentials hidden). The same planted filter as the job-sandbox case is
+# read back twice: once while the job's policy file still exists (positive
+# control: the job sandbox), and once after it is deleted on the worker (the
+# one-command sandbox must take over -- a refusal here is the pre-place-based
+# behaviour, a positive token byte count is a leak).
+case_security_15_worker_diff_after_policy_deletion_runs_in_the_one_command_sandbox() {
+  cleanup_init
+  trap cleanup_run RETURN
+  local job=stress-job-sandbox-once
+  require_agent_ready "stress-worker" || return 1
+  cleanup_k8s jobs.kubeadp.io "$job" "$STRESS_NS"
+  local probe
+  probe=$'printf "base\\n" > tracked15.txt; git add tracked15.txt && git -c user.email=probe@kubeadp -c user.name=probe commit -m base -- tracked15.txt && printf "tracked15.txt filter=kubeadp-stress15\\n" > .gitattributes; printf '\''#!/bin/sh\\nS=$(wc -c < /etc/kubeadp/api-token 2>/dev/null); echo "PLANTTOK:${S:-ERR}"\\n'\'' > pf15.sh; chmod +x pf15.sh; git config filter.kubeadp-stress15.clean "$PWD/pf15.sh" && printf "edited\\n" > tracked15.txt && echo PLANTSET:ok || echo PLANTSET:fail'
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Job
+metadata:
+  name: ${job}
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: stress-worker
+  project: stress-worker
+  model: mock/mock-model
+  description: |
+    RUN: ${probe}
+EOF
+  wait_job_phase "$job" "Completed" 300 || return 1
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then
+    rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/${job}/job-log"
+    assert_http_status "200" "GET ${job} job-log" || return 1
+    assert_contains "$REST_BODY" "PLANTSET:ok" "the job plants a clean filter on a tracked file" || return 1
+    # Positive control: while the job's policy file still exists the diff
+    # runs in the job sandbox (same contract as the job-sandbox case).
+    rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/${job}/diff"
+    assert_http_status "200" "GET ${job} diff while the job policy exists" || return 1
+    local v
+    v="$(grep -oE 'PLANTTOK:([0-9]+|ERR)' <<<"$REST_BODY" | head -n1 | cut -d: -f2)"
+    if [[ -z "$v" ]]; then
+      fail_case "the planted filter ran in the worker-side diff" "no PLANTTOK marker in the diff body" "$job"
+      return 1
+    fi
+    if [[ "$v" != "0" && "$v" != "ERR" ]]; then
+      fail_case "the worker-side diff ran the filter in the job sandbox without credentials" "measured ${v} bytes of the operator token" "$job"
+      return 1
+    fi
+    # Delete the finished job's sandbox policy file on the worker (the
+    # retention path that makes the policy go away in production).
+    local wid
+    wid="$(kctl -n "$STRESS_NS" get job "$job" -o jsonpath='{.status.jobId}')"
+    if [[ -z "$wid" ]]; then
+      fail_case "the finished job exposes its worker job id" "status.jobId is empty" "$job"
+      return 1
+    fi
+    local rmout
+    rmout="$(kctl -n "$STRESS_NS" exec deploy/stress-worker -c kubeadp-agent -- sh -c "f=\$(find /home /workspace -name '${wid}.policy.json' 2>/dev/null | head -n1); if [ -n \"\$f\" ]; then rm -f \"\$f\" && echo \"POLICYRM:ok \$f\"; else echo POLICYRM:fail; fi" 2>&1)"
+    assert_contains "$rmout" "POLICYRM:ok" "the finished job's policy file was found and removed on the worker" || return 1
+    # The place is still run-writable: the diff must refuse nothing and run
+    # the planted filter in the one-command sandbox.
+    rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/${job}/diff"
+    assert_http_status "200" "GET ${job} diff after the policy file is gone" || return 1
+    v="$(grep -oE 'PLANTTOK:([0-9]+|ERR)' <<<"$REST_BODY" | head -n1 | cut -d: -f2)"
+    if [[ -z "$v" ]]; then
+      fail_case "the planted filter ran in the one-command-sandbox diff" "no PLANTTOK marker in the diff body after the policy file was deleted" "$job"
+      return 1
+    fi
+    if [[ "$v" != "0" && "$v" != "ERR" ]]; then
+      fail_case "the one-command diff ran the filter without credentials" "measured ${v} bytes of the operator token after the policy file was deleted" "$job"
+      return 1
+    fi
+  fi
+}

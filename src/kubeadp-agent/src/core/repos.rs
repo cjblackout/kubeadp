@@ -517,10 +517,20 @@ pub fn worktree_gitdir_dangling(worktree_path: &Path) -> bool {
         return true;
     }
     // The gitdir exists but the pair may be inconsistent: probe it. The probe
-    // is inert (`rev-parse` executes no repository program) and the repair
-    // path runs it for live and finished job worktrees alike, so it uses the
-    // unguarded builder (see `hardened_git_unguarded`).
-    let mut cmd = crate::core::git::hardened_git_unguarded(worktree_path);
+    // reads the worktree's `.git` file and config, which the job can have
+    // planted: in a place a run can write (a job worktree is always one) it
+    // runs in the one-command sandbox (see `one_command_git`), never at
+    // worker privilege.
+    let mut cmd = match crate::core::git::one_command_git(worktree_path) {
+        Ok(cmd) => cmd,
+        Err(e) => {
+            tracing::warn!(
+                error = %e,
+                "cannot build the worktree gitdir probe; treating the link as dangling"
+            );
+            return true;
+        }
+    };
     cmd.args(["rev-parse", "--git-dir"]);
     let out = crate::core::reaper::output_tracked(&mut cmd);
     !matches!(out, Ok(o) if o.status.success())
@@ -698,14 +708,45 @@ pub fn repair_worktree(config: &Config, meta: &JobMetadata) -> Result<RepairOutc
     }
 
     // Step 4: rebuild the INDEX only (MIXED reset -- never --hard) so the
-    // on-disk files show as changes against the base commit.
-    git_run(&meta.worktree_path, &["reset", "-q"], true).with_context(|| {
+    // on-disk files show as changes against the base commit, and verify. The
+    // worktree is a place a run can write, so both run in the one-command
+    // sandbox with the worktree's own repository grants (see
+    // `crate::core::git::repair_git`): the reattach already swapped the
+    // `.git` file to a fresh worker-created admin dir, so the config path is
+    // worker-managed -- and whatever a run planted that is still reachable
+    // from it can only execute inside the sandbox, without credentials or
+    // network.
+    let post_repair_git = |args: &[&str], label: &str| -> Result<()> {
+        let mut cmd = crate::core::git::repair_git(config, &meta.worktree_path, &repo)
+            .with_context(|| {
+                format!(
+                    "cannot build the {label} git command for the repaired worktree {}",
+                    meta.worktree_path.display()
+                )
+            })?;
+        cmd.args(args);
+        let out = crate::core::reaper::output_tracked(&mut cmd).with_context(|| {
+            format!(
+                "failed to execute 'git {args:?}' in {}",
+                meta.worktree_path.display()
+            )
+        })?;
+        if !out.status.success() {
+            bail!(
+                "git {args:?} failed in {}: {}",
+                meta.worktree_path.display(),
+                String::from_utf8_lossy(&out.stderr).trim()
+            );
+        }
+        Ok(())
+    };
+    post_repair_git(&["reset", "-q"], "re-index").with_context(|| {
         format!(
             "failed to re-index the repaired worktree {}",
             meta.worktree_path.display()
         )
     })?;
-    git_run(&meta.worktree_path, &["status", "--porcelain"], true).with_context(|| {
+    post_repair_git(&["status", "--porcelain"], "status check").with_context(|| {
         format!(
             "the repaired worktree {} still fails 'git status'",
             meta.worktree_path.display()
@@ -1089,6 +1130,17 @@ mod tests {
 
     #[test]
     fn test_repair_dangling_worktree_base_present_in_private() {
+        // Steps 4/5 of the repair run in the one-command sandbox (the worktree
+        // is a place a run can write), so the harness is not the agent
+        // binary: point the launcher at the built one. The test body touches
+        // the process-global KUBEADP_SANDBOX_LAUNCHER variable, so hold the
+        // guard for the whole body.
+        let _launcher_guard = crate::core::git::test_support::launcher_guard();
+        std::env::set_var(
+            "KUBEADP_SANDBOX_LAUNCHER",
+            crate::core::git::test_support::agent_binary_for_tests(),
+        );
+
         let root = tempfile::tempdir().unwrap();
         // Two tracked files so the repair can show M (modified) and D
         // (deleted tracked) plus ?? (new).
@@ -1116,60 +1168,129 @@ mod tests {
         assert!(worktree_gitdir_dangling(&wt));
 
         let meta = test_meta("job1", "proj", wt.clone(), base_of_job.clone());
-        assert_eq!(
-            repair_worktree(&config, &meta).unwrap(),
-            RepairOutcome::Repaired
-        );
+        let relay_ok = crate::core::git::test_support::one_command_relay_available();
+        let outcome = repair_worktree(&config, &meta);
+        if relay_ok {
+            assert_eq!(outcome.unwrap(), RepairOutcome::Repaired);
+        } else {
+            // This environment cannot run the relay sandbox (no
+            // unprivileged user namespaces, e.g. the CI gate container):
+            // the re-index must refuse at the sandbox boundary; in
+            // production a failed repair stays a best-effort warning
+            // (the job keeps running degraded).
+            let err = outcome.unwrap_err().to_string();
+            assert!(
+                err.contains("re-index"),
+                "the sandboxed re-index must fail at the sandbox boundary in this environment, got: {err}"
+            );
+        }
 
-        // The worktree is valid again and shows the job's real changes.
-        let status = git_stdout_at(&wt, &["status", "--porcelain"]);
+        // The post-repair git commands ran in the one-command sandbox with
+        // the worktree's own repository grants: the policy on disk carries
+        // exactly that and nothing else -- the worktree and its admin dir
+        // writable, the repository's objects/refs/logs writable with its
+        // config/hooks/info read-only, relay-only network, no environment
+        // beyond PATH, no private tmp.
+        let policy_path = crate::core::git::one_command_policy_path(&config.state_root, &wt);
         assert!(
-            status.contains("M file.txt"),
-            "a modified tracked file must show as modified: {status}"
+            policy_path.is_file(),
+            "the sandboxed repair steps must write the one-command policy file"
         );
-        assert!(
-            status.contains("D extra.txt") || status.contains(" D extra.txt"),
-            "a deleted tracked file must show as deleted: {status}"
-        );
-        assert!(
-            status.contains("?? new-file.txt"),
-            "a new file must show as untracked: {status}"
-        );
-        // The on-disk files are byte-identical (untouched by the repair).
-        assert_eq!(
-            fs::read_to_string(wt.join("file.txt")).unwrap(),
-            before_modified
-        );
-        assert_eq!(
-            fs::read_to_string(wt.join("new-file.txt")).unwrap(),
-            "brand new\n"
-        );
-        assert!(!wt.join("extra.txt").exists());
+        let pol: crate::sandbox::SandboxPolicy =
+            serde_json::from_str(&std::fs::read_to_string(&policy_path).unwrap()).unwrap();
+        let mut rw: Vec<String> = pol
+            .rw
+            .iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect();
+        rw.sort();
+        let ro: Vec<String> = pol
+            .ro
+            .iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect();
+        let admin = repo.join("worktrees").join("job1");
+        for granted in [
+            wt.to_string_lossy().to_string(),
+            admin.to_string_lossy().to_string(),
+            repo.join("objects").to_string_lossy().to_string(),
+            repo.join("refs").to_string_lossy().to_string(),
+            repo.join("logs").to_string_lossy().to_string(),
+        ] {
+            assert!(
+                rw.contains(&granted),
+                "the repair policy must grant {granted} writable: {rw:?}"
+            );
+        }
+        for granted in [
+            repo.join("config").to_string_lossy().to_string(),
+            repo.join("hooks").to_string_lossy().to_string(),
+            repo.join("info").to_string_lossy().to_string(),
+        ] {
+            assert!(
+                ro.contains(&granted),
+                "the repair policy must grant {granted} read-only: {ro:?}"
+            );
+            assert!(
+                !rw.contains(&granted),
+                "the repair policy must not grant {granted} writable"
+            );
+        }
+        assert_eq!(pol.net, "relay");
+        assert_eq!(pol.env_allow, vec!["PATH".to_string()]);
+        assert!(pol.tmp.is_empty());
 
-        // The new admin dir lives in the private repo under the job id and
-        // survives a prune (the gitdir pair is consistent).
-        let new_gitdir = gitdir_target(&wt).unwrap();
-        assert!(
-            new_gitdir.starts_with(repo.to_str().unwrap()),
-            "got {new_gitdir}"
-        );
-        assert!(new_gitdir.ends_with("worktrees/job1"), "got {new_gitdir}");
-        git_run(&repo, &["worktree", "prune"], true).unwrap();
-        assert!(
-            Path::new(&new_gitdir).exists(),
-            "prune must keep the repaired worktree"
-        );
-        let list = git_stdout_at(&repo, &["worktree", "list"]);
-        assert!(list.contains(wt.to_str().unwrap()));
-        // HEAD is the job's base commit (detached).
-        assert_eq!(head_sha(&wt), base_of_job);
+        if relay_ok {
+            // The worktree is valid again and shows the job's real changes.
+            let status = git_stdout_at(&wt, &["status", "--porcelain"]);
+            assert!(
+                status.contains("M file.txt"),
+                "a modified tracked file must show as modified: {status}"
+            );
+            assert!(
+                status.contains("D extra.txt") || status.contains(" D extra.txt"),
+                "a deleted tracked file must show as deleted: {status}"
+            );
+            assert!(
+                status.contains("?? new-file.txt"),
+                "a new file must show as untracked: {status}"
+            );
+            // The on-disk files are byte-identical (untouched by the repair).
+            assert_eq!(
+                fs::read_to_string(wt.join("file.txt")).unwrap(),
+                before_modified
+            );
+            assert_eq!(
+                fs::read_to_string(wt.join("new-file.txt")).unwrap(),
+                "brand new\n"
+            );
+            assert!(!wt.join("extra.txt").exists());
 
-        // Idempotence: repairing a healthy worktree is a no-op.
-        assert_eq!(
-            repair_worktree(&config, &meta).unwrap(),
-            RepairOutcome::Healthy
-        );
-        assert_eq!(gitdir_target(&wt).unwrap(), new_gitdir);
+            // The new admin dir lives in the private repo under the job id and
+            // survives a prune (the gitdir pair is consistent).
+            let new_gitdir = gitdir_target(&wt).unwrap();
+            assert!(
+                new_gitdir.starts_with(repo.to_str().unwrap()),
+                "got {new_gitdir}"
+            );
+            assert!(new_gitdir.ends_with("worktrees/job1"), "got {new_gitdir}");
+            git_run(&repo, &["worktree", "prune"], true).unwrap();
+            assert!(
+                Path::new(&new_gitdir).exists(),
+                "prune must keep the repaired worktree"
+            );
+            let list = git_stdout_at(&repo, &["worktree", "list"]);
+            assert!(list.contains(wt.to_str().unwrap()));
+            // HEAD is the job's base commit (detached).
+            assert_eq!(head_sha(&wt), base_of_job);
+
+            // Idempotence: repairing a healthy worktree is a no-op.
+            assert_eq!(
+                repair_worktree(&config, &meta).unwrap(),
+                RepairOutcome::Healthy
+            );
+            assert_eq!(gitdir_target(&wt).unwrap(), new_gitdir);
+        }
     }
 
     #[test]
@@ -1177,6 +1298,14 @@ mod tests {
         // The job's base is an OLD commit: the private repo was populated
         // shallowly with the current tip only, so it lacks the base -- but
         // the source still has it. Repair must fetch the EXACT SHA.
+        // Steps 4/5 run in the one-command sandbox: point the launcher at
+        // the built agent binary and hold the guard for the whole body.
+        let _launcher_guard = crate::core::git::test_support::launcher_guard();
+        std::env::set_var(
+            "KUBEADP_SANDBOX_LAUNCHER",
+            crate::core::git::test_support::agent_binary_for_tests(),
+        );
+
         let root = tempfile::tempdir().unwrap();
         let (src, config) = make_workspace_source(root.path(), 3, false);
         let base_of_job = git_stdout_at(&src, &["rev-parse", "HEAD^^"]);
@@ -1193,18 +1322,30 @@ mod tests {
         let wt = make_dangling_job_wt(&config, &src, &base_of_job, "job1");
 
         let meta = test_meta("job1", "proj", wt.clone(), base_of_job.clone());
-        assert_eq!(
-            repair_worktree(&config, &meta).unwrap(),
-            RepairOutcome::Repaired
-        );
-        assert!(
-            ref_exists(&repo, &base_of_job),
-            "repair must have fetched the missing base SHA from the source"
-        );
-        let status = git_stdout_at(&wt, &["status", "--porcelain"]);
-        assert!(status.contains("M file.txt"), "got: {status}");
-        assert!(status.contains("?? new-file.txt"), "got: {status}");
-        assert_eq!(head_sha(&wt), base_of_job);
+        let relay_ok = crate::core::git::test_support::one_command_relay_available();
+        let outcome = repair_worktree(&config, &meta);
+        if relay_ok {
+            assert_eq!(outcome.unwrap(), RepairOutcome::Repaired);
+            assert!(
+                ref_exists(&repo, &base_of_job),
+                "repair must have fetched the missing base SHA from the source"
+            );
+            let status = git_stdout_at(&wt, &["status", "--porcelain"]);
+            assert!(status.contains("M file.txt"), "got: {status}");
+            assert!(status.contains("?? new-file.txt"), "got: {status}");
+            assert_eq!(head_sha(&wt), base_of_job);
+        } else {
+            // This environment cannot run the relay sandbox (no
+            // unprivileged user namespaces, e.g. the CI gate container):
+            // the re-index must refuse at the sandbox boundary; in
+            // production a failed repair stays a best-effort warning
+            // (the job keeps running degraded).
+            let err = outcome.unwrap_err().to_string();
+            assert!(
+                err.contains("re-index"),
+                "the sandboxed re-index must fail at the sandbox boundary in this environment, got: {err}"
+            );
+        }
     }
 
     #[test]

@@ -287,6 +287,112 @@ impl SandboxPolicy {
         }
     }
 
+    /// Builds the policy for ONE worker-side git command in a place a run can
+    /// write (a job worktree, a session workdir) after the run's own policy is
+    /// gone or the command is a worker-side probe of such a place: the
+    /// worktree and its git dir are readable, nothing else is writable, there
+    /// is no private tmp, the environment carries nothing but `PATH`, and the
+    /// network is relay-only. A filter, fsmonitor or hook a run planted in
+    /// the repository's config can then execute -- if at all -- only inside
+    /// this sandbox (no credentials, no network, no writes), never at worker
+    /// privilege.
+    ///
+    /// `dir` is the worktree (or checkout) the command runs in; `gitdir` is
+    /// its git admin dir (the target of the worktree's `.git` file, or its
+    /// `.git` directory), or `None` when it cannot be resolved (the command
+    /// then fails cleanly inside the sandbox with "not a git repository").
+    /// The jobs root and the sessions root are added to `hide` so the probe
+    /// cannot read any other run's worktree; the `ro` grants for `dir` and
+    /// `gitdir` take precedence for the probed place itself.
+    ///
+    /// When `gitdir` names a linked worktree's admin dir, the COMMON
+    /// repository it points at (its `commondir`, usually the parent private
+    /// repo) is granted read-only too: git resolves the worktree's objects,
+    /// refs and config through the common dir, so a read command such as
+    /// `git diff` needs them even though they live in the run's own
+    /// (planted) repository.
+    ///
+    /// `repo` names the private bare repository the worktree belongs to --
+    /// the repair flow, whose post-repair re-index must write: the place is
+    /// then readable AND writable, as is the worktree's own admin dir
+    /// (`worktrees/<id>`), and the private repository gets exactly what a job
+    /// gets for its own repository (see `project_repo_grants` in
+    /// `core::runner`): objects, refs, logs and packed-refs writable, and the
+    /// repo config, hooks and info read-only. Nothing beyond that is granted.
+    pub fn for_one_command(dir: &Path, gitdir: Option<&Path>, repo: Option<&Path>) -> Self {
+        let mut policy = SandboxPolicy {
+            agent_id: Some("one-command".to_string()),
+            tmp: String::new(),
+            env_allow: vec!["PATH".to_string()],
+            net: "relay".to_string(),
+            ..Default::default()
+        };
+        policy.rw.clear();
+        policy.shared_rw.clear();
+        if let Some(repo) = repo {
+            // The repair flow: the re-index `git reset` writes the index and
+            // the worktree's reflog, so the worktree and its admin dir are
+            // writable as well, with the repository's rw/ro split of a job's
+            // own repository (see the doc comment).
+            policy.rw.push(dir.to_path_buf());
+            if let Some(g) = gitdir {
+                policy.rw.push(g.to_path_buf());
+            }
+            policy.rw.push(repo.join("objects"));
+            policy.rw.push(repo.join("refs"));
+            policy.rw.push(repo.join("logs"));
+            if repo.join("packed-refs").is_file() {
+                policy.rw.push(repo.join("packed-refs"));
+            }
+            for sub in ["config", "hooks", "info"] {
+                policy.ro.push(repo.join(sub));
+            }
+        } else {
+            policy.ro.push(dir.to_path_buf());
+            if let Some(g) = gitdir {
+                if g != dir {
+                    policy.ro.push(g.to_path_buf());
+                }
+                let common = common_repo_for_gitdir(g);
+                for sub in ["objects", "refs", "config", "hooks", "info"] {
+                    policy.ro.push(common.join(sub));
+                }
+                if common.join("packed-refs").is_file() {
+                    policy.ro.push(common.join("packed-refs"));
+                }
+            }
+        }
+        let workspace_root = default_workspace_root();
+        policy = policy
+            .with_hidden_path(Some(&workspace_root.join(default_jobs_dir_name())))
+            .with_hidden_path(Some(
+                &workspace_root.join(crate::core::config::SESSIONS_DIR_NAME),
+            ));
+        policy.hide_agent_credentials()
+    }
+}
+
+/// The common repository of a linked worktree's admin dir: the target of the
+/// admin dir's `commondir` file (usually `..`, the private bare repo), or the
+/// admin dir itself when there is no `commondir` (a plain repository). A
+/// missing or unreadable target falls back to the admin dir: the grant is
+/// then simply unreadable and git reports the underlying problem inside the
+/// sandbox.
+fn common_repo_for_gitdir(gitdir: &Path) -> PathBuf {
+    let cd = gitdir.join("commondir");
+    if let Ok(rel) = std::fs::read_to_string(&cd) {
+        let rel = rel.trim();
+        if !rel.is_empty() {
+            let p = gitdir.join(rel);
+            if p.is_dir() {
+                return p.canonicalize().unwrap_or(p);
+            }
+        }
+    }
+    gitdir.to_path_buf()
+}
+
+impl SandboxPolicy {
     /// Validates the policy and its grants.
     /// Fails closed (returns Err) if:
     /// - `net` is not one of the accepted values (`host`, `shared`, `relay`).
@@ -1975,5 +2081,150 @@ mod tests {
         let with_root = base.clone().with_program_ro_paths(Path::new("/opencode"));
         assert!(with_root.ro.contains(&PathBuf::from("/opencode")));
         assert!(!with_root.ro.contains(&PathBuf::from("/")));
+    }
+
+    /// A linked job worktree: its admin dir under the private repo, whose
+    /// `commondir` points back at the repo.
+    fn one_command_fixture() -> tempfile::TempDir {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path().join(".agent-repos").join("proj");
+        let admin = repo.join("worktrees").join("job1");
+        std::fs::create_dir_all(&admin).unwrap();
+        // A real linked-worktree admin dir sits at `<repo>/worktrees/<id>`,
+        // so its commondir points two levels up at the repository.
+        std::fs::write(admin.join("commondir"), "../..\n").unwrap();
+        std::fs::create_dir_all(repo.join("objects")).unwrap();
+        std::fs::create_dir_all(repo.join("refs")).unwrap();
+        let wt = tmp.path().join(".agent-jobs").join("proj").join("job1");
+        std::fs::create_dir_all(&wt).unwrap();
+        tmp
+    }
+
+    #[test]
+    fn test_for_one_command_read_only_shape() {
+        let tmp = one_command_fixture();
+        let wt = tmp.path().join(".agent-jobs").join("proj").join("job1");
+        let admin = tmp
+            .path()
+            .join(".agent-repos")
+            .join("proj")
+            .join("worktrees")
+            .join("job1");
+        let repo = tmp.path().join(".agent-repos").join("proj");
+
+        let p = SandboxPolicy::for_one_command(&wt, Some(&admin), None);
+        assert!(p.rw.is_empty(), "a read probe must grant nothing writable");
+        assert!(p.shared_rw.is_empty());
+        assert!(p.tmp.is_empty());
+        assert_eq!(p.env_allow, vec!["PATH".to_string()]);
+        assert_eq!(p.net, "relay");
+        assert!(
+            p.hide
+                .iter()
+                .any(|h| h.to_string_lossy().ends_with(".agent-jobs")),
+            "the jobs root must be hidden: {:?}",
+            p.hide
+        );
+        assert!(
+            p.hide
+                .iter()
+                .any(|h| h.to_string_lossy().ends_with("sessions")),
+            "the sessions root must be hidden: {:?}",
+            p.hide
+        );
+        // The probed place itself stays readable through the hide...
+        assert!(p.ro.contains(&wt));
+        assert!(p.ro.contains(&admin));
+        // ...and the common repository's git data (resolved through the
+        // admin dir's commondir) is readable, because `git diff` in the
+        // worktree resolves its objects, refs and config through it.
+        let ro: Vec<String> =
+            p.ro.iter()
+                .map(|x| x.to_string_lossy().into_owned())
+                .collect();
+        for sub in ["objects", "refs", "config", "hooks", "info"] {
+            assert!(
+                ro.contains(&repo.join(sub).to_string_lossy().into_owned()),
+                "the common repo's {sub} must be readable: {ro:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_for_one_command_plain_checkout_needs_no_common_dir() {
+        // A session workdir (a plain checkout, `.git` IS the repo): the
+        // common dir is the gitdir itself, so no extra grants appear.
+        let tmp = one_command_fixture();
+        let wt = tmp.path().join(".agent-jobs").join("proj").join("job1");
+        let dotgit = wt.join(".git");
+        std::fs::create_dir_all(&dotgit).unwrap();
+
+        let p = SandboxPolicy::for_one_command(&wt, Some(&dotgit), None);
+        let ro: Vec<PathBuf> = p.ro.clone();
+        assert!(ro.contains(&wt));
+        assert!(ro.contains(&dotgit));
+        // Every ro entry is the default system paths, the place itself or
+        // below it (plus nothing from the fixture's private repo, which has
+        // no link here).
+        let default_ro = SandboxPolicy::default().ro;
+        for entry in &ro {
+            assert!(
+                entry == &wt || entry.starts_with(&dotgit) || default_ro.contains(entry),
+                "unexpected ro grant {entry:?} for a plain checkout"
+            );
+        }
+    }
+
+    #[test]
+    fn test_for_one_command_repair_shape() {
+        let tmp = one_command_fixture();
+        let wt = tmp.path().join(".agent-jobs").join("proj").join("job1");
+        let admin = tmp
+            .path()
+            .join(".agent-repos")
+            .join("proj")
+            .join("worktrees")
+            .join("job1");
+        let repo = tmp.path().join(".agent-repos").join("proj");
+
+        let p = SandboxPolicy::for_one_command(&wt, Some(&admin), Some(&repo));
+        // The re-index `git reset` writes the index (admin dir) and may
+        // update reflogs (repo logs); objects and refs stay writable as for
+        // a job's own repository -- and the repo's config/hooks/info are
+        // readable but never writable (a planted hook or filter can only
+        // execute inside the sandbox, never be rewritten by the repair).
+        assert!(p.rw.contains(&wt));
+        assert!(p.rw.contains(&admin));
+        assert!(p.rw.contains(&repo.join("objects")));
+        assert!(p.rw.contains(&repo.join("refs")));
+        assert!(p.rw.contains(&repo.join("logs")));
+        for sub in ["config", "hooks", "info"] {
+            assert!(p.ro.contains(&repo.join(sub)));
+            assert!(!p.rw.contains(&repo.join(sub)));
+        }
+        assert!(!p.rw.contains(&repo.join("config")));
+        assert_eq!(p.net, "relay");
+        assert_eq!(p.env_allow, vec!["PATH".to_string()]);
+    }
+
+    #[test]
+    fn test_for_one_command_missing_gitdir_grants_nothing_extra() {
+        let tmp = one_command_fixture();
+        let wt = tmp.path().join(".agent-jobs").join("proj").join("job1");
+        let repo = tmp.path().join(".agent-repos").join("proj");
+        let p = SandboxPolicy::for_one_command(&wt, None, None);
+        assert!(p.ro.contains(&wt));
+        // Without a resolvable gitdir nothing from the fixture's private
+        // repository may be granted (the command fails cleanly inside the
+        // sandbox with "not a git repository").
+        let ro: Vec<String> =
+            p.ro.iter()
+                .map(|x| x.to_string_lossy().into_owned())
+                .collect();
+        assert!(
+            ro.iter()
+                .all(|s| !s.starts_with(repo.to_string_lossy().as_ref())),
+            "no gitdir: the repository must not be granted: {ro:?}"
+        );
     }
 }

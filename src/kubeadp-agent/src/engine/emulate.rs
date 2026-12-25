@@ -764,16 +764,30 @@ impl EmulatingEngine {
     ) -> Result<(), EngineError> {
         // The summarise runs `git log`/`git status` in the run's worktree, so
         // it must run in the run's sandbox; the pre-compact checkpoint uses the
-        // same policy. A gone policy refuses the compact (never run plain).
-        let config = self.config().ok_or_else(|| {
-            EngineError::Internal("no worker config attached to the emulator".to_string())
-        })?;
-        let policy_path =
-            run_worktree_policy(&config, run).map_err(|e| EngineError::Internal(e.to_string()))?;
-        let policy = policy_path.as_deref();
-        let _ = revert::take_checkpoint(run, policy, "compact-before");
-        let summary = compact::summarise_and_write(run, policy, None, instructions, "action")
-            .map_err(|e| EngineError::Internal(e.to_string()))?;
+        // same policy. With an attached config a gone policy file refuses the
+        // compact (the worktree is run-owned and the policy is the only guard
+        // for a job; sessions are always run-owned). A wrapper without an
+        // attached config (test/registry usage) runs the same calls WITHOUT a
+        // policy: safe by the place-based guard -- in a place a run can write
+        // the one-command sandbox applies (see
+        // `crate::core::git::worktree_git_command`), elsewhere hardened git
+        // runs on a tree no run can write. The restart below is best-effort.
+        let config = self.config();
+        let summary = match &config {
+            Some(cfg) => {
+                let policy_path = run_worktree_policy(cfg, run)
+                    .map_err(|e| EngineError::Internal(e.to_string()))?;
+                let policy = policy_path.as_deref();
+                let _ = revert::take_checkpoint(run, policy, "compact-before");
+                compact::summarise_and_write(run, policy, None, instructions, "action")
+                    .map_err(|e| EngineError::Internal(e.to_string()))
+            }
+            None => {
+                let _ = revert::take_checkpoint(run, None, "compact-before");
+                compact::summarise_and_write(run, None, None, instructions, "action")
+                    .map_err(|e| EngineError::Internal(e.to_string()))
+            }
+        }?;
 
         match run.kind {
             RunKind::Job => {
@@ -2007,6 +2021,16 @@ mod tests {
             continuation_count: 0,
         };
         source.insert_new(&state_root, None).unwrap();
+        // The fork reads the source's uncommitted state in the source's
+        // sandbox (the policy-gone check refuses a gone policy), so the
+        // fixture source job needs its policy file: the for_job shape plus
+        // the repo rw grant (the worktree's admin dir lives in the repo).
+        crate::core::git::test_support::write_job_policy_file_for_tests(
+            &state_root,
+            job_id,
+            &src,
+            Some(&repo),
+        );
 
         let config = crate::core::config::Config {
             state_root,
@@ -2028,9 +2052,19 @@ mod tests {
     /// A job fork builds a REAL git worktree on `agent-run/<id>` at the source
     /// HEAD and carries the source's uncommitted state (tracked diff + untracked
     /// files) over; it also writes a finished/idle job record.
+    // The launcher guard deliberately spans the awaited fixture: it
+    // serializes the process-global KUBEADP_SANDBOX_LAUNCHER env against the
+    // other launcher tests (which may remove the variable mid-run).
+    #[allow(clippy::await_holding_lock)]
     #[tokio::test]
     async fn emulated_fork_of_a_job_creates_a_git_worktree_and_job_record() {
         use crate::core::job::{JobMetadata, JobStatus};
+
+        // The fork reads the source's uncommitted state through the source's
+        // sandbox: point the launcher at the built agent binary and hold the
+        // guard for the whole body.
+        let _launcher_guard = crate::core::git::test_support::launcher_guard();
+        crate::core::git::test_support::point_launcher_at_agent_binary_for_tests();
 
         let (runs, engine, _tmp, state_root, src, repo, src_head) =
             fork_job_fixture("r-fork").await;
@@ -2125,8 +2159,17 @@ mod tests {
 
     /// A commit on the fork's branch lands on the fork only: the source
     /// worktree, its branch and its uncommitted state are untouched.
+    // The launcher guard deliberately spans the awaited fixture (see the
+    // first fork test above).
+    #[allow(clippy::await_holding_lock)]
     #[tokio::test]
     async fn emulated_fork_commit_is_isolated_from_the_source() {
+        // The fork reads the source's uncommitted state through the source's
+        // sandbox: point the launcher at the built agent binary and hold the
+        // guard for the whole body.
+        let _launcher_guard = crate::core::git::test_support::launcher_guard();
+        crate::core::git::test_support::point_launcher_at_agent_binary_for_tests();
+
         let (_runs, engine, _tmp, _state_root, src, repo, src_head) =
             fork_job_fixture("r-fork").await;
         std::fs::write(src.join("a.txt"), "a\nforked\n").unwrap();
@@ -2195,9 +2238,18 @@ mod tests {
 
     /// `clean <fork> --force` removes the fork worktree and its branch, and the
     /// source job's worktree, branch and record survive.
+    // The launcher guard deliberately spans the awaited fixture (see the
+    // first fork test above).
+    #[allow(clippy::await_holding_lock)]
     #[tokio::test]
     async fn emulated_fork_clean_removes_only_the_fork() {
         use crate::core::job::JobMetadata;
+
+        // The fork reads the source's uncommitted state through the source's
+        // sandbox: point the launcher at the built agent binary and hold the
+        // guard for the whole body.
+        let _launcher_guard = crate::core::git::test_support::launcher_guard();
+        crate::core::git::test_support::point_launcher_at_agent_binary_for_tests();
 
         let (_runs, engine, _tmp, state_root, src, repo, _src_head) =
             fork_job_fixture("r-fork").await;
@@ -2263,9 +2315,18 @@ mod tests {
 
     /// A job whose worktree is not a git worktree cannot be forked as a job: a
     /// clear, actionable error.
+    // The launcher guard deliberately spans the awaited fork (see the first
+    // fork test above).
+    #[allow(clippy::await_holding_lock)]
     #[tokio::test]
     async fn emulated_fork_of_a_non_git_source_is_an_error() {
         use crate::core::job::{JobMetadata, JobStatus};
+
+        // The fork's source-read runs in the source's sandbox (it must fail
+        // with the non-git error, not a launcher one): point the launcher at
+        // the built agent binary and hold the guard for the whole body.
+        let _launcher_guard = crate::core::git::test_support::launcher_guard();
+        crate::core::git::test_support::point_launcher_at_agent_binary_for_tests();
 
         let tmp = tempfile::tempdir().unwrap();
         let state_root = tmp.path().to_path_buf();
@@ -2314,6 +2375,14 @@ mod tests {
             continuation_count: 0,
         };
         source.insert_new(&state_root, None).unwrap();
+        // The fork must pass the source's policy-gone check to reach the
+        // non-git refusal: give the plain source its (repo-less) policy file.
+        crate::core::git::test_support::write_job_policy_file_for_tests(
+            &state_root,
+            "r-plain",
+            &src,
+            None,
+        );
 
         let runs = Arc::new(EngineRunRegistry::default());
         let calls: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));

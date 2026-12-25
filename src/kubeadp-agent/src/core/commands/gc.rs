@@ -1520,6 +1520,12 @@ mod tests {
 
     #[test]
     fn test_prune_single_job_keeps_worktree_with_ignored_file_when_git_remove_fails() {
+        // The dirt check and the worktree removal run the job's git through
+        // the job sandbox: point the launcher at the built agent binary and
+        // hold the guard for the whole body.
+        let _launcher_guard = crate::core::git::test_support::launcher_guard();
+        crate::core::git::test_support::point_launcher_at_agent_binary_for_tests();
+
         let temp_dir = tempdir().unwrap();
         let ws_dir = temp_dir.path().join("ws");
         let state_dir = temp_dir.path().join("state");
@@ -1572,6 +1578,12 @@ mod tests {
             ..make_test_job("keptjob", "myrepo", Utc::now(), JobStatus::Done)
         };
         job.save(&state_dir).unwrap();
+        crate::core::git::test_support::write_job_policy_file_for_tests(
+            &state_dir,
+            "keptjob",
+            &wt,
+            Some(&repo_dir),
+        );
         let log_path = JobMetadata::log_path(&state_dir, "keptjob");
         fs::create_dir_all(log_path.parent().unwrap()).unwrap();
         fs::write(&log_path, "kept job log").unwrap();
@@ -1636,6 +1648,12 @@ mod tests {
 
     #[test]
     fn test_prune_single_job_sweeps_empty_leftover_when_git_remove_fails() {
+        // The dirt check and the worktree removal run the job's git through
+        // the job sandbox: point the launcher at the built agent binary and
+        // hold the guard for the whole body.
+        let _launcher_guard = crate::core::git::test_support::launcher_guard();
+        crate::core::git::test_support::point_launcher_at_agent_binary_for_tests();
+
         let temp_dir = tempdir().unwrap();
         let ws_dir = temp_dir.path().join("ws");
         let state_dir = temp_dir.path().join("state");
@@ -1696,6 +1714,12 @@ mod tests {
             ..make_test_job("shelljob", "myrepo", Utc::now(), JobStatus::Done)
         };
         job.save(&state_dir).unwrap();
+        crate::core::git::test_support::write_job_policy_file_for_tests(
+            &state_dir,
+            "shelljob",
+            &wt,
+            Some(&repo_dir),
+        );
         let log_path = JobMetadata::log_path(&state_dir, "shelljob");
         fs::create_dir_all(log_path.parent().unwrap()).unwrap();
         fs::write(&log_path, "shell job log").unwrap();
@@ -2242,6 +2266,12 @@ mod tests {
 
     #[test]
     fn test_gc_dry_run_deletes_nothing() {
+        // The dirt check runs the job's git through the job sandbox: point
+        // the launcher at the built agent binary and hold the guard for the
+        // whole body.
+        let _launcher_guard = crate::core::git::test_support::launcher_guard();
+        crate::core::git::test_support::point_launcher_at_agent_binary_for_tests();
+
         let temp_dir = tempdir().unwrap();
         let state_dir = temp_dir.path().join("state");
         let ws_dir = temp_dir.path().join("ws");
@@ -2289,6 +2319,12 @@ mod tests {
         )
         .unwrap();
         job.save(&state_dir).unwrap();
+        crate::core::git::test_support::write_job_policy_file_for_tests(
+            &state_dir,
+            "dryrunjob",
+            &job.worktree_path,
+            Some(&repo_dir),
+        );
 
         let log_dir = JobMetadata::log_dir(&state_dir);
         fs::create_dir_all(&log_dir).unwrap();
@@ -2345,6 +2381,12 @@ mod tests {
 
     #[test]
     fn test_gc_skips_dirty_worktree_and_unpushed_branch() {
+        // The dirt checks run the jobs' git through the job sandbox: point
+        // the launcher at the built agent binary and hold the guard for the
+        // whole body.
+        let _launcher_guard = crate::core::git::test_support::launcher_guard();
+        crate::core::git::test_support::point_launcher_at_agent_binary_for_tests();
+
         let temp_dir = tempdir().unwrap();
         let state_dir = temp_dir.path().join("state");
         let ws_dir = temp_dir.path().join("ws");
@@ -2391,6 +2433,12 @@ mod tests {
             ..make_test_job("j-dirty", "myrepo", old_time, JobStatus::Done)
         };
         job_dirty.save(&state_dir).unwrap();
+        crate::core::git::test_support::write_job_policy_file_for_tests(
+            &state_dir,
+            "j-dirty",
+            &wt_dirty,
+            Some(&repo_dir),
+        );
 
         // Job 2: Unpushed branch (clean worktree, but branch has unpushed commit)
         let wt_unpushed = ws_dir.join("wt_unpushed");
@@ -2414,6 +2462,12 @@ mod tests {
             ..make_test_job("j-unpushed", "myrepo", old_time, JobStatus::Done)
         };
         job_unpushed.save(&state_dir).unwrap();
+        crate::core::git::test_support::write_job_policy_file_for_tests(
+            &state_dir,
+            "j-unpushed",
+            &wt_unpushed,
+            Some(&repo_dir),
+        );
 
         // Job 3: Completely clean job (should be pruned)
         let wt_clean = ws_dir.join("wt_clean");
@@ -2426,6 +2480,12 @@ mod tests {
             ..make_test_job("j-clean", "myrepo", old_time, JobStatus::Done)
         };
         job_clean.save(&state_dir).unwrap();
+        crate::core::git::test_support::write_job_policy_file_for_tests(
+            &state_dir,
+            "j-clean",
+            &wt_clean,
+            Some(&repo_dir),
+        );
 
         let args = GcArgs {
             older_than: Some("14d".to_string()),

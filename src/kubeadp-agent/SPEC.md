@@ -1734,14 +1734,25 @@ command verbatim; empty element = `.`; fallback
 Every git command the worker runs in a run's own worktree -- a job's worktree
 (commit, the selection helpers, diff, export, the gc/clean dirty check and
 worktree removal) or a session's workdir (the emulated checkpoint, revert,
-unrevert and compact) -- is built by `worktree_git_command`. When the policy
-file of the run that owns the worktree exists (the job's
-`<state_root>/logs/<job_id>.policy.json`, or the session's
-`<state_root>/logs/session-policy-<sanitized-workdir>.policy.json`), the
-command is wrapped in that run's sandbox (`<kubeadp-agent> sandbox-exec
---policy <file> -- git ...`); when it is missing the command is a hard error:
-a git command in a worktree a run can write must never run without that run's
-sandbox.
+unrevert and compact) -- is built by `worktree_git_command`. The guard is
+PLACE-based, not time-based: a place a run can write is any directory below
+the jobs root (`<workspace_root>/<jobs_dir_name>`, where job worktrees live)
+or below the sessions root (`<workspace_root>/sessions`, where session
+workdirs live). In such a place, a worker-side git command runs only inside a
+sandbox, whatever its state:
+
+- While the run's own policy file exists (the job's
+  `<state_root>/logs/<job_id>.policy.json`, or the session's
+  `<state_root>/logs/session-policy-<sanitized-workdir>.policy.json`), the
+  command is wrapped in THAT run's sandbox (`<kubeadp-agent> sandbox-exec
+  --policy <file> -- git ...`).
+- Once the policy file is gone (the run finished, retention cleaned it), the
+  command is wrapped in the ONE-COMMAND sandbox (below) -- the same guard,
+  with the run-specific grants removed. There is no window in which a
+  place a run can write is guarded only by the run still being alive.
+- In a place no run can write (a private repository, a source checkout, a
+  verified external worktree), the guarded plain command (`hardened_git`)
+  runs.
 
 The sandbox is required here, not only for the engine, because git executes
 programs defined in repository scope: clean/smudge filters
@@ -1769,14 +1780,14 @@ computed by git's built-in diff (`--no-ext-diff --no-textconv`), so a
 repository config defines one.
 
 All other worker-side git is built by `hardened_git(dir)`, which REFUSES to
-run at worker privilege in a directory a run can write: a job worktree whose
-job's policy file exists, or any directory a session currently owns (its
-session policy file exists). A directory a run can write is where the run can
-plant a `.git` file, per-worktree config or repository config, so the refusal
-is about who can write, not about which git subcommand runs. The safe forms
-are the only forms:
+run at worker privilege in a place a run can write (below the jobs root or
+the sessions root) -- ALWAYS, whether or not a policy file is present there.
+A place a run can write is where the run can plant a `.git` file,
+per-worktree config or repository config, so the refusal is about the PLACE,
+not about the run's lifecycle. The safe forms are the only forms:
 
-- `worktree_git_command` (the run's sandbox) for git in a run's live
+- `worktree_git_command` (the run's sandbox, or the one-command sandbox
+  below when the run's policy file is gone) for git in a run's
   worktree/workdir.
 - `fresh_worktree_git` -- the exception for a run's worktree in which NO run
   has started yet: the worker creating the worktree and preparing its initial
@@ -1785,17 +1796,49 @@ are the only forms:
   the run could plant exists yet; the moment the run starts, the sandbox
   applies. The flows that use it are start and contexts.
 - `session_owned_git` for a project checkout a session can write: the
-  owning session's sandbox while its policy file exists, the guarded plain
-  command otherwise (no owning session can write the checkout).
-- `hardened_git_unguarded` -- only for the inert worktree-gitdir
-  consistency probes (`rev-parse --git-dir` / `--git-common-dir`), which the
-  repair path runs for live and finished worktrees alike and which execute
-  no repository program. Never a command that runs a filter, hook, fsmonitor,
-  gpg program or ext transport.
+  owning session's sandbox while its policy file exists, the one-command
+  sandbox for a finished session's workdir (a place a run can write), the
+  guarded plain command for a checkout no session owns.
+- `one_command_git` -- the one-command sandbox for a single worker-side git
+  command in a place a run can write after the run's own policy is gone (or
+  for a worker-side probe of such a place). The policy (written to
+  `<state_root>/logs/one-command-<sanitized-path>.policy.json`, overwritten
+  per use) grants exactly the command's need and nothing else: the worktree
+  (or checkout) and its git admin dir readable -- and, for a linked
+  worktree, the COMMON repository its admin dir points at (its `commondir`,
+  usually the parent private repo) readable as well, because git resolves
+  the worktree's objects, refs and config through the common dir -- nothing
+  writable, no private tmp, an environment carrying nothing but `PATH`, and
+  relay-only network. The jobs root and the sessions root are added to the
+  policy's hidden paths (so the command cannot read any other run's
+  worktree; the grants for the probed place itself take precedence), and the
+  agent credentials stay hidden. A filter, fsmonitor or hook a run planted
+  in the repository can then execute -- if at all -- only inside this
+  sandbox: no credentials, no network, no writes. It is never at worker
+  privilege. The same one-command wrap (argv and policy) is used by the
+  worktree-gitdir consistency probes, which in a place a run can write read
+  the `.git` file and config a run can write and therefore run sandboxed
+  like any other command (the unguarded probe form is gone).
+- `repair_git` -- the one-command sandbox EXTENDED for the post-repair steps
+  of a reattached job worktree (the re-index `git reset` and the verification
+  `git status`): the worktree and its own admin dir (`worktrees/<id>`) are
+  then readable AND writable, and the private repository gets exactly what a
+  job gets for its own repository -- `objects`, `refs`, `logs` and
+  `packed-refs` writable, `config`, `hooks` and `info` read-only -- with the
+  same no-private-tmp, `PATH`-only, relay-only-network, hidden-roots shape.
+  By the time it runs, the reattach has already swapped the worktree's
+  `.git` file to a fresh worker-created admin dir, so the repository's
+  config path is worker-managed; whatever a run planted that is still
+  reachable from it executes only inside this sandbox. A repair that fails
+  stays a warning with a degraded worktree (best-effort, never a request
+  failure).
 
-An external `--from-worktree` worktree must lie outside of everything a run
-can write (`assert_worktree_run_unwritable` refuses otherwise); base-ref
-resolution on a verified external worktree keeps the guarded plain command.
+An external `--from-worktree` worktree may lie in a place a run can write
+only if the run that owns it is FINISHED: `assert_worktree_adoptable`
+refuses the adoption while the owning policy file still exists (a live run
+may not have its worktree taken over), and the read of a finished worktree
+goes through the one-command sandbox. Base-ref resolution on an external
+worktree outside of all run-writable places keeps the guarded plain command.
 The remaining worker-side git in a run-writable tree is governed by the
 sandbox rule, per case:
 
@@ -1809,9 +1852,12 @@ sandbox rule, per case:
   run's workdir under `run_worktree_policy` (a job's worktree under the jobs
   directory is guarded by the job's policy; a session's workdir by the
   session's policy, which is written at a path derivable from the state root
-  and workdir for the engine layer). A gone policy refuses the operation
-  (never plain git); the per-turn checkpoint is best-effort, so a gone policy
-  simply skips it.
+  and workdir for the engine layer). With an attached worker config a gone
+  policy refuses the operation (never plain git); the per-turn checkpoint is
+  best-effort, so a gone policy simply skips it. A wrapper without an
+  attached config (test/registry usage) runs the same calls WITHOUT a
+  policy: the place-based guard still applies (one-command sandbox in a
+  run-writable place, hardened git elsewhere).
 - **The gc/clean dirty check and worktree removal** (`git status`, `git
   worktree remove` without `--force`) run in the job's sandbox while its
   policy file exists. A gone policy means the worktree cannot be proven
@@ -1825,6 +1871,11 @@ sandbox rule, per case:
 - **The read-only status of a finished job** (memory retention) runs in the
   job's sandbox while its policy file exists; if the file is already gone the
   status is not run at all and the list of changed files is simply omitted.
+- **The read-only diff / export of a finished job** runs in the job's
+  sandbox while its policy file exists; once the file is gone (retention)
+  the same read runs in the one-command sandbox -- the worktree, its admin
+  dir and the common repository's git data stay readable, nothing is
+  writable, and a planted filter still executes only inside the sandbox.
 
 ## 7. A2A Mesh Messaging
 
