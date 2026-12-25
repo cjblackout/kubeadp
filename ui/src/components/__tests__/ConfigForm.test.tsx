@@ -131,7 +131,7 @@ describe('Config round-trip (stored spec -> form -> patch)', () => {
     renderWithProviders(<ConfigForm initial={SAMPLE_CONFIG} onSuccess={vi.fn()} onCancel={vi.fn()} />);
     expect(screen.getByLabelText(/TTL Seconds After Finished/i)).toBeInTheDocument();
     expect(screen.queryByLabelText(/Cluster Domain/i)).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /^Advanced 3 Set/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Advanced\s*3 Set/ })).toBeInTheDocument();
     const titles = screen
       .getAllByRole('button')
       .filter((b) => b.closest('[data-collapsible-level="section"]') && b.hasAttribute('aria-controls'))

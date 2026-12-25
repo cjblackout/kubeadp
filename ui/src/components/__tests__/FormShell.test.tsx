@@ -39,7 +39,7 @@ describe('FormShell', () => {
     const { unmount } = render(shell(withAdvanced(2)));
     fireEvent.click(screen.getByRole('button', { name: 'Expand All' }));
     expect(screen.queryByText('Fine Settings')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /^Advanced 2 Set/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Advanced\s*2 Set/ }));
     expect(screen.getByText('Fine Settings')).toBeVisible();
     unmount();
 
