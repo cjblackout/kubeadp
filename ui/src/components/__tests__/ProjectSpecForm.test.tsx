@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import ProjectSpecForm, {
   cleanProjectSpec,
@@ -37,16 +37,20 @@ const STORED_PROJECT_SPEC: ProjectSpec = {
 };
 
 describe('ProjectSpecForm', () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
   it('renders unified Project spec sections', () => {
     const onChange = vi.fn();
     render(<ProjectSpecForm value={{}} onChange={onChange} />);
 
     expect(screen.getByLabelText(/Display Name/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/Description/i)).toBeInTheDocument();
-    expect(screen.getByText(/Contexts \(0\)/i)).toBeInTheDocument();
-    expect(screen.getByText(/Credentials \(0\)/i)).toBeInTheDocument();
-    expect(screen.getByText('Hindsight Memory')).toBeInTheDocument();
-    expect(screen.getByText(/Plugins \(0\)/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Contexts$/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Credentials$/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Hindsight Memory$/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Plugins$/i })).toBeInTheDocument();
   });
 
   it('opens a draft editor without adding a row until confirmed, and discards on Cancel', () => {
@@ -60,6 +64,7 @@ describe('ProjectSpecForm', () => {
       />,
     );
 
+    fireEvent.click(screen.getByRole('button', { name: /^Contexts$/i }));
     fireEvent.click(screen.getByRole('button', { name: /\+ Add Context/i }));
 
     // Nothing added to table or form state yet
@@ -81,6 +86,7 @@ describe('ProjectSpecForm', () => {
     const onChange = vi.fn();
     const { rerender } = render(<ProjectSpecForm value={{ contexts: [] }} onChange={onChange} />);
 
+    fireEvent.click(screen.getByRole('button', { name: /^Contexts$/i }));
     fireEvent.click(screen.getByRole('button', { name: /\+ Add Context/i }));
     fireEvent.change(screen.getByPlaceholderText('my-repo'), { target: { value: 'app' } });
     fireEvent.change(screen.getByPlaceholderText('https://example.org/org/repo.git'), {

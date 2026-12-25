@@ -84,7 +84,7 @@ describe('TeamDetailPage', () => {
     });
   });
 
-  it('renders the team header, health and secret name', async () => {
+  it('renders the team header, health and Sessions/Jobs sections', async () => {
     renderTeamDetail('test', 'dev-team');
 
     await waitFor(() => {
@@ -92,32 +92,141 @@ describe('TeamDetailPage', () => {
     });
 
     expect(screen.getByText('Unavailable')).toBeInTheDocument();
-    expect(screen.getByText('Topology')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Agents' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Sessions' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Jobs' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Topology' })).not.toBeInTheDocument();
   });
 
-  it('renders the orchestrator -> session -> job -> worker topology with links', async () => {
+  it('shows sessions and jobs from two agents with Agent links and empty/no-right states', async () => {
+    server.use(
+      http.get('/api/v1/namespaces/:namespace/teams/:group', () =>
+        HttpResponse.json({
+          group: 'dev-team',
+          namespace: 'test',
+          members: [
+            { name: 'orch-a', hosts: ['sessions'], ready: true, activeJobs: 0 },
+            { name: 'worker-b', hosts: ['jobs'], ready: true, activeJobs: 1 },
+            { name: 'worker-c', hosts: ['jobs'], ready: true, activeJobs: 0 },
+          ],
+          jobs: { running: 1, queued: 0 },
+          conditions: [],
+        }),
+      ),
+      http.get('/api/v1/namespaces/:namespace/agentsessions', () =>
+        HttpResponse.json({
+          sessions: [
+            {
+              name: 'sess-1',
+              namespace: 'test',
+              agentName: 'orch-a',
+              phase: 'Running',
+              createdAt: '2026-12-25T10:00:00Z',
+            },
+            {
+              name: 'sess-other-team',
+              namespace: 'test',
+              agentName: 'other-orch',
+              phase: 'Running',
+              createdAt: '2026-12-25T11:00:00Z',
+            },
+          ],
+          total: 2,
+        }),
+      ),
+      http.get('/api/v1/namespaces/:namespace/jobs', () =>
+        HttpResponse.json({
+          jobs: [
+            {
+              name: 'job-b',
+              namespace: 'test',
+              phase: 'Running',
+              agentRef: { name: 'worker-b' },
+              session: { id: 'sess-1', title: 'sess-1' },
+              jobId: 'abc12345',
+              createdAt: '2026-12-25T10:05:00Z',
+            },
+            {
+              name: 'job-c',
+              namespace: 'test',
+              phase: 'Completed',
+              agentRef: { name: 'worker-c' },
+              jobId: 'def67890',
+              createdAt: '2026-12-25T11:05:00Z',
+            },
+            {
+              name: 'job-other-team',
+              namespace: 'test',
+              phase: 'Running',
+              agentRef: { name: 'unrelated-worker' },
+              createdAt: '2026-12-25T12:00:00Z',
+            },
+          ],
+          total: 3,
+        }),
+      ),
+    );
+
     renderTeamDetail('test', 'dev-team');
 
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'dev-team' })).toBeInTheDocument();
+      expect(screen.getAllByText('sess-1').length).toBeGreaterThanOrEqual(1);
+      expect(screen.getByText('job-b')).toBeInTheDocument();
+      expect(screen.getByText('job-c')).toBeInTheDocument();
     });
+    expect(screen.queryByText('sess-other-team')).not.toBeInTheDocument();
+    expect(screen.queryByText('job-other-team')).not.toBeInTheDocument();
 
-    // Orchestrator member links to its agent page
-    const orch = await screen.findByText('server-agent');
-    expect(orch.closest('a')).toHaveAttribute('href', '/agents/test/server-agent');
+    const jobBLink = screen.getByRole('link', { name: 'job-b' });
+    expect(jobBLink).toHaveAttribute('href', '/jobs/test/job-b');
+    const workerBLinks = screen.getAllByRole('link', { name: 'worker-b' });
+    expect(workerBLinks.some((l) => l.getAttribute('href') === '/agents/test/worker-b')).toBe(true);
+  });
 
-    // Session node links to the owning agent's page with the session expanded
-    const s1 = await screen.findByText('s1');
-    expect(s1.closest('a')).toHaveAttribute('href', '/agents/test/server-agent?session=s1');
-    expect(screen.getByText('1 restarts')).toBeInTheDocument();
+  it('hides Sessions and Jobs sections when no team agent hosts them', async () => {
+    server.use(
+      http.get('/api/v1/namespaces/:namespace/teams/:group', () =>
+        HttpResponse.json({
+          group: 'empty-team',
+          namespace: 'test',
+          members: [],
+          jobs: { running: 0, queued: 0 },
+          conditions: [],
+        }),
+      ),
+    );
 
-    // Jobs started by the session link to their job pages
-    const job = await screen.findByText('gen-api-docs');
-    expect(job.closest('a')).toHaveAttribute('href', '/jobs/test/gen-api-docs');
+    renderTeamDetail('test', 'empty-team');
 
-    // Worker member links to its agent page
-    const worker = await screen.findByText('pod-agent');
-    expect(worker.closest('a')).toHaveAttribute('href', '/agents/test/pod-agent');
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'empty-team' })).toBeInTheDocument();
+    });
+    expect(screen.getByRole('heading', { name: 'Agents' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Sessions' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Jobs' })).not.toBeInTheDocument();
+  });
+
+  it('shows an error when the caller lacks permission to list jobs', async () => {
+    server.use(
+      http.get('/api/v1/namespaces/:namespace/teams/:group', () =>
+        HttpResponse.json({
+          group: 'dev-team',
+          namespace: 'test',
+          members: [{ name: 'worker-b', hosts: ['jobs'], ready: true, activeJobs: 0 }],
+          jobs: { running: 0, queued: 0 },
+          conditions: [],
+        }),
+      ),
+      http.get('/api/v1/namespaces/:namespace/jobs', () =>
+        HttpResponse.json({ error: 'Forbidden' }, { status: 403 }),
+      ),
+    );
+
+    renderTeamDetail('test', 'dev-team');
+
+    await waitFor(() => {
+      expect(screen.getByText(/Could not load jobs:/i)).toBeInTheDocument();
+    });
   });
 
   it('shows a not found card when the team does not exist', async () => {

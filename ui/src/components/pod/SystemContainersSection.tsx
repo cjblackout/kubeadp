@@ -65,7 +65,7 @@ export default function SystemContainersSection({
         Override environment variables and volume mounts for individual init and sidecar containers.
       </p>
 
-      {SYSTEM_CONTAINER_KEYS.map(({ key, label, description }) => {
+      {SYSTEM_CONTAINER_KEYS.map(({ key, label }) => {
         const current = value?.[key];
         const envCount = current?.extraEnv?.length || 0;
         const mountCount = current?.extraVolumeMounts?.length || 0;
@@ -77,9 +77,9 @@ export default function SystemContainersSection({
         return (
           <CollapsibleSection
             key={key}
+            id={`pod-sys-${key}`}
+            level="subsection"
             title={label}
-            description={description}
-            defaultOpen={false}
             badge={
               summary ? (
                 <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-stone-100 text-stone-600">

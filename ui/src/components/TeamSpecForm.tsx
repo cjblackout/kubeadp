@@ -69,8 +69,9 @@ export const TeamSpecForm: React.FC<TeamSpecFormProps> = ({
 
       {/* A2A */}
       <CollapsibleSection
+        id="team-sub-a2a"
+        level="subsection"
         title="A2A Communication"
-        defaultOpen={a2a.enabled === false}
       >
         <div className="space-y-4">
           <Checkbox

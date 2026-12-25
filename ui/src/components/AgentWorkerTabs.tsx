@@ -1,15 +1,13 @@
 import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import Select from './Select';
+import AgentJobsTable from './AgentJobsTable';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api, { Agent, Job, WorkerJob, QuotaResponse, AuthStatusResponse, AuthStartResponse, RemoteControlStatusResponse, engineDisplayName } from '../api/client';
 import { useToast } from '../contexts/ToastContext';
 import { useListAll, LIST_PAGE_SIZE } from '../hooks/useListAll';
-import { toTitleCase } from '../lib/conditions';
 import { AgentQuotaPanel } from './QuotaPanel';
 import ConfirmDialog from './ConfirmDialog';
-import { DisplayName } from './DisplayName';
-import { formatDateTime } from '../utils/time';
 
 interface Props {
   agent: Agent;
@@ -420,79 +418,23 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
           <p className="text-xs text-stone-400">Loading jobs...</p>
         ) : jobsError ? (
           <WorkerErrorBanner error={jobsError} agent={agent} onRetry={() => refetchJobs()} />
-        ) : !jobs || jobs.length === 0 ? (
-          <p className="text-xs text-stone-400 font-mono">No jobs found on the agent storage.</p>
         ) : (
-          <div className="border border-stone-200 rounded-lg overflow-x-auto bg-white">
-            <table className="min-w-full divide-y divide-stone-200 text-xs">
-              <thead className="bg-stone-50">
-                <tr>
-                  <th className="px-3 py-2 text-left font-display font-semibold text-stone-500">Job</th>
-                  <th className="px-3 py-2 text-left font-display font-semibold text-stone-500">Local Job ID</th>
-                  <th className="px-3 py-2 text-left font-display font-semibold text-stone-500">Status</th>
-                  <th className="px-3 py-2 text-left font-display font-semibold text-stone-500">Model / Engine</th>
-                  <th className="px-3 py-2 text-left font-display font-semibold text-stone-500">Started</th>
-                  <th className="px-3 py-2 text-left font-display font-semibold text-stone-500">Duration</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-stone-100">
-                {jobs.map((job) => {
-                  const crJob = jobByWorkerId.get(job.job_id);
-                  const startedAt = job.started_at || job.created_at;
-                  const durationStr = (() => {
-                    if (!startedAt) return '-';
-                    const startMs = new Date(startedAt).getTime();
-                    const endMs = job.completed_at ? new Date(job.completed_at).getTime() : Date.now();
-                    if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs < startMs) return '-';
-                    const totalSecs = Math.floor((endMs - startMs) / 1000);
-                    if (totalSecs < 60) return `${totalSecs}s`;
-                    const mins = Math.floor(totalSecs / 60);
-                    const secs = totalSecs % 60;
-                    if (mins < 60) return `${mins}m ${secs}s`;
-                    const hrs = Math.floor(mins / 60);
-                    return `${hrs}h ${mins % 60}m`;
-                  })();
-                  return (
-                    <tr key={job.job_id} className="hover:bg-stone-50/60">
-                      <td className="px-3 py-2.5 whitespace-nowrap">
-                        {crJob ? (
-                          <Link
-                            to={`/jobs/${agent.namespace}/${crJob.name}`}
-                            className="font-medium text-primary-600 hover:text-primary-700 hover:underline"
-                          >
-                            <DisplayName name={crJob.name} displayName={crJob.displayName} />
-                          </Link>
-                        ) : (
-                          <span className="text-stone-400">Direct</span>
-                        )}
-                      </td>
-                      <td className="px-3 py-2.5 whitespace-nowrap font-mono text-stone-800">
-                        {job.job_id}
-                      </td>
-                      <td className="px-3 py-2.5 whitespace-nowrap">
-                        <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded font-semibold ${
-                          job.status === 'running' ? 'bg-blue-100 text-blue-700' :
-                          job.status === 'done' ? 'bg-emerald-100 text-emerald-700' :
-                          'bg-rose-100 text-rose-700'
-                        }`}>
-                          {toTitleCase(job.status)}
-                        </span>
-                      </td>
-                      <td className="px-3 py-2.5 whitespace-nowrap font-mono text-stone-600">
-                        {job.engine ? engineDisplayName(job.engine) : '-'}
-                      </td>
-                      <td className="px-3 py-2.5 whitespace-nowrap font-mono text-stone-500">
-                        {startedAt ? formatDateTime(startedAt) : '-'}
-                      </td>
-                      <td className="px-3 py-2.5 whitespace-nowrap font-mono text-stone-500">
-                        {durationStr}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+          <AgentJobsTable
+            namespace={agent.namespace}
+            rows={(jobs ?? []).map((job) => {
+              const crJob = jobByWorkerId.get(job.job_id);
+              return {
+                key: job.job_id,
+                crName: crJob?.name,
+                displayName: crJob?.displayName,
+                localJobId: job.job_id,
+                status: job.status,
+                engine: job.engine,
+                startedAt: job.started_at || job.created_at,
+                completedAt: job.completed_at,
+              };
+            })}
+          />
         )}
       </div>
     );

@@ -1,17 +1,20 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import api, { TeamSpec, formatHosts, engineDisplayName } from '../api/client';
+import api, { Job, TeamSpec, formatHosts, engineDisplayName } from '../api/client';
 import Breadcrumbs from '../components/Breadcrumbs';
-import { DisplayName } from '../components/DisplayName';
 import { ErrorState } from '../components/ErrorState';
 import { teamHealth } from '../utils/teamHealth';
+import { jobStateLabel } from '../utils/jobStatus';
 import { DetailSkeleton } from '../components/Skeleton';
 import { useToast } from '../contexts/ToastContext';
 import TeamSpecForm, { cleanTeamSpec, validateTeamSpec } from '../components/TeamSpecForm';
 import RawButton from '../components/RawButton';
 import { EditIconButton } from '../components/EditIconButton';
 import MessagingCard from '../components/messaging/MessagingCard';
+import SessionDrawer from '../components/SessionDrawer';
+import AgentJobsTable from '../components/AgentJobsTable';
+import { LIST_PAGE_SIZE, useListAll } from '../hooks/useListAll';
 import { resourceToYaml } from '../lib/yaml';
 import ConfirmDialog from '../components/ConfirmDialog';
 
@@ -31,6 +34,54 @@ function TeamDetailPage() {
     queryFn: () => api.getTeam(namespace, group),
     refetchInterval: 5000,
   });
+
+  const sessionHostNames = useMemo(
+    () => (team?.members ?? []).filter((m) => m.hosts?.includes('sessions')).map((m) => m.name),
+    [team],
+  );
+  const jobHostNames = useMemo(
+    () => (team?.members ?? []).filter((m) => m.hosts?.includes('jobs')).map((m) => m.name),
+    [team],
+  );
+
+  const {
+    data: jobsData,
+    isLoading: jobsLoading,
+    error: jobsError,
+    refetch: refetchJobs,
+  } = useListAll<Job>(
+    ['jobs', namespace, 'team', group],
+    (offset) =>
+      api.listJobs(namespace, { limit: LIST_PAGE_SIZE, offset }).then((res) => ({
+        items: res.jobs,
+        total: res.total,
+      })),
+    { enabled: !!namespace && jobHostNames.length > 0, refetchInterval: 5000 },
+  );
+
+  const teamJobRows = useMemo(() => {
+    const allowed = new Set(jobHostNames);
+    return (jobsData ?? [])
+      .filter((j) => j.agentRef?.name && allowed.has(j.agentRef.name))
+      .sort((a, b) => {
+        const ta = new Date(a.startTime || a.createdAt || 0).getTime();
+        const tb = new Date(b.startTime || b.createdAt || 0).getTime();
+        return tb - ta || a.name.localeCompare(b.name);
+      })
+      .map((j) => ({
+        key: `${j.namespace}/${j.name}`,
+        crName: j.name,
+        displayName: j.displayName,
+        agentName: j.agentRef?.name,
+        sessionName: j.labels?.['kubeadp.io/session'] || j.session?.title || j.session?.id,
+        localJobId: j.jobId,
+        status: jobStateLabel(j),
+        engine: j.worker?.engine,
+        startedAt: j.startTime || j.createdAt,
+        completedAt: j.completionTime,
+        duration: j.duration,
+      }));
+  }, [jobsData, jobHostNames]);
 
   useEffect(() => {
     if (team) {
@@ -100,7 +151,6 @@ function TeamDetailPage() {
     );
   }
 
-  const sessionHosts = team.members.filter((m) => m.hosts?.includes('sessions'));
   const effectiveSpec = team.spec;
 
   return (
@@ -342,68 +392,78 @@ function TeamDetailPage() {
                 )}
               </div>
 
-              {/* Topology (Sessions) */}
-              <div className="bg-stone-50 rounded-xl p-5 border border-stone-100">
-                <h3 className="font-display text-sm font-semibold text-stone-800 mb-3">
-                  Topology
-                </h3>
-                {sessionHosts.every((o) => (o.sessions?.length ?? 0) === 0) ? (
-                  <p className="text-sm text-stone-500">No active sessions.</p>
-                ) : (
-                  <div className="space-y-4">
-                    {sessionHosts
-                      .filter((o) => (o.sessions?.length ?? 0) > 0)
-                      .map((o) => (
-                        <div key={o.name}>
-                          <p className="text-xs font-medium text-stone-500 mb-1.5">
-                            Sessions ({o.name})
-                          </p>
-                          <ul className="ml-3 border-l border-stone-200 pl-4 space-y-2">
-                            {o.sessions!.map((s) => (
-                              <li key={s.name} className="space-y-1">
-                                <div className="flex flex-wrap items-center gap-2 text-sm">
-                                  <Link
-                                    to={`/agents/${namespace}/${o.name}?session=${s.name}`}
-                                    className="font-medium text-stone-800 hover:text-primary-600 transition-colors"
-                                  >
-                                    <DisplayName name={s.name} displayName={s.displayName} />
-                                  </Link>
-                                  {s.engine && (
-                                    <span className="text-xs font-mono text-stone-400">
-                                      {engineDisplayName(s.engine)}
-                                    </span>
-                                  )}
-                                  {(s.restarts ?? 0) > 0 && (
-                                    <span className="text-xs text-stone-400">
-                                      {s.restarts} restarts
-                                    </span>
-                                  )}
-                                </div>
-                                {(s.jobs?.length ?? 0) > 0 && (
-                                  <ul className="ml-3 border-l border-stone-200 pl-4 space-y-0.5">
-                                    {s.jobs!.map((j) => (
-                                      <li key={j.name} className="text-sm flex items-center gap-2">
-                                        <Link
-                                          to={`/jobs/${namespace}/${j.name}`}
-                                          className="text-stone-600 hover:text-primary-600 transition-colors"
-                                        >
-                                          <DisplayName name={j.name} displayName={j.displayName} />
-                                        </Link>
-                                        <span className="text-xs font-mono text-stone-500">
-                                          {j.state}
-                                        </span>
-                                      </li>
-                                    ))}
-                                  </ul>
-                                )}
-                              </li>
-                            ))}
-                          </ul>
-                        </div>
-                      ))}
+              {/* Sessions (only when at least one team agent hosts sessions) */}
+              {sessionHostNames.length > 0 && (
+                <div className="bg-white rounded-xl border border-stone-200 overflow-hidden shadow-card">
+                  <div className="px-5 py-4 border-b border-stone-100 flex items-center justify-between gap-3">
+                    <h3 className="font-display text-sm font-semibold text-stone-800">
+                      Sessions
+                    </h3>
+                    <Link
+                      to="/sessions"
+                      className="text-xs font-medium text-primary-600 hover:text-primary-700 dark:text-primary-400"
+                    >
+                      View All
+                    </Link>
                   </div>
-                )}
-              </div>
+                  <SessionDrawer
+                    namespace={namespace}
+                    agentNames={sessionHostNames}
+                    showAgentColumn
+                    showHeader={false}
+                    emptyMessage="No sessions for this team yet."
+                  />
+                </div>
+              )}
+
+              {/* Jobs (only when at least one team agent hosts jobs) */}
+              {jobHostNames.length > 0 && (
+                <div className="bg-white rounded-xl border border-stone-200 overflow-hidden shadow-card">
+                  <div className="px-5 py-4 border-b border-stone-100 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2">
+                      <h3 className="font-display text-sm font-semibold text-stone-800">
+                        Jobs
+                      </h3>
+                      <span className="text-xs text-stone-400">
+                        {teamJobRows.length}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={() => refetchJobs()}
+                        className="px-2.5 py-1 text-xs text-stone-600 bg-stone-100 hover:bg-stone-200 rounded font-medium transition-colors"
+                      >
+                        Refresh
+                      </button>
+                      <Link
+                        to="/jobs"
+                        className="text-xs font-medium text-primary-600 hover:text-primary-700 dark:text-primary-400"
+                      >
+                        View All
+                      </Link>
+                    </div>
+                  </div>
+                  <div className="p-4">
+                    {jobsLoading ? (
+                      <p className="text-xs text-stone-400">Loading jobs...</p>
+                    ) : jobsError ? (
+                      <div className="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg p-4">
+                        <p className="text-red-700 dark:text-red-300 text-sm">
+                          Could not load jobs: {(jobsError as Error).message}
+                        </p>
+                      </div>
+                    ) : (
+                      <AgentJobsTable
+                        namespace={namespace}
+                        rows={teamJobRows}
+                        showAgentColumn
+                        emptyMessage="No jobs for this team yet."
+                      />
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
           ) : (
             <div className="max-w-4xl">

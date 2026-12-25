@@ -286,8 +286,9 @@ export default function JobOptionsForm({ value, onChange, namespace = 'default',
         onRepositoryChange={handleRepoChange}
       />
       <CollapsibleSection
+        id="job-sub-source"
+        level="subsection"
         title="Source"
-        description="Branch and seed patch"
       >
         <div>
           <label className={labelClass} htmlFor="job-gitRef">Branch</label>
@@ -357,8 +358,9 @@ export default function JobOptionsForm({ value, onChange, namespace = 'default',
       </CollapsibleSection>
 
       <CollapsibleSection
+        id="job-sub-model"
+        level="subsection"
         title="Model and Execution"
-        description="Model override, effort, sandbox, and plan mode"
       >
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           {text('model', 'Model Override', 'e.g. claude-3-5-sonnet, gemini-2.0-flash')}
@@ -375,8 +377,9 @@ export default function JobOptionsForm({ value, onChange, namespace = 'default',
       </CollapsibleSection>
 
       <CollapsibleSection
+        id="job-sub-advanced"
+        level="subsection"
         title="Advanced"
-        description="Additional directories, proxy, Hindsight memory, and stall policy"
       >
         <div className="space-y-4">
           <div>
@@ -401,8 +404,9 @@ export default function JobOptionsForm({ value, onChange, namespace = 'default',
       </CollapsibleSection>
 
       <CollapsibleSection
+        id="job-sub-stall"
+        level="subsection"
         title="Stall Policy"
-        description="Retry a stalled job after it makes no progress for the threshold"
       >
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           {tri('stallPolicyEnabled', 'Stall Detection')}
@@ -414,8 +418,9 @@ export default function JobOptionsForm({ value, onChange, namespace = 'default',
       </CollapsibleSection>
 
       <CollapsibleSection
+        id="job-sub-compaction"
+        level="subsection"
         title="Compaction"
-        description="Compact the conversation before a retry"
       >
         <div>
           {tri('compactBeforeRetry', 'Compact Before Retry')}

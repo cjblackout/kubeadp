@@ -7,7 +7,7 @@ import {
   ProjectPluginSpec,
   ProjectSpec,
 } from '../api/client';
-import CollapsibleSection from './CollapsibleSection';
+import CollapsibleSection, { SectionBadge } from './CollapsibleSection';
 import Select from './Select';
 import Checkbox from './Checkbox';
 import ItemEditorTable from './ItemEditorTable';
@@ -575,9 +575,10 @@ export const ProjectSpecForm: React.FC<ProjectSpecFormProps> = ({
 
       {/* Unified Contexts */}
       <CollapsibleSection
-        title={`Contexts (${contexts.length})`}
-        description="Git repositories, skill repositories, text notes, ConfigMaps, URLs, and runtime context shared with every attached Agent."
-        defaultOpen
+        id="project-sub-contexts"
+        level="subsection"
+        title="Contexts"
+        badge={contexts.length > 0 ? <SectionBadge>{contexts.length}</SectionBadge> : undefined}
       >
         <ItemEditorTable<ProjectContextSpec>
           items={contexts}
@@ -1060,9 +1061,10 @@ export const ProjectSpecForm: React.FC<ProjectSpecFormProps> = ({
 
       {/* Unified Credentials */}
       <CollapsibleSection
-        title={`Credentials (${unifiedCreds.length})`}
-        description="Attach Kubernetes Secrets as environment variables or files, or sync External Secrets via External Secrets Operator."
-        defaultOpen={unifiedCreds.length > 0}
+        id="project-sub-credentials"
+        level="subsection"
+        title="Credentials"
+        badge={unifiedCreds.length > 0 ? <SectionBadge>{unifiedCreds.length}</SectionBadge> : undefined}
       >
         <ItemEditorTable<UnifiedCredentialEntry>
           items={unifiedCreds}
@@ -1448,16 +1450,9 @@ export const ProjectSpecForm: React.FC<ProjectSpecFormProps> = ({
 
       {/* Hindsight Memory */}
       <CollapsibleSection
+        id="project-sub-hindsight"
+        level="subsection"
         title="Hindsight Memory"
-        description="Configure project-level Hindsight memory defaults inherited by attached Agents and Jobs."
-        defaultOpen={Boolean(
-          value.hindsight?.enabled !== undefined ||
-            value.hindsight?.bank ||
-            value.hindsight?.tag ||
-            value.hindsight?.autoRecall !== undefined ||
-            value.hindsight?.autoRetain !== undefined ||
-            value.hindsight?.turnSync !== undefined
-        )}
       >
         <div className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -1559,9 +1554,10 @@ export const ProjectSpecForm: React.FC<ProjectSpecFormProps> = ({
 
       {/* Plugins */}
       <CollapsibleSection
-        title={`Plugins (${plugins.length})`}
-        description="OpenCode npm plugins installed on every attached Agent."
-        defaultOpen={plugins.length > 0}
+        id="project-sub-plugins"
+        level="subsection"
+        title="Plugins"
+        badge={plugins.length > 0 ? <SectionBadge>{plugins.length}</SectionBadge> : undefined}
       >
         <div className="space-y-3">
           {plugins.map((plugin, idx) => (
