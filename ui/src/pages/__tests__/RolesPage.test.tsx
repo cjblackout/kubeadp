@@ -28,7 +28,7 @@ describe('RolesPage', () => {
     const user = userEvent.setup();
     renderWithProviders(<RolesPage />, { initialEntries: ['/roles'] });
     await screen.findByText('configmap-reader');
-    await user.click(screen.getByLabelText('Include system roles'));
+    await user.click(screen.getByLabelText('System Roles'));
     expect(await screen.findByText('system:controller')).toBeTruthy();
   });
 
@@ -47,6 +47,20 @@ describe('RolesPage', () => {
     // The allowed namespace role is still shown (a cluster 403 is not a hard failure).
     expect(await screen.findByText('configmap-reader')).toBeTruthy();
     expect(await screen.findByText('Cluster Roles: No Permission')).toBeTruthy();
+  });
+
+  it('retries the failed namespace list in the all-namespaces view', async () => {
+    const user = userEvent.setup();
+    document.cookie = 'kubeadp_namespace=__all__;path=/';
+    server.use(
+      http.get('**/namespaces/default/roles', () => new HttpResponse(null, { status: 500 })),
+    );
+    renderWithProviders(<RolesPage />, { initialEntries: ['/roles'] });
+    const retry = await screen.findByRole('button', { name: 'Retry' });
+    // The endpoint recovers before the user retries.
+    server.resetHandlers();
+    await user.click(retry);
+    expect(await screen.findByText('configmap-reader')).toBeTruthy();
   });
 
   it('uses title-case scope options and does not blame agents', async () => {

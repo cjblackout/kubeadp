@@ -179,18 +179,13 @@ function RoleDetailPage() {
                 {item.availableForAccess === true
                   ? 'Available'
                   : item.availableForAccess === false
-                    ? 'Not available'
+                    ? 'Not Available'
                     : 'Unknown'}
               </span>
             </div>
             {item.availableError && (
               <p className="text-xs text-stone-500 mt-2">{item.availableError}</p>
             )}
-            <p className="text-xs text-stone-500 mt-2">
-              {item.availableForAccess
-                ? 'Sessions, jobs and cron jobs can request this role.'
-                : 'Sessions, jobs and cron jobs cannot request this role yet.'}
-            </p>
           </div>
 
           {/* Rules */}

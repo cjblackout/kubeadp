@@ -38,6 +38,18 @@ const STALE_QUOTA = {
   status: null,
 };
 
+// The raw Kubernetes object behind a RoleItem: the server puts it in
+// RoleItem.object and the role detail page renders it in its raw view.
+function roleObject(kind, name, namespace, rules, extra = {}) {
+  return {
+    apiVersion: 'rbac.authorization.k8s.io/v1',
+    kind,
+    metadata: { name, ...(namespace ? { namespace } : {}) },
+    ...extra,
+    rules,
+  };
+}
+
 function createFixtures() {
   const now = '2026-12-10T15:00:00Z';
 
@@ -433,12 +445,18 @@ function createFixtures() {
     JSON.stringify({ ts: '2026-12-20T08:20:13Z', level: 'info', logger: 'events', msg: 'agent updated', type: 'Normal', reason: 'Updated', action: 'Updated', message: 'Agent configuration applied', object: { kind: 'Agent', namespace: 'default', name: 'agent-alpha', uid: '8f14e45f-ceea-4f32-9a1e-5b2f1f4f1e1a' }, related: { kind: 'Agent', namespace: 'default', name: 'agent-alpha', uid: '8f14e45f-ceea-4f32-9a1e-5b2f1f4f1e1a' } }),
   ];
 
+  const cmRules = [{ apiGroups: [''], resources: ['configmaps'], resourceNames: [], verbs: ['get', 'list', 'watch'] }];
+  const healthzRules = [{ nonResourceURLs: ['/healthz'] }];
+  const viewRules = [
+    { apiGroups: [''], resources: ['pods', 'services'], verbs: ['get', 'list', 'watch'] },
+    { nonResourceURLs: ['/healthz'] },
+  ];
   const roles = [
-    { kind: 'Role', name: 'configmap-reader', namespace: 'default', scope: 'namespace', system: false, availableForAccess: true, releasedHere: true, usedBy: [{ kind: 'Job', name: 'job-running-01', namespace: 'default' }], creationTimestamp: now, resourceVersion: '1000', rules: [{ apiGroups: [''], resources: ['configmaps'], resourceNames: [], verbs: ['get', 'list', 'watch'] }] },
-    { kind: 'Role', name: 'system:namespaced', namespace: 'default', scope: 'namespace', system: true, availableForAccess: null, releasedHere: false, usedBy: [], creationTimestamp: now, resourceVersion: '1001', rules: [{ nonResourceURLs: ['/healthz'] }] },
+    { kind: 'Role', name: 'configmap-reader', namespace: 'default', scope: 'namespace', system: false, availableForAccess: true, releasedHere: true, usedBy: [{ kind: 'Job', name: 'job-running-01', namespace: 'default' }], creationTimestamp: now, resourceVersion: '1000', rules: cmRules, object: roleObject('Role', 'configmap-reader', 'default', cmRules) },
+    { kind: 'Role', name: 'system:namespaced', namespace: 'default', scope: 'namespace', system: true, availableForAccess: null, releasedHere: false, usedBy: [], creationTimestamp: now, resourceVersion: '1001', rules: healthzRules, object: roleObject('Role', 'system:namespaced', 'default', healthzRules) },
   ];
   const clusterRoles = [
-    { kind: 'ClusterRole', name: 'view', scope: 'cluster', system: false, availableForAccess: true, releasedHere: false, usedBy: [], creationTimestamp: now, resourceVersion: '2000', rules: [{ apiGroups: [''], resources: ['pods', 'services'], verbs: ['get', 'list', 'watch'] }, { nonResourceURLs: ['/healthz'] }] },
+    { kind: 'ClusterRole', name: 'view', scope: 'cluster', system: false, availableForAccess: true, releasedHere: false, usedBy: [], creationTimestamp: now, resourceVersion: '2000', rules: viewRules, object: roleObject('ClusterRole', 'view', undefined, viewRules) },
   ];
 
   return {
@@ -583,6 +601,7 @@ async function installMockRoutes(page, state) {
     if (req.method() === 'POST' && /^\/api\/v1\/namespaces\/[^/]+\/roles$/.test(pn)) {
       const body = req.postDataJSON() || {};
       const created = { kind: 'Role', name: body.name || nextId('role'), namespace: reqNs || 'default', scope: 'namespace', system: false, availableForAccess: !!body.availableForAccess, releasedHere: true, usedBy: [], creationTimestamp: FIXED_NOW, resourceVersion: nextId('rv'), rules: body.rules || [] };
+      created.object = roleObject('Role', created.name, created.namespace, created.rules);
       state.roles.unshift(created);
       return json({ item: created }, 201);
     }
@@ -598,6 +617,7 @@ async function installMockRoutes(page, state) {
     if (pn === '/api/v1/clusterroles' && req.method() === 'POST') {
       const body = req.postDataJSON() || {};
       const created = { kind: 'ClusterRole', name: body.name || nextId('clusterrole'), scope: 'cluster', system: false, availableForAccess: !!body.availableForAccess, releasedHere: true, usedBy: [], creationTimestamp: FIXED_NOW, resourceVersion: nextId('rv'), rules: body.rules || [] };
+      created.object = roleObject('ClusterRole', created.name, undefined, created.rules);
       state.clusterRoles.unshift(created);
       return json({ item: created }, 201);
     }

@@ -197,18 +197,18 @@ case_roles_02_clusterrole_and_preservation() {
   # Release it for Access: the grant ClusterRole and ClusterRoleBinding appear.
   rest_call admin POST "/api/v1/clusterroles/${cr}/available" '{"available":true}'
   assert_http_status "200" "release ${cr}" || return 1
-  kubectl get clusterrole "$grant_cr" >/dev/null 2>&1 || {
+  kctl get clusterrole "$grant_cr" >/dev/null 2>&1 || {
     fail_case "grant ClusterRole created" "kubeadp-grant-${cr} missing" "$cr"; return 1; }
-  kubectl get clusterrolebinding "$grant_crbind" >/dev/null 2>&1 || {
+  kctl get clusterrolebinding "$grant_crbind" >/dev/null 2>&1 || {
     fail_case "grant ClusterRoleBinding created" "kubeadp-grant-bind-${cr} missing" "$cr"; return 1; }
 
   # Deleting the ClusterRole removes it and its grant objects.
   rest_call admin DELETE "/api/v1/clusterroles/${cr}"
   assert_http_in "204 200" "delete clusterrole ${cr}" || return 1
-  if kubectl get clusterrole "$grant_cr" >/dev/null 2>&1; then
+  if kctl get clusterrole "$grant_cr" >/dev/null 2>&1; then
     fail_case "deleting removes the grant ClusterRole" "kubeadp-grant-${cr} still present" "$cr"; return 1
   fi
-  if kubectl get clusterrolebinding "$grant_crbind" >/dev/null 2>&1; then
+  if kctl get clusterrolebinding "$grant_crbind" >/dev/null 2>&1; then
     fail_case "deleting removes the grant ClusterRoleBinding" "kubeadp-grant-bind-${cr} still present" "$cr"; return 1
   fi
 

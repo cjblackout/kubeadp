@@ -156,8 +156,14 @@ export default function RoleForm({ mode, initial, namespace: propNamespace, onSu
       return;
     }
     setValidationErrors([]);
+    // The confirmation only guards a change to the privileged rules (or a new
+    // role): re-saving a role whose rules already granted these privileges
+    // (for example after only the availability switch changed) must not
+    // re-ask.
     const warnings = computePrivilegeWarnings(finalRules, scope === 'cluster');
-    if (warnings.length > 0) {
+    const rulesChanged =
+      !isEdit || JSON.stringify(finalRules) !== JSON.stringify(initial?.rules ?? []);
+    if (warnings.length > 0 && rulesChanged) {
       setPendingWarnings(warnings);
       return;
     }
@@ -170,22 +176,15 @@ export default function RoleForm({ mode, initial, namespace: propNamespace, onSu
         kind="role"
         mode="edit"
         title={`Edit ${initial.name}`}
-        subtitle="This role is read-only."
         breadcrumbs={[{ label: 'Roles', to: '/roles' }, { label: initial.name }]}
         sections={[
           {
             id: 'section-system',
             title: 'System Role',
-            description: 'This role is managed by the cluster and cannot be edited from the console.',
+            description: 'This role is managed by the cluster and is read-only.',
             render: () => (
-              <div className="space-y-4">
-                <p className="text-sm text-stone-600">
-                  "{initial.name}" is a system role. Its rules are managed by the cluster and are
-                  read-only in the console.
-                </p>
-                <div className="border border-stone-200 rounded-lg p-2">
-                  <RoleRuleRows rules={initial.rules} />
-                </div>
+              <div className="border border-stone-200 rounded-lg p-2">
+                <RoleRuleRows rules={initial.rules} />
               </div>
             ),
           },
@@ -279,16 +278,12 @@ export default function RoleForm({ mode, initial, namespace: propNamespace, onSu
     {
       id: 'section-rules',
       title: 'Rules',
-      description: 'What this role allows, grouped by API group, resource, and verb.',
       hasError: false,
       render: () => (
         <div className="space-y-4">
           {isAggregated && (
             <div className="bg-amber-50 border border-amber-200 rounded-lg p-4">
-              <p className="text-sm text-amber-800">
-                This Cluster Role aggregates its rules from the control plane. Its rules cannot be
-                edited here and are shown for reference only.
-              </p>
+              <p className="text-sm text-amber-800">Aggregated: rules are read-only</p>
             </div>
           )}
           <RulesEditor
@@ -305,7 +300,6 @@ export default function RoleForm({ mode, initial, namespace: propNamespace, onSu
     {
       id: 'section-available',
       title: 'Available for Access',
-      description: 'Let sessions, jobs and cron jobs request this role.',
       hasError: false,
       render: () => (
         <div className="space-y-2">
@@ -317,7 +311,9 @@ export default function RoleForm({ mode, initial, namespace: propNamespace, onSu
               onChange={(e) => setAvailableForAccess(e.target.checked)}
               className="text-brand-600 focus:ring-brand-500"
             />
-            <span className="text-sm font-medium text-stone-700">Available for access</span>
+            <span className="text-sm font-medium text-stone-700">
+              Let sessions, jobs and cron jobs request this role
+            </span>
           </label>
           {!canToggleAvailable && (
             <p className="text-xs text-amber-700">
@@ -344,12 +340,11 @@ export default function RoleForm({ mode, initial, namespace: propNamespace, onSu
         kind="role"
         mode={mode}
         title={isEdit && initial ? `Edit ${initial.name}` : 'New Role'}
-        subtitle="A role defines what sessions, jobs and cron jobs may do when granted access to it."
         breadcrumbs={breadcrumbs}
         sections={sections}
         onSubmit={handleSubmit}
         onCancel={onCancel}
-        submitLabel={isEdit ? 'Save Changes' : 'Create Role'}
+        submitLabel={isEdit ? 'Save Changes' : 'Create'}
         isSubmitting={mutation.isPending}
         isDirty={isDirty}
         changes={changes}

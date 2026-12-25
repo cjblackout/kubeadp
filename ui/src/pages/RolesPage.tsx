@@ -249,16 +249,13 @@ export default function RolesPage() {
     }
   };
 
-  const emptyAction = { label: 'Create Role', to: '/roles/create' };
+  const emptyAction = { label: 'New Role', to: '/roles/create' };
 
   return (
     <div className="space-y-6">
       <header className="flex items-center justify-between">
         <div>
           <h2 className="text-2xl font-bold text-ink-900">Roles</h2>
-          <p className="text-sm text-ink-500 mt-1">
-            Access granted to sessions, jobs and cron jobs through Kubernetes roles.
-          </p>
         </div>
         <Link
           to="/roles/create"
@@ -267,7 +264,7 @@ export default function RolesPage() {
           <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
             <path strokeLinecap="round" strokeLinejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
           </svg>
-          Create Role
+          New Role
         </Link>
       </header>
 
@@ -292,7 +289,7 @@ export default function RolesPage() {
             onChange={(e) => setShowSystem(e.target.checked)}
             className="rounded border-ink-300"
           />
-          Include system roles
+          System Roles
         </label>
       </div>
 
@@ -311,9 +308,17 @@ export default function RolesPage() {
         isLoading={loading}
         error={error}
         onRetry={() => {
-          if (isAllNamespaces) namespacesQuery.refetch();
-          else singleQuery.refetch();
-          clusterQuery.refetch();
+          if (isAllNamespaces) {
+            void namespacesQuery.refetch();
+            // A failed per-namespace list still holds its error and is not
+            // covered by the namespace-list refetch: retry those too.
+            perNsQueries.forEach((q) => {
+              if (q.error) void q.refetch();
+            });
+          } else {
+            void singleQuery.refetch();
+          }
+          void clusterQuery.refetch();
         }}
         sortKey={sort.key}
         sortOrder={sort.order}

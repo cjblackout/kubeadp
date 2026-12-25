@@ -29,7 +29,7 @@ export function RoleRuleRows({ rules }: { rules: RolePolicyRule[] }) {
             <th className={TH}>Resources</th>
             <th className={TH}>API Groups</th>
             <th className={TH}>Names</th>
-            <th className={TH}>Non-resource URLs</th>
+            <th className={TH}>Non-Resource URLs</th>
           </tr>
         </thead>
         <tbody>

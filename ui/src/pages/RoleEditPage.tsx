@@ -19,13 +19,20 @@ export default function RoleEditPage() {
     ? `/roles/cluster/${name}`
     : `/roles/${namespace}/${name}`;
 
+  // The edit page owns its query: it must not refetch when the window regains
+  // focus (a refetch would change the form's key and throw away typed input)
+  // and must not be replaced by the detail page's ['role', ...] query or its
+  // invalidations. Only the Reload button refetches.
   const query = useQuery({
-    queryKey: ['role', isCluster ? 'cluster' : namespace, name],
+    queryKey: ['role-edit', isCluster ? 'cluster' : namespace, name],
     queryFn: () =>
       isCluster
         ? api.getClusterRole(name!, globalNamespace)
         : api.getRole(namespace!, name!),
     enabled: !!name,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    staleTime: Infinity,
   });
 
   if (query.isLoading) {
@@ -60,7 +67,8 @@ export default function RoleEditPage() {
           <button
             type="button"
             onClick={() => {
-              void query.refetch().finally(() => setConflict(false));
+              // On a failed reload the conflict stays visible.
+              void query.refetch().then(() => setConflict(false));
             }}
             className="shrink-0 rounded-md border border-amber-400 bg-white px-3 py-1.5 font-medium text-amber-800 hover:bg-amber-100"
           >

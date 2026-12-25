@@ -187,7 +187,7 @@ What each console action needs:
 | Declare own rules (`access.rules`) | `escalate` on `roles` (in the namespace) or `clusterroles` (cluster-wide) |
 | Let runs read Secrets cluster-wide | a cluster role granting `get`/`list`/`watch` on `secrets` — the console warns before saving it |
 
-System roles (label `kubernetes.io/bootstrapping`, or the name prefix `system:`) are shown read-only behind the *Include system roles* filter and cannot be edited or deleted from the console. The Helm chart ships example administrator roles under `charts/kubeadp/templates/rbac/example-clusterroles.yaml` (enable with `rbac.examples.enabled`).
+System roles (label `kubernetes.io/bootstrapping`, or the name prefix `system:`) are shown read-only behind the *System Roles* filter and cannot be edited or deleted from the console. The Helm chart ships example administrator roles under `charts/kubeadp/templates/rbac/example-clusterroles.yaml` (enable with `rbac.examples.enabled`).
 
 ### Per-run API tokens
 

@@ -1,27 +1,13 @@
 // Copyright Contributors to the kubeadp project
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
+import { Routes, Route } from 'react-router-dom';
+import { focusManager } from '@tanstack/react-query';
 import { server } from '../../mocks/server';
 import { renderWithProviders } from '../../test/utils';
-import { Routes, Route } from 'react-router-dom';
 import RoleEditPage from '../RoleEditPage';
-
-const reader = {
-  kind: 'Role',
-  name: 'reader',
-  namespace: 'default',
-  scope: 'namespace',
-  system: false,
-  availableForAccess: false,
-  releasedHere: true,
-  usedBy: [],
-  creationTimestamp: '2026-01-01T00:00:00Z',
-  resourceVersion: '1',
-  rules: [],
-  object: {},
-};
 
 describe('RoleEditPage', () => {
   beforeEach(() => {
@@ -32,25 +18,60 @@ describe('RoleEditPage', () => {
     server.resetHandlers();
   });
 
-  it('offers to reload when the role changes while editing (conflict, no silent overwrite)', async () => {
+  it('keeps typed input when the window regains focus with a changed server object', async () => {
     const user = userEvent.setup();
+    // The server object changes after the first read (new resource version);
+    // a refetch would hand the form a new key and throw the input away.
+    let requests = 0;
     server.use(
-      http.get('**/namespaces/default/roles/reader', () => HttpResponse.json(reader)),
-      http.put('**/namespaces/default/roles/reader', () => new HttpResponse(null, { status: 409 })),
+      http.get('/api/v1/namespaces/default/roles/reader', () => {
+        requests += 1;
+        return HttpResponse.json({
+          kind: 'Role',
+          name: 'reader',
+          namespace: 'default',
+          scope: 'namespace',
+          system: false,
+          availableForAccess: false,
+          releasedHere: true,
+          usedBy: [],
+          creationTimestamp: '2026-01-01T00:00:00Z',
+          resourceVersion: requests > 1 ? '2' : '1',
+          rules: [],
+          object: {
+            apiVersion: 'rbac.authorization.k8s.io/v1',
+            kind: 'Role',
+            metadata: { name: 'reader', namespace: 'default' },
+            rules: [],
+          },
+        });
+      }),
     );
+
     renderWithProviders(
       <Routes>
         <Route path="/roles/:namespace/:name/edit" element={<RoleEditPage />} />
       </Routes>,
       { initialEntries: ['/roles/default/reader/edit'] },
     );
-    // Open every accordion section so the availability switch is present in the DOM.
-    await user.click(await screen.findByRole('button', { name: 'Expand All' }));
-    await user.click(await screen.findByLabelText('Available for access'));
-    const save = screen.getByRole('button', { name: 'Save Changes' });
-    await waitFor(() => expect(save).toBeEnabled());
-    await user.click(save);
-    await waitFor(() => expect(screen.getByText(/This role was changed/)).toBeInTheDocument());
-    expect(screen.getByRole('button', { name: 'Reload' })).toBeInTheDocument();
+    await screen.findByRole('button', { name: 'Save Changes' });
+
+    // The form is an accordion; open the availability section, then make the
+    // change the user typed.
+    const toggleAll = screen.queryByRole('button', { name: 'Expand All' });
+    if (toggleAll) await user.click(toggleAll);
+    const toggle = screen.getByLabelText('Let sessions, jobs and cron jobs request this role');
+    await user.click(toggle);
+    expect(toggle).toBeChecked();
+
+    // The window regains focus while the server object has changed.
+    focusManager.setFocused(false);
+    focusManager.setFocused(true);
+    // Let any (buggy) refetch and remount settle before asserting.
+    await new Promise((resolve) => setTimeout(resolve, 300));
+
+    // No refetch happened, so the typed input survived the focus event.
+    expect(requests).toBe(1);
+    expect(screen.getByLabelText('Let sessions, jobs and cron jobs request this role')).toBeChecked();
   });
 });

@@ -38,12 +38,19 @@ describe('RoleForm', () => {
   it('requires a name when creating', async () => {
     const user = userEvent.setup();
     renderForm(<RoleForm mode="create" onSuccess={vi.fn()} onCancel={vi.fn()} />);
-    await user.click(screen.getByRole('button', { name: 'Create Role' }));
+    await user.click(screen.getByRole('button', { name: 'Create' }));
     await waitFor(() => expect(screen.getByText('Enter a role name')).toBeInTheDocument());
   });
 
-  it('asks for confirmation before saving privileged rules', async () => {
+  it('saves an existing privileged role without re-asking when only the availability changed', async () => {
     const user = userEvent.setup();
+    let captured: unknown;
+    server.use(
+      http.put('/api/v1/clusterroles/reader', async ({ request }) => {
+        captured = await request.json();
+        return HttpResponse.json({ item: baseItem });
+      }),
+    );
     const privileged: RoleItem = {
       ...baseItem,
       kind: 'ClusterRole',
@@ -52,8 +59,36 @@ describe('RoleForm', () => {
       rules: [{ verbs: ['*'], resources: ['secrets'] }],
     };
     renderForm(<RoleForm mode="edit" initial={privileged} onSuccess={vi.fn()} onCancel={vi.fn()} />);
+    const toggleAll = screen.queryByRole('button', { name: 'Expand All' });
+    if (toggleAll) await user.click(toggleAll);
+    // Change only the availability switch; the privileged rules stay untouched.
+    await user.click(screen.getByLabelText('Let sessions, jobs and cron jobs request this role'));
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await waitFor(() => expect(captured).toBeTruthy());
+    expect(screen.queryByText('Confirm Privileged Rules')).toBeNull();
+  });
+
+  it('asks for confirmation when the privileged rules themselves changed', async () => {
+    const user = userEvent.setup();
+    const reader: RoleItem = {
+      ...baseItem,
+      kind: 'ClusterRole',
+      namespace: undefined,
+      scope: 'cluster',
+      rules: [{ verbs: ['get'], resources: ['pods'] }],
+    };
+    renderForm(<RoleForm mode="edit" initial={reader} onSuccess={vi.fn()} onCancel={vi.fn()} />);
+    const toggleAll = screen.queryByRole('button', { name: 'Expand All' });
+    if (toggleAll) await user.click(toggleAll);
+    // Change the rule from pods to secrets: a new cluster-wide secrets read.
+    // (The editor renders its rows twice, once for each breakpoint; take the first.)
+    await user.click(screen.getAllByRole('button', { name: 'Edit' })[0]);
+    await user.click(screen.getByRole('button', { name: 'Remove pods' }));
+    await user.type(screen.getByLabelText('Resources'), 'secrets{Enter}');
+    await user.click(screen.getByRole('button', { name: 'Update Rule' }));
     await user.click(screen.getByRole('button', { name: 'Save Changes' }));
     await waitFor(() => expect(screen.getByText('Confirm Privileged Rules')).toBeInTheDocument());
+    expect(screen.getByText('A rule can read Secrets cluster-wide.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Save Anyway' })).toBeInTheDocument();
   });
 
@@ -82,8 +117,8 @@ describe('RoleForm', () => {
     const toggleAll = screen.queryByRole('button', { name: 'Expand All' });
     if (toggleAll) await user.click(toggleAll);
     // The aggregated notice only renders when aggregationRule is read from the top level.
-    await waitFor(() => expect(screen.getByText(/aggregates its rules/)).toBeInTheDocument());
-    const toggle = screen.getByLabelText('Available for access');
+    await waitFor(() => expect(screen.getByText(/Aggregated: rules are read-only/)).toBeInTheDocument());
+    const toggle = screen.getByLabelText('Let sessions, jobs and cron jobs request this role');
     expect(toggle).toBeEnabled();
   });
 
@@ -109,7 +144,7 @@ describe('RoleForm', () => {
     const toggleAll = screen.queryByRole('button', { name: 'Expand All' });
     if (toggleAll) await user.click(toggleAll);
     // Make the form dirty without touching the rules, then save.
-    await user.click(screen.getByLabelText('Available for access'));
+    await user.click(screen.getByLabelText('Let sessions, jobs and cron jobs request this role'));
     const save = screen.getByRole('button', { name: 'Save Changes' });
     await waitFor(() => expect(save).toBeEnabled());
     await user.click(save);
