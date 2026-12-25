@@ -789,13 +789,20 @@ pub fn sweep_engine_home_logs(
     dry_run: bool,
     emit: &mut dyn FnMut(bool, String),
 ) -> Result<u32> {
-    // Antigravity sessions keep their logs in a state directory of their own.
-    let sessions = fs::read_dir(config.state_root.join("session-data"))
+    // Every session has a home of its own, Antigravity ones a state directory
+    // beside it.
+    let state_root = &config.state_root;
+    let sessions = fs::read_dir(crate::core::run_home::session_data_root(state_root))
         .into_iter()
         .flatten()
         .flatten()
         .filter_map(|entry| entry.file_name().into_string().ok())
-        .map(|name| crate::core::antigravity_home::session_state_home(&config.state_root, &name));
+        .flat_map(|name| {
+            [
+                crate::core::run_home::session_home(state_root, &name),
+                crate::core::antigravity_home::session_state_home(state_root, &name),
+            ]
+        });
     let mut removed = 0u32;
     for home in std::iter::once(config.sandbox_home.clone()).chain(sessions) {
         if home.is_dir() {
@@ -863,7 +870,8 @@ fn sweep_engine_home_logs_inner(
             );
             *removed += 1;
         } else {
-            match fs::remove_file(&path) {
+            let rel = path.strip_prefix(root).unwrap_or(&path);
+            match crate::core::run_home::remove_beneath(root, rel) {
                 Ok(()) => {
                     emit(
                         false,

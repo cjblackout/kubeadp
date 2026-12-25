@@ -20,6 +20,7 @@ use std::os::fd::{AsRawFd as _, FromRawFd as _, OwnedFd};
 use std::os::unix::ffi::OsStrExt as _;
 use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use anyhow::{bail, Context, Result};
 
@@ -219,29 +220,18 @@ pub fn take_back_sign_in(agent_home: &Path, home: &Path) -> Result<()> {
         let Ok(current) = fs::metadata(&target) else {
             continue;
         };
-        let Some(mut file) = open_beneath(home, Path::new(rel)) else {
+        let Some((content, modified)) = read_file(home, Path::new(rel), MAX_SIGN_IN_BYTES) else {
             continue;
         };
-        let meta = file.metadata()?;
-        if !meta.is_file()
-            || meta.len() > MAX_SIGN_IN_BYTES
-            || meta.modified()? <= current.modified()?
-        {
+        if modified <= current.modified()? {
             continue;
         }
-        let mut content = Vec::new();
-        std::io::Read::by_ref(&mut file)
-            .take(MAX_SIGN_IN_BYTES + 1)
-            .read_to_end(&mut content)?;
         let valid = if rel.ends_with(".json") {
             serde_json::from_slice::<serde_json::Value>(&content).is_ok()
         } else {
             std::str::from_utf8(&content).is_ok_and(|text| !text.trim().is_empty())
         };
-        if !valid
-            || content.len() as u64 > MAX_SIGN_IN_BYTES
-            || fs::read(&target).is_ok_and(|old| old == content)
-        {
+        if !valid || fs::read(&target).is_ok_and(|old| old == content) {
             continue;
         }
         write_file(&target, &content)
@@ -320,6 +310,34 @@ fn write_file(path: &Path, content: &[u8]) -> Result<()> {
     Ok(())
 }
 
+/// Reads a file in a place a run can write: only a regular file of at most
+/// `max` bytes, and without following any link below `root`.
+pub(crate) fn read_beneath(root: &Path, rel: &Path, max: u64) -> Option<Vec<u8>> {
+    read_file(root, rel, max).map(|(content, _)| content)
+}
+
+fn read_file(root: &Path, rel: &Path, max: u64) -> Option<(Vec<u8>, SystemTime)> {
+    let file = open_beneath(root, rel)?;
+    let meta = file.metadata().ok().filter(|meta| meta.is_file())?;
+    let mut content = Vec::new();
+    file.take(max + 1).read_to_end(&mut content).ok()?;
+    (content.len() as u64 <= max).then_some((content, meta.modified().ok()?))
+}
+
+/// Removes a file in a place a run can write, without following any link
+/// below `root`: the run could put one in place of a folder at any time.
+pub(crate) fn remove_beneath(root: &Path, rel: &Path) -> std::io::Result<()> {
+    let not_found = || std::io::Error::from(std::io::ErrorKind::NotFound);
+    let (parent, name) = (rel.parent(), rel.file_name());
+    let name = CString::new(name.ok_or_else(not_found)?.as_bytes())?;
+    let dir = open_beneath(root, parent.unwrap_or(Path::new(""))).ok_or_else(not_found)?;
+    // SAFETY: `dir` is an open file and `name` a NUL-terminated string.
+    match unsafe { libc::unlinkat(dir.as_raw_fd(), name.as_ptr(), 0) } {
+        0 => Ok(()),
+        _ => Err(std::io::Error::last_os_error()),
+    }
+}
+
 /// Opens a file below `root` without following any link on the way.
 fn open_beneath(root: &Path, rel: &Path) -> Option<fs::File> {
     let mut dir: OwnedFd = fs::OpenOptions::new()
@@ -356,7 +374,7 @@ fn open_beneath(root: &Path, rel: &Path) -> Option<fs::File> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::{Duration, SystemTime};
+    use std::time::Duration;
 
     fn write(path: PathBuf, content: &str) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -497,6 +515,19 @@ mod tests {
             fs::read_to_string(home.join(".claude/todos/mine.json")).unwrap(),
             "mine"
         );
+    }
+
+    #[test]
+    fn a_file_is_removed_only_below_the_home() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (home, foreign) = (tmp.path().join("run"), tmp.path().join("foreign"));
+        write(home.join("logs/a.log"), "a");
+        write(foreign.join("a.log"), "a");
+        std::os::unix::fs::symlink(&foreign, home.join("link")).unwrap();
+        remove_beneath(&home, Path::new("logs/a.log")).unwrap();
+        assert!(!home.join("logs/a.log").exists());
+        assert!(remove_beneath(&home, Path::new("link/a.log")).is_err());
+        assert!(foreign.join("a.log").exists());
     }
 
     #[test]

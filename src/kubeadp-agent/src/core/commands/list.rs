@@ -231,7 +231,10 @@ pub fn run_filtered(
                 &job.worktree_path,
                 job.pid,
                 fallback,
-                Some(&config.sandbox_home),
+                Some(&crate::core::run_home::job_home(
+                    &config.state_root,
+                    &job.job_id,
+                )),
             );
             let threshold = std::time::Duration::from_secs(config.stall_minutes * 60);
             let stall = activity::assess_stall(
@@ -311,7 +314,6 @@ pub fn run_filtered(
             job,
             status,
             &config.state_root,
-            Some(&config.sandbox_home),
             &memory_snapshot,
         )?;
         // Additive keys for every job (old clients ignore them): elapsed

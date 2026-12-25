@@ -59,12 +59,7 @@ pub fn run(config: &Config, args: &JobIdArg) -> Result<CommandOutput> {
 
     // Job record only: the worktree facts are status-route-only, so the list
     // route (shared job_to_json) stays free of per-job git calls.
-    let mut job = crate::core::job::job_to_json_with_home(
-        &meta,
-        status,
-        &config.state_root,
-        Some(&config.sandbox_home),
-    )?;
+    let mut job = crate::core::job::job_to_json(&meta, status, &config.state_root)?;
     if let Some(elapsed) = elapsed {
         job["elapsed_seconds"] = json!(elapsed);
     }
@@ -206,7 +201,10 @@ fn fill_running_activity(output: &mut CommandOutput, config: &Config, meta: &Job
         &meta.worktree_path,
         meta.pid,
         fallback,
-        Some(&config.sandbox_home),
+        Some(&crate::core::run_home::job_home(
+            &config.state_root,
+            &meta.job_id,
+        )),
     );
     let stall = activity::assess_stall(
         act.last_activity,

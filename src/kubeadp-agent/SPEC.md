@@ -284,8 +284,8 @@ and secrets.
   engine's witness files (§4.10, FAIL-OPEN): global file + `<sessions-dir>/<project>.md`
   where `<project>` is the job's `meta.project`. Failures and missing files are
   logged once each; the job always proceeds. HOME for the witnesses is the job
-  child's HOME (the sandbox passes it through via `env_allow`, backed by
-  `sandbox_home`, default `/home/agent`, §6.4).
+  child's HOME: they are written to the home of the agent (`sandbox_home`,
+  default `/home/agent`) and taken over into the home of the job (§6.4).
 
 ### 2.5 Conversation identity
 - A job may carry a `conversation_id`, recovered from the engine's structured

@@ -1013,11 +1013,10 @@ pub struct LiveJobInfo {
 
 /// Computes live process and activity info for non-terminal jobs; returns `None`
 /// (serialized as `null`) for terminal jobs.
-pub fn compute_live_info_with_home(
+pub fn compute_live_info(
     meta: &JobMetadata,
     status: JobStatus,
     state_root: &Path,
-    job_home: Option<&Path>,
 ) -> Option<LiveJobInfo> {
     if status.is_terminal() {
         return None;
@@ -1041,8 +1040,9 @@ pub fn compute_live_info_with_home(
         .ok()
         .and_then(|m| m.modified().ok())
         .map(|t| DateTime::<Utc>::from(t).to_rfc3339());
+    let job_home = crate::core::run_home::job_home(state_root, &meta.job_id);
     let ctx = crate::core::activity::McpLookupContext {
-        job_home,
+        job_home: Some(&job_home),
         worktree_path: Some(&meta.worktree_path),
     };
     let child_count = meta
@@ -1058,28 +1058,17 @@ pub fn compute_live_info_with_home(
     })
 }
 
-pub fn compute_live_info(
-    meta: &JobMetadata,
-    status: JobStatus,
-    state_root: &Path,
-) -> Option<LiveJobInfo> {
-    compute_live_info_with_home(meta, status, state_root, None)
-}
-
 /// Serializes `JobMetadata` to JSON using a pre-loaded [`MemoryStatusSnapshot`]
 /// so list endpoints read `memory_status.json` and `retain_queue.json` once per request.
 pub fn job_to_json_with_memory(
     meta: &JobMetadata,
     status: JobStatus,
     state_root: &Path,
-    job_home: Option<&Path>,
     memory_snapshot: &crate::core::hindsight_queue::MemoryStatusSnapshot,
 ) -> Result<serde_json::Value> {
     let mut value = serde_json::to_value(meta)?;
     value["status"] = serde_json::json!(status.as_str());
-    value["live"] = serde_json::to_value(compute_live_info_with_home(
-        meta, status, state_root, job_home,
-    ))?;
+    value["live"] = serde_json::to_value(compute_live_info(meta, status, state_root))?;
     // Every project is reported under its own name: there is no longer an
     // internal default repository whose name is hidden. The stored name is
     // kept in the state store and still accepted for worktree resolution.
@@ -1114,25 +1103,14 @@ pub fn job_to_json_with_memory(
 }
 
 /// Serializes `JobMetadata` to JSON with `status` set to the computed
-/// `JobStatus` and `live` set to `compute_live_info_with_home`.
-pub fn job_to_json_with_home(
-    meta: &JobMetadata,
-    status: JobStatus,
-    state_root: &Path,
-    job_home: Option<&Path>,
-) -> Result<serde_json::Value> {
-    let memory_snapshot = crate::core::hindsight_queue::MemoryStatusSnapshot::load(state_root);
-    job_to_json_with_memory(meta, status, state_root, job_home, &memory_snapshot)
-}
-
-/// Serializes `JobMetadata` to JSON with `status` set to the computed
 /// `JobStatus` and `live` set to `compute_live_info`.
 pub fn job_to_json(
     meta: &JobMetadata,
     status: JobStatus,
     state_root: &Path,
 ) -> Result<serde_json::Value> {
-    job_to_json_with_home(meta, status, state_root, None)
+    let memory_snapshot = crate::core::hindsight_queue::MemoryStatusSnapshot::load(state_root);
+    job_to_json_with_memory(meta, status, state_root, &memory_snapshot)
 }
 
 /// Wall-clock seconds a job has run, for the status route's `elapsed_seconds`.
