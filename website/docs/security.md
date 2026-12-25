@@ -170,6 +170,25 @@ A requested entry the operator is not allowed to grant is recorded in `status.ac
 
 Use `GET /api/v1/namespaces/{namespace}/access/roles` to list the roles you may grant (those the operator may grant *and* you may `bind`), each with its rules.
 
+### Roles in the console
+
+Roles are native Kubernetes `Role` and `ClusterRole` objects. The console manages them under **Roles** (sidebar, *System*) without copying them into kubeadp resources, and every read and write runs as you: the server only asks the API server on your behalf, so a right you do not have is shown as its own refusal message.
+
+A role is offered in the *Access* section of a Job, Agent Session or Cron Job only when the operator may bind it *and* you may. The **Available for Access** switch marks exactly that. Turning it on creates, as you, a small `kubeadp-grant-<name>` `Role`/`ClusterRole` that grants `bind` on this one role to the controller's Service Account, plus the matching binding; turning it off, or deleting the role, removes them again. Roles marked this way are the ones the console lists as grantable.
+
+What each console action needs:
+
+| Action | Right you need |
+|--------|----------------|
+| List and view roles | `list` and `get` on `roles` / `clusterroles` (in the namespace, or cluster-wide) |
+| Create, edit or delete a role | `create`, `update` or `delete` on `roles` / `clusterroles` |
+| Bind a run to a role (`access.roles`) | `bind` on that role (in its namespace, or cluster-wide) |
+| Turn **Available for Access** on | `bind` on the target role, plus the right to create the grant `Role`/`RoleBinding` for the operator — that is, to give the operator `bind` on that role |
+| Declare own rules (`access.rules`) | `escalate` on `roles` (in the namespace) or `clusterroles` (cluster-wide) |
+| Let runs read Secrets cluster-wide | a cluster role granting `get`/`list`/`watch` on `secrets` — the console warns before saving it |
+
+System roles (label `kubernetes.io/bootstrapping`, or the name prefix `system:`) are shown read-only behind the *System Roles* filter and cannot be edited or deleted from the console. The Helm chart ships example administrator roles under `charts/kubeadp/templates/rbac/example-clusterroles.yaml` (enable with `rbac.examples.enabled`).
+
 ### Per-run API tokens
 
 A run with granted access gets its own short-lived Kubernetes API token. The controller issues it with a `TokenRequest` (the API server's own audience, 3600 s; a cluster with its own service account issuer lists it in `controller.access.apiAudiences`) for the run's own ServiceAccount and delivers it to the agent daemon — inside the job start request and the session apply request, so the files exist before the run's process starts — and renews it over the daemon's `PUT /api/v1/jobs/{id}/access-token` and `PUT /api/v1/sessions/{name}/access-token` routes when less than a third of the lifetime is left, or at once when the daemon's boot id changes. When access is refused or removed, the same routes delete the token. Delivery failure sets the `AccessToken` condition to `False` on the run (`TokenRequestFailed`, `DeliveryFailed`); a daemon without the `access.token` capability never receives a token and the condition reads `False` (`Unsupported`), fail-closed.

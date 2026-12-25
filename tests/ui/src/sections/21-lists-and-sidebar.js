@@ -8,6 +8,7 @@ const LIST_ROUTES = [
   { route: '/templates', heading: 'Templates', tableLabel: 'Templates' },
   { route: '/projects', heading: 'Projects', tableLabel: 'Projects' },
   { route: '/teams', heading: 'Teams', tableLabel: 'Teams' },
+  { route: '/roles', heading: 'Roles', tableLabel: 'Roles and Cluster Roles' },
 ];
 
 async function runSection(page, h, ctx) {
@@ -30,6 +31,11 @@ async function runSection(page, h, ctx) {
     // Service Accounts page no longer exists.
     if ((await page.getByRole('link', { name: /Service Accounts/i }).count()) > 0) {
       throw new Error('Service Accounts link should not appear in sidebar');
+    }
+
+    // The Roles page is linked from the System section.
+    if ((await page.locator('a[href="/roles"]').count()) === 0) {
+      throw new Error('Expected a Roles link in the sidebar');
     }
 
     // Collapse Work via keyboard (Enter), reload, and assert persistence.
