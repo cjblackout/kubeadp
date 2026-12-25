@@ -386,6 +386,43 @@ describe('AgentForm', () => {
     });
   });
 
+  it('shows the engine terms of the template and keeps them when one switch changes', async () => {
+    const template = {
+      name: 'terms-tmpl',
+      namespace: 'default',
+      engine: 'antigravity',
+      credentialsCount: 0,
+      pluginsCount: 0,
+      agentCount: 1,
+      createdAt: '2026-12-01T00:00:00Z',
+      spec: { engine: 'antigravity', engineTerms: { accepted: true, dataSharing: false } },
+    };
+    vi.mocked(api.listAgentTemplates).mockResolvedValueOnce({ templates: [template], total: 1 } as never);
+    vi.mocked(api.getAgentTemplate).mockResolvedValueOnce(template as never);
+    vi.mocked(api.patchAgent).mockResolvedValueOnce(SAMPLE_AGENT);
+    renderWithProviders(
+      <AgentForm
+        mode="edit"
+        initial={{
+          ...SAMPLE_AGENT,
+          spec: { ...SAMPLE_AGENT.spec, engine: 'antigravity', templateRef: { name: 'terms-tmpl' } },
+        }}
+        onSuccess={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Expand All/i }));
+    const accepted = screen.getByRole('switch', { name: 'Terms Accepted' });
+    await waitFor(() => expect(accepted).toBeChecked());
+    fireEvent.click(screen.getByRole('switch', { name: 'Data Sharing' }));
+    expect(accepted).toBeChecked();
+    fireEvent.click(screen.getByRole('button', { name: /Save Changes/i }));
+    await waitFor(() => expect(api.patchAgent).toHaveBeenCalled());
+    expect(vi.mocked(api.patchAgent).mock.calls[0][2]).toMatchObject({
+      spec: { engineTerms: { accepted: true, dataSharing: true } },
+    });
+  });
+
   it('inherits Retain from the chosen template on create and does not send Delete', async () => {
     const retainTemplate = {
       name: 'retain-tmpl',

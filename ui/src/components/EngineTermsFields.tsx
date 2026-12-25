@@ -62,6 +62,8 @@ function SwitchRow({ id, label, description, checked, onChange }: SwitchRowProps
 interface EngineTermsFieldsProps {
   engine: string | undefined;
   value: EngineTermsValue;
+  /** The values shown come from the template; a change sets them on the agent. */
+  inherited?: boolean;
   onChange: (next: EngineTermsValue) => void;
   idPrefix?: string;
 }
@@ -69,6 +71,7 @@ interface EngineTermsFieldsProps {
 export default function EngineTermsFields({
   engine,
   value,
+  inherited = false,
   onChange,
   idPrefix = 'engine-terms',
 }: EngineTermsFieldsProps) {
@@ -81,7 +84,10 @@ export default function EngineTermsFields({
       className="rounded-lg border border-stone-200 bg-stone-50/70 px-4 py-3 space-y-1 divide-y divide-stone-200"
     >
       <div className="pb-2">
-        <p className="text-sm font-semibold text-stone-800">Engine Terms</p>
+        <div className="flex items-center justify-between gap-4">
+          <p className="text-sm font-semibold text-stone-800">Engine Terms</p>
+          {inherited && <span className="text-xs text-stone-500">Inherited From Template</span>}
+        </div>
         <p className="text-xs text-stone-500">
           Review the{' '}
           <a

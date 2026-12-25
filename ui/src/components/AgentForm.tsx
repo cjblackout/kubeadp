@@ -124,8 +124,8 @@ export default function AgentForm({
   const [engine, setEngine] = useState<'opencode' | 'antigravity' | 'claude-code' | ''>(
     stored.engine ?? '',
   );
-  const [termsAccepted, setTermsAccepted] = useState(stored.engineTerms?.accepted ?? false);
-  const [dataSharing, setDataSharing] = useState(stored.engineTerms?.dataSharing ?? false);
+  // Undefined: the agent sets nothing, the values of its template apply.
+  const [engineTerms, setEngineTerms] = useState(stored.engineTerms);
   const [workspaceDir, setWorkspaceDir] = useState(
     stored.workspaceDir ?? '',
   );
@@ -437,6 +437,9 @@ export default function AgentForm({
     queryFn: () => api.getAgentTemplate(effectiveNamespace, templateName),
     enabled: !!effectiveNamespace && !!templateName,
   });
+  const templateEngineTerms =
+    selectedTemplateDetail?.spec?.engineTerms ?? selectedTemplate?.spec?.engineTerms;
+  const shownEngineTerms = engineTerms ?? templateEngineTerms;
   const templatePersistence =
     selectedTemplateDetail?.spec?.persistence ?? selectedTemplate?.spec?.persistence;
 
@@ -509,10 +512,14 @@ export default function AgentForm({
       list.push(`Left out from the template: ${omit.join(', ') || 'nothing'}`);
     if ((stored.engine ?? '') !== engine)
       list.push(`Engine: "${stored.engine ?? 'default'}" → "${engine || 'default'}"`);
-    if ((stored.engineTerms?.accepted ?? false) !== termsAccepted)
-      list.push(`Terms Accepted: ${stored.engineTerms?.accepted ? 'Yes' : 'No'} → ${termsAccepted ? 'Yes' : 'No'}`);
-    if ((stored.engineTerms?.dataSharing ?? false) !== dataSharing)
-      list.push(`Data Sharing: ${stored.engineTerms?.dataSharing ? 'Yes' : 'No'} → ${dataSharing ? 'Yes' : 'No'}`);
+    const terms: Array<[string, boolean | undefined, boolean | undefined]> = [
+      ['Terms Accepted', stored.engineTerms?.accepted, engineTerms?.accepted],
+      ['Data Sharing', stored.engineTerms?.dataSharing, engineTerms?.dataSharing],
+    ];
+    for (const [label, before, after] of terms) {
+      if (Boolean(before) !== Boolean(after))
+        list.push(`${label}: ${before ? 'Yes' : 'No'} → ${after ? 'Yes' : 'No'}`);
+    }
     if ((stored.workspaceDir ?? '') !== workspaceDir)
       list.push(`Workspace Directory: "${stored.workspaceDir ?? ''}" → "${workspaceDir}"`);
     if (String(stored.maxConcurrentJobs ?? '') !== maxConcurrentJobs)
@@ -557,8 +564,7 @@ export default function AgentForm({
     templateName,
     omit,
     engine,
-    termsAccepted,
-    dataSharing,
+    engineTerms,
     workspaceDir,
     maxConcurrentJobs,
     teamName,
@@ -589,9 +595,6 @@ export default function AgentForm({
     const sessionsSpec = advancedOrchestratorToSpec(stored.sessions ?? stored.orchestrator, advOrchestrator);
     const hasPreview = !!previewPortStart.trim() && !!previewPortEnd.trim();
     const effectiveEngine = engine || selectedTemplate?.engine || undefined;
-    const includeEngineTerms =
-      engineHasTermsScreen(effectiveEngine) &&
-      (Boolean(stored.engineTerms) || termsAccepted || dataSharing);
 
     return {
       hosts: hostsTouched ? hosts : undefined,
@@ -602,11 +605,8 @@ export default function AgentForm({
         : undefined,
       profile: text(profile),
       engine: engine || undefined,
-      engineTerms: includeEngineTerms
-        ? { accepted: termsAccepted, dataSharing }
-        : stored.engineTerms && !engineHasTermsScreen(effectiveEngine)
-          ? undefined
-          : stored.engineTerms,
+      engineTerms:
+        !effectiveEngine || engineHasTermsScreen(effectiveEngine) ? engineTerms : undefined,
       kubeadpImage: text(kubeadpImage),
       command: stored.command,
       workspaceDir: text(workspaceDir),
@@ -1015,10 +1015,13 @@ export default function AgentForm({
           </div>
           <EngineTermsFields
             engine={engine || selectedTemplate?.engine || undefined}
-            value={{ accepted: termsAccepted, dataSharing }}
+            value={{
+              accepted: shownEngineTerms?.accepted ?? false,
+              dataSharing: shownEngineTerms?.dataSharing ?? false,
+            }}
+            inherited={!engineTerms && !!templateEngineTerms}
             onChange={(next) => {
-              setTermsAccepted(next.accepted);
-              setDataSharing(next.dataSharing);
+              setEngineTerms(next);
               markDirty();
             }}
             idPrefix="agent-engine-terms"
