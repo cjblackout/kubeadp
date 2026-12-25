@@ -340,10 +340,10 @@ spec:
                     maxLength: 64
                     type: string
                   turnSync:
-                    description: TurnSync specifies whether per-turn Hindsight retain
-                      is enabled. It defaults on once memory (Enabled) is switched on;
-                      an explicit false turns it off. Sessions never recall Hindsight
-                      context by themselves.
+                    description: |-
+                      TurnSync specifies whether per-turn Hindsight retain is enabled.
+                      It defaults on once memory (Enabled) is switched on; an explicit false
+                      turns it off. Sessions never recall Hindsight context by themselves.
                     type: boolean
                 type: object
               instructions:
@@ -628,25 +628,31 @@ spec:
                     delivered to a single run. Secret values are never stored here.
                   properties:
                     env:
-                      description: Env is the environment variable name exposed to the run, if any.
+                      description: Env is the environment variable name exposed to
+                        the run, if any.
                       type: string
                     key:
-                      description: Key is the referenced Secret key, if a single key was selected.
+                      description: Key is the referenced Secret key, if a single key
+                        was selected.
                       type: string
                     message:
-                      description: Message explains a pending, missing, or invalid credential (never a value).
+                      description: Message explains a pending, missing, or invalid
+                        credential (never a value).
                       type: string
                     mountPath:
-                      description: MountPath is the requested file or directory path, if any.
+                      description: MountPath is the requested file or directory path,
+                        if any.
                       type: string
                     name:
                       description: Name is the credential name.
                       type: string
                     origin:
-                      description: Origin records whether the credential came from project, session, or job.
+                      description: Origin records whether the credential came from
+                        project, session, or job.
                       type: string
                     secretName:
-                      description: SecretName is the referenced Kubernetes Secret name.
+                      description: SecretName is the referenced Kubernetes Secret
+                        name.
                       type: string
                     state:
                       description: State is the delivery state of this credential.

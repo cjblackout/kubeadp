@@ -676,8 +676,8 @@ spec:
                                 (for documentation purposes).
                               type: string
                             secretRef:
-                              description: SecretRef references the Kubernetes Secret containing
-                                the credential.
+                              description: SecretRef references the Kubernetes Secret
+                                containing the credential.
                               properties:
                                 key:
                                   description: |-

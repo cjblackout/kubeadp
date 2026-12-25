@@ -123,6 +123,7 @@ kubeadp_io_keys:
   kubeadp.io/tracker-task: { not_exercisable: "tracker-bridge is not deployed in the stress environment (chart value tracker.enabled defaults to false); annotations are written only by the tracker reconciler" }
   kubeadp.io/tracker-url: { not_exercisable: "tracker-bridge is not deployed in the stress environment (chart value tracker.enabled defaults to false); annotations are written only by the tracker reconciler" }
   kubeadp.io/forked-from: { not_exercisable: "Set only when forking a live worker job with a persisted session record" }
+  kubeadp.io/reviewed-from: { not_exercisable: "Set only when reviewing a finished worker job that left a diff" }
   kubeadp.io/adopted: { not_exercisable: "Legacy label written only on Job objects created before adoption was removed; the upgrade path reads it, but a fresh cluster never produces it and no new object carries it" }
   kubeadp.io/instructions-hash: { not_exercisable: "Set only when orchestrator.instructions ConfigMap is mounted" }
   kubeadp.io/last-connection-active: { not_exercisable: "Requires an active WebSocket terminal session heartbeat (no WS client in bash stress runner)" }
