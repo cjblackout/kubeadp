@@ -23,8 +23,7 @@ describe('AgentEditPage', () => {
         projects: [{ name: 'web' }],
         profile: 'Test profile',
         workspaceDir: '/workspace',
-        webTerminal: { enabled: true },
-        worker: { maxParallel: 3, launchTimeoutSecs: 90 },
+        worker: { launchTimeoutSecs: 90 },
         quota: { provider: { enforcement: 'strict' } },
         credentials: [{ name: 'git', secretRef: { name: 'git', key: 'token' }, env: 'GIT_TOKEN' }],
       },
@@ -59,13 +58,12 @@ describe('AgentEditPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Expand All' }));
     expect(screen.getByText('git/token')).toBeInTheDocument();
     fireEvent.change(screen.getByDisplayValue('Test profile'), { target: { value: '' } });
-    fireEvent.change(screen.getByLabelText(/Max Parallel Runs/i), { target: { value: '' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
 
     await waitFor(() =>
       expect(updateSpy).toHaveBeenCalledWith('default', 'agent-1', {
         generation: 3,
-        spec: { profile: null, worker: { maxParallel: null } },
+        spec: { profile: null },
       }),
     );
   });

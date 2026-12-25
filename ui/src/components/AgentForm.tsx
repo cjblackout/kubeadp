@@ -149,9 +149,6 @@ export default function AgentForm({
   );
 
   // Worker settings
-  const [maxParallel, setMaxParallel] = useState(
-    stored.worker?.maxParallel ? String(stored.worker.maxParallel) : '',
-  );
   const [gcMaxAgeDays, setGcMaxAgeDays] = useState(
     stored.worker?.gcMaxAgeDays ? String(stored.worker.gcMaxAgeDays) : '',
   );
@@ -160,9 +157,6 @@ export default function AgentForm({
   );
   const [defaultModel, setDefaultModel] = useState(stored.worker?.defaultModel ?? '');
   const [defaultEffort, setDefaultEffort] = useState(stored.worker?.defaultEffort ?? '');
-  const [defaultBaseBranch, setDefaultBaseBranch] = useState(
-    stored.worker?.defaultBaseBranch ?? '',
-  );
   const [maxRuntime, setMaxRuntime] = useState(stored.worker?.maxRuntime ?? '');
   const [sandboxROPaths, setSandboxROPaths] = useState<string[]>(
     stored.worker?.sandbox?.roPaths ?? [],
@@ -269,12 +263,6 @@ export default function AgentForm({
 
   // Network and Ports
   const [port, setPort] = useState(stored.port ? String(stored.port) : '');
-  const [webTerminalEnabled, setWebTerminalEnabled] = useState(
-    stored.webTerminal ? stored.webTerminal.enabled : true,
-  );
-  const [webTerminalPort, setWebTerminalPort] = useState(
-    stored.webTerminal?.port ? String(stored.webTerminal.port) : '',
-  );
   const [extraPorts, setExtraPorts] = useState<ExtraPortRow[]>(
     (stored.extraPorts ?? []).map((p) => ({
       name: p.name,
@@ -710,7 +698,6 @@ export default function AgentForm({
             ...(p.protocol ? { protocol: p.protocol } : {}),
           })),
       ),
-      webTerminal: { enabled: webTerminalEnabled, port: number(webTerminalPort) },
       proxy: filled({
         httpProxy: text(httpProxy),
         httpsProxy: text(httpsProxy),
@@ -781,12 +768,10 @@ export default function AgentForm({
       worker: isWorker
         ? filled({
             ...advancedWorkerToSpec(stored.worker, advWorker),
-            maxParallel: number(maxParallel),
             gcMaxAgeDays: number(gcMaxAgeDays),
             stallMinutes: number(stallMinutes),
             defaultModel: text(defaultModel),
             defaultEffort: text(defaultEffort),
-            defaultBaseBranch: text(defaultBaseBranch),
             maxRuntime: text(maxRuntime),
             sandbox: filled({
               ...stored.worker?.sandbox,
@@ -1212,38 +1197,6 @@ export default function AgentForm({
                   />
                 </div>
                 <div>
-                  <label htmlFor="worker-default-branch" className={labelClass}>
-                    Default Base Branch
-                  </label>
-                  <input
-                    id="worker-default-branch"
-                    type="text"
-                    value={defaultBaseBranch}
-                    onChange={(e) => {
-                      setDefaultBaseBranch(e.target.value);
-                      markDirty();
-                    }}
-                    placeholder="main"
-                    className={monoInputClass}
-                  />
-                </div>
-                <div>
-                  <label htmlFor="worker-max-parallel" className={labelClass}>
-                    Max Parallel Runs
-                  </label>
-                  <input
-                    id="worker-max-parallel"
-                    type="number"
-                    min={1}
-                    value={maxParallel}
-                    onChange={(e) => {
-                      setMaxParallel(e.target.value);
-                      markDirty();
-                    }}
-                    className={inputClass}
-                  />
-                </div>
-                <div>
                   <label htmlFor="worker-max-runtime" className={labelClass}>
                     Max Runtime
                   </label>
@@ -1563,36 +1516,6 @@ export default function AgentForm({
                   markDirty();
                 }}
                 placeholder="4096"
-                className={inputClass}
-              />
-            </div>
-            <div className="flex items-end pb-2">
-              <Checkbox
-                id="agent-web-terminal"
-                checked={webTerminalEnabled}
-                onChange={(checked) => {
-                  setWebTerminalEnabled(checked);
-                  markDirty();
-                }}
-                label="Enable Web Terminal"
-              />
-            </div>
-            <div>
-              <label htmlFor="agent-web-terminal-port" className={labelClass}>
-                Web Terminal Port
-              </label>
-              <input
-                id="agent-web-terminal-port"
-                type="number"
-                min={1}
-                max={65535}
-                disabled={!webTerminalEnabled}
-                value={webTerminalPort}
-                onChange={(e) => {
-                  setWebTerminalPort(e.target.value);
-                  markDirty();
-                }}
-                placeholder="8443"
                 className={inputClass}
               />
             </div>

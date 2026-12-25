@@ -30,6 +30,12 @@ type ProjectRepo struct {
 	// Git is the repository (URL, ref, depth, credentials Secret, sync).
 	// +required
 	Git GitContext `json:"git"`
+
+	// BaseBranch is the default base branch for jobs that do not set spec.gitRef.
+	// When unset, the worker starts from the default branch of the remote.
+	// +optional
+	// +kubebuilder:validation:MaxLength=256
+	BaseBranch string `json:"baseBranch,omitempty"`
 }
 
 // ProjectSpec defines the configuration a Project gives to every Agent it is attached to.

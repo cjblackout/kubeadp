@@ -22,7 +22,6 @@ import (
 // When created, the controller provisions a Deployment (running OpenCode server) and a Service.
 // Jobs reference Agents via agentRef and connect using `opencode run --attach`.
 //
-// +kubebuilder:validation:XValidation:rule="!has(self.spec.engine) || !has(self.spec.worker) || !has(self.spec.worker.defaultEngine) || self.spec.engine == self.spec.worker.defaultEngine",message="spec.engine must match spec.worker.defaultEngine when both are set"
 // +kubebuilder:validation:XValidation:rule="!has(self.spec.orchestrator) || (has(self.spec.role) ? self.spec.role == 'orchestrator' : has(self.spec.templateRef))",message="spec.orchestrator requires spec.role=orchestrator"
 // +kubebuilder:validation:XValidation:rule="!has(self.spec.role) || self.spec.role != 'orchestrator' || !has(self.spec.worker)",message="spec.worker is not allowed when spec.role=orchestrator"
 // +kubebuilder:validation:XValidation:rule="!has(self.spec.config) || !has(self.spec.configRef)",message="spec.config and spec.configRef are mutually exclusive"
@@ -322,14 +321,6 @@ type AgentSpec struct {
 	// +optional
 	Profile string `json:"profile,omitempty"`
 
-	// AgentImage specifies the OpenCode init container image.
-	//
-	// Deprecated: ignored. The kubeadp-agent image bundles the opencode CLI
-	// engine, so no separate opencode init container image is
-	// used any more. Kept for CRD compatibility.
-	// +optional
-	AgentImage string `json:"agentImage,omitempty"`
-
 	// KubeadpImage specifies the kubeadp-agent image.
 	// This image contains the kubeadp-agent and kubeadp-cli binaries and the
 	// bundled CLI engines; it runs the worker or orchestrator directly as the
@@ -337,12 +328,6 @@ type AgentSpec struct {
 	// If not specified, defaults to the kubeadp-agent image pinned by the operator release.
 	// +optional
 	KubeadpImage string `json:"kubeadpImage,omitempty"`
-
-	// AttachImage specifies the lightweight image used for --attach Pods.
-	//
-	// Deprecated: ignored. Kept for CRD compatibility.
-	// +optional
-	AttachImage string `json:"attachImage,omitempty"`
 
 	// WorkspaceDir specifies the working directory inside the agent container.
 	// This is where projects and context files are placed.
@@ -353,11 +338,6 @@ type AgentSpec struct {
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:Pattern=`^/.*`
 	WorkspaceDir string `json:"workspaceDir,omitempty"`
-
-	// Deprecated: ignored. The kubeadp-agent of the image starts the engine. Kept for CRD
-	// compatibility.
-	// +optional
-	Command []string `json:"command,omitempty"`
 
 	// Contexts provides default contexts for all jobs using this Agent.
 	// A Job can add its own contexts.
@@ -542,8 +522,8 @@ type AgentSpec struct {
 	// ImagePullSecrets is a list of references to secrets for pulling container images
 	// from private registries. These are added to the Pod spec's imagePullSecrets field.
 	//
-	// This is useful when kubeadpImage (or deprecated agentImage/attachImage) is hosted in
-	// private registries that require authentication (e.g., Harbor, AWS ECR, GCR).
+	// This is useful when kubeadpImage is hosted in private registries
+	// that require authentication (e.g., Harbor, AWS ECR, GCR).
 	//
 	// The referenced Secrets must exist in the same namespace as the Agent and be
 	// of type kubernetes.io/dockerconfigjson.
@@ -623,25 +603,6 @@ type AgentSpec struct {
 	//     maxWait: "30m"   # Apply the update at the latest after 30 minutes
 	// +optional
 	UpdatePolicy *UpdatePolicy `json:"updatePolicy,omitempty"`
-
-	// Share configures a shareable terminal link for this Agent.
-	// When enabled, the controller generates a cryptographic share token and stores it
-	// in a Secret. The kubeadp server exposes a standalone terminal page at
-	// /s/{token} that requires no Kubernetes credentials.
-	//
-	// This enables Agent developers to share terminal access with "Agent Consumers"
-	// (e.g., QA engineers, stakeholders) who don't have cluster access.
-	//
-	// Example:
-	//   share:
-	//     enabled: true
-	//     expiresAt: "2026-05-01T00:00:00Z"
-	// +optional
-	Share *ShareConfig `json:"share,omitempty"`
-
-	// WebTerminal configures the authenticated ttyd web terminal for this Agent (default: enabled on port 8443).
-	// +optional
-	WebTerminal *WebTerminalConfig `json:"webTerminal,omitempty"`
 
 	// Engine specifies the execution engine for the Agent.
 	// Single source of truth that maps to worker.default_engine.
@@ -744,10 +705,6 @@ type AgentStatus struct {
 	// when to auto-suspend.
 	// +optional
 	IdleSince *metav1.Time `json:"idleSince,omitempty"`
-
-	// Share contains the status of the share link feature.
-	// +optional
-	Share *ShareStatus `json:"share,omitempty"`
 
 	// Worker contains the observed status of the kubeadp-agent worker daemon.
 	// Mirrored from the worker API.
@@ -885,20 +842,6 @@ type EngineTermsConfig struct {
 	DataSharing bool `json:"dataSharing,omitempty"`
 }
 
-// WebTerminalConfig configures the authenticated ttyd web terminal.
-type WebTerminalConfig struct {
-	// Enabled controls whether ttyd is started in the Agent pod (default: true).
-	// +optional
-	Enabled *bool `json:"enabled,omitempty"`
-
-	// Port is the TCP port ttyd listens on (default: 8443).
-	// +optional
-	// +kubebuilder:default=8443
-	// +kubebuilder:validation:Minimum=1
-	// +kubebuilder:validation:Maximum=65535
-	Port int32 `json:"port,omitempty"`
-}
-
 type ShareConfig struct {
 	// Enabled enables the share link feature.
 	// When set to true, the controller generates a share token and stores it in a Secret.
@@ -919,6 +862,17 @@ type ShareConfig struct {
 	//   allowedIPs: ["10.0.0.0/8", "192.168.1.0/24"]
 	// +optional
 	AllowedIPs []string `json:"allowedIPs,omitempty"`
+
+	// ReadOnly keeps the shared terminal link read-only (default: true).
+	// Typing into the session terminal is allowed only when set to false.
+	// +optional
+	// +kubebuilder:default=true
+	ReadOnly *bool `json:"readOnly,omitempty"`
+}
+
+// IsReadOnly returns true unless ReadOnly is explicitly set to false.
+func (s *ShareConfig) IsReadOnly() bool {
+	return s == nil || s.ReadOnly == nil || *s.ReadOnly
 }
 
 // ShareStatus represents the observed state of the share link feature.

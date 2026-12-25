@@ -372,6 +372,47 @@ spec:
                   deterministic UUIDv5 of the session name.
                 pattern: ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$
                 type: string
+              share:
+                description: |-
+                  Share configures a shareable terminal link for this AgentSession.
+                  When enabled, the controller generates a cryptographic share token and stores it
+                  in a Secret. The kubeadp server exposes a standalone terminal page at
+                  /s/{token} that requires no Kubernetes credentials.
+                  Read-only by default (readOnly defaults to true).
+                properties:
+                  allowedIPs:
+                    description: |-
+                      AllowedIPs is an optional list of CIDR ranges allowed to access the share link.
+                      When set, the server validates the client IP against these ranges.
+                      Empty means all IPs are allowed.
+
+                      Example:
+                        allowedIPs: ["10.0.0.0/8", "192.168.1.0/24"]
+                    items:
+                      type: string
+                    type: array
+                  enabled:
+                    description: |-
+                      Enabled enables the share link feature.
+                      When set to true, the controller generates a share token and stores it in a Secret.
+                      When set to false (or the field is removed), the controller deletes the share Secret.
+                    type: boolean
+                  expiresAt:
+                    description: |-
+                      ExpiresAt is the optional expiry time for the share link.
+                      After this time, the link becomes invalid and the controller marks status.share.active as false.
+                      The token Secret is retained (not deleted) so re-enabling with a new expiresAt reuses the same token.
+                    format: date-time
+                    type: string
+                  readOnly:
+                    default: true
+                    description: |-
+                      ReadOnly keeps the shared terminal link read-only (default: true).
+                      Typing into the session terminal is allowed only when set to false.
+                    type: boolean
+                required:
+                - enabled
+                type: object
               suspended:
                 description: Suspended stops the session through the supervisor sessions
                   API (no pod restart).
@@ -582,6 +623,25 @@ spec:
               sessionId:
                 description: SessionID is the resolved session UUID.
                 type: string
+              share:
+                description: Share contains the status of the share link feature.
+                properties:
+                  active:
+                    description: |-
+                      Active indicates whether the share link is currently valid.
+                      False when: share is disabled, expired, or session is not running.
+                    type: boolean
+                  secretName:
+                    description: |-
+                      SecretName is the name of the Secret containing the share token.
+                      Format: "{session-name}-share"
+                    type: string
+                  url:
+                    description: |-
+                      URL is the full shareable URL.
+                      Only set when the server's external URL is configured in KubeadpConfig.
+                    type: string
+                type: object
               source:
                 description: Source indicates where the daemon loaded the session
                   from ("file" or "api").

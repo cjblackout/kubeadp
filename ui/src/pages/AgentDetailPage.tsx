@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { useParams, Link, useNavigate, useLocation, useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import api, { ShareTokenResponse, Agent, Team, Project, engineDisplayName } from '../api/client';
+import api, { Agent, Team, Project, engineDisplayName } from '../api/client';
 import { useToast } from '../contexts/ToastContext';
 import Labels from '../components/Labels';
 import AgentStatusBadge from '../components/AgentStatusBadge';
@@ -25,7 +25,7 @@ import AgentPodLogsViewer from '../components/AgentPodLogsViewer';
 import MultiSelect from '../components/MultiSelect';
 import ListEditor from '../components/ListEditor';
 
-type TabId = 'overview' | 'logs' | 'sessions' | 'models' | 'quota' | 'projects' | 'jobs' | 'auth' | 'maintenance' | 'terminal' | 'share';
+type TabId = 'overview' | 'logs' | 'sessions' | 'models' | 'quota' | 'projects' | 'jobs' | 'auth' | 'maintenance' | 'terminal';
 
 function conditionLabel(condition: { type: string; status: string; reason?: string; message?: string }): string | undefined {
   switch (condition.type) {
@@ -177,278 +177,6 @@ function validateAllowedIPs(input: string): string | null {
   return null;
 }
 
-function ShareLinkSection({ namespace, name, shareStatus }: {
-  namespace: string;
-  name: string;
-  shareStatus?: { enabled: boolean; active: boolean; expiresAt?: string; allowedIPs?: string[] };
-}) {
-  const { addToast } = useToast();
-  const queryClient = useQueryClient();
-  const [loading, setLoading] = useState(false);
-  const [showConfig, setShowConfig] = useState(false);
-  const [expiresIn, setExpiresIn] = useState('');
-  const [allowedIPs, setAllowedIPs] = useState<string[]>(shareStatus?.allowedIPs ?? []);
-  const [ipError, setIpError] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
-  const [disableShareOpen, setDisableShareOpen] = useState(false);
-
-  const enabled = shareStatus?.enabled || false;
-
-  const { data: shareToken, refetch: refetchToken } = useQuery({
-    queryKey: ['agentShare', namespace, name],
-    queryFn: () => api.getAgentShare(namespace, name),
-    enabled: enabled,
-    // The controller provisions the token asynchronously: poll until it is active.
-    refetchInterval: (query) => (query.state.data?.active ? false : 3000),
-  });
-
-  const invalidate = useCallback(() => {
-    queryClient.invalidateQueries({ queryKey: ['agent', namespace, name] });
-    queryClient.invalidateQueries({ queryKey: ['agentShare', namespace, name] });
-  }, [queryClient, namespace, name]);
-
-  const handleToggle = async () => {
-    if (enabled) {
-      // Disabling deletes the token, and the old link cannot be restored, so
-      // require an explicit confirmation first.
-      setDisableShareOpen(true);
-      return;
-    }
-    const err = validateAllowedIPs(allowedIPs.join(', '));
-    if (err) { setIpError(err); return; }
-    setLoading(true);
-    try {
-      await api.updateAgentShare(namespace, name, {
-        enabled: true,
-        expiresIn: expiresIn || undefined,
-        allowedIPs: allowedIPs.length > 0 ? allowedIPs : undefined,
-      });
-      addToast('Share link enabled', 'success');
-      setTimeout(() => { invalidate(); setLoading(false); }, 1500);
-    } catch (err) {
-      addToast(`Failed: ${(err as Error).message}`, 'error');
-      setLoading(false);
-    }
-  };
-
-  const handleDisableShare = async () => {
-    setLoading(true);
-    try {
-      await api.deleteAgentShare(namespace, name);
-      addToast('Share link disabled', 'success');
-      setDisableShareOpen(false);
-      setTimeout(() => { invalidate(); setLoading(false); }, 1500);
-    } catch (err) {
-      addToast(`Failed: ${(err as Error).message}`, 'error');
-      setLoading(false);
-    }
-  };
-
-  const handleUpdateConfig = async () => {
-    const err = validateAllowedIPs(allowedIPs.join(', '));
-    if (err) { setIpError(err); return; }
-    setLoading(true);
-    try {
-      await api.updateAgentShare(namespace, name, {
-        enabled: true,
-        expiresIn: expiresIn || undefined,
-        allowedIPs: allowedIPs.length > 0 ? allowedIPs : undefined,
-      });
-      addToast('Share config updated', 'success');
-      setTimeout(() => { invalidate(); setLoading(false); setShowConfig(false); }, 1500);
-    } catch (err) {
-      addToast(`Failed: ${(err as Error).message}`, 'error');
-      setLoading(false);
-    }
-  };
-
-  const handleAllowedIPsChange = (values: string[]) => {
-    setAllowedIPs(values);
-    if (ipError) setIpError(null);
-  };
-
-  const shareUrl = shareToken?.path ? `${window.location.origin}${shareToken.path}` : '';
-
-  const handleCopy = () => {
-    if (shareUrl) {
-      navigator.clipboard.writeText(shareUrl);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    }
-  };
-
-  return (
-    <div>
-      <div className="flex items-center justify-between gap-3 mb-3">
-        <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider">Share Link</h3>
-        <button
-          onClick={handleToggle}
-          disabled={loading}
-          className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${
-            enabled ? 'bg-emerald-500' : 'bg-stone-300'
-          } disabled:opacity-50`}
-        >
-          <span className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${
-            enabled ? 'translate-x-[18px]' : 'translate-x-[3px]'
-          }`} />
-        </button>
-      </div>
-
-      {!enabled ? (
-        <div className="bg-stone-50 rounded-lg p-4 border border-stone-100">
-          <p className="text-xs text-stone-500">
-            Enable to generate a shareable URL. Anyone with the link can access this agent's terminal without Kubernetes credentials.
-          </p>
-          <div className="mt-3 space-y-2">
-            <div>
-              <label className="text-xs text-stone-500">Expires in</label>
-              <input
-                type="text"
-                value={expiresIn}
-                onChange={e => setExpiresIn(e.target.value)}
-                placeholder="e.g., 24h, 168h (empty = no expiry)"
-                className="mt-0.5 w-full px-2.5 py-1.5 text-xs border border-stone-200 rounded-md bg-white"
-              />
-            </div>
-            <div>
-              <label className="text-xs text-stone-500">Allowed IPs (CIDR)</label>
-              <div className="mt-1">
-                <ListEditor
-                  values={allowedIPs}
-                  onChange={handleAllowedIPsChange}
-                  placeholder="e.g., 10.0.0.0/8"
-                  addLabel="Add CIDR"
-                  emptyText="All IPs allowed"
-                  mono
-                  validate={(v) => validateAllowedIPs(v)}
-                  aria-label="Allowed IPs (CIDR)"
-                />
-              </div>
-              {ipError && <p className="mt-1 text-[11px] text-red-500">{ipError}</p>}
-            </div>
-          </div>
-        </div>
-      ) : (
-        <div className="space-y-3">
-          <div className="bg-emerald-50 rounded-lg p-4 border border-emerald-200">
-            <div className="flex items-center gap-2 mb-2">
-              <span className={`w-2 h-2 rounded-full ${shareToken?.active ? 'bg-emerald-500' : 'bg-amber-500'}`} />
-              <span className="text-xs font-medium text-emerald-800">
-                {shareToken?.active ? 'Active' : 'Provisioning link…'}
-              </span>
-            </div>
-            <div className="flex items-center gap-3 text-[11px] text-stone-500 mb-2">
-              <span>
-                {shareStatus?.expiresAt
-                  ? `Expires: ${new Date(shareStatus.expiresAt).toLocaleString()}`
-                  : 'No expiration'}
-              </span>
-              <span className="text-stone-300">|</span>
-              <span>
-                {shareStatus?.allowedIPs && shareStatus.allowedIPs.length > 0
-                  ? `IPs: ${shareStatus.allowedIPs.join(', ')}`
-                  : 'All IPs allowed'}
-              </span>
-            </div>
-            {shareUrl && (
-              <div className="always-dark flex items-center gap-2 bg-stone-900 rounded-lg px-3 py-2 border border-stone-700">
-                <code className="text-xs text-emerald-400 font-mono flex-1 truncate">{shareUrl}</code>
-                <button
-                  onClick={handleCopy}
-                  className="shrink-0 p-1 rounded hover:bg-white/10 transition-colors"
-                  title="Copy share URL"
-                >
-                  {copied ? (
-                    <svg className="w-3.5 h-3.5 text-emerald-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                      <polyline points="20 6 9 17 4 12" />
-                    </svg>
-                  ) : (
-                    <svg className="w-3.5 h-3.5 text-stone-400 hover:text-stone-200" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                      <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
-                      <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
-                    </svg>
-                  )}
-                </button>
-                <a
-                  href={shareUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="shrink-0 p-1 rounded hover:bg-white/10 transition-colors"
-                  title="Open in new tab"
-                >
-                  <svg className="w-3.5 h-3.5 text-stone-400 hover:text-stone-200" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
-                    <polyline points="15 3 21 3 21 9" />
-                    <line x1="10" y1="14" x2="21" y2="3" />
-                  </svg>
-                </a>
-              </div>
-            )}
-          </div>
-
-          <button
-            onClick={() => setShowConfig(!showConfig)}
-            className="text-xs text-stone-500 hover:text-stone-700 flex items-center gap-1"
-          >
-            <svg className={`w-3 h-3 transition-transform ${showConfig ? 'rotate-90' : ''}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M9 5l7 7-7 7" />
-            </svg>
-            Configure
-          </button>
-
-          {showConfig && (
-            <div className="bg-stone-50 rounded-lg p-4 border border-stone-100 space-y-3">
-              <div>
-                <label className="text-xs text-stone-500">New expiry (from now)</label>
-                <input
-                  type="text"
-                  value={expiresIn}
-                  onChange={e => setExpiresIn(e.target.value)}
-                  placeholder="e.g., 24h, 168h (empty = keep current)"
-                  className="mt-0.5 w-full px-2.5 py-1.5 text-xs border border-stone-200 rounded-md bg-white"
-                />
-              </div>
-              <div>
-                <label className="text-xs text-stone-500">Allowed IPs (CIDR)</label>
-                <div className="mt-1">
-                  <ListEditor
-                    values={allowedIPs}
-                    onChange={handleAllowedIPsChange}
-                    placeholder="e.g., 10.0.0.0/8"
-                    addLabel="Add CIDR"
-                    emptyText="All IPs allowed"
-                    mono
-                    validate={(v) => validateAllowedIPs(v)}
-                    aria-label="Allowed IPs (CIDR)"
-                  />
-                </div>
-                {ipError && <p className="mt-1 text-[11px] text-red-500">{ipError}</p>}
-              </div>
-              <button
-                onClick={handleUpdateConfig}
-                disabled={loading || !!ipError}
-                className="px-3 py-1.5 text-xs font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 disabled:opacity-50"
-              >
-                {loading ? 'Saving...' : 'Save Changes'}
-              </button>
-            </div>
-          )}
-        </div>
-      )}
-
-      <ConfirmDialog
-        open={disableShareOpen}
-        title="Disable Share Link"
-        variant="danger"
-        confirmLabel="Disable Share Link"
-        busy={loading}
-        onConfirm={handleDisableShare}
-        onCancel={() => setDisableShareOpen(false)}
-        message={`This stops the share link of agent "${name}" in "${namespace}" immediately. The current shared URL stops working and cannot be restored.`}
-      />
-    </div>
-  );
-}
 
 // Order: activity, live access, setup, security, upkeep.
 const TABS: { id: TabId; label: string; icon: React.ReactNode }[] = [
@@ -547,16 +275,6 @@ const TABS: { id: TabId; label: string; icon: React.ReactNode }[] = [
       <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
         <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
         <path d="M7 11V7a5 5 0 0 1 10 0v4" />
-      </svg>
-    ),
-  },
-  {
-    id: 'share',
-    label: 'Share',
-    icon: (
-      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
-        <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
       </svg>
     ),
   },
@@ -855,10 +573,8 @@ function AgentDetailPage() {
             return true;
           }).map((tab) => {
               const isActive = activeTab === tab.id;
-              // Hide terminal tab if server not ready or dashboard terminal is disabled
-              if (tab.id === 'terminal' && (!terminalReady || agent.webTerminal?.enabled === false)) return null;
-              // Hide share tab if server not available
-              if (tab.id === 'share' && !agent.serverStatus) return null;
+              // Hide terminal tab if server not ready
+              if (tab.id === 'terminal' && !terminalReady) return null;
               return (
                 <button
                   key={tab.id}
@@ -871,11 +587,6 @@ function AgentDetailPage() {
                 >
                   <span className={isActive ? 'text-primary-600' : 'text-stone-400'}>{tab.icon}</span>
                   {tab.label}
-                  {tab.id === 'share' && agent.share?.enabled && (
-                    <span className={`w-1.5 h-1.5 rounded-full ${
-                      isActive ? 'bg-emerald-500' : 'bg-emerald-400'
-                    }`} />
-                  )}
                 </button>
               );
             })}
@@ -1334,7 +1045,6 @@ function AgentDetailPage() {
                 <div className="font-medium text-stone-800">Settings</div>
                 <div>Role: <span className="text-stone-900 font-medium">{agent.role}</span></div>
                 <div>A2A: {agent.orchestrator?.a2a?.enabled !== false ? 'enabled' : 'disabled'} (port {agent.orchestrator?.a2a?.port ?? 8002})</div>
-                <div>Dashboard terminal: {agent.webTerminal?.enabled !== false ? 'enabled' : 'disabled'}</div>
                 <div>Repo Sync Period: {agent.orchestrator?.repoSync?.periodSeconds ?? 60}s</div>
                 <div>Storage: {agent.orchestrator?.persistence?.enabled ? `enabled (${agent.orchestrator?.persistence?.size ?? 'default'})` : 'default'}</div>
               </div>
@@ -1367,16 +1077,6 @@ function AgentDetailPage() {
         {activeTab === 'terminal' && terminalReady && (
           <div className="p-4">
             <TerminalPanel namespace={agent.namespace} agentName={agent.name} defaultMode="expanded" />
-          </div>
-        )}
-
-        {activeTab === 'share' && agent.serverStatus && (
-          <div className="px-6 py-5">
-            <ShareLinkSection
-              namespace={agent.namespace}
-              name={agent.name}
-              shareStatus={agent.share}
-            />
           </div>
         )}
 

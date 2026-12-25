@@ -63,20 +63,6 @@ spec:
           spec:
             description: Spec defines the agent configuration
             properties:
-              agentImage:
-                description: |-
-                  AgentImage specifies the OpenCode init container image.
-
-                  Deprecated: ignored. The kubeadp-agent image bundles the opencode CLI
-                  engine, so no separate opencode init container image is
-                  used any more. Kept for CRD compatibility.
-                type: string
-              attachImage:
-                description: |-
-                  AttachImage specifies the lightweight image used for --attach Pods.
-
-                  Deprecated: ignored. Kept for CRD compatibility.
-                type: string
               caBundle:
                 description: |-
                   CABundle configures custom CA certificates for TLS verification.
@@ -128,13 +114,6 @@ spec:
                   rule: has(self.configMapRef) || has(self.secretRef)
                 - message: only one of configMapRef or secretRef can be specified
                   rule: '!(has(self.configMapRef) && has(self.secretRef))'
-              command:
-                description: |-
-                  Deprecated: ignored. The kubeadp-agent of the image starts the engine. Kept for CRD
-                  compatibility.
-                items:
-                  type: string
-                type: array
               config:
                 description: |-
                   Config provides OpenCode configuration as an inline object.
@@ -684,8 +663,8 @@ spec:
                   ImagePullSecrets is a list of references to secrets for pulling container images
                   from private registries. These are added to the Pod spec's imagePullSecrets field.
 
-                  This is useful when kubeadpImage (or deprecated agentImage/attachImage) is hosted in
-                  private registries that require authentication (e.g., Harbor, AWS ECR, GCR).
+                  This is useful when kubeadpImage is hosted in private registries
+                  that require authentication (e.g., Harbor, AWS ECR, GCR). that require authentication (e.g., Harbor, AWS ECR, GCR).
 
                   The referenced Secrets must exist in the same namespace as the Agent and be
                   of type kubernetes.io/dockerconfigjson.
@@ -960,15 +939,6 @@ spec:
                   supervisor:
                     description: Supervisor holds the global supervisor options.
                     properties:
-                      claudeConfigDir:
-                        description: ClaudeConfigDir is the base Claude configuration
-                          directory.
-                        maxLength: 4096
-                        type: string
-                        x-kubernetes-validations:
-                        - message: claudeConfigDir must be an absolute path without
-                            ..
-                          rule: self.startsWith('/') && !self.contains('..')
                       claudeSessionArgs:
                         description: |-
                           ClaudeSessionArgs are extra arguments appended to every session invocation
@@ -985,14 +955,6 @@ spec:
                         format: int32
                         minimum: 1
                         type: integer
-                      legacySessionPrefix:
-                        description: |-
-                          LegacySessionPrefix is the session prefix generated sessions used before
-                          the current derivation (CLAUDE_LEGACY_SESSION_PREFIX). When set, a
-                          workspace that stored transcripts or state under it keeps its old session
-                          id and remote prefix; new workspaces use the current derivation.
-                        maxLength: 256
-                        type: string
                       shutdownGraceSecs:
                         description: ShutdownGraceSecs is the grace before SIGKILL
                           on supervisor shutdown.
@@ -1003,22 +965,6 @@ spec:
                         description: StaleHeartbeatSecs is the heartbeat age after
                           which the status probe reports stale.
                         format: int32
-                        minimum: 1
-                        type: integer
-                    type: object
-                  webTerminal:
-                    description: WebTerminal exposes a ttyd terminal (opt-in).
-                    properties:
-                      enabled:
-                        description: |-
-                          Enabled starts ttyd next to the orchestrator and exposes it on the Agent Service.
-                          Requires a ttyd binary in the image (the kubeadp-agent image ships one).
-                        type: boolean
-                      port:
-                        default: 8443
-                        description: Port is the ttyd listen port (default 8443).
-                        format: int32
-                        maximum: 65535
                         minimum: 1
                         type: integer
                     type: object
@@ -6231,48 +6177,6 @@ spec:
                 x-kubernetes-validations:
                 - message: role is immutable
                   rule: self == oldSelf
-              share:
-                description: |-
-                  Share configures a shareable terminal link for this Agent.
-                  When enabled, the controller generates a cryptographic share token and stores it
-                  in a Secret. The kubeadp server exposes a standalone terminal page at
-                  /s/{token} that requires no Kubernetes credentials.
-
-                  This enables Agent developers to share terminal access with "Agent Consumers"
-                  (e.g., QA engineers, stakeholders) who don't have cluster access.
-
-                  Example:
-                    share:
-                      enabled: true
-                      expiresAt: "2026-05-01T00:00:00Z"
-                properties:
-                  allowedIPs:
-                    description: |-
-                      AllowedIPs is an optional list of CIDR ranges allowed to access the share link.
-                      When set, the server validates the client IP against these ranges.
-                      Empty means all IPs are allowed.
-
-                      Example:
-                        allowedIPs: ["10.0.0.0/8", "192.168.1.0/24"]
-                    items:
-                      type: string
-                    type: array
-                  enabled:
-                    description: |-
-                      Enabled enables the share link feature.
-                      When set to true, the controller generates a share token and stores it in a Secret.
-                      When set to false (or the field is removed), the controller deletes the share Secret.
-                    type: boolean
-                  expiresAt:
-                    description: |-
-                      ExpiresAt is the optional expiry time for the share link.
-                      After this time, the link becomes invalid and the controller marks status.share.active as false.
-                      The token Secret is retained (not deleted) so re-enabling with a new expiresAt reuses the same token.
-                    format: date-time
-                    type: string
-                required:
-                - enabled
-                type: object
               skills:
                 description: |-
                   Skills defines external skill sources for the Agent.
@@ -6474,22 +6378,6 @@ spec:
                     pattern: ^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
                     type: string
                 type: object
-              webTerminal:
-                description: 'WebTerminal configures the authenticated ttyd web terminal
-                  for this Agent (default: enabled on port 8443).'
-                properties:
-                  enabled:
-                    description: 'Enabled controls whether ttyd is started in the
-                      Agent pod (default: true).'
-                    type: boolean
-                  port:
-                    default: 8443
-                    description: 'Port is the TCP port ttyd listens on (default: 8443).'
-                    format: int32
-                    maximum: 65535
-                    minimum: 1
-                    type: integer
-                type: object
               worker:
                 description: |-
                   Worker configures the kubeadp-agent worker daemon settings.
@@ -6555,29 +6443,10 @@ spec:
                           Maps to [worker] a2a_mcp_enabled / AGENT_RUN_A2A_MCP_ENABLED.
                         type: boolean
                     type: object
-                  defaultBaseBranch:
-                    description: |-
-                      DefaultBaseBranch specifies default base branch for git worktrees.
-                      Maps to [worker] default_base_branch / AGENT_RUN_DEFAULT_BASE_BRANCH.
-                    type: string
                   defaultEffort:
                     description: |-
                       DefaultEffort specifies default reasoning effort.
                       Maps to [worker] default_effort / AGENT_RUN_DEFAULT_EFFORT.
-                    type: string
-                  defaultEngine:
-                    allOf:
-                    - enum:
-                      - opencode
-                      - antigravity
-                      - claude-code
-                    - enum:
-                      - opencode
-                      - antigravity
-                      - claude-code
-                    description: |-
-                      DefaultEngine specifies default engine.
-                      Maps to [worker] default_engine / AGENT_RUN_DEFAULT_ENGINE.
                     type: string
                   defaultModel:
                     description: |-
@@ -6657,24 +6526,11 @@ spec:
                           Maps to [worker] hindsight_url / AGENT_RUN_HINDSIGHT_URL.
                         type: string
                     type: object
-                  jobsDirName:
-                    description: |-
-                      JobsDirName specifies directory name for job worktrees under workspace root.
-                      Maps to [worker] jobs_dir_name / AGENT_RUN_JOBS_DIR_NAME.
-                    type: string
                   launchTimeoutSecs:
                     description: |-
                       LaunchTimeoutSecs specifies timeout in seconds for agent process launch.
                       Maps to [worker] launch_timeout_secs / AGENT_RUN_LAUNCH_TIMEOUT_SECS.
                     format: int32
-                    minimum: 1
-                    type: integer
-                  maxParallel:
-                    description: |-
-                      MaxParallel limits concurrent jobs on this worker.
-                      Maps to [worker] max_parallel / AGENT_RUN_MAX_PARALLEL.
-                    format: int32
-                    maximum: 64
                     minimum: 1
                     type: integer
                   maxRuntime:
@@ -6818,11 +6674,6 @@ spec:
                           Maps to [worker] remote_control / AGENT_RUN_REMOTE_CONTROL.
                         type: boolean
                     type: object
-                  reposRoot:
-                    description: |-
-                      ReposRoot specifies path to bare repository cache.
-                      Maps to [worker] repos_root / AGENT_RUN_REPOS_ROOT.
-                    type: string
                   sandbox:
                     description: Sandbox defines sandbox read-only paths and allowed
                       environment variables.
@@ -7334,25 +7185,6 @@ spec:
                   ServiceName is the name of the Kubernetes Service exposing the Agent.
                   Format: "{agent-name}"
                 type: string
-              share:
-                description: Share contains the status of the share link feature.
-                properties:
-                  active:
-                    description: |-
-                      Active indicates whether the share link is currently valid.
-                      False when: share is disabled, expired, or Agent is not ready.
-                    type: boolean
-                  secretName:
-                    description: |-
-                      SecretName is the name of the Secret containing the share token.
-                      Format: "{agent-name}-share"
-                    type: string
-                  url:
-                    description: |-
-                      URL is the full shareable URL.
-                      Only set when the server's external URL is configured in KubeadpConfig.
-                    type: string
-                type: object
               suspended:
                 description: |-
                   Suspended mirrors spec.suspend for observability.
@@ -7701,10 +7533,6 @@ spec:
         - spec
         type: object
         x-kubernetes-validations:
-        - message: spec.engine must match spec.worker.defaultEngine when both are
-            set
-          rule: '!has(self.spec.engine) || !has(self.spec.worker) || !has(self.spec.worker.defaultEngine)
-            || self.spec.engine == self.spec.worker.defaultEngine'
         - message: spec.orchestrator requires spec.role=orchestrator
           rule: '!has(self.spec.orchestrator) || (has(self.spec.role) ? self.spec.role
             == ''orchestrator'' : has(self.spec.templateRef))'

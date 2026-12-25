@@ -327,18 +327,13 @@ export interface WorkerStatus {
 }
 
 export interface WorkerConfigInput {
-  maxParallel?: number;
   gcMaxAgeDays?: number;
   stallMinutes?: number;
   launchTimeoutSecs?: number;
   shutdownGraceSecs?: number;
   defaultModel?: string;
   defaultEffort?: string;
-  defaultBaseBranch?: string;
-  defaultEngine?: 'opencode' | 'antigravity' | 'claude-code';
   maxRuntime?: string;
-  jobsDirName?: string;
-  reposRoot?: string;
   stallPolicy?: WorkerStallPolicyInput;
   proxy?: WorkerProxyConfigInput;
   hindsight?: WorkerHindsightConfigInput;
@@ -452,7 +447,6 @@ export interface AgentSpecInput {
   orchestrator?: OrchestratorConfig;
   port?: number;
   extraPorts?: { name: string; port: number; protocol?: string }[];
-  webTerminal?: { enabled: boolean; port?: number };
   proxy?: ProxyConfigInfo;
   caBundle?: CABundleSpec;
   imagePullSecrets?: { name: string }[];
@@ -676,6 +670,7 @@ export interface PluginInfo {
 export interface ShareStatusInfo {
   enabled: boolean;
   active: boolean;
+  readOnly?: boolean;
   secretName?: string;
   url?: string;
   expiresAt?: string;
@@ -685,6 +680,7 @@ export interface ShareStatusInfo {
 export interface ShareTokenResponse {
   enabled: boolean;
   active: boolean;
+  readOnly?: boolean;
   token?: string;
   path?: string;
   expiresAt?: string;
@@ -693,6 +689,7 @@ export interface ShareTokenResponse {
 
 export interface UpdateShareRequest {
   enabled: boolean;
+  readOnly?: boolean;
   expiresIn?: string;
   allowedIPs?: string[];
 }
@@ -979,11 +976,6 @@ export interface OrchestratorA2AConfig {
   labels?: Record<string, string>;
 }
 
-export interface OrchestratorWebTerminalConfig {
-  enabled?: boolean;
-  port?: number;
-}
-
 /** Orchestrator supervisor tuning. */
 export interface OrchestratorSupervisorConfig {
   heartbeatIntervalSecs?: number;
@@ -991,8 +983,6 @@ export interface OrchestratorSupervisorConfig {
   shutdownGraceSecs?: number;
   defaultSandbox?: boolean;
   claudeSessionArgs?: string;
-  legacySessionPrefix?: string;
-  claudeConfigDir?: string;
 }
 
 /** Instructions injected into orchestrator sessions. */
@@ -1018,7 +1008,6 @@ export interface OrchestratorPreviewConfig {
 
 export interface OrchestratorConfig {
   a2a?: OrchestratorA2AConfig;
-  webTerminal?: OrchestratorWebTerminalConfig;
   preview?: OrchestratorPreviewConfig;
   repoSync?: OrchestratorRepoSyncConfig;
   persistence?: OrchestratorPersistenceConfig;
@@ -1035,7 +1024,6 @@ export interface OrchestratorStatus {
 
 export interface Agent {
   hindsightMemory?: { bank?: string; lastSuccessfulSave?: string; waitingItems?: number; lastError?: string };
-  webTerminal?: { enabled: boolean; port?: number };
   name: string;
   namespace: string;
   role?: AgentRole;
@@ -1078,7 +1066,6 @@ export interface Agent {
   labels?: Record<string, string>;
   standby?: StandbyInfo;
   updatePolicy?: UpdatePolicyInfo;
-  share?: ShareStatusInfo;
   conditions?: Condition[];
   serverStatus?: ServerStatusInfo;
   workerStatus?: WorkerStatus;
@@ -1185,6 +1172,7 @@ export interface AgentSessionRawSpec {
 }
 
 export interface AgentSession {
+  share?: ShareStatusInfo;
   hindsightBank?: string;
   hindsightMemory?: { bank?: string; lastSuccessfulSave?: string; waitingItems?: number; lastError?: string };
   name: string;
@@ -1874,18 +1862,18 @@ export const api = {
   getQuotaOverrideRight: (namespace: string, name: string) =>
     request<{ allowed: boolean }>(`/namespaces/${namespace}/jobs/${name}/quota-override/right`),
 
-  // Agent Share
-  getAgentShare: (namespace: string, name: string) =>
-    request<ShareTokenResponse>(`/namespaces/${namespace}/agents/${name}/share`),
+  // Session Share
+  getSessionShare: (namespace: string, name: string) =>
+    request<ShareTokenResponse>(`/namespaces/${namespace}/agentsessions/${name}/share`),
 
-  updateAgentShare: (namespace: string, name: string, data: UpdateShareRequest) =>
-    request<Agent>(`/namespaces/${namespace}/agents/${name}/share`, {
+  updateSessionShare: (namespace: string, name: string, data: UpdateShareRequest) =>
+    request<AgentSession>(`/namespaces/${namespace}/agentsessions/${name}/share`, {
       method: 'POST',
       body: JSON.stringify(data),
     }),
 
-  deleteAgentShare: (namespace: string, name: string) =>
-    request<Agent>(`/namespaces/${namespace}/agents/${name}/share`, {
+  deleteSessionShare: (namespace: string, name: string) =>
+    request<AgentSession>(`/namespaces/${namespace}/agentsessions/${name}/share`, {
       method: 'DELETE',
     }),
 
@@ -2433,6 +2421,7 @@ export interface ProjectRepoSpec {
   name: string;
   description?: string;
   git: ProjectGitContextSpec;
+  baseBranch?: string;
 }
 
 export interface ProjectGitSkillSpec {
@@ -2454,6 +2443,7 @@ export interface ProjectContextSpec {
   text?: string;
   configMap?: { name: string; key?: string; optional?: boolean };
   git?: ProjectGitContextSpec;
+  baseBranch?: string;
   runtime?: Record<string, never>;
   url?: {
     source: string;

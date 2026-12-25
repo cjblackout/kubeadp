@@ -36,11 +36,8 @@ func TestMergeAgentWithTemplate(t *testing.T) {
 			},
 			template: &kubeadpv1alpha1.AgentTemplate{
 				Spec: kubeadpv1alpha1.AgentTemplateSpec{
-					AgentImage:   "custom-agent:v1",
 					KubeadpImage: "custom-kubeadp:v1",
-					AttachImage:  "custom-attach:v1",
 					WorkspaceDir: "/tmpl-workspace",
-					Command:      []string{"sh", "-c", "echo hello"},
 					Config:       rawExtPtr(`{"model":"gpt-4"}`),
 				},
 			},
@@ -57,10 +54,6 @@ func TestMergeAgentWithTemplate(t *testing.T) {
 				if cfg.kubeadpImage != "custom-kubeadp:v1" {
 					t.Errorf("expected kubeadpImage=custom-kubeadp:v1, got %s", cfg.kubeadpImage)
 				}
-				// Command inherited from template
-				if len(cfg.command) != 3 || cfg.command[0] != "sh" {
-					t.Errorf("expected command from template, got %v", cfg.command)
-				}
 				// Config inherited from template
 				if cfg.config == nil || string(cfg.config.Raw) != `{"model":"gpt-4"}` {
 					t.Errorf("expected config from template, got %v", cfg.config)
@@ -71,7 +64,6 @@ func TestMergeAgentWithTemplate(t *testing.T) {
 			name: "agent overrides template scalar fields",
 			agent: &kubeadpv1alpha1.Agent{
 				Spec: kubeadpv1alpha1.AgentSpec{
-					AgentImage:   "my-agent:v2",
 					KubeadpImage: "my-kubeadp:v2",
 					WorkspaceDir: "/my-workspace",
 					Config:       rawExtPtr(`{"model":"claude"}`),
@@ -79,7 +71,6 @@ func TestMergeAgentWithTemplate(t *testing.T) {
 			},
 			template: &kubeadpv1alpha1.AgentTemplate{
 				Spec: kubeadpv1alpha1.AgentTemplateSpec{
-					AgentImage:   "tmpl-agent:v1",
 					KubeadpImage: "tmpl-kubeadp:v1",
 					WorkspaceDir: "/tmpl-workspace",
 					Config:       rawExtPtr(`{"model":"gpt-4"}`),
@@ -549,7 +540,6 @@ func TestMergeWithEmptyTemplateMatchesResolveConfig(t *testing.T) {
 	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "default"},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			AgentImage:        "my-agent:v1",
 			KubeadpImage:      "my-kubeadp:v1",
 			WorkspaceDir:      "/workspace",
 			MaxConcurrentJobs: int32Ptr(3),

@@ -538,40 +538,42 @@ export const handlers = [
     return HttpResponse.json(mockAgentQuota);
   }),
 
-  http.get(`${API_BASE}/namespaces/:namespace/agents/:name/share`, ({ params }) => {
+  http.get(`${API_BASE}/namespaces/:namespace/agentsessions/:name/share`, ({ params }) => {
     const { namespace, name } = params;
-    const agent = mockAgents.find((a) => a.namespace === namespace && a.name === name);
-    if (!agent) {
-      return HttpResponse.json({ error: 'agent not found' }, { status: 404 });
+    const session = mockAgentSessions.find((s) => s.namespace === namespace && s.name === name);
+    if (!session) {
+      return HttpResponse.json({ error: 'session not found' }, { status: 404 });
     }
     return HttpResponse.json({
-      enabled: agent.share?.enabled || false,
-      url: agent.share?.url || '',
-      active: agent.share?.active || false,
+      enabled: session.share?.enabled || false,
+      readOnly: session.share?.readOnly ?? true,
+      url: session.share?.url || '',
+      active: session.share?.active || false,
     });
   }),
 
-  http.post(`${API_BASE}/namespaces/:namespace/agents/:name/share`, async ({ params, request }) => {
+  http.post(`${API_BASE}/namespaces/:namespace/agentsessions/:name/share`, async ({ params, request }) => {
     const { namespace, name } = params;
-    const agent = mockAgents.find((a) => a.namespace === namespace && a.name === name);
-    if (!agent) {
-      return HttpResponse.json({ error: 'agent not found' }, { status: 404 });
+    const session = mockAgentSessions.find((s) => s.namespace === namespace && s.name === name);
+    if (!session) {
+      return HttpResponse.json({ error: 'session not found' }, { status: 404 });
     }
     const body = await request.json() as Record<string, unknown>;
     return HttpResponse.json({
       enabled: body.enabled ?? true,
+      readOnly: body.readOnly ?? true,
       url: `http://localhost:2746/s/mock-token-${name}`,
       active: true,
     });
   }),
 
-  http.delete(`${API_BASE}/namespaces/:namespace/agents/:name/share`, ({ params }) => {
+  http.delete(`${API_BASE}/namespaces/:namespace/agentsessions/:name/share`, ({ params }) => {
     const { namespace, name } = params;
-    const agent = mockAgents.find((a) => a.namespace === namespace && a.name === name);
-    if (!agent) {
-      return HttpResponse.json({ error: 'agent not found' }, { status: 404 });
+    const session = mockAgentSessions.find((s) => s.namespace === namespace && s.name === name);
+    if (!session) {
+      return HttpResponse.json({ error: 'session not found' }, { status: 404 });
     }
-    return HttpResponse.json({ enabled: false, url: '', active: false });
+    return HttpResponse.json({ enabled: false, readOnly: true, url: '', active: false });
   }),
 
   http.post(`${API_BASE}/namespaces/:namespace/agents/:name/suspend`, ({ params }) => {

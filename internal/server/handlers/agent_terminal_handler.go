@@ -23,7 +23,6 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	"github.com/cjblackout/kubeadp/internal/controller"
 	authmiddleware "github.com/cjblackout/kubeadp/internal/server/middleware"
 )
@@ -106,26 +105,6 @@ func (h *AgentTerminalHandler) ServeTerminal(w http.ResponseWriter, r *http.Requ
 	agentName := chi.URLParam(r, "name")
 
 	k8sClient := clientFromContext(r.Context(), h.defaultClient)
-
-	var agent kubeadpv1alpha1.Agent
-	if err := k8sClient.Get(r.Context(), client.ObjectKey{Namespace: namespace, Name: agentName}, &agent); err == nil {
-		terminal := agent.Spec.WebTerminal
-		if ref := agent.Spec.TemplateRef; terminal == nil && ref != nil {
-			// Read with the server's own rights: whether the terminal is off does not depend on
-			// the caller's right to read templates.
-			var tmpl kubeadpv1alpha1.AgentTemplate
-			err := h.defaultClient.Get(r.Context(), client.ObjectKey{Namespace: namespace, Name: ref.Name}, &tmpl)
-			if client.IgnoreNotFound(err) != nil {
-				writeK8sError(w, "Failed to read the template of the agent", err)
-				return
-			}
-			terminal = tmpl.Spec.WebTerminal
-		}
-		if terminal != nil && terminal.Enabled != nil && !*terminal.Enabled {
-			writeError(w, http.StatusForbidden, "Web terminal disabled", fmt.Sprintf("Web terminal is disabled for agent %q", agentName))
-			return
-		}
-	}
 
 	// Resolve the agent's server pod
 	ref, err := controller.ResolveAgentServerPod(r.Context(), k8sClient, namespace, agentName)

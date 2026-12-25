@@ -9,13 +9,11 @@ export const KNOWN_GAPS: Record<CrdKind, Readonly<Record<string, string>>> = {
   Agent: {
     "spec.quota.provider.budgets.costUSD": "Quota provider editor exposes per-window budgets, not the aggregate total",
     "spec.quota.provider.windows.fiveHour.pacing": "Pacing applies to the weekly window only",
-    "spec.worker.defaultEngine": "Default engine is selected at the Agent/template level, not per worker",
   },
   AgentSession: {},
   AgentTemplate: {
     "spec.quota.provider.budgets.costUSD": "Quota provider editor exposes per-window budgets, not the aggregate total",
     "spec.quota.provider.windows.fiveHour.pacing": "Pacing applies to the weekly window only",
-    "spec.worker.defaultEngine": "Default engine is selected at the Agent/template level, not per worker",
   },
   CronJob: {
     "spec.jobTemplate.metadata.annotations{}": "CronJob form does not yet expose this field",

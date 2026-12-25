@@ -82,6 +82,12 @@ type KubeadpConfigSpec struct {
 
 // AgentDefaultsConfig defines cluster-wide default settings of Agents.
 type AgentDefaultsConfig struct {
+	// Engine is the cluster-wide default execution engine for Agents that set neither
+	// spec.engine nor a template engine (built-in default: opencode).
+	// +optional
+	// +kubebuilder:validation:Enum=opencode;antigravity;claude-code
+	Engine *AgentEngine `json:"engine,omitempty"`
+
 	// WorkspaceDir is the working directory of an Agent (built-in default: /workspace).
 	// +optional
 	// +kubebuilder:validation:Pattern=`^/.*`

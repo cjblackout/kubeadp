@@ -172,7 +172,7 @@ func TestAgentTemplateHandler_Create(t *testing.T) {
 	}{
 		{
 			name:       "creates template",
-			body:       `{"metadata":{"name":"new-tmpl"},"spec":{"workspaceDir":"/workspace","teamRef":{"name":"default"},"command":["run"],"maxConcurrentJobs":2}}`,
+			body:       `{"metadata":{"name":"new-tmpl"},"spec":{"workspaceDir":"/workspace","teamRef":{"name":"default"},"maxConcurrentJobs":2}}`,
 			wantStatus: http.StatusCreated,
 		},
 		{

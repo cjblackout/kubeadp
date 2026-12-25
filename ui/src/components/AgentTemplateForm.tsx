@@ -131,9 +131,6 @@ export default function AgentTemplateForm({
   const [workspaceDir, setWorkspaceDir] = useState(stored.workspaceDir || '');
   const [kubeadpImage, setKubeadpImage] = useState(stored.kubeadpImage || '');
   const [defaultModel, setDefaultModel] = useState(stored.worker?.defaultModel || '');
-  const [maxParallel, setMaxParallel] = useState(
-    stored.worker?.maxParallel != null ? String(stored.worker.maxParallel) : '',
-  );
   const [maxConcurrentJobs, setMaxConcurrentJobs] = useState(
     stored.maxConcurrentJobs != null ? String(stored.maxConcurrentJobs) : '',
   );
@@ -175,12 +172,6 @@ export default function AgentTemplateForm({
   );
 
   // Network & ports
-  const [webTerminalEnabled, setWebTerminalEnabled] = useState(
-    stored.webTerminal ? stored.webTerminal.enabled : true,
-  );
-  const [webTerminalPort, setWebTerminalPort] = useState(
-    stored.webTerminal?.port ? String(stored.webTerminal.port) : '',
-  );
   const [extraPorts, setExtraPorts] = useState<ExtraPortRow[]>(() =>
     (stored.extraPorts ?? []).map((p) => ({
       name: p.name,
@@ -247,9 +238,6 @@ export default function AgentTemplateForm({
     stored.worker?.stallMinutes != null ? String(stored.worker.stallMinutes) : '',
   );
   const [defaultEffort, setDefaultEffort] = useState(stored.worker?.defaultEffort ?? '');
-  const [defaultBaseBranch, setDefaultBaseBranch] = useState(
-    stored.worker?.defaultBaseBranch ?? '',
-  );
   const [maxRuntime, setMaxRuntime] = useState(stored.worker?.maxRuntime ?? '');
   const [sandboxROPaths, setSandboxROPaths] = useState<string[]>(
     stored.worker?.sandbox?.roPaths ?? [],
@@ -391,7 +379,6 @@ export default function AgentTemplateForm({
         windowSeconds: number(windowSeconds),
         provider: quotaProviderToSpec(quotaProvider),
       }),
-      webTerminal: { enabled: webTerminalEnabled, port: number(webTerminalPort) },
       extraPorts: list(
         extraPorts
           .filter((p) => p.name.trim() && p.port.trim())
@@ -475,11 +462,9 @@ export default function AgentTemplateForm({
         ? filled({
             ...advancedWorkerToSpec(stored.worker, advWorker),
             defaultModel: text(defaultModel),
-            maxParallel: number(maxParallel),
             gcMaxAgeDays: number(gcMaxAgeDays),
             stallMinutes: number(stallMinutes),
             defaultEffort: text(defaultEffort),
-            defaultBaseBranch: text(defaultBaseBranch),
             maxRuntime: text(maxRuntime),
             sandbox: filled({
               ...stored.worker?.sandbox,
@@ -662,12 +647,6 @@ export default function AgentTemplateForm({
     if (JSON.stringify(stored.mcpServers || []) !== JSON.stringify(spec.mcpServers || [])) {
       list.push('MCP servers changed');
     }
-    const nextWeb = spec.webTerminal;
-    // buildSpec always emits a web terminal object, so compare against the
-    // form's own baseline (first render) rather than the stored spec.
-    if (JSON.stringify(nextWeb) !== JSON.stringify(original.webTerminal)) {
-      list.push('web terminal changed');
-    }
     if ((stored.configRef && JSON.stringify(stored.configRef) !== JSON.stringify(spec.configRef)) ||
         (!stored.configRef && spec.configRef)) {
       list.push('config ref changed');
@@ -680,14 +659,14 @@ export default function AgentTemplateForm({
     return list;
   }, [
     isEdit, initial, stored, original, scope, selectedTeam, selectedProject, role, engine, termsAccepted, dataSharing,
-    workspaceDir, kubeadpImage, defaultModel, maxParallel, maxConcurrentJobs,
+    workspaceDir, kubeadpImage, defaultModel, maxConcurrentJobs,
     maxJobStarts, windowSeconds, quotaProvider, credentials, contexts, skills,
     plugins, mcpServers, advWorker, advOrchestrator, gcMaxAgeDays, stallMinutes, defaultEffort,
-    defaultBaseBranch, maxRuntime, sandboxROPaths, sandboxEnvAllow,
+    maxRuntime, sandboxROPaths, sandboxEnvAllow,
     sessionsSize, sessionsStorageClass, workspaceSize, workspaceStorageClass,
     sessionsDeletionPolicy, workspaceDeletionPolicy, extraPorts, httpProxy, httpsProxy, noProxy, caBundleKind,
-    caBundleName, caBundleKey, imagePullSecrets, webTerminalEnabled,
-    webTerminalPort, previewPortStart, previewPortEnd, a2aLabels, configRefKind,
+    caBundleName, caBundleKey, imagePullSecrets,
+    previewPortStart, previewPortEnd, a2aLabels, configRefKind,
     configRefName, configRefKey, maxWait, configJson, podSpec,
   ]);
 
@@ -872,7 +851,6 @@ export default function AgentTemplateForm({
                   setRole(nextRole);
                   if (nextRole === 'orchestrator') {
                     setDefaultModel('');
-                    setMaxParallel('');
                   }
                 }}
                 options={[
@@ -1373,36 +1351,9 @@ export default function AgentTemplateForm({
     {
       id: 'section-network-ports',
       title: 'Network and Ports',
-      description: 'Web terminal, proxies, CA bundle, and extra container ports.',
+      description: 'Proxies, CA bundle, and extra container ports.',
       render: () => (
         <div className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div className="flex items-end pb-2">
-              <Checkbox
-                id="agent-web-terminal"
-                checked={webTerminalEnabled}
-                onChange={setWebTerminalEnabled}
-                label="Enable Web Terminal"
-              />
-            </div>
-            <div>
-              <label htmlFor="agent-web-terminal-port" className={labelClass}>
-                Web Terminal Port
-              </label>
-              <input
-                type="number"
-                id="agent-web-terminal-port"
-                min={1}
-                max={65535}
-                value={webTerminalPort}
-                onChange={(e) => setWebTerminalPort(e.target.value)}
-                disabled={!webTerminalEnabled}
-                placeholder="8443"
-                className={inputClass}
-              />
-            </div>
-          </div>
-
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div>
               <label htmlFor="agent-http-proxy" className={labelClass}>
@@ -1616,20 +1567,6 @@ export default function AgentTemplateForm({
             />
           </div>
           <div>
-            <label htmlFor="maxParallel" className={labelClass}>
-              Max Parallel
-            </label>
-            <input
-              type="number"
-              id="maxParallel"
-              min={1}
-              value={maxParallel}
-              onChange={(e) => setMaxParallel(e.target.value)}
-              placeholder="Default"
-              className={inputClass}
-            />
-          </div>
-          <div>
             <label htmlFor="maxConcurrentJobs" className={labelClass}>
               Max Concurrent Jobs
             </label>
@@ -1764,19 +1701,6 @@ export default function AgentTemplateForm({
                     id="worker-default-effort"
                     value={defaultEffort}
                     onChange={(e) => setDefaultEffort(e.target.value)}
-                    placeholder="Default"
-                    className={monoInputClass}
-                  />
-                </div>
-                <div>
-                  <label htmlFor="worker-default-base-branch" className={labelClass}>
-                    Default Base Branch
-                  </label>
-                  <input
-                    type="text"
-                    id="worker-default-base-branch"
-                    value={defaultBaseBranch}
-                    onChange={(e) => setDefaultBaseBranch(e.target.value)}
                     placeholder="Default"
                     className={monoInputClass}
                   />

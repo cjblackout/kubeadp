@@ -96,7 +96,6 @@ func MergeAgentWithTemplate(agent *kubeadpv1alpha1.Agent, tmpl *kubeadpv1alpha1.
 		maxConcurrentJobs: firstNonNilPtr(agent.Spec.MaxConcurrentJobs, tmpl.Spec.MaxConcurrentJobs),
 		quota:             mergeQuota(agent.Spec.Quota, tmpl.Spec.Quota),
 
-		command:          firstNonEmptyStringSlice(agent.Spec.Command, tmpl.Spec.Command),
 		contexts:         inheritNamed(agent.Spec.Contexts, tmpl.Spec.Contexts, omit, contextKeys),
 		skills:           inheritNamed(agent.Spec.Skills, tmpl.Spec.Skills, omit, skillKeys),
 		plugins:          inheritNamed(agent.Spec.Plugins, tmpl.Spec.Plugins, omit, pluginKeys),
@@ -631,7 +630,6 @@ func MergeOrchestrator(a, t *kubeadpv1alpha1.OrchestratorConfig) *kubeadpv1alpha
 	}
 	return &kubeadpv1alpha1.OrchestratorConfig{
 		A2A:          firstNonNilPtr(a.A2A, t.A2A),
-		WebTerminal:  firstNonNilPtr(a.WebTerminal, t.WebTerminal),
 		Preview:      firstNonNilPtr(a.Preview, t.Preview),
 		Instructions: firstNonNilPtr(a.Instructions, t.Instructions),
 		Supervisor:   firstNonNilPtr(a.Supervisor, t.Supervisor),

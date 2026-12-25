@@ -23,8 +23,7 @@ import (
 
 // agentConfig holds the resolved configuration from Agent or AgentTemplate
 type agentConfig struct {
-	kubeadpImage         string   // kubeadp-agent image (runs worker and orchestrator)
-	command              []string // Command for agent container (optional, has default)
+	kubeadpImage         string // kubeadp-agent image (runs worker and orchestrator)
 	workspaceDir         string
 	contexts             []kubeadpv1alpha1.ContextItem
 	emptyProjects        []string          // Projects without repositories: each gets an empty repository at <workspaceDir>/projects/<name>
@@ -68,9 +67,8 @@ func resolveEngineChain(candidates ...*kubeadpv1alpha1.AgentEngine) kubeadpv1alp
 }
 
 // ResolveEffectiveEngine returns the effective execution engine for an Agent.
-// Precedence: agent.Spec.Engine > agent.Spec.Worker.DefaultEngine >
-// tmpl.Spec.Engine > tmpl.Spec.Worker.DefaultEngine >
-// clusterCfg.Spec.WorkerDefaults.DefaultEngine > "opencode".
+// Precedence: agent.Spec.Engine > tmpl.Spec.Engine >
+// clusterCfg.Spec.AgentDefaults.Engine > "opencode".
 // Both the pod/worker-config builders and the Agent status writer call this
 // function so status.engine cannot diverge from the daemon configuration.
 func ResolveEffectiveEngine(
@@ -78,46 +76,33 @@ func ResolveEffectiveEngine(
 	tmpl *kubeadpv1alpha1.AgentTemplate,
 	clusterCfg *kubeadpv1alpha1.KubeadpConfig,
 ) kubeadpv1alpha1.AgentEngine {
-	var agentEngine, agentWorkerEngine, tmplEngine, tmplWorkerEngine, clusterEngine *kubeadpv1alpha1.AgentEngine
+	var agentEngine, tmplEngine, clusterEngine *kubeadpv1alpha1.AgentEngine
 	if agent != nil {
 		agentEngine = agent.Spec.Engine
-		if agent.Spec.Worker != nil {
-			agentWorkerEngine = agent.Spec.Worker.DefaultEngine
-		}
 	}
 	if tmpl != nil {
 		tmplEngine = tmpl.Spec.Engine
-		if tmpl.Spec.Worker != nil {
-			tmplWorkerEngine = tmpl.Spec.Worker.DefaultEngine
-		}
 	}
-	if clusterCfg != nil && clusterCfg.Spec.WorkerDefaults != nil {
-		clusterEngine = clusterCfg.Spec.WorkerDefaults.DefaultEngine
+	if clusterCfg != nil && clusterCfg.Spec.AgentDefaults != nil {
+		clusterEngine = clusterCfg.Spec.AgentDefaults.Engine
 	}
-	return resolveEngineChain(agentEngine, agentWorkerEngine, tmplEngine, tmplWorkerEngine, clusterEngine)
+	return resolveEngineChain(agentEngine, tmplEngine, clusterEngine)
 }
 
 // resolveDefaultEngine resolves the single engine an Agent's daemon runs every
 // session/job on. The Agent's own engine (already template-merged by
-// MergeAgentWithTemplate) wins; otherwise the typed worker default applies;
-// otherwise the cluster default (KubeadpConfig.spec.workerDefaults.defaultEngine);
-// otherwise the platform default ("opencode"). The orchestrator and the
-// worker/server both derive their per-role default from here so the engine a
-// session lands on is always the Agent's engine, never a per-session override
-// and never a silent fallback to another engine.
+// MergeAgentWithTemplate) wins; otherwise the platform default ("opencode").
+// The orchestrator and the worker/server both derive their per-role default
+// from here so the engine a session lands on is always the Agent's engine,
+// never a per-session override and never a silent fallback to another engine.
 func (c agentConfig) resolveDefaultEngine() string {
-	var workerEngine *kubeadpv1alpha1.AgentEngine
-	if c.worker != nil {
-		workerEngine = c.worker.DefaultEngine
-	}
-	return string(resolveEngineChain(c.engine, workerEngine, c.clusterDefaultEngine))
+	return string(resolveEngineChain(c.engine, c.clusterDefaultEngine))
 }
 
 // ResolveAgentConfig extracts configuration from the Agent spec.
 func ResolveAgentConfig(agent *kubeadpv1alpha1.Agent) agentConfig {
 	cfg := agentConfig{
 		kubeadpImage:       defaultString(agent.Spec.KubeadpImage, DefaultKubeadpImage()),
-		command:            agent.Spec.Command,
 		workspaceDir:       agent.Spec.WorkspaceDir,
 		contexts:           agent.Spec.Contexts,
 		skills:             agent.Spec.Skills,
@@ -192,8 +177,8 @@ func (c *agentConfig) applySystemDefaults(sys systemConfig) {
 	if c.proxy == nil && sys.proxy != nil {
 		c.proxy = sys.proxy
 	}
-	if c.clusterDefaultEngine == nil && sys.clusterConfig != nil && sys.clusterConfig.Spec.WorkerDefaults != nil && sys.clusterConfig.Spec.WorkerDefaults.DefaultEngine != nil {
-		c.clusterDefaultEngine = sys.clusterConfig.Spec.WorkerDefaults.DefaultEngine
+	if c.clusterDefaultEngine == nil && sys.clusterConfig != nil && sys.clusterConfig.Spec.AgentDefaults != nil && sys.clusterConfig.Spec.AgentDefaults.Engine != nil {
+		c.clusterDefaultEngine = sys.clusterConfig.Spec.AgentDefaults.Engine
 	}
 }
 

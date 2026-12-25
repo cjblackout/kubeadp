@@ -205,6 +205,98 @@ Agents, AgentSessions and Jobs can now declare Kubernetes access for their run t
 
 See [Run Access (spec.access)](security.md#run-access-specaccess) for the full reference.
 
+## Breaking Change: Duplicate and Unused Fields Removed, `baseBranch` and `share` Moved
+
+### Action Required Before Upgrading: `worker.defaultEngine`
+
+An `Agent` or `AgentTemplate` from an earlier release that sets only `spec.worker.defaultEngine` without `spec.engine` (or a `KubeadpConfig` that sets `spec.workerDefaults.defaultEngine` without `spec.agentDefaults.engine`) silently loses that field when the API server applies the new CRD schema. Without a safeguard, that would switch the Agent to `opencode` inside the home directory of another engine.
+
+As a safety net, the controller now refuses to roll an Agent pod when `spec.engine` is unset and `status.engine` differs from the engine the Agent now resolves to; it sets a condition with reason `EngineChanged` explaining which `spec.engine` value to set.
+
+Before upgrading, find every object that sets only `worker.defaultEngine` (or `workerDefaults.defaultEngine`):
+
+```bash
+# Agents with worker.defaultEngine and no spec.engine
+kubectl get agents -A -o json | jq -r '.items[] | select(
+  (.spec.engine == null or .spec.engine == "") and
+  (.spec.worker.defaultEngine != null and .spec.worker.defaultEngine != "")
+) | "\(.metadata.namespace)/\(.metadata.name) -> set spec.engine: \(.spec.worker.defaultEngine)"'
+
+# AgentTemplates with worker.defaultEngine and no spec.engine
+kubectl get agenttemplates -A -o json | jq -r '.items[] | select(
+  (.spec.engine == null or .spec.engine == "") and
+  (.spec.worker.defaultEngine != null and .spec.worker.defaultEngine != "")
+) | "\(.metadata.namespace)/\(.metadata.name) -> set spec.engine: \(.spec.worker.defaultEngine)"'
+
+# KubeadpConfig cluster default
+kubectl get kubeadpconfig cluster -o json | jq -r 'select(
+  (.spec.agentDefaults.engine == null or .spec.agentDefaults.engine == "") and
+  (.spec.workerDefaults.defaultEngine != null and .spec.workerDefaults.defaultEngine != "")
+) | "\(.metadata.name) -> set spec.agentDefaults.engine: \(.spec.workerDefaults.defaultEngine)"'
+```
+
+Set `spec.engine` on every listed `Agent` and `AgentTemplate`, and set `spec.agentDefaults.engine` on `KubeadpConfig/cluster`, **before** applying the new CRDs.
+
+### Removed and Moved Fields
+
+A removed field in a stored object is dropped silently by the Kubernetes API server when the object is updated. Existing Agent share links stop working after the upgrade; leftover Agent share Secrets labeled `kubeadp.io/share-token=true` with `kubeadp.io/agent-name` are deleted automatically on reconcile.
+
+| Old Field | New Place | Notes / Example |
+| --- | --- | --- |
+| `spec.agentImage` (`Agent`, `AgentTemplate`) | Removed | Deprecated and ignored; the `kubeadp-agent` image bundles all engines. Use `spec.kubeadpImage`. |
+| `spec.attachImage` (`Agent`, `AgentTemplate`) | Removed | Deprecated and ignored. |
+| `spec.command` (`Agent`, `AgentTemplate`) | Removed | Deprecated and ignored; `kubeadp-agent` starts the engine. |
+| `spec.worker.defaultEngine` (`Agent`, `AgentTemplate`) | `spec.engine` | Single source of truth. Example: `spec: { engine: claude-code }`. The operator still sends `[worker] default_engine`. |
+| `KubeadpConfig.spec.workerDefaults.defaultEngine` | `KubeadpConfig.spec.agentDefaults.engine` | Cluster-wide default engine before `opencode`. Example: `agentDefaults: { engine: claude-code }`. |
+| `spec.worker.maxParallel` (`Agent`, `AgentTemplate`, `KubeadpConfig.spec.workerDefaults.maxParallel`) | `spec.maxConcurrentJobs` | Single source of truth. Example: `spec: { maxConcurrentJobs: 4 }`. The operator still sends `[worker] max_parallel`. |
+| `spec.worker.jobsDirName` (`Agent`, `AgentTemplate`, `KubeadpConfig.spec.workerDefaults.jobsDirName`) | Removed | Removed from the CRD. |
+| `spec.worker.reposRoot` (`Agent`, `AgentTemplate`, `KubeadpConfig.spec.workerDefaults.reposRoot`) | Removed | Removed from the CRD. |
+| `spec.webTerminal` (`Agent`, `AgentTemplate`) | Removed | No longer disables the authenticated pod-exec terminal tab. |
+| `spec.orchestrator.webTerminal` (`Agent`, `AgentTemplate`) | Removed | `ttyd` is no longer started by the operator. Use the session terminal bridge. |
+| `spec.orchestrator.supervisor.legacySessionPrefix` (`Agent`, `AgentTemplate`) | Removed | No longer injected into the supervisor environment. |
+| `spec.orchestrator.supervisor.claudeConfigDir` (`Agent`, `AgentTemplate`) | Removed | No longer written to the supervisor `config.json`. |
+| `spec.worker.defaultBaseBranch` (`Agent`, `AgentTemplate`, `KubeadpConfig.spec.workerDefaults.defaultBaseBranch`) | `Project.spec.repos[].baseBranch` | Precedence for a Job: `Job.spec.gitRef` > `Project.spec.repos[].baseBranch` > remote default branch. Example: `repos: [{ name: api, baseBranch: develop, git: { repository: https://... } }]`. |
+| `Agent.spec.share` (`Agent`) | `AgentSession.spec.share` | Opens the terminal of one `AgentSession` via `/s/{token}`. Read-only by default (`readOnly: true`). Set `readOnly: false` to allow typing. |
+
+`spec.worker.proxy` is **kept** because it supports `secretKeyRef` (`ValueOrSecretRef`) for proxy URLs stored in Kubernetes Secrets, which `spec.proxy` does not support.
+
+### Find objects still using any removed field
+
+```bash
+# Agents
+kubectl get agents -A -o json | jq -r '.items[] | select(
+  .spec.agentImage != null or .spec.attachImage != null or .spec.command != null or
+  .spec.webTerminal != null or .spec.share != null or
+  .spec.worker.defaultEngine != null or .spec.worker.maxParallel != null or
+  .spec.worker.jobsDirName != null or .spec.worker.reposRoot != null or
+  .spec.worker.defaultBaseBranch != null or
+  .spec.orchestrator.webTerminal != null or
+  .spec.orchestrator.supervisor.legacySessionPrefix != null or
+  .spec.orchestrator.supervisor.claudeConfigDir != null
+) | "\(.metadata.namespace)/\(.metadata.name)"'
+
+# AgentTemplates
+kubectl get agenttemplates -A -o json | jq -r '.items[] | select(
+  .spec.agentImage != null or .spec.attachImage != null or .spec.command != null or
+  .spec.webTerminal != null or
+  .spec.worker.defaultEngine != null or .spec.worker.maxParallel != null or
+  .spec.worker.jobsDirName != null or .spec.worker.reposRoot != null or
+  .spec.worker.defaultBaseBranch != null or
+  .spec.orchestrator.webTerminal != null or
+  .spec.orchestrator.supervisor.legacySessionPrefix != null or
+  .spec.orchestrator.supervisor.claudeConfigDir != null
+) | "\(.metadata.namespace)/\(.metadata.name)"'
+
+# KubeadpConfig
+kubectl get kubeadpconfig cluster -o json | jq -r 'select(
+  .spec.workerDefaults.defaultEngine != null or
+  .spec.workerDefaults.maxParallel != null or
+  .spec.workerDefaults.jobsDirName != null or
+  .spec.workerDefaults.reposRoot != null or
+  .spec.workerDefaults.defaultBaseBranch != null
+) | .metadata.name'
+```
+
 ## Order of Steps
 
 ### 1. Apply 2026.12.2 CRDs
@@ -221,6 +313,7 @@ kubectl apply --server-side -f charts/kubeadp/crds/
 - Remove `spec.access` from `Agent` manifests and move those permissions to the `AgentSession`, `Job`, or `CronJob` objects that need them; remove `spec.grants.serviceAccount` from `AgentSession` manifests (see above).
 - Remove `spec.serviceAccountName` from `Agent` and `AgentTemplate` manifests, and retarget your RoleBindings to the operator-managed account `kubeadp-agent-<name>` (see above).
 - Give Agents of different engines or roles different templates, and set `spec.engine` on each template (see above).
+- Migrate removed/duplicate fields (`worker.defaultEngine` → `spec.engine` / `agentDefaults.engine`, `worker.maxParallel` → `maxConcurrentJobs`, `worker.defaultBaseBranch` → `Project.spec.repos[].baseBranch`, `Agent.spec.share` → `AgentSession.spec.share`, and remove `agentImage`, `attachImage`, `command`, `webTerminal`, `worker.jobsDirName`, `worker.reposRoot`, `legacySessionPrefix`, `claudeConfigDir`).
 - If you relied on custom tools from an executor image, rebuild the image `FROM ghcr.io/cjblackout/kubeadp-agent:2026.12.2` and reference it with `spec.kubeadpImage`.
 - Remove `agent.executorImage` from your Helm values file (if set) and any `--default-executor-image` / `KUBEADP_DEFAULT_EXECUTOR_IMAGE` overrides.
 - Migrate `templateRef` Jobs to an Agent (`spec.agentRef` is now required) and remove `podSpec.systemContainers.openCodeInit` / `gitInit` (see the breaking-change section above).

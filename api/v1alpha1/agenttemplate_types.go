@@ -19,7 +19,6 @@ import (
 // AgentTemplate is a type of Agent: an engine, a role and the settings that belong to
 // them. An Agent is an instance of it and sets only what is its own.
 //
-// +kubebuilder:validation:XValidation:rule="!has(self.spec.engine) || !has(self.spec.worker) || !has(self.spec.worker.defaultEngine) || self.spec.engine == self.spec.worker.defaultEngine",message="spec.engine must match spec.worker.defaultEngine when both are set"
 // +kubebuilder:validation:XValidation:rule="!has(self.spec.orchestrator) || self.spec.role == 'orchestrator'",message="spec.orchestrator requires spec.role=orchestrator"
 // +kubebuilder:validation:XValidation:rule="self.spec.role != 'orchestrator' || !has(self.spec.worker)",message="spec.worker is not allowed when spec.role=orchestrator"
 // +kubebuilder:validation:XValidation:rule="!has(self.spec.config) || !has(self.spec.configRef)",message="spec.config and spec.configRef are mutually exclusive"
@@ -52,14 +51,6 @@ type AgentTemplateSpec struct {
 	// +optional
 	ProjectRef *ProjectReference `json:"projectRef,omitempty"`
 
-	// AgentImage specifies the OpenCode init container image.
-	//
-	// Deprecated: ignored. The kubeadp-agent image bundles the opencode CLI
-	// engine, so no separate opencode init container image is
-	// used any more. Kept for CRD compatibility.
-	// +optional
-	AgentImage string `json:"agentImage,omitempty"`
-
 	// KubeadpImage specifies the kubeadp-agent image.
 	// This image contains the kubeadp-agent and kubeadp-cli binaries and the
 	// bundled CLI engines; it runs the worker or orchestrator directly as the
@@ -68,23 +59,12 @@ type AgentTemplateSpec struct {
 	// +optional
 	KubeadpImage string `json:"kubeadpImage,omitempty"`
 
-	// AttachImage specifies the lightweight image used for --attach Pods.
-	//
-	// Deprecated: ignored. Kept for CRD compatibility.
-	// +optional
-	AttachImage string `json:"attachImage,omitempty"`
-
 	// WorkspaceDir specifies the working directory inside the agent container.
 	// This is where projects and context files are placed.
 	// +optional
 	// +kubebuilder:validation:Pattern=`^/.*`
 	// +kubebuilder:validation:MinLength=1
 	WorkspaceDir string `json:"workspaceDir,omitempty"`
-
-	// Deprecated: ignored. The kubeadp-agent of the image starts the engine. Kept for CRD
-	// compatibility.
-	// +optional
-	Command []string `json:"command,omitempty"`
 
 	// Contexts provides default contexts for all jobs using Agents derived from this template.
 	// +optional
@@ -195,10 +175,6 @@ type AgentTemplateSpec struct {
 	// Orchestrator holds default orchestrator settings; only allowed when role=orchestrator.
 	// +optional
 	Orchestrator *OrchestratorConfig `json:"orchestrator,omitempty"`
-
-	// WebTerminal configures the authenticated ttyd web terminal (default: enabled on port 8443).
-	// +optional
-	WebTerminal *WebTerminalConfig `json:"webTerminal,omitempty"`
 }
 
 // AgentTemplateStatus defines the observed state of AgentTemplate

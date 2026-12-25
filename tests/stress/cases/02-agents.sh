@@ -33,8 +33,6 @@ spec:
   - name: stress-ctx
     type: Text
     text: "Stress context content"
-  share:
-    enabled: true
 EOF
   wait_agent_ready "stress-worker" 120 || return 1
   if [[ "$STRESS_DRY_RUN" != "1" ]]; then
@@ -201,26 +199,130 @@ spec: {teamRef: {name: a}, projectRef: {name: b}}
 }
 
 _check_share_secret() {
-  kctl -n "$STRESS_NS" get secret stress-worker-share >/dev/null 2>&1
+  kctl -n "$STRESS_NS" get secret stress-share-a-share >/dev/null 2>&1
 }
 
 _check_share_secret_gone() {
-  ! kctl -n "$STRESS_NS" get secret stress-worker-share >/dev/null 2>&1
+  ! kctl -n "$STRESS_NS" get secret stress-share-a-share >/dev/null 2>&1
 }
 
-# Verify share link secret creation and unshare cleanup
+# Verify AgentSession share link lifecycle, annotations, read-only enforcement,
+# expiry, IP restriction, paused session, isolation (A != B), and cleanup.
 case_agents_05_share_link_lifecycle() {
+  apply_yaml <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: AgentSession
+metadata:
+  name: stress-share-a
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: stress-orchestrator
+  project: stress-default
+  share:
+    enabled: true
+---
+apiVersion: kubeadp.io/v1alpha1
+kind: AgentSession
+metadata:
+  name: stress-share-b
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: stress-orchestrator
+  project: stress-default
+  share:
+    enabled: true
+EOF
+
   if [[ "$STRESS_DRY_RUN" != "1" ]]; then
-    poll_until 30 2 "share secret created" _check_share_secret || return 1
-    assert_condition_live agents.kubeadp.io stress-worker "$STRESS_NS" ShareReady True || return 1
-  fi
-  kctl -n "$STRESS_NS" patch agents.kubeadp.io stress-worker --type=merge -p '{"spec":{"share":{"enabled":false}}}' >/dev/null
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then
-    poll_until 60 2 "share secret removed after disabling" _check_share_secret_gone || {
-      fail_case "share secret removed after disabling" "still present" "kubectl -n $STRESS_NS get secret stress-worker-share"
+    poll_until 30 2 "session share secret created" _check_share_secret || return 1
+    local ann_name ann_ns tok_a tok_b code info_body
+    ann_name="$(kctl -n "$STRESS_NS" get secret stress-share-a-share -o jsonpath='{.metadata.annotations.kubeadp\.io/session-name}')"
+    ann_ns="$(kctl -n "$STRESS_NS" get secret stress-share-a-share -o jsonpath='{.metadata.annotations.kubeadp\.io/session-namespace}')"
+    [[ "$ann_name" == "stress-share-a" && "$ann_ns" == "$STRESS_NS" ]] || {
+      fail_case "session share secret annotations" "name=$ann_name ns=$ann_ns" "expected stress-share-a/$STRESS_NS"
+      return 1
+    }
+    assert_condition_live agentsessions.kubeadp.io stress-share-a "$STRESS_NS" ShareReady True || return 1
+
+    tok_a="$(kctl -n "$STRESS_NS" get secret stress-share-a-share -o jsonpath='{.data.token}' | base64 -d)"
+    tok_b="$(kctl -n "$STRESS_NS" get secret stress-share-b-share -o jsonpath='{.data.token}' | base64 -d)"
+    [[ -n "$tok_a" && "$tok_a" != "$tok_b" ]] || {
+      fail_case "distinct share tokens" "tok_a=$tok_a tok_b=$tok_b" "tokens must be non-empty and distinct"
+      return 1
+    }
+
+    # Info endpoint must resolve session A (never session B) and default to readOnly=true
+    info_body="$(curl -fsS "${STRESS_SERVER_URL}/s/${tok_a}/info")"
+    echo "$info_body" | jq -e '.sessionName == "stress-share-a" and .readOnly == true' >/dev/null || {
+      fail_case "share info session A isolation and readOnly" "$info_body" "expected sessionName=stress-share-a and readOnly=true"
+      return 1
+    }
+
+    # Read-only link must not let a typed marker reach the session terminal
+    if command -v python3 >/dev/null 2>&1; then
+      python3 - "${STRESS_SERVER_URL}" "${tok_a}" <<'PY' || return 1
+import sys, base64, hashlib, os, socket, urllib.parse
+base, tok = sys.argv[1], sys.argv[2]
+u = urllib.parse.urlparse(base)
+host, port = u.hostname, u.port or (443 if u.scheme == "https" else 80)
+marker = "STRESS_RO_FORBIDDEN_MARKER_991"
+key = base64.b64encode(os.urandom(16)).decode()
+with socket.create_connection((host, port), timeout=5) as s:
+    req = f"GET /s/{tok}/terminal HTTP/1.1\r\nHost: {host}:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n"
+    s.sendall(req.encode())
+    resp = s.recv(4096)
+    if b"101" in resp:
+        # Send masked binary frame containing the forbidden marker
+        payload = (marker + "\n").encode()
+        mask = os.urandom(4)
+        masked = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+        frame = bytes([0x82, 0x80 | len(payload)]) + mask + masked
+        s.sendall(frame)
+        s.settimeout(1.5)
+        try:
+            data = s.recv(65536)
+        except socket.timeout:
+            data = b""
+        if marker.encode() in data:
+            sys.exit(f"read-only share link echoed forbidden marker: {marker}")
+PY
+    fi
+
+    # Wrong IP address -> 403
+    kctl -n "$STRESS_NS" patch agentsessions.kubeadp.io stress-share-a --type=merge -p '{"spec":{"share":{"enabled":true,"allowedIPs":["198.51.100.1/32"]}}}' >/dev/null
+    code="$(curl -s -o /dev/null -w '%{http_code}' "${STRESS_SERVER_URL}/s/${tok_a}/info")"
+    [[ "$code" == "403" ]] || {
+      fail_case "share IP restriction" "HTTP $code" "expected 403"
+      return 1
+    }
+
+    # Expired link -> 404
+    kctl -n "$STRESS_NS" patch agentsessions.kubeadp.io stress-share-a --type=merge -p '{"spec":{"share":{"enabled":true,"allowedIPs":[],"expiresAt":"2020-01-01T00:00:00Z"}}}' >/dev/null
+    code="$(curl -s -o /dev/null -w '%{http_code}' "${STRESS_SERVER_URL}/s/${tok_a}/info")"
+    [[ "$code" == "404" ]] || {
+      fail_case "share expiry" "HTTP $code" "expected 404"
+      return 1
+    }
+
+    # Paused session -> 409
+    kctl -n "$STRESS_NS" patch agentsessions.kubeadp.io stress-share-a --type=merge -p '{"spec":{"suspended":true,"share":{"enabled":true,"expiresAt":null}}}' >/dev/null
+    code="$(curl -s -o /dev/null -w '%{http_code}' "${STRESS_SERVER_URL}/s/${tok_a}/info")"
+    [[ "$code" == "409" ]] || {
+      fail_case "share paused session" "HTTP $code" "expected 409"
       return 1
     }
   fi
+
+  kctl -n "$STRESS_NS" patch agentsessions.kubeadp.io stress-share-a --type=merge -p '{"spec":{"share":{"enabled":false}}}' >/dev/null
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then
+    poll_until 60 2 "session share secret removed after disabling" _check_share_secret_gone || {
+      fail_case "session share secret removed after disabling" "still present" "kubectl -n $STRESS_NS get secret stress-share-a-share"
+      return 1
+    }
+  fi
+  kctl -n "$STRESS_NS" delete agentsessions.kubeadp.io stress-share-a stress-share-b --ignore-not-found >/dev/null
 }
 
 # Verify Agent deletion cleans up Deployment and Service

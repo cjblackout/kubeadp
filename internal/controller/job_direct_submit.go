@@ -149,8 +149,6 @@ func buildStartRequest(job *kubeadpv1alpha1.Job, cfg agentConfig, repository str
 	engine := "opencode"
 	if cfg.engine != nil && *cfg.engine != "" {
 		engine = string(*cfg.engine)
-	} else if cfg.worker != nil && cfg.worker.DefaultEngine != nil && *cfg.worker.DefaultEngine != "" {
-		engine = string(*cfg.worker.DefaultEngine)
 	}
 
 	model := job.Spec.Model
@@ -251,7 +249,7 @@ func (r *JobReconciler) submitJobToWorker(
 
 	// A Project that is not attached or does not lead to one repository fails the
 	// Job; any other error is retried.
-	repository, err := resolveJobRepository(ctx, r.Client, job, agent)
+	repository, repoBaseBranch, err := resolveJobRepositoryWithBaseBranch(ctx, r.Client, job, agent)
 	if err != nil {
 		if reason := projectErrorReason(err); reason != "" {
 			return r.updateJobFailed(ctx, job, reason, err)
@@ -280,6 +278,7 @@ func (r *JobReconciler) submitJobToWorker(
 	}
 
 	req := buildStartRequest(job, cfg, repository)
+	req.GitRef = resolveJobGitRef(job.Spec.GitRef, repoBaseBranch)
 	withProjects := cfg
 	if len(job.Spec.Contexts) > 0 {
 		if err := applyProjects(ctx, r.Client, agent, &withProjects); err != nil {

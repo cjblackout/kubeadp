@@ -439,9 +439,7 @@ spec:
   workspaceDir: /workspace
   engine: opencode
   config: $(mock_config)
-  maxConcurrentJobs: 2
-  worker:
-    maxParallel: 1
+  maxConcurrentJobs: 1
   podSpec:
     resources:
       requests:
