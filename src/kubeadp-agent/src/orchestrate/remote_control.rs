@@ -82,8 +82,6 @@ pub fn detector_active(engine: &str, remote_control: Option<bool>) -> bool {
 /// captured values (the name, the URL, the reason) are taken from the line
 /// as the engine printed them.
 struct Patterns {
-    /// The Antigravity on-phrase banner line.
-    agy_on: Regex,
     /// The Antigravity hostname banner line; captures the name.
     agy_host: Regex,
     /// The Antigravity take-over line; captures the link.
@@ -98,7 +96,6 @@ struct Patterns {
 fn patterns() -> &'static Patterns {
     static PATTERNS: OnceLock<Patterns> = OnceLock::new();
     PATTERNS.get_or_init(|| Patterns {
-        agy_on: Regex::new(r"(?i)^\s*remote\s+control\s+on\s+for\s+this\s+session\.?\s*$").unwrap(),
         agy_host: Regex::new(r"(?i)^\s*host\s*name\s*:\s*([A-Za-z0-9._-]+)").unwrap(),
         agy_takeover: Regex::new(
             r"(?i)open\s+(https://\S+?)\s+on\s+another\s+device\s+to\s+take\s+over",
@@ -146,6 +143,8 @@ pub struct RemoteControlDetector {
     /// The rows of the screen after the last scan: a scan is skipped while
     /// the screen text is unchanged.
     last_screen: Vec<String>,
+    /// The name of the last hostname line; reported with the link line.
+    host: Option<String>,
     state: String,
     name: Option<String>,
     url: Option<String>,
@@ -162,6 +161,7 @@ impl RemoteControlDetector {
                 0,
             ),
             last_screen: Vec::new(),
+            host: None,
             state: STATE_PENDING.to_string(),
             name: None,
             url: None,
@@ -192,7 +192,7 @@ impl RemoteControlDetector {
     pub fn feed(&mut self, chunk: &[u8]) -> Option<SessionRemoteControlStatus> {
         // `\n` can never occur inside a multi-byte UTF-8 sequence, so the
         // chunk can be split at the line feeds byte-wise.
-        let mut changed = false;
+        let before = self.current();
         let mut rest = chunk;
         loop {
             match rest.iter().position(|b| *b == b'\n') {
@@ -208,26 +208,28 @@ impl RemoteControlDetector {
                     rest = &[];
                 }
             }
-            changed = self.scan_screen() || changed;
+            self.scan_screen();
             if rest.is_empty() {
                 break;
             }
         }
-        changed.then(|| self.current())
+        // An older banner that is still visible is read again on every scan,
+        // so only the state after the lowest one counts as a change.
+        let after = self.current();
+        (after != before).then_some(after)
     }
 
     /// Reads the whole screen, top to bottom, and matches its lines. The
     /// scan is skipped while the screen text is unchanged; the scan walks
     /// on to the lower lines, so the lowest matching banner decides.
-    fn scan_screen(&mut self) -> bool {
-        let (rows_n, _cols_n) = self.screen.screen().size();
-        let rows: Vec<String> = self.screen.screen().rows(0, rows_n.get()).collect();
+    fn scan_screen(&mut self) {
+        let (_, cols) = self.screen.screen().size();
+        let rows: Vec<String> = self.screen.screen().rows(0, cols.get()).collect();
         if rows == self.last_screen {
-            return false;
+            return;
         }
         // Cloned, not moved: the scan below walks `rows` line by line.
         self.last_screen = rows.clone();
-        let mut changed = false;
         let mut row = 0usize;
         while row < rows.len() {
             let mut logical = rows[row].clone();
@@ -240,11 +242,10 @@ impl RemoteControlDetector {
                 consumed += 1;
             }
             if !logical.trim().is_empty() {
-                changed = self.on_line(&logical) || changed;
+                self.on_line(&logical);
             }
             row += 1 + consumed;
         }
-        changed
     }
 
     /// The currently detected status.
@@ -272,64 +273,45 @@ impl RemoteControlDetector {
 
     /// Match one complete terminal line (escape sequences already removed
     /// by the parser, original case) against the engine's banner lines.
-    /// Returns whether the reported status changed.
-    fn on_line(&mut self, line: &str) -> bool {
+    fn on_line(&mut self, line: &str) {
         let line = line.trim();
         let p = patterns();
         // The unavailable and off banners are whole lines of the engine's
         // own output.
         if let Some(caps) = p.unavailable.captures(line) {
             let reason = caps[1].trim().chars().take(200).collect::<String>();
-            return self.emit(
+            self.set(
                 STATE_UNAVAILABLE.to_string(),
                 None,
                 None,
                 (!reason.is_empty()).then_some(reason),
             );
-        }
-        if p.off.is_match(line) {
-            return self.emit(STATE_OFF.to_string(), self.name.clone(), None, None);
-        }
-        if p.agy_on.is_match(line) {
-            // The name and the link lines follow; still pending.
-            return false;
-        }
-        if let Some(caps) = p.agy_host.captures(line) {
+        } else if p.off.is_match(line) {
+            self.set(STATE_OFF.to_string(), self.name.clone(), None, None);
+        } else if let Some(caps) = p.agy_host.captures(line) {
             // Remember the name for the link line.
-            self.name = Some(caps[1].to_string());
-            return false;
-        }
-        if let Some(caps) = p.agy_takeover.captures(line) {
+            self.host = Some(caps[1].to_string());
+        } else if let Some(caps) = p.agy_takeover.captures(line) {
             let url = clean_url(&caps[1]);
             if host_of(&url).is_some_and(|h| host_allowed(&h)) {
-                return self.emit(
-                    STATE_ON.to_string(),
-                    self.name.clone().or_else(|| self.fallback_name.clone()),
-                    Some(url),
-                    None,
-                );
+                let name = self.host.clone().or_else(|| self.fallback_name.clone());
+                self.set(STATE_ON.to_string(), name, Some(url), None);
             }
         }
-        false
     }
 
-    /// Record a new status. Returns whether it changed.
-    fn emit(
+    /// Record the status a banner reports.
+    fn set(
         &mut self,
         state: String,
         name: Option<String>,
         url: Option<String>,
         message: Option<String>,
-    ) -> bool {
-        let changed = (state.as_str(), &name, &url, &message)
-            != (self.state.as_str(), &self.name, &self.url, &self.message);
-        if changed {
-            self.state = state;
-            self.name = name;
-            self.url = url;
-            self.message = message;
-        }
-        changed
+    ) {
+        self.state = state;
+        self.name = name;
+        self.url = url;
+        self.message = message;
     }
 }
 
@@ -489,6 +471,9 @@ mod tests {
         let s = d.feed(b"Remote control off\r\n").expect("off");
         assert_eq!(s.state, "Off");
         assert!(s.url.is_none());
+        // Both banners stay on the screen: further output is no change.
+        assert!(d.feed(b"some output\r\n").is_none());
+        assert_eq!(d.current().state, "Off");
         assert_eq!(s.name.as_deref(), Some("my-host"));
     }
 

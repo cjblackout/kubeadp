@@ -873,7 +873,6 @@ mod tests {
     /// the conventional default, and a set winsize is reported as set.
     #[test]
     fn the_pty_input_remembers_the_winsize() {
-        let _guard = OPEN_GUARD.write().unwrap();
         let pty = Pty::open().expect("pty");
         let mut input = PtyInput::new(pty.master);
         input.put(pty.master);

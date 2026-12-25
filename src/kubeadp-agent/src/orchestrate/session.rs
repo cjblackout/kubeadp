@@ -3718,7 +3718,7 @@ exit 0\n"
         format!(
             "#!/bin/sh\n\
              if [ \"$1\" = auth ]; then echo '{{\"loggedIn\": true}}'; exit 0; fi\n\
-             SID=\"$RANDOM\"\n\
+             SID=\"{sid}\"\n\
              CFG=\"${{CLAUDE_CONFIG_DIR:-$HOME/.claude}}\"\n\
              mkdir -p \"$CFG/sessions\"\n\
              write_file() {{\n\
@@ -3739,6 +3739,8 @@ exit 0\n"
                esac\n\
              done\n\
              sleep 30\n",
+            // The transcript is named after the conversation.
+            sid = transcript.file_stem().unwrap().to_string_lossy(),
             init = initial_status,
             t = transcript.display(),
             burst = burst,
@@ -3767,7 +3769,13 @@ exit 0\n"
 
     impl RcIteration {
         /// Stop the iteration and restore the environment.
-        fn finish(mut self) {
+        fn finish(self) {}
+    }
+
+    /// Also after a failed assertion: the thread and the environment must not
+    /// leak into the tests that wait for the environment lock.
+    impl Drop for RcIteration {
+        fn drop(&mut self) {
             // Signal the iteration to stop so the read-loop thread exits
             // (it otherwise blocks on the live PTY) and the join returns.
             self.shutdown
@@ -3775,12 +3783,12 @@ exit 0\n"
             if let Some(t) = self.thread.take() {
                 let _ = t.join();
             }
-            if let Some(v) = self.saved_engine {
+            if let Some(v) = self.saved_engine.take() {
                 std::env::set_var("AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE", v);
             } else {
                 std::env::remove_var("AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE");
             }
-            if let Some(v) = self.saved_home {
+            if let Some(v) = self.saved_home.take() {
                 std::env::set_var("HOME", v);
             } else {
                 std::env::remove_var("HOME");
@@ -4197,7 +4205,7 @@ exit 0\n"
                  echo '{{\"type\": \"test\"}}' >> {t}\n\
                  case \" $@ \" in\n\
                    *\" --remote-control \"*)\n\
-                     SID=\"$RANDOM\"\n\
+                     SID=sid-rc-restart\n\
                      CFG=\"${{CLAUDE_CONFIG_DIR:-$HOME/.claude}}\"\n\
                      mkdir -p \"$CFG/sessions\"\n\
                      printf '{{\"pid\":%s,\"sessionId\":\"%s\",\"status\":\"idle\",\"bridgeSessionId\":\"session_%s\",\"updatedAt\":\"now\"}}\\n' \"{dd}\" \"$SID\" \"$SID\" > \"$CFG/sessions/{dd}.json\"\n\

@@ -2016,7 +2016,10 @@ impl ClaudeRemoteControlObserver {
             config_dir,
             transcript,
             conversation_id: session.session_id.clone(),
-            started: std::time::SystemTime::now(),
+            // File times come from the coarse kernel clock, which runs up to
+            // one tick (10 ms) behind: a file written right after this line
+            // may carry a time before it.
+            started: std::time::SystemTime::now() - std::time::Duration::from_millis(20),
             state: crate::orchestrate::remote_control::STATE_PENDING.to_string(),
             url: None,
             // The name of the connection as shown by the operator; the
@@ -2063,7 +2066,7 @@ impl ClaudeRemoteControlObserver {
                 // Left over from an earlier run of this session.
                 continue;
             }
-            if best.as_ref().map_or(true, |(t, _)| modified > *t) {
+            if best.as_ref().is_none_or(|(t, _)| modified > *t) {
                 best = Some((modified, v));
             }
         }
