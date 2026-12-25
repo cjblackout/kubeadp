@@ -34,6 +34,8 @@ export interface PodSpecEditorProps {
   /** Collects the YAML fields that are invalid; the form refuses to save while there is any. */
   onInvalidYamlChange?: React.Dispatch<React.SetStateAction<InvalidYaml>>;
   disabled?: boolean;
+  /** Only the compute resources, everything but them, or all of it. */
+  part?: 'all' | 'resources' | 'rest';
 }
 
 function SummaryBadge({ text }: { text: string }) {
@@ -58,6 +60,7 @@ export default function PodSpecEditor({
   schemaKind,
   onInvalidYamlChange,
   disabled = false,
+  part = 'all',
 }: PodSpecEditorProps) {
   const spec = value || {};
 
@@ -80,23 +83,16 @@ export default function PodSpecEditor({
 
   const declaredVolumeNames = (spec.extraVolumes || []).map((v) => v.name).filter(Boolean);
 
-  return (
-    <InvalidYamlContext.Provider value={onInvalidYamlChange}>
-    <div className="space-y-3" data-testid="pod-spec-editor">
-      <CollapsibleSection
-        id="pod-section-resources"
-        level="subsection"
-        title="Resources"
-        badge={<SummaryBadge text={summarizeResources(value)} />}
-      >
-        <ResourcesSection
-          value={spec.resources}
-          onChange={(resources) => patch({ resources })}
-          schemaKind={schemaKind}
-          disabled={disabled}
-        />
-      </CollapsibleSection>
-
+  const resources = (
+    <ResourcesSection
+      value={spec.resources}
+      onChange={(resources) => patch({ resources })}
+      schemaKind={schemaKind}
+      disabled={disabled}
+    />
+  );
+  const common = (
+    <>
       <CollapsibleSection
         id="pod-section-env"
         level="subsection"
@@ -145,81 +141,109 @@ export default function PodSpecEditor({
           disabled={disabled}
         />
       </CollapsibleSection>
+    </>
+  );
+  const rare = (
+    <>
+      <CollapsibleSection
+        id="pod-section-security"
+        level="subsection"
+        title="Security"
+        badge={<SummaryBadge text={summarizeSecurity(value)} />}
+      >
+        <SecuritySection
+          podSecurityContext={spec.podSecurityContext}
+          securityContext={spec.securityContext}
+          onPodSecurityContextChange={(podSecurityContext) => patch({ podSecurityContext })}
+          onSecurityContextChange={(securityContext) => patch({ securityContext })}
+          schemaKind={schemaKind}
+          disabled={disabled}
+        />
+      </CollapsibleSection>
 
       <CollapsibleSection
-        id="pod-section-advanced"
+        id="pod-section-lifecycle"
         level="subsection"
-        title="Advanced Pod Settings"
-        badge={
-          advancedSummaryParts.length > 0 ? (
-            <SummaryBadge text={advancedSummaryParts.join(' · ')} />
-          ) : undefined
-        }
+        title="Lifecycle"
+        badge={<SummaryBadge text={summarizeLifecycle(value)} />}
       >
-        <div className="space-y-3">
-          <CollapsibleSection
-            id="pod-section-security"
-            level="subsection"
-            title="Security"
-            badge={<SummaryBadge text={summarizeSecurity(value)} />}
-          >
-            <SecuritySection
-              podSecurityContext={spec.podSecurityContext}
-              securityContext={spec.securityContext}
-              onPodSecurityContextChange={(podSecurityContext) => patch({ podSecurityContext })}
-              onSecurityContextChange={(securityContext) => patch({ securityContext })}
-              schemaKind={schemaKind}
-              disabled={disabled}
-            />
-          </CollapsibleSection>
-
-          <CollapsibleSection
-            id="pod-section-lifecycle"
-            level="subsection"
-            title="Lifecycle"
-            badge={<SummaryBadge text={summarizeLifecycle(value)} />}
-          >
-            <LifecycleSection
-              value={spec.lifecycle}
-              onChange={(lifecycle) => patch({ lifecycle })}
-              schemaKind={schemaKind}
-              disabled={disabled}
-            />
-          </CollapsibleSection>
-
-          <CollapsibleSection
-            id="pod-section-labels"
-            level="subsection"
-            title="Labels and Annotations"
-            badge={<SummaryBadge text={summarizeLabelsAnnotations(value)} />}
-          >
-            <LabelsAnnotationsSection
-              labels={spec.labels}
-              annotations={spec.annotations}
-              onLabelsChange={(labels) => patch({ labels })}
-              onAnnotationsChange={(annotations) => patch({ annotations })}
-              disabled={disabled}
-            />
-          </CollapsibleSection>
-
-          <CollapsibleSection
-            id="pod-section-system-containers"
-            level="subsection"
-            title="System Containers"
-            badge={<SummaryBadge text={summarizeSystemContainers(value)} />}
-          >
-            <SystemContainersSection
-              value={spec.systemContainers}
-              onChange={(systemContainers) => patch({ systemContainers })}
-              declaredVolumeNames={declaredVolumeNames}
-              namespace={namespace}
-              schemaKind={schemaKind}
-              disabled={disabled}
-            />
-          </CollapsibleSection>
-        </div>
+        <LifecycleSection
+          value={spec.lifecycle}
+          onChange={(lifecycle) => patch({ lifecycle })}
+          schemaKind={schemaKind}
+          disabled={disabled}
+        />
       </CollapsibleSection>
-    </div>
+
+      <CollapsibleSection
+        id="pod-section-labels"
+        level="subsection"
+        title="Labels and Annotations"
+        badge={<SummaryBadge text={summarizeLabelsAnnotations(value)} />}
+      >
+        <LabelsAnnotationsSection
+          labels={spec.labels}
+          annotations={spec.annotations}
+          onLabelsChange={(labels) => patch({ labels })}
+          onAnnotationsChange={(annotations) => patch({ annotations })}
+          disabled={disabled}
+        />
+      </CollapsibleSection>
+
+      <CollapsibleSection
+        id="pod-section-system-containers"
+        level="subsection"
+        title="System Containers"
+        badge={<SummaryBadge text={summarizeSystemContainers(value)} />}
+      >
+        <SystemContainersSection
+          value={spec.systemContainers}
+          onChange={(systemContainers) => patch({ systemContainers })}
+          declaredVolumeNames={declaredVolumeNames}
+          namespace={namespace}
+          schemaKind={schemaKind}
+          disabled={disabled}
+        />
+      </CollapsibleSection>
+    </>
+  );
+
+  return (
+    <InvalidYamlContext.Provider value={onInvalidYamlChange}>
+      <div className="space-y-3" data-testid="pod-spec-editor">
+        {part === 'resources' && resources}
+        {part === 'rest' && (
+          <>
+            {common}
+            {rare}
+          </>
+        )}
+        {part === 'all' && (
+          <>
+            <CollapsibleSection
+              id="pod-section-resources"
+              level="subsection"
+              title="Resources"
+              badge={<SummaryBadge text={summarizeResources(value)} />}
+            >
+              {resources}
+            </CollapsibleSection>
+            {common}
+            <CollapsibleSection
+              id="pod-section-advanced"
+              level="subsection"
+              title="Advanced Pod Settings"
+              badge={
+                advancedSummaryParts.length > 0 ? (
+                  <SummaryBadge text={advancedSummaryParts.join(' · ')} />
+                ) : undefined
+              }
+            >
+              <div className="space-y-3">{rare}</div>
+            </CollapsibleSection>
+          </>
+        )}
+      </div>
     </InvalidYamlContext.Provider>
   );
 }

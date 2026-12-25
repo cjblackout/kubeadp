@@ -1,5 +1,6 @@
 import React from 'react';
 import { MCPServerInput } from '../api/client';
+import { AdvancedPart, countSet } from './FormShell';
 import ItemEditorTable, { ItemEditorColumn } from './ItemEditorTable';
 
 const MCP_NAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]*$/;
@@ -139,28 +140,30 @@ export default function MCPServersEditor({ items, onChange }: MCPServersEditorPr
               />
             </div>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className={labelClass}>Arguments</label>
-              <input
-                type="text"
-                value={draft.args}
-                onChange={(e) => setDraft({ ...draft, args: e.target.value })}
-                placeholder="comma-separated, e.g. --port=8080"
-                className={monoInputClass}
-              />
+          <AdvancedPart id="mcp-server-advanced" setCount={countSet(draft.args, draft.env)}>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className={labelClass}>Arguments</label>
+                <input
+                  type="text"
+                  value={draft.args}
+                  onChange={(e) => setDraft({ ...draft, args: e.target.value })}
+                  placeholder="comma-separated, e.g. --port=8080"
+                  className={monoInputClass}
+                />
+              </div>
+              <div>
+                <label className={labelClass}>Env (JSON)</label>
+                <input
+                  type="text"
+                  value={draft.env}
+                  onChange={(e) => setDraft({ ...draft, env: e.target.value })}
+                  placeholder='{"KEY": "value"}'
+                  className={monoInputClass}
+                />
+              </div>
             </div>
-            <div>
-              <label className={labelClass}>Env (JSON)</label>
-              <input
-                type="text"
-                value={draft.env}
-                onChange={(e) => setDraft({ ...draft, env: e.target.value })}
-                placeholder='{"KEY": "value"}'
-                className={monoInputClass}
-              />
-            </div>
-          </div>
+          </AdvancedPart>
         </div>
       )}
     />

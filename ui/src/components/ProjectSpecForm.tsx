@@ -9,6 +9,7 @@ import {
 } from '../api/client';
 import CollapsibleSection, { SectionBadge } from './CollapsibleSection';
 import Select from './Select';
+import { AdvancedPart, countSet } from './FormShell';
 import Checkbox from './Checkbox';
 import ItemEditorTable from './ItemEditorTable';
 import MCPServersEditor from './MCPServersEditor';
@@ -736,112 +737,118 @@ export const ProjectSpecForm: React.FC<ProjectSpecFormProps> = ({
                         className={inputClass}
                       />
                     </div>
-                    <div>
-                      <label className={labelClass}>Base Branch</label>
-                      <input
-                        type="text"
-                        value={ctx.baseBranch || ''}
-                        onChange={(e) => setCtx({ ...ctx, baseBranch: e.target.value || undefined })}
-                        placeholder="Remote default branch"
-                        className={inputClass}
-                      />
-                    </div>
-                    <div>
-                      <label className={labelClass}>Credentials Secret</label>
-                      <input
-                        type="text"
-                        value={ctx.git?.secretRef?.name || ''}
-                        onChange={(e) =>
-                          setCtx({
-                            ...ctx,
-                            git: {
-                              ...(ctx.git || { repository: '' }),
-                              secretRef: e.target.value ? { name: e.target.value } : undefined,
-                            },
-                          })
-                        }
-                        placeholder="git-credentials"
-                        className={inputClass}
-                      />
-                    </div>
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <div>
-                      <label className={labelClass}>Auto-Sync</label>
-                      <Select
-                        value={ctx.git?.sync?.enabled === false ? 'off' : ctx.git?.sync?.enabled === true ? 'on' : 'inherit'}
-                        onChange={(v) =>
-                          setCtx({
-                            ...ctx,
-                            git: {
-                              ...(ctx.git || { repository: '' }),
-                              sync: {
-                                ...(ctx.git?.sync || {}),
-                                enabled: v === 'on' ? true : v === 'off' ? false : undefined,
+                  <AdvancedPart id="project-context-git-advanced" setCount={countSet(ctx.baseBranch, ctx.git?.secretRef, ctx.git?.sync)}>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className={labelClass}>Base Branch</label>
+                        <input
+                          type="text"
+                          value={ctx.baseBranch || ''}
+                          onChange={(e) => setCtx({ ...ctx, baseBranch: e.target.value || undefined })}
+                          placeholder="Remote default branch"
+                          className={inputClass}
+                        />
+                      </div>
+                      <div>
+                        <label className={labelClass}>Credentials Secret</label>
+                        <input
+                          type="text"
+                          value={ctx.git?.secretRef?.name || ''}
+                          onChange={(e) =>
+                            setCtx({
+                              ...ctx,
+                              git: {
+                                ...(ctx.git || { repository: '' }),
+                                secretRef: e.target.value ? { name: e.target.value } : undefined,
                               },
-                            },
-                          })
-                        }
-                        options={[
-                          { value: 'inherit', label: 'Inherit (default on)' },
-                          { value: 'on', label: 'Enabled' },
-                          { value: 'off', label: 'Disabled' },
-                        ]}
-                      />
-                      <p className="text-xs text-stone-400 mt-1">
-                        Keep the checkout up to date with the remote.
-                      </p>
+                            })
+                          }
+                          placeholder="git-credentials"
+                          className={inputClass}
+                        />
+                      </div>
+                      <div className="sm:col-span-2">
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                          <div>
+                            <label className={labelClass}>Auto-Sync</label>
+                            <Select
+                              value={ctx.git?.sync?.enabled === false ? 'off' : ctx.git?.sync?.enabled === true ? 'on' : 'inherit'}
+                              onChange={(v) =>
+                                setCtx({
+                                  ...ctx,
+                                  git: {
+                                    ...(ctx.git || { repository: '' }),
+                                    sync: {
+                                      ...(ctx.git?.sync || {}),
+                                      enabled: v === 'on' ? true : v === 'off' ? false : undefined,
+                                    },
+                                  },
+                                })
+                              }
+                              options={[
+                                { value: 'inherit', label: 'Inherit (default on)' },
+                                { value: 'on', label: 'Enabled' },
+                                { value: 'off', label: 'Disabled' },
+                              ]}
+                            />
+                            <p className="text-xs text-stone-400 mt-1">
+                              Keep the checkout up to date with the remote.
+                            </p>
+                          </div>
+                          <div>
+                            <label className={labelClass}>Sync Interval</label>
+                            <input
+                              type="text"
+                              value={ctx.git?.sync?.interval || ''}
+                              onChange={(e) =>
+                                setCtx({
+                                  ...ctx,
+                                  git: {
+                                    ...(ctx.git || { repository: '' }),
+                                    sync: {
+                                      ...(ctx.git?.sync || {}),
+                                      interval: e.target.value || undefined,
+                                    },
+                                  },
+                                })
+                              }
+                              placeholder="300s"
+                              className={inputClass}
+                            />
+                            <p className="text-xs text-stone-400 mt-1">
+                              How often to check for updates (minimum 30s).
+                            </p>
+                          </div>
+                          <div>
+                            <label className={labelClass}>Sync Policy</label>
+                            <Select
+                              value={ctx.git?.sync?.policy || 'HotReload'}
+                              onChange={(v) =>
+                                setCtx({
+                                  ...ctx,
+                                  git: {
+                                    ...(ctx.git || { repository: '' }),
+                                    sync: {
+                                      ...(ctx.git?.sync || {}),
+                                      policy: v as 'HotReload' | 'Rollout',
+                                    },
+                                  },
+                                })
+                              }
+                              options={[
+                                { value: 'HotReload', label: 'Hot Reload' },
+                                { value: 'Rollout', label: 'Rollout' },
+                              ]}
+                            />
+                            <p className="text-xs text-stone-400 mt-1">
+                              How new revisions are applied.
+                            </p>
+                          </div>
+                        </div>
+                      </div>
                     </div>
-                    <div>
-                      <label className={labelClass}>Sync Interval</label>
-                      <input
-                        type="text"
-                        value={ctx.git?.sync?.interval || ''}
-                        onChange={(e) =>
-                          setCtx({
-                            ...ctx,
-                            git: {
-                              ...(ctx.git || { repository: '' }),
-                              sync: {
-                                ...(ctx.git?.sync || {}),
-                                interval: e.target.value || undefined,
-                              },
-                            },
-                          })
-                        }
-                        placeholder="300s"
-                        className={inputClass}
-                      />
-                      <p className="text-xs text-stone-400 mt-1">
-                        How often to check for updates (minimum 30s).
-                      </p>
-                    </div>
-                    <div>
-                      <label className={labelClass}>Sync Policy</label>
-                      <Select
-                        value={ctx.git?.sync?.policy || 'HotReload'}
-                        onChange={(v) =>
-                          setCtx({
-                            ...ctx,
-                            git: {
-                              ...(ctx.git || { repository: '' }),
-                              sync: {
-                                ...(ctx.git?.sync || {}),
-                                policy: v as 'HotReload' | 'Rollout',
-                              },
-                            },
-                          })
-                        }
-                        options={[
-                          { value: 'HotReload', label: 'Hot Reload' },
-                          { value: 'Rollout', label: 'Rollout' },
-                        ]}
-                      />
-                      <p className="text-xs text-stone-400 mt-1">
-                        How new revisions are applied.
-                      </p>
-                    </div>
-                  </div>
+                  </AdvancedPart>
                 </div>
               )}
 
@@ -863,93 +870,97 @@ export const ProjectSpecForm: React.FC<ProjectSpecFormProps> = ({
                         className={inputClass}
                       />
                     </div>
-                    <div>
-                      <label className={labelClass}>Git Ref</label>
-                      <input
-                        type="text"
-                        value={ctx.skill?.ref || ''}
-                        onChange={(e) =>
-                          setCtx({
-                            ...ctx,
-                            skill: { ...(ctx.skill || { repository: '' }), ref: e.target.value },
-                          })
-                        }
-                        placeholder="HEAD"
-                        className={inputClass}
-                      />
-                    </div>
-                    <div>
-                      <label className={labelClass}>Base Path</label>
-                      <input
-                        type="text"
-                        value={ctx.skill?.path || ''}
-                        onChange={(e) =>
-                          setCtx({
-                            ...ctx,
-                            skill: { ...(ctx.skill || { repository: '' }), path: e.target.value },
-                          })
-                        }
-                        placeholder="skills/"
-                        className={inputClass}
-                      />
-                    </div>
                   </div>
-                  <div>
-                    <label className={labelClass}>Skill Directory Filter</label>
-                    <div className="flex flex-wrap gap-1.5 mb-2">
-                      {(ctx.skill?.names || []).map((skillName, si) => (
-                        <span
-                          key={si}
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white border border-stone-200 text-xs font-mono text-stone-700"
-                        >
-                          {skillName}
+                  <AdvancedPart id="project-context-skill-advanced" setCount={countSet(ctx.skill?.ref, ctx.skill?.path, ctx.skill?.names)}>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className={labelClass}>Git Ref</label>
+                        <input
+                          type="text"
+                          value={ctx.skill?.ref || ''}
+                          onChange={(e) =>
+                            setCtx({
+                              ...ctx,
+                              skill: { ...(ctx.skill || { repository: '' }), ref: e.target.value },
+                            })
+                          }
+                          placeholder="HEAD"
+                          className={inputClass}
+                        />
+                      </div>
+                      <div>
+                        <label className={labelClass}>Base Path</label>
+                        <input
+                          type="text"
+                          value={ctx.skill?.path || ''}
+                          onChange={(e) =>
+                            setCtx({
+                              ...ctx,
+                              skill: { ...(ctx.skill || { repository: '' }), path: e.target.value },
+                            })
+                          }
+                          placeholder="skills/"
+                          className={inputClass}
+                        />
+                      </div>
+                      <div className="sm:col-span-2">
+                        <label className={labelClass}>Skill Directory Filter</label>
+                        <div className="flex flex-wrap gap-1.5 mb-2">
+                          {(ctx.skill?.names || []).map((skillName, si) => (
+                            <span
+                              key={si}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white border border-stone-200 text-xs font-mono text-stone-700"
+                            >
+                              {skillName}
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setCtx({
+                                    ...ctx,
+                                    skill: {
+                                      ...(ctx.skill || { repository: '' }),
+                                      names: (ctx.skill?.names || []).filter((_, j) => j !== si),
+                                    },
+                                  })
+                                }
+                                className="text-stone-400 hover:text-rose-600"
+                                aria-label={`Remove ${skillName}`}
+                              >
+                                ×
+                              </button>
+                            </span>
+                          ))}
+                        </div>
+                        <div className="flex gap-2">
+                          <input
+                            type="text"
+                            value={newSkillName}
+                            onChange={(e) => setNewSkillName(e.target.value)}
+                            placeholder="Add skill directory name..."
+                            className={inputClass}
+                          />
                           <button
                             type="button"
-                            onClick={() =>
+                            onClick={() => {
+                              const trimmed = newSkillName.trim();
+                              if (!trimmed) return;
                               setCtx({
                                 ...ctx,
                                 skill: {
                                   ...(ctx.skill || { repository: '' }),
-                                  names: (ctx.skill?.names || []).filter((_, j) => j !== si),
+                                  names: [...(ctx.skill?.names || []), trimmed],
                                 },
-                              })
-                            }
-                            className="text-stone-400 hover:text-rose-600"
-                            aria-label={`Remove ${skillName}`}
+                              });
+                              setNewSkillName('');
+                            }}
+                            className="px-3 py-2 text-xs font-medium text-stone-700 bg-white border border-stone-200 rounded-lg hover:bg-stone-50 shrink-0"
                           >
-                            ×
+                            Add
                           </button>
-                        </span>
-                      ))}
+                        </div>
+                      </div>
                     </div>
-                    <div className="flex gap-2">
-                      <input
-                        type="text"
-                        value={newSkillName}
-                        onChange={(e) => setNewSkillName(e.target.value)}
-                        placeholder="Add skill directory name..."
-                        className={inputClass}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const trimmed = newSkillName.trim();
-                          if (!trimmed) return;
-                          setCtx({
-                            ...ctx,
-                            skill: {
-                              ...(ctx.skill || { repository: '' }),
-                              names: [...(ctx.skill?.names || []), trimmed],
-                            },
-                          });
-                          setNewSkillName('');
-                        }}
-                        className="px-3 py-2 text-xs font-medium text-stone-700 bg-white border border-stone-200 rounded-lg hover:bg-stone-50 shrink-0"
-                      >
-                        Add
-                      </button>
-                    </div>
-                  </div>
+                  </AdvancedPart>
                 </div>
               )}
 
@@ -1018,42 +1029,48 @@ export const ProjectSpecForm: React.FC<ProjectSpecFormProps> = ({
                       className={inputClass}
                     />
                   </div>
-                  <div>
-                    <label className={labelClass}>Auth Secret</label>
-                    <input
-                      type="text"
-                      value={ctx.url?.secretRef?.name || ''}
-                      onChange={(e) =>
-                        setCtx({
-                          ...ctx,
-                          url: {
-                            ...(ctx.url || { source: '' }),
-                            secretRef: e.target.value ? { name: e.target.value } : undefined,
-                          },
-                        })
-                      }
-                      placeholder="url-auth-secret"
-                      className={inputClass}
-                    />
-                  </div>
-                  <div>
-                    <label className={labelClass}>Timeout (seconds)</label>
-                    <input
-                      type="number"
-                      min={1}
-                      value={ctx.url?.timeout ?? ''}
-                      onChange={(e) =>
-                        setCtx({
-                          ...ctx,
-                          url: {
-                            ...(ctx.url || { source: '' }),
-                            timeout: e.target.value ? Number(e.target.value) : undefined,
-                          },
-                        })
-                      }
-                      placeholder="30"
-                      className={inputClass}
-                    />
+                  <div className="sm:col-span-2">
+                    <AdvancedPart id="project-context-url-advanced" setCount={countSet(ctx.url?.secretRef, ctx.url?.timeout)}>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className={labelClass}>Auth Secret</label>
+                          <input
+                            type="text"
+                            value={ctx.url?.secretRef?.name || ''}
+                            onChange={(e) =>
+                              setCtx({
+                                ...ctx,
+                                url: {
+                                  ...(ctx.url || { source: '' }),
+                                  secretRef: e.target.value ? { name: e.target.value } : undefined,
+                                },
+                              })
+                            }
+                            placeholder="url-auth-secret"
+                            className={inputClass}
+                          />
+                        </div>
+                        <div>
+                          <label className={labelClass}>Timeout (seconds)</label>
+                          <input
+                            type="number"
+                            min={1}
+                            value={ctx.url?.timeout ?? ''}
+                            onChange={(e) =>
+                              setCtx({
+                                ...ctx,
+                                url: {
+                                  ...(ctx.url || { source: '' }),
+                                  timeout: e.target.value ? Number(e.target.value) : undefined,
+                                },
+                              })
+                            }
+                            placeholder="30"
+                            className={inputClass}
+                          />
+                        </div>
+                      </div>
+                    </AdvancedPart>
                   </div>
                 </div>
               )}
@@ -1453,9 +1470,10 @@ export const ProjectSpecForm: React.FC<ProjectSpecFormProps> = ({
 
       {/* MCP Servers */}
       <CollapsibleSection
+        id="project-sub-mcp-servers"
+        level="subsection"
         title="MCP Servers"
         badge={value.mcpServers?.length ? <SectionBadge>{value.mcpServers.length}</SectionBadge> : undefined}
-        description="Model Context Protocol servers added to every run of this Project."
       >
         <MCPServersEditor
           items={value.mcpServers || []}
@@ -1465,8 +1483,9 @@ export const ProjectSpecForm: React.FC<ProjectSpecFormProps> = ({
 
       {/* Instructions */}
       <CollapsibleSection
+        id="project-sub-instructions"
+        level="subsection"
         title="Instructions"
-        description="A ConfigMap key with instructions added to every run of this Project."
       >
         <InstructionsEditor
           value={value.instructions || {}}
@@ -1476,8 +1495,9 @@ export const ProjectSpecForm: React.FC<ProjectSpecFormProps> = ({
 
       {/* Sandbox Grants */}
       <CollapsibleSection
+        id="project-sub-grants"
+        level="subsection"
         title="Sandbox Grants"
-        description="Additional paths and environment variables exposed inside the run sandbox."
       >
         <SandboxGrantsEditor
           value={value.grants || {}}
@@ -1497,7 +1517,7 @@ export const ProjectSpecForm: React.FC<ProjectSpecFormProps> = ({
         title="Hindsight Memory"
       >
         <div className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label htmlFor="hindsight-enabled" className={labelClass}>
                 Status
@@ -1537,60 +1557,73 @@ export const ProjectSpecForm: React.FC<ProjectSpecFormProps> = ({
                 Defaults to the normalized project name when empty.
               </p>
             </div>
-            <div>
-              <label htmlFor="hindsight-tag" className={labelClass}>
-                Project Tag
-              </label>
-              <input
-                id="hindsight-tag"
-                type="text"
-                maxLength={64}
-                value={value.hindsight?.tag || ''}
-                onChange={(e) => updateHindsight({ tag: e.target.value })}
-                placeholder="e.g. backend"
-                className={inputClass}
-              />
-              <p className="text-xs text-stone-400 mt-1">
-                Optional tag for filtering recall and retain entries.
-              </p>
-            </div>
           </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-1">
-            <div>
-              <Checkbox
-                id="hindsight-autoRecall"
-                checked={Boolean(value.hindsight?.autoRecall)}
-                onChange={(checked) => updateHindsight({ autoRecall: checked })}
-                label="Auto Recall"
-              />
-              <p className="text-xs text-stone-400 mt-1">
-                Automatically recall relevant memories at job start.
-              </p>
+          <AdvancedPart
+            id="project-hindsight-advanced"
+            setCount={countSet(
+              value.hindsight?.tag,
+              value.hindsight?.autoRecall,
+              value.hindsight?.autoRetain,
+              value.hindsight?.turnSync,
+            )}
+          >
+            <div className="space-y-4">
+              <div className="sm:max-w-xs">
+                <div>
+                  <label htmlFor="hindsight-tag" className={labelClass}>
+                    Project Tag
+                  </label>
+                  <input
+                    id="hindsight-tag"
+                    type="text"
+                    maxLength={64}
+                    value={value.hindsight?.tag || ''}
+                    onChange={(e) => updateHindsight({ tag: e.target.value })}
+                    placeholder="e.g. backend"
+                    className={inputClass}
+                  />
+                  <p className="text-xs text-stone-400 mt-1">
+                    Optional tag for filtering recall and retain entries.
+                  </p>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div>
+                  <Checkbox
+                    id="hindsight-autoRecall"
+                    checked={Boolean(value.hindsight?.autoRecall)}
+                    onChange={(checked) => updateHindsight({ autoRecall: checked })}
+                    label="Auto Recall"
+                  />
+                  <p className="text-xs text-stone-400 mt-1">
+                    Automatically recall relevant memories at job start.
+                  </p>
+                </div>
+                <div>
+                  <Checkbox
+                    id="hindsight-autoRetain"
+                    checked={Boolean(value.hindsight?.autoRetain)}
+                    onChange={(checked) => updateHindsight({ autoRetain: checked })}
+                    label="Auto Retain"
+                  />
+                  <p className="text-xs text-stone-400 mt-1">
+                    Automatically retain learnings when a job finishes.
+                  </p>
+                </div>
+                <div>
+                  <Checkbox
+                    id="hindsight-turnSync"
+                    checked={Boolean(value.hindsight?.turnSync)}
+                    onChange={(checked) => updateHindsight({ turnSync: checked })}
+                    label="Per-Turn Hindsight Sync"
+                  />
+                  <p className="text-xs text-stone-400 mt-1">
+                    Recall and retain memory after every conversation turn.
+                  </p>
+                </div>
+              </div>
             </div>
-            <div>
-              <Checkbox
-                id="hindsight-autoRetain"
-                checked={Boolean(value.hindsight?.autoRetain)}
-                onChange={(checked) => updateHindsight({ autoRetain: checked })}
-                label="Auto Retain"
-              />
-              <p className="text-xs text-stone-400 mt-1">
-                Automatically retain learnings when a job finishes.
-              </p>
-            </div>
-            <div>
-              <Checkbox
-                id="hindsight-turnSync"
-                checked={Boolean(value.hindsight?.turnSync)}
-                onChange={(checked) => updateHindsight({ turnSync: checked })}
-                label="Per-Turn Hindsight Sync"
-              />
-              <p className="text-xs text-stone-400 mt-1">
-                Recall and retain memory after every conversation turn.
-              </p>
-            </div>
-          </div>
+          </AdvancedPart>
         </div>
       </CollapsibleSection>
 

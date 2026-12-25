@@ -280,18 +280,6 @@ export function configRefFromSpec(configRef: AgentSpecInput['configRef']): {
   return { kind: 'configMapRef', name: '', key: '' };
 }
 
-export function shareFromSpec(share: AgentSpecInput['share']): {
-  enabled: boolean;
-  expiresAt: string;
-  allowedIPs: string[];
-} {
-  return {
-    enabled: Boolean(share?.enabled),
-    expiresAt: share?.expiresAt ?? '',
-    allowedIPs: share?.allowedIPs ?? [],
-  };
-}
-
 // ---------------------------------------------------------------------------
 // Worker advanced fields
 // ---------------------------------------------------------------------------
@@ -522,12 +510,6 @@ export function AdvancedOrchestratorFields({ value, onChange }: AdvancedOrchestr
       </div>
 
       <div>
-        <p className={labelClass}>Web Terminal</p>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        </div>
-      </div>
-
-      <div>
         <p className={labelClass}>Session Health</p>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           {numberInput('orch-supervisor-heartbeat', 'Heartbeat Interval (s)', '', value.supervisorHeartbeatIntervalSecs, (v) => set({ supervisorHeartbeatIntervalSecs: num(v) }), 1)}
@@ -604,38 +586,60 @@ export interface QuotaProviderValue {
 interface QuotaProviderProps {
   value: QuotaProviderValue;
   onChange: (next: QuotaProviderValue) => void;
+  /** Which fields to show: enforcement, minimums and pacing, or the rest. */
+  part: 'basic' | 'advanced';
 }
 
-export function QuotaProviderEditor({ value, onChange }: QuotaProviderProps) {
+export function QuotaProviderEditor({ value, onChange, part }: QuotaProviderProps) {
   const set = (patch: Partial<QuotaProviderValue>) => onChange({ ...value, ...patch });
   const num = (v: string) => (v === '' ? undefined : Number(v));
 
-  return (
-    <div className="space-y-4 rounded-lg border border-stone-200  p-4">
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <div>
-          <label htmlFor="quota-enforcement" className={labelClass}>
-            Enforcement
-          </label>
-          <Select
-            id="quota-enforcement"
-            value={value.enforcement ?? ''}
-            onChange={(v) => set({ enforcement: (v || undefined) as QuotaProviderValue['enforcement'] })}
-            options={[
-              { value: '', label: 'Default' },
-              { value: 'Off', label: 'Off' },
-              { value: 'Audit', label: 'Audit' },
-              { value: 'Warn', label: 'Warn' },
-              { value: 'Strict', label: 'Strict' },
-            ]}
-          />
-          
+  if (part === 'basic') {
+    return (
+      <div className="space-y-4">
+        <div className="sm:max-w-xs">
+          <div>
+            <label htmlFor="quota-enforcement" className={labelClass}>
+              Enforcement
+            </label>
+            <Select
+              id="quota-enforcement"
+              value={value.enforcement ?? ''}
+              onChange={(v) => set({ enforcement: (v || undefined) as QuotaProviderValue['enforcement'] })}
+              options={[
+                { value: '', label: 'Default' },
+                { value: 'Off', label: 'Off' },
+                { value: 'Audit', label: 'Audit' },
+                { value: 'Warn', label: 'Warn' },
+                { value: 'Strict', label: 'Strict' },
+              ]}
+            />
+          </div>
         </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          {numberInput('quota-window-fivehour-min', 'Five-Hour Minimum Remaining (%)', '', value.windowsFiveHourMinRemainingPercent, (v) => set({ windowsFiveHourMinRemainingPercent: num(v) }), 0)}
+          {numberInput('quota-window-weekly-min', 'Weekly Minimum Remaining (%)', '', value.windowsWeeklyMinRemainingPercent, (v) => set({ windowsWeeklyMinRemainingPercent: num(v) }), 0)}
+        </div>
+        <Checkbox
+          id="quota-window-weekly-pacing"
+          checked={Boolean(value.windowsWeeklyPacing)}
+          onChange={(checked) => set({ windowsWeeklyPacing: checked })}
+          label="Spread usage across the week"
+        />
+      </div>
+    );
+  }
+  return (
+    <div className="space-y-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         {textInput('quota-accountKey', 'Account Key', 'Default: account of the worker.', value.accountKey, (v) => set({ accountKey: v }))}
         {durationInput('quota-staleAfter', 'Stale After', 'How long before quota data is considered stale.', value.staleAfter, (v) => set({ staleAfter: v }))}
         {durationInput('quota-minRefreshInterval', 'Min Refresh Interval', 'Minimum time between quota refreshes.', value.minRefreshInterval, (v) => set({ minRefreshInterval: v }))}
       </div>
-
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        {numberInput('quota-window-fivehour-reserve', 'Five-Hour Reserve (%)', 'Subtracted from the usable quota.', value.windowsFiveHourReservePercent, (v) => set({ windowsFiveHourReservePercent: num(v) }), 0)}
+        {numberInput('quota-window-weekly-reserve', 'Weekly Reserve (%)', 'Subtracted from the usable quota.', value.windowsWeeklyReservePercent, (v) => set({ windowsWeeklyReservePercent: num(v) }), 0)}
+      </div>
       <div>
         <p className={labelClass}>Budgets</p>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -645,28 +649,19 @@ export function QuotaProviderEditor({ value, onChange }: QuotaProviderProps) {
           {textInput('quota-budget-weekly-cost', 'Weekly Cost (USD)', '', value.budgetsWeeklyCostUSD, (v) => set({ budgetsWeeklyCostUSD: v }), '50.00')}
         </div>
       </div>
-
-      <div>
-        <p className={labelClass}>Windows</p>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div className="rounded-lg border border-stone-200  p-4 space-y-4">
-            <p className={labelClass}>Five-Hour Window</p>
-            {numberInput('quota-window-fivehour-min', 'Min Remaining (%)', '', value.windowsFiveHourMinRemainingPercent, (v) => set({ windowsFiveHourMinRemainingPercent: num(v) }), 0)}
-            {numberInput('quota-window-fivehour-reserve', 'Reserve (%)', 'Subtracted from the usable quota.', value.windowsFiveHourReservePercent, (v) => set({ windowsFiveHourReservePercent: num(v) }), 0)}
-          </div>
-          <div className="rounded-lg border border-stone-200  p-4 space-y-4">
-            <p className={labelClass}>Weekly Window</p>
-            {numberInput('quota-window-weekly-min', 'Min Remaining (%)', '', value.windowsWeeklyMinRemainingPercent, (v) => set({ windowsWeeklyMinRemainingPercent: num(v) }), 0)}
-            {numberInput('quota-window-weekly-reserve', 'Reserve (%)', 'Subtracted from the usable quota.', value.windowsWeeklyReservePercent, (v) => set({ windowsWeeklyReservePercent: num(v) }), 0)}
-            <Checkbox
-              id="quota-window-weekly-pacing"
-              checked={Boolean(value.windowsWeeklyPacing)}
-              onChange={(checked) => set({ windowsWeeklyPacing: checked })}
-              label="Spread usage across the week"
-            />
-          </div>
-        </div>
-      </div>
     </div>
   );
 }
+
+/** The values of the advanced part, for its counter. */
+export const quotaProviderAdvancedValues = (v: QuotaProviderValue): unknown[] => [
+  v.accountKey,
+  v.staleAfter,
+  v.minRefreshInterval,
+  v.windowsFiveHourReservePercent,
+  v.windowsWeeklyReservePercent,
+  v.budgetsFiveHourTokens,
+  v.budgetsFiveHourCostUSD,
+  v.budgetsWeeklyTokens,
+  v.budgetsWeeklyCostUSD,
+];

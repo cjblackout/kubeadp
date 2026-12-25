@@ -12,9 +12,9 @@ import api, {
 } from '../api/client';
 import { useNamespace } from '../contexts/NamespaceContext';
 import { useToast } from '../contexts/ToastContext';
-import FormShell, { FormSectionConfig } from './FormShell';
+import FormShell, { FormSectionConfig, countSet } from './FormShell';
 import AccessFormSection, { useAccessConfirm } from './AccessFormSection';
-import JobOptionsForm, { JobOptions, emptyJobOptions, jobOptionsToRequest } from './JobOptionsForm';
+import JobOptionsForm, { jobOptionsAdvancedValues, JobOptions, emptyJobOptions, jobOptionsToRequest } from './JobOptionsForm';
 import ContextsEditor, { cleanContextItem } from './ContextsEditor';
 import SkillsEditor from './SkillsEditor';
 import MCPServersEditor, { mcpInputsToRows, mcpRowsToInputs, MCPServerRow } from './MCPServersEditor';
@@ -245,29 +245,12 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
   const sections: FormSectionConfig[] = [
     {
       id: 'section-basics',
-      title: 'Job Basics',
-      description: 'Agent, prompt, and optional job name.',
-      hasError: showValidation && Boolean(errors.namespace || errors.target || errors.description || errors.name),
+      title: 'Job',
+      description: 'Agent, project and prompt.',
+      hasError: showValidation && Boolean(errors.namespace || errors.target || errors.description),
       render: () => (
         <div className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label htmlFor="namespace" className={labelClass}>
-                Namespace
-              </label>
-              <Select
-                id="namespace"
-                value={namespace}
-                onChange={handleNamespaceChange}
-                options={(namespacesData?.namespaces || []).map((ns) => ({ value: ns, label: ns }))}
-                placeholder="Select namespace..."
-                required
-              />
-              {showValidation && errors.namespace && (
-                <p className="mt-1 text-xs text-red-600 dark:text-red-400">{errors.namespace}</p>
-              )}
-            </div>
-
             <div>
               <label htmlFor="displayName" className={labelClass}>
                 Display Name <span className="normal-case tracking-normal text-stone-400">(optional)</span>
@@ -299,25 +282,23 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
                 </p>
               )}
             </div>
-
             <div>
-              <label htmlFor="name" className={labelClass}>
-                Name <span className="normal-case tracking-normal text-stone-400">(optional)</span>
+              <label htmlFor="namespace" className={labelClass}>
+                Namespace
               </label>
-              <input
-                type="text"
-                id="name"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="Auto-generated if left empty"
-                className={`${monoInputClass} ${showValidation && errors.name ? 'border-red-500' : ''}`}
+              <Select
+                id="namespace"
+                value={namespace}
+                onChange={handleNamespaceChange}
+                options={(namespacesData?.namespaces || []).map((ns) => ({ value: ns, label: ns }))}
+                placeholder="Select namespace..."
+                required
               />
-              {showValidation && errors.name && (
-                <p className="mt-1 text-xs text-red-600 dark:text-red-400">{errors.name}</p>
+              {showValidation && errors.namespace && (
+                <p className="mt-1 text-xs text-red-600 dark:text-red-400">{errors.namespace}</p>
               )}
             </div>
           </div>
-
           <div>
             <label htmlFor="agent" className={labelClass}>
               Agent
@@ -347,14 +328,19 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
               <p className="mt-1 text-xs text-red-600 dark:text-red-400">{errors.target}</p>
             )}
           </div>
-
           {selectedAgentObj && (
             <QuotaCreateWarning
               quotaStatus={selectedAgentObj.quotaStatus}
               agentLabel={selectedAgentObj.name}
             />
           )}
-
+          <JobOptionsForm
+            part="source"
+            value={jobOptions}
+            onChange={setJobOptions}
+            namespace={namespace}
+            agent={selectedAgentObj}
+          />
           <div>
             <label htmlFor="description" className={labelClass}>
               Description
@@ -379,60 +365,98 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
           </div>
         </div>
       ),
-    },
-    {
-      id: 'section-scheduling',
-      title: 'Scheduling and Attach',
-      description: 'Optional timeout or attach to an existing job.',
-      render: () => (
-        <div className="space-y-4">
-          <div>
-            <label htmlFor="attach-job-id" className={labelClass}>
-              Attach Existing Job{' '}
-              <span className="normal-case tracking-normal text-stone-400">(optional)</span>
-            </label>
-            <Select
-              id="attach-job-id"
-              value={attachJobId}
-              onChange={setAttachJobId}
-              disabled={!selectedAgent || workerJobsLoading}
-              placeholder={
-                !selectedAgent
-                  ? 'Select an agent first...'
-                  : workerJobsLoading
-                    ? 'Loading jobs...'
-                    : 'Select a job (optional)...'
-              }
-              options={workerJobOptions}
-            />
+      advanced: {
+        setCount: countSet(
+          name, timeout, attachJobId,
+        ),
+        hasError: showValidation && Boolean(errors.name),
+        render: () => (
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label htmlFor="name" className={labelClass}>
+                  Name <span className="normal-case tracking-normal text-stone-400">(optional)</span>
+                </label>
+                <input
+                  type="text"
+                  id="name"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="Auto-generated if left empty"
+                  className={`${monoInputClass} ${showValidation && errors.name ? 'border-red-500' : ''}`}
+                />
+                {showValidation && errors.name && (
+                  <p className="mt-1 text-xs text-red-600 dark:text-red-400">{errors.name}</p>
+                )}
+              </div>
+              <div>
+                <label htmlFor="timeout" className={labelClass}>
+                  Timeout <span className="normal-case tracking-normal text-stone-400">(optional)</span>
+                </label>
+                <input
+                  type="text"
+                  id="timeout"
+                  value={timeout}
+                  onChange={(e) => setTimeout(e.target.value)}
+                  placeholder="e.g. 30m, 1h, 2h30m"
+                  className={`${monoInputClass}`}
+                />
+                <p className="mt-1.5 text-xs text-stone-400">
+                  Maximum execution time. Timer starts when the job begins running.
+                </p>
+              </div>
+            </div>
+            <div>
+              <label htmlFor="attach-job-id" className={labelClass}>
+                Attach Existing Job{' '}
+                <span className="normal-case tracking-normal text-stone-400">(optional)</span>
+              </label>
+              <Select
+                id="attach-job-id"
+                value={attachJobId}
+                onChange={setAttachJobId}
+                disabled={!selectedAgent || workerJobsLoading}
+                placeholder={
+                  !selectedAgent
+                    ? 'Select an agent first...'
+                    : workerJobsLoading
+                      ? 'Loading jobs...'
+                      : 'Select a job (optional)...'
+                }
+                options={workerJobOptions}
+              />
+            </div>
           </div>
-
-          <div>
-            <label htmlFor="timeout" className={labelClass}>
-              Timeout <span className="normal-case tracking-normal text-stone-400">(optional)</span>
-            </label>
-            <input
-              type="text"
-              id="timeout"
-              value={timeout}
-              onChange={(e) => setTimeout(e.target.value)}
-              placeholder="e.g. 30m, 1h, 2h30m"
-              className={`${monoInputClass} max-w-xs`}
-            />
-            <p className="mt-1.5 text-xs text-stone-400">
-              Maximum execution time. Timer starts when the job begins running.
-            </p>
-          </div>
-        </div>
-      ),
+        ),
+      },
     },
     {
       id: 'section-options',
-      title: 'Job Options',
-      description: 'Project, Git ref, model, effort, sandbox, and Hindsight memory.',
+      title: 'Model and Execution',
+      description: 'Model of the job and how it runs.',
       render: () => (
-        <JobOptionsForm value={jobOptions} onChange={setJobOptions} namespace={namespace} agent={selectedAgentObj} />
+        <JobOptionsForm
+          part="model"
+          value={jobOptions}
+          onChange={setJobOptions}
+          namespace={namespace}
+          agent={selectedAgentObj}
+        />
       ),
+      advanced: {
+        setCount: countSet(
+          ...jobOptionsAdvancedValues(jobOptions),
+        ),
+        render: () => (
+          <JobOptionsForm
+            part="advanced"
+            value={jobOptions}
+            onChange={setJobOptions}
+            namespace={namespace}
+            agent={selectedAgentObj}
+          />
+        ),
+      },
     },
     {
       id: 'section-contexts',
@@ -444,7 +468,6 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
       id: 'section-grants',
       title: 'Sandbox Grants',
       description: 'Additional paths and environment variables exposed inside the sandbox.',
-      hidden: jobOptions.sandbox !== 'true',
       render: () => <SandboxGrantsEditor value={grants} onChange={setGrants} idPrefix="job-grants" />,
     },
     {

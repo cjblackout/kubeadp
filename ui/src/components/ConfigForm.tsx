@@ -506,7 +506,7 @@ export default function ConfigForm({ initial, onSuccess, onCancel }: ConfigFormP
           <Field label="Image Pull Secrets" help="Secrets added to every Agent for pulling images.">
             <ListEditor variant="simple" values={agentPullSecrets} onChange={setAgentPullSecrets} placeholder="secret-name" addLabel="Add Secret" emptyText="None added." />
           </Field>
-          <CompactionSection
+          <CompactionSection part="basic"
             value={agentCompaction}
             showInherited={false}
             onChange={setAgentCompaction}
@@ -515,7 +515,8 @@ export default function ConfigForm({ initial, onSuccess, onCancel }: ConfigFormP
       ),
       advanced: {
         setCount: countSet(
-          agentWorkspace, caName, caSrcName, agentPod,
+          agentWorkspace, caName, caSrcName, agentPod, agentCompaction.keepTokens, agentCompaction.model,
+          agentCompaction.instructions, agentCompaction.beforeRetry !== undefined,
         ),
         render: () => (
           <div className="space-y-4">
@@ -536,6 +537,11 @@ export default function ConfigForm({ initial, onSuccess, onCancel }: ConfigFormP
                 </div>
               </Field>
             </div>
+          <CompactionSection part="advanced"
+            value={agentCompaction}
+            showInherited={false}
+            onChange={setAgentCompaction}
+          />
             <div>
               <span className={labelClass}>Pod Configuration</span>
               <p className={helpClass}>Scheduling, resources, security and extra volumes for every Agent.</p>

@@ -11,10 +11,11 @@ import api, {
 } from '../api/client';
 import { useNamespace } from '../contexts/NamespaceContext';
 import { useToast } from '../contexts/ToastContext';
-import FormShell, { FormSectionConfig } from './FormShell';
+import FormShell, { FormSectionConfig, countSet } from './FormShell';
 import AccessFormSection, { useAccessConfirm } from './AccessFormSection';
 import CronScheduleEditor from './CronScheduleEditor';
 import JobOptionsForm, {
+  jobOptionsAdvancedValues,
   JobOptions,
   jobOptionsToRequest,
   jobOptionsFromSpec,
@@ -431,10 +432,8 @@ export default function CronJobForm({
     {
       id: 'section-schedule',
       title: 'Schedule',
-      description: 'Cron expression, timezone, concurrency policy, and retention limit.',
-      hasError:
-        showValidation &&
-        Boolean(errors.namespace || errors.schedule || errors.maxRetainedJobs),
+      description: 'When the jobs start.',
+      hasError: showValidation && Boolean(errors.namespace || errors.schedule),
       render: () => (
         <div className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -493,15 +492,13 @@ export default function CronJobForm({
               )}
             </div>
           </div>
-
           <div>
             <CronScheduleEditor value={schedule} onChange={setSchedule} timeZone={timeZone} />
             {showValidation && errors.schedule && (
               <p className="mt-1 text-xs text-red-600 dark:text-red-400">{errors.schedule}</p>
             )}
           </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="sm:max-w-xs">
             <div>
               <label htmlFor="timeZone" className={labelClass}>
                 Timezone
@@ -516,48 +513,116 @@ export default function CronJobForm({
                 }))}
               />
             </div>
-            <div>
-              <label htmlFor="concurrencyPolicy" className={labelClass}>
-                Concurrency Policy
-              </label>
-              <Select
-                id="concurrencyPolicy"
-                value={concurrencyPolicy}
-                onChange={setConcurrencyPolicy}
-                options={[
-                  { value: 'Forbid', label: 'Forbid' },
-                  { value: 'Allow', label: 'Allow' },
-                  { value: 'Replace', label: 'Replace' },
-                ]}
-              />
-            </div>
-            <div>
-              <label htmlFor="maxRetainedJobs" className={labelClass}>
-                Max Retained Jobs
-              </label>
-              <input
-                type="number"
-                id="maxRetainedJobs"
-                min={1}
-                value={maxRetainedJobs}
-                onChange={(e) => setMaxRetainedJobs(e.target.value)}
-                className={inputClass}
-              />
-              {showValidation && errors.maxRetainedJobs && (
-                <p className="mt-1 text-xs text-red-600 dark:text-red-400">{errors.maxRetainedJobs}</p>
-              )}
-            </div>
+          </div>
+          <div>
+            <Checkbox
+              id="suspend"
+              checked={suspend}
+              onChange={setSuspend}
+              label="Suspend Schedule"
+            />
+            <p className="mt-1 text-xs text-stone-400">
+              Pause future scheduled executions without deleting this CronJob.
+            </p>
           </div>
         </div>
       ),
+      advanced: {
+        setCount: countSet(
+          concurrencyPolicy !== 'Forbid', maxRetainedJobs !== '10', startingDeadlineSeconds,
+          skipOnFailure,
+        ),
+        hasError: showValidation && Boolean(errors.maxRetainedJobs || errors.startingDeadlineSeconds),
+        render: () => (
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label htmlFor="concurrencyPolicy" className={labelClass}>
+                  Concurrency Policy
+                </label>
+                <Select
+                  id="concurrencyPolicy"
+                  value={concurrencyPolicy}
+                  onChange={setConcurrencyPolicy}
+                  options={[
+                    { value: 'Forbid', label: 'Forbid' },
+                    { value: 'Allow', label: 'Allow' },
+                    { value: 'Replace', label: 'Replace' },
+                  ]}
+                />
+              </div>
+              <div>
+                <label htmlFor="maxRetainedJobs" className={labelClass}>
+                  Max Retained Jobs
+                </label>
+                <input
+                  type="number"
+                  id="maxRetainedJobs"
+                  min={1}
+                  value={maxRetainedJobs}
+                  onChange={(e) => setMaxRetainedJobs(e.target.value)}
+                  className={inputClass}
+                />
+                {showValidation && errors.maxRetainedJobs && (
+                  <p className="mt-1 text-xs text-red-600 dark:text-red-400">{errors.maxRetainedJobs}</p>
+                )}
+              </div>
+              <div>
+                <label htmlFor="startingDeadlineSeconds" className={labelClass}>
+                  Starting Deadline Seconds{' '}
+                  <span className="normal-case tracking-normal text-stone-400">(optional)</span>
+                </label>
+                <input
+                  type="number"
+                  id="startingDeadlineSeconds"
+                  min={1}
+                  value={startingDeadlineSeconds}
+                  onChange={(e) => setStartingDeadlineSeconds(e.target.value)}
+                  placeholder="e.g. 300"
+                  className={inputClass}
+                />
+                {showValidation && errors.startingDeadlineSeconds && (
+                  <p className="mt-1 text-xs text-red-600 dark:text-red-400">
+                    {errors.startingDeadlineSeconds}
+                  </p>
+                )}
+              </div>
+            </div>
+            <div>
+              <Checkbox
+                id="skipOnFailure"
+                checked={skipOnFailure}
+                onChange={setSkipOnFailure}
+                label="Skip Refused Runs"
+              />
+              <p className="mt-1 text-xs text-stone-400">
+                Create no job when the submission is refused, for example over quota.
+              </p>
+            </div>
+          </div>
+        ),
+      },
     },
     {
       id: 'section-template',
-      title: 'Job Template',
-      description: 'Agent, prompt, and job options for each scheduled run.',
+      title: 'Job',
+      description: 'Agent, project and prompt of every run.',
       hasError: showValidation && Boolean(errors.target || errors.project || errors.description),
       render: () => (
         <div className="space-y-4">
+          <div>
+            <label htmlFor="displayName" className={labelClass}>
+              Display Name <span className="normal-case tracking-normal text-stone-400">(optional)</span>
+            </label>
+            <input
+              type="text"
+              id="displayName"
+              value={displayName}
+              onChange={(e) => setDisplayName(e.target.value)}
+              placeholder="e.g. Nightly retro"
+              className={inputClass}
+            />
+          </div>
           <div>
             <label htmlFor="agent" className={labelClass}>
               Agent
@@ -576,21 +641,13 @@ export default function CronJobForm({
               <p className="mt-1 text-xs text-red-600 dark:text-red-400">{errors.target}</p>
             )}
           </div>
-
-          <div>
-            <label htmlFor="displayName" className={labelClass}>
-              Display Name <span className="normal-case tracking-normal text-stone-400">(optional)</span>
-            </label>
-            <input
-              type="text"
-              id="displayName"
-              value={displayName}
-              onChange={(e) => setDisplayName(e.target.value)}
-              placeholder="e.g. Nightly retro"
-              className={inputClass}
-            />
-          </div>
-
+          <JobOptionsForm
+            part="source"
+            value={jobOptions}
+            onChange={setJobOptions}
+            namespace={namespace}
+            agent={selectedAgentObj}
+          />
           <div>
             <label htmlFor="description" className={labelClass}>
               Description / Prompt
@@ -610,21 +667,70 @@ export default function CronJobForm({
               <p className="mt-1 text-xs text-red-600 dark:text-red-400">{errors.description}</p>
             )}
           </div>
-
-          <JobOptionsForm value={jobOptions} onChange={setJobOptions} namespace={namespace} agent={selectedAgentObj} />
-
-          <div>
-            <label className={labelClass}>Contexts</label>
-            <ContextsEditor items={contexts} onChange={setContexts} />
-          </div>
         </div>
       ),
+      advanced: {
+        setCount: countSet(
+          jobTimeout,
+        ),
+        render: () => (
+          <div className="sm:max-w-xs">
+            <div>
+              <label htmlFor="jobTimeout" className={labelClass}>
+                Job Timeout{' '}
+                <span className="normal-case tracking-normal text-stone-400">(optional)</span>
+              </label>
+              <input
+                type="text"
+                id="jobTimeout"
+                value={jobTimeout}
+                onChange={(e) => setJobTimeout(e.target.value)}
+                placeholder="30m (queue time excluded)"
+                className={monoInputClass}
+              />
+            </div>
+          </div>
+        ),
+      },
+    },
+    {
+      id: 'section-options',
+      title: 'Model and Execution',
+      description: 'Model of the job and how it runs.',
+      render: () => (
+        <JobOptionsForm
+          part="model"
+          value={jobOptions}
+          onChange={setJobOptions}
+          namespace={namespace}
+          agent={selectedAgentObj}
+        />
+      ),
+      advanced: {
+        setCount: countSet(
+          ...jobOptionsAdvancedValues(jobOptions),
+        ),
+        render: () => (
+          <JobOptionsForm
+            part="advanced"
+            value={jobOptions}
+            onChange={setJobOptions}
+            namespace={namespace}
+            agent={selectedAgentObj}
+          />
+        ),
+      },
+    },
+    {
+      id: 'section-contexts',
+      title: 'Contexts',
+      description: 'Inline sources injected into the context of every run.',
+      render: () => <ContextsEditor items={contexts} onChange={setContexts} />,
     },
     {
       id: 'section-grants',
       title: 'Sandbox Grants',
       description: 'Additional paths and environment variables exposed inside the sandbox.',
-      hidden: jobOptions.sandbox !== 'true',
       render: () => (
         <SandboxGrantsEditor value={grants} onChange={setGrants} idPrefix="cronjob-grants" />
       ),
@@ -656,74 +762,6 @@ export default function CronJobForm({
           onChange={setInstructions}
           idPrefix="cronjob-instructions"
         />
-      ),
-    },
-    {
-      id: 'section-advanced',
-      title: 'Advanced Settings',
-      description: 'Starting deadline, suspend, and per-job runtime options.',
-      hasError: showValidation && Boolean(errors.startingDeadlineSeconds),
-      render: () => (
-        <div className="space-y-4">
-          <div className="max-w-xs">
-            <label htmlFor="startingDeadlineSeconds" className={labelClass}>
-              Starting Deadline Seconds{' '}
-              <span className="normal-case tracking-normal text-stone-400">(optional)</span>
-            </label>
-            <input
-              type="number"
-              id="startingDeadlineSeconds"
-              min={1}
-              value={startingDeadlineSeconds}
-              onChange={(e) => setStartingDeadlineSeconds(e.target.value)}
-              placeholder="e.g. 300"
-              className={inputClass}
-            />
-            {showValidation && errors.startingDeadlineSeconds && (
-              <p className="mt-1 text-xs text-red-600 dark:text-red-400">
-                {errors.startingDeadlineSeconds}
-              </p>
-            )}
-          </div>
-          <div>
-            <Checkbox
-              id="suspend"
-              checked={suspend}
-              onChange={setSuspend}
-              label="Suspend Schedule"
-            />
-            <p className="mt-1 text-xs text-stone-400">
-              Pause future scheduled executions without deleting this CronJob.
-            </p>
-          </div>
-          <div>
-            <Checkbox
-              id="skipOnFailure"
-              checked={skipOnFailure}
-              onChange={setSkipOnFailure}
-              label="Skip Refused Runs"
-            />
-            <p className="mt-1 text-xs text-stone-400">
-              Create no job when the submission is refused, for example over quota.
-            </p>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label htmlFor="jobTimeout" className={labelClass}>
-                Job Timeout{' '}
-                <span className="normal-case tracking-normal text-stone-400">(optional)</span>
-              </label>
-              <input
-                type="text"
-                id="jobTimeout"
-                value={jobTimeout}
-                onChange={(e) => setJobTimeout(e.target.value)}
-                placeholder="30m (queue time excluded)"
-                className={monoInputClass}
-              />
-            </div>
-          </div>
-        </div>
       ),
     },
     {

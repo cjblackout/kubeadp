@@ -6,6 +6,7 @@ import {
   type ContextSkillSource,
   type ContextUrlSource,
 } from '../api/client';
+import { AdvancedPart, countSet } from './FormShell';
 import ItemEditorTable from './ItemEditorTable';
 import Select from './Select';
 import Checkbox from './Checkbox';
@@ -436,92 +437,98 @@ export default function ContextsEditor({
                     className={inputClass}
                   />
                 </div>
-                <div>
-                  <label className={labelClass}>Path</label>
-                  <input
-                    type="text"
-                    value={ctx.git?.path || ''}
-                    onChange={(e) =>
-                      setCtx({
-                        ...ctx,
-                        git: {
-                          ...(ctx.git || { repository: '' }),
-                          path: e.target.value || undefined,
-                        } as ContextGitSource,
-                      })
-                    }
-                    placeholder="subdirectory (optional)"
-                    className={inputClass}
-                  />
-                </div>
-                <div>
-                  <label className={labelClass}>Depth</label>
-                  <input
-                    type="number"
-                    min={0}
-                    value={ctx.git?.depth ?? ''}
-                    onChange={(e) =>
-                      setCtx({
-                        ...ctx,
-                        git: {
-                          ...(ctx.git || { repository: '' }),
-                          depth: e.target.value === '' ? undefined : Number(e.target.value),
-                        } as ContextGitSource,
-                      })
-                    }
-                    placeholder="Full clone (default)"
-                    className={inputClass}
-                  />
-                </div>
-                <div>
-                  <label className={labelClass}>Credentials Secret</label>
-                  <input
-                    type="text"
-                    value={ctx.git?.secretRef?.name || ''}
-                    onChange={(e) =>
-                      setCtx({
-                        ...ctx,
-                        git: {
-                          ...(ctx.git || { repository: '' }),
-                          secretRef: e.target.value ? { name: e.target.value } : undefined,
-                        } as ContextGitSource,
-                      })
-                    }
-                    placeholder="git-credentials"
-                    className={inputClass}
-                  />
-                </div>
-                <div>
-                  <label className={labelClass}>Recurse Submodules</label>
-                  <Checkbox
-                    id={`ctx-recurse-${ctx.type}`}
-                    checked={Boolean(ctx.git?.recurseSubmodules)}
-                    onChange={(checked) =>
-                      setCtx({
-                        ...ctx,
-                        git: {
-                          ...(ctx.git || { repository: '' }),
-                          recurseSubmodules: checked,
-                        } as ContextGitSource,
-                      })
-                    }
-                    label="Clone submodules"
-                  />
-                </div>
               </div>
-              <GitSyncEditor
-                label="Auto Sync"
-                sync={ctx.git?.sync}
-                onChange={(sync) =>
-                  setCtx({
-                    ...ctx,
-                    git: {
-                      ...(ctx.git || { repository: '' }),
-                      sync: sync || undefined,
-                    } as ContextGitSource,
-                  })
-                }
-              />
+              <AdvancedPart id="context-git-advanced" setCount={countSet(ctx.git?.path, ctx.git?.depth, ctx.git?.secretRef, ctx.git?.recurseSubmodules, ctx.git?.sync)}>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className={labelClass}>Path</label>
+                    <input
+                      type="text"
+                      value={ctx.git?.path || ''}
+                      onChange={(e) =>
+                        setCtx({
+                          ...ctx,
+                          git: {
+                            ...(ctx.git || { repository: '' }),
+                            path: e.target.value || undefined,
+                          } as ContextGitSource,
+                        })
+                      }
+                      placeholder="subdirectory (optional)"
+                      className={inputClass}
+                    />
+                  </div>
+                  <div>
+                    <label className={labelClass}>Depth</label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={ctx.git?.depth ?? ''}
+                      onChange={(e) =>
+                        setCtx({
+                          ...ctx,
+                          git: {
+                            ...(ctx.git || { repository: '' }),
+                            depth: e.target.value === '' ? undefined : Number(e.target.value),
+                          } as ContextGitSource,
+                        })
+                      }
+                      placeholder="Full clone (default)"
+                      className={inputClass}
+                    />
+                  </div>
+                  <div>
+                    <label className={labelClass}>Credentials Secret</label>
+                    <input
+                      type="text"
+                      value={ctx.git?.secretRef?.name || ''}
+                      onChange={(e) =>
+                        setCtx({
+                          ...ctx,
+                          git: {
+                            ...(ctx.git || { repository: '' }),
+                            secretRef: e.target.value ? { name: e.target.value } : undefined,
+                          } as ContextGitSource,
+                        })
+                      }
+                      placeholder="git-credentials"
+                      className={inputClass}
+                    />
+                  </div>
+                  <div>
+                    <label className={labelClass}>Recurse Submodules</label>
+                    <Checkbox
+                      id={`ctx-recurse-${ctx.type}`}
+                      checked={Boolean(ctx.git?.recurseSubmodules)}
+                      onChange={(checked) =>
+                        setCtx({
+                          ...ctx,
+                          git: {
+                            ...(ctx.git || { repository: '' }),
+                            recurseSubmodules: checked,
+                          } as ContextGitSource,
+                        })
+                      }
+                      label="Clone submodules"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <GitSyncEditor
+                      label="Auto Sync"
+                      sync={ctx.git?.sync}
+                      onChange={(sync) =>
+                        setCtx({
+                          ...ctx,
+                          git: {
+                            ...(ctx.git || { repository: '' }),
+                            sync: sync || undefined,
+                          } as ContextGitSource,
+                        })
+                      }
+                    />
+                  </div>
+                </div>
+              </AdvancedPart>
             </div>
           )}
 
@@ -564,91 +571,97 @@ export default function ContextsEditor({
                     className={inputClass}
                   />
                 </div>
-                <div>
-                  <label className={labelClass}>Path</label>
-                  <input
-                    type="text"
-                    value={ctx.skill?.path || ''}
-                    onChange={(e) =>
-                      setCtx({
-                        ...ctx,
-                        skill: {
-                          ...(ctx.skill || { repository: '' }),
-                          path: e.target.value || undefined,
-                        } as ContextSkillSource,
-                      })
-                    }
-                    placeholder="skills/ (optional)"
-                    className={inputClass}
-                  />
-                </div>
-                <div>
-                  <label className={labelClass}>Depth</label>
-                  <input
-                    type="number"
-                    min={0}
-                    value={ctx.skill?.depth ?? ''}
-                    onChange={(e) =>
-                      setCtx({
-                        ...ctx,
-                        skill: {
-                          ...(ctx.skill || { repository: '' }),
-                          depth: e.target.value === '' ? undefined : Number(e.target.value),
-                        } as ContextSkillSource,
-                      })
-                    }
-                    placeholder="Full clone (default)"
-                    className={inputClass}
-                  />
-                </div>
-                <div>
-                  <label className={labelClass}>Credentials Secret</label>
-                  <input
-                    type="text"
-                    value={ctx.skill?.secretRef?.name || ''}
-                    onChange={(e) =>
-                      setCtx({
-                        ...ctx,
-                        skill: {
-                          ...(ctx.skill || { repository: '' }),
-                          secretRef: e.target.value ? { name: e.target.value } : undefined,
-                        } as ContextSkillSource,
-                      })
-                    }
-                    placeholder="git-credentials"
-                    className={inputClass}
-                  />
-                </div>
-                <div>
-                  <label className={labelClass}>Recurse Submodules</label>
-                  <Checkbox
-                    id={`ctx-skill-recurse`}
-                    checked={Boolean(ctx.skill?.recurseSubmodules)}
-                    onChange={(checked) =>
-                      setCtx({
-                        ...ctx,
-                        skill: {
-                          ...(ctx.skill || { repository: '' }),
-                          recurseSubmodules: checked,
-                        } as ContextSkillSource,
-                      })
-                    }
-                    label="Clone submodules"
-                  />
-                </div>
               </div>
-              <SkillNamesEditor
-                names={ctx.skill?.names || []}
-                onChange={(names) =>
-                  setCtx({
-                    ...ctx,
-                    skill: {
-                      ...(ctx.skill || { repository: '' }),
-                      names: names.length > 0 ? names : undefined,
-                    } as ContextSkillSource,
-                  })
-                }
-              />
+              <AdvancedPart id="context-skill-advanced" setCount={countSet(ctx.skill?.path, ctx.skill?.depth, ctx.skill?.secretRef, ctx.skill?.recurseSubmodules, ctx.skill?.names)}>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className={labelClass}>Path</label>
+                    <input
+                      type="text"
+                      value={ctx.skill?.path || ''}
+                      onChange={(e) =>
+                        setCtx({
+                          ...ctx,
+                          skill: {
+                            ...(ctx.skill || { repository: '' }),
+                            path: e.target.value || undefined,
+                          } as ContextSkillSource,
+                        })
+                      }
+                      placeholder="skills/ (optional)"
+                      className={inputClass}
+                    />
+                  </div>
+                  <div>
+                    <label className={labelClass}>Depth</label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={ctx.skill?.depth ?? ''}
+                      onChange={(e) =>
+                        setCtx({
+                          ...ctx,
+                          skill: {
+                            ...(ctx.skill || { repository: '' }),
+                            depth: e.target.value === '' ? undefined : Number(e.target.value),
+                          } as ContextSkillSource,
+                        })
+                      }
+                      placeholder="Full clone (default)"
+                      className={inputClass}
+                    />
+                  </div>
+                  <div>
+                    <label className={labelClass}>Credentials Secret</label>
+                    <input
+                      type="text"
+                      value={ctx.skill?.secretRef?.name || ''}
+                      onChange={(e) =>
+                        setCtx({
+                          ...ctx,
+                          skill: {
+                            ...(ctx.skill || { repository: '' }),
+                            secretRef: e.target.value ? { name: e.target.value } : undefined,
+                          } as ContextSkillSource,
+                        })
+                      }
+                      placeholder="git-credentials"
+                      className={inputClass}
+                    />
+                  </div>
+                  <div>
+                    <label className={labelClass}>Recurse Submodules</label>
+                    <Checkbox
+                      id={`ctx-skill-recurse`}
+                      checked={Boolean(ctx.skill?.recurseSubmodules)}
+                      onChange={(checked) =>
+                        setCtx({
+                          ...ctx,
+                          skill: {
+                            ...(ctx.skill || { repository: '' }),
+                            recurseSubmodules: checked,
+                          } as ContextSkillSource,
+                        })
+                      }
+                      label="Clone submodules"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <SkillNamesEditor
+                      names={ctx.skill?.names || []}
+                      onChange={(names) =>
+                        setCtx({
+                          ...ctx,
+                          skill: {
+                            ...(ctx.skill || { repository: '' }),
+                            names: names.length > 0 ? names : undefined,
+                          } as ContextSkillSource,
+                        })
+                      }
+                    />
+                  </div>
+                </div>
+              </AdvancedPart>
             </div>
           )}
 
@@ -673,61 +686,65 @@ export default function ContextsEditor({
                     className={inputClass}
                   />
                 </div>
-                <div>
-                  <label className={labelClass}>Timeout (seconds)</label>
-                  <input
-                    type="number"
-                    min={1}
-                    value={ctx.url?.timeout ?? ''}
-                    onChange={(e) =>
-                      setCtx({
-                        ...ctx,
-                        url: {
-                          ...(ctx.url || { source: '' }),
-                          timeout: e.target.value === '' ? undefined : Number(e.target.value),
-                        } as ContextUrlSource,
-                      })
-                    }
-                    placeholder="30 (default)"
-                    className={inputClass}
-                  />
-                </div>
-                <div>
-                  <label className={labelClass}>Credentials Secret</label>
-                  <input
-                    type="text"
-                    value={ctx.url?.secretRef?.name || ''}
-                    onChange={(e) =>
-                      setCtx({
-                        ...ctx,
-                        url: {
-                          ...(ctx.url || { source: '' }),
-                          secretRef: e.target.value ? { name: e.target.value } : undefined,
-                        } as ContextUrlSource,
-                      })
-                    }
-                    placeholder="url-credentials"
-                    className={inputClass}
-                  />
-                </div>
-                <div>
-                  <label className={labelClass}>Insecure TLS</label>
-                  <Checkbox
-                    id={`ctx-url-insecure`}
-                    checked={Boolean(ctx.url?.insecureSkipTLSVerify)}
-                    onChange={(checked) =>
-                      setCtx({
-                        ...ctx,
-                        url: {
-                          ...(ctx.url || { source: '' }),
-                          insecureSkipTLSVerify: checked,
-                        } as ContextUrlSource,
-                      })
-                    }
-                    label="Skip TLS verification"
-                  />
-                </div>
               </div>
+              <AdvancedPart id="context-url-advanced" setCount={countSet(ctx.url?.timeout, ctx.url?.secretRef, ctx.url?.insecureSkipTLSVerify)}>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className={labelClass}>Timeout (seconds)</label>
+                    <input
+                      type="number"
+                      min={1}
+                      value={ctx.url?.timeout ?? ''}
+                      onChange={(e) =>
+                        setCtx({
+                          ...ctx,
+                          url: {
+                            ...(ctx.url || { source: '' }),
+                            timeout: e.target.value === '' ? undefined : Number(e.target.value),
+                          } as ContextUrlSource,
+                        })
+                      }
+                      placeholder="30 (default)"
+                      className={inputClass}
+                    />
+                  </div>
+                  <div>
+                    <label className={labelClass}>Credentials Secret</label>
+                    <input
+                      type="text"
+                      value={ctx.url?.secretRef?.name || ''}
+                      onChange={(e) =>
+                        setCtx({
+                          ...ctx,
+                          url: {
+                            ...(ctx.url || { source: '' }),
+                            secretRef: e.target.value ? { name: e.target.value } : undefined,
+                          } as ContextUrlSource,
+                        })
+                      }
+                      placeholder="url-credentials"
+                      className={inputClass}
+                    />
+                  </div>
+                  <div>
+                    <label className={labelClass}>Insecure TLS</label>
+                    <Checkbox
+                      id={`ctx-url-insecure`}
+                      checked={Boolean(ctx.url?.insecureSkipTLSVerify)}
+                      onChange={(checked) =>
+                        setCtx({
+                          ...ctx,
+                          url: {
+                            ...(ctx.url || { source: '' }),
+                            insecureSkipTLSVerify: checked,
+                          } as ContextUrlSource,
+                        })
+                      }
+                      label="Skip TLS verification"
+                    />
+                  </div>
+                </div>
+              </AdvancedPart>
               {ctx.url?.headers && Object.keys(ctx.url.headers).length > 0 && (
                 <div className="space-y-2">
                   <label className={labelClass}>Headers</label>

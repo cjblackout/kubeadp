@@ -65,6 +65,8 @@ export interface CompactionSectionProps {
   /** When true, show "Inherited: <value>" hints next to unset fields. */
   showInherited?: boolean;
   onChange: (patch: CompactionInput) => void;
+  /** Which fields to show: the usual two, or the rest. */
+  part: 'basic' | 'advanced';
 }
 
 export function CompactionSection({
@@ -72,6 +74,7 @@ export function CompactionSection({
   inherited = {},
   showInherited = false,
   onChange,
+  part,
 }: CompactionSectionProps) {
   const patch = (p: CompactionInput) => onChange({ ...value, ...p });
 
@@ -86,53 +89,82 @@ export function CompactionSection({
   const beforeRetryInherited =
     showInherited && value.beforeRetry === undefined && inherited.beforeRetry !== undefined;
 
+  if (part === 'basic') {
+    return (
+      <div className="space-y-4">
+        <p className="text-xs text-stone-500">
+          Applies to every session and job, on every engine. Unset fields inherit from the template, then the platform defaults.
+        </p>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <FieldHeading
+              id="compaction-auto"
+              label="Auto Compaction"
+              inherited={showInherited && value.auto === undefined}
+              hint={inherited.auto === undefined ? 'On' : inherited.auto ? 'On' : 'Off'}
+            />
+            <select
+              id="compaction-auto"
+              value={triStateOf(value.auto)}
+              onChange={(e) => patch({ auto: triStateToBool(e.target.value as TriState) })}
+              className={selectClass}
+            >
+              {TRISTATE_OPTIONS.map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
+            <p className="text-xs text-stone-500 mt-1">
+              Compacts automatically before the context is full. On by default.
+            </p>
+          </div>
+          <div>
+            <FieldHeading
+              id="compaction-threshold-tokens"
+              label="Threshold Tokens"
+              inherited={thresholdInherited}
+              hint={inherited.thresholdTokens?.toString()}
+            />
+            <input
+              id="compaction-threshold-tokens"
+              type="number"
+              min={1000}
+              value={numString(value.thresholdTokens)}
+              onChange={(e) => patch({ thresholdTokens: parseNum(e.target.value) })}
+              className={monoInputClass}
+            />
+            <p className="text-xs text-stone-500 mt-1">Context size in tokens. Minimum 1000.</p>
+          </div>
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="space-y-4">
-      <p className="text-xs text-stone-500">
-        Applies to every session and job, on every engine. Unset fields inherit from the template, then the platform defaults.
-      </p>
-
-      <div>
-        <FieldHeading
-          id="compaction-auto"
-          label="Auto Compaction"
-          inherited={showInherited && value.auto === undefined}
-          hint={inherited.auto === undefined ? 'On' : inherited.auto ? 'On' : 'Off'}
-        />
-        <select
-          id="compaction-auto"
-          value={triStateOf(value.auto)}
-          onChange={(e) => patch({ auto: triStateToBool(e.target.value as TriState) })}
-          className={selectClass}
-        >
-          {TRISTATE_OPTIONS.map((o) => (
-            <option key={o.value} value={o.value}>
-              {o.label}
-            </option>
-          ))}
-        </select>
-        <p className="text-xs text-stone-500 mt-1">
-          Compacts automatically before the context is full. On by default.
-        </p>
-      </div>
-
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div>
           <FieldHeading
-            id="compaction-threshold-tokens"
-            label="Threshold Tokens"
-            inherited={thresholdInherited}
-            hint={inherited.thresholdTokens?.toString()}
+            id="compaction-before-retry"
+            label="Compact Before Retry"
+            inherited={beforeRetryInherited}
+            hint={inherited.beforeRetry === undefined ? 'On' : inherited.beforeRetry ? 'On' : 'Off'}
           />
-          <input
-            id="compaction-threshold-tokens"
-            type="number"
-            min={1000}
-            value={numString(value.thresholdTokens)}
-            onChange={(e) => patch({ thresholdTokens: parseNum(e.target.value) })}
-            className={monoInputClass}
-          />
-          <p className="text-xs text-stone-500 mt-1">Context size in tokens. Minimum 1000.</p>
+          <select
+            id="compaction-before-retry"
+            value={triStateOf(value.beforeRetry)}
+            onChange={(e) => patch({ beforeRetry: triStateToBool(e.target.value as TriState) })}
+            className={selectClass}
+          >
+            {TRISTATE_OPTIONS.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+          <p className="text-xs text-stone-500 mt-1">
+            Compacts the conversation before the job is retried. On by default.
+          </p>
         </div>
         <div>
           <FieldHeading
@@ -154,7 +186,6 @@ export function CompactionSection({
           </p>
         </div>
       </div>
-
       <div>
         <FieldHeading
           id="compaction-model"
@@ -170,7 +201,6 @@ export function CompactionSection({
           className={monoInputClass}
         />
       </div>
-
       <div>
         <FieldHeading
           id="compaction-instructions"
@@ -187,30 +217,6 @@ export function CompactionSection({
           rows={3}
           className={inputClass}
         />
-      </div>
-
-      <div>
-        <FieldHeading
-          id="compaction-before-retry"
-          label="Compact Before Retry"
-          inherited={beforeRetryInherited}
-          hint={inherited.beforeRetry === undefined ? 'On' : inherited.beforeRetry ? 'On' : 'Off'}
-        />
-        <select
-          id="compaction-before-retry"
-          value={triStateOf(value.beforeRetry)}
-          onChange={(e) => patch({ beforeRetry: triStateToBool(e.target.value as TriState) })}
-          className={selectClass}
-        >
-          {TRISTATE_OPTIONS.map((o) => (
-            <option key={o.value} value={o.value}>
-              {o.label}
-            </option>
-          ))}
-        </select>
-        <p className="text-xs text-stone-500 mt-1">
-          Compacts the conversation before the job is retried. On by default.
-        </p>
       </div>
     </div>
   );

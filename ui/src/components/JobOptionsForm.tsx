@@ -184,9 +184,11 @@ interface Props {
   namespace?: string;
   /** The agent the job runs on; its attached projects populate the picker. */
   agent?: { name: string; projects?: Array<{ name: string }> } | null;
+  /** Where the code comes from, model and effort, or all other options. */
+  part: 'source' | 'model' | 'advanced';
 }
 
-export default function JobOptionsForm({ value, onChange, namespace = 'default', agent }: Props) {
+export default function JobOptionsForm({ value, onChange, namespace = 'default', agent, part }: Props) {
   const [selectedRepo, setSelectedRepo] = useState('');
   // The default branch is only filled in after the user picks a project or a
   // repository; opening a stored object must not add fields to the patch.
@@ -275,21 +277,17 @@ export default function JobOptionsForm({ value, onChange, namespace = 'default',
     />
   );
 
-  return (
-    <div className="space-y-3">
-      <ProjectPicker
-        namespace={namespace}
-        agent={agent}
-        project={value.project}
-        onProjectChange={handleProjectChange}
-        repository={value.repository}
-        onRepositoryChange={handleRepoChange}
-      />
-      <CollapsibleSection
-        id="job-sub-source"
-        level="subsection"
-        title="Source"
-      >
+  if (part === 'source') {
+    return (
+      <div className="space-y-4">
+        <ProjectPicker
+          namespace={namespace}
+          agent={agent}
+          project={value.project}
+          onProjectChange={handleProjectChange}
+          repository={value.repository}
+          onRepositoryChange={handleRepoChange}
+        />
         <div>
           <label className={labelClass} htmlFor="job-gitRef">Branch</label>
           <Select
@@ -312,7 +310,21 @@ export default function JobOptionsForm({ value, onChange, namespace = 'default',
             <p className="mt-1 text-xs text-red-600">Failed to load branches.</p>
           )}
         </div>
-        <div className="mt-4">
+      </div>
+    );
+  }
+  if (part === 'model') {
+    return (
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        {text('model', 'Model Override', 'e.g. claude-3-5-sonnet, gemini-2.0-flash')}
+        {text('effort', 'Effort Level', 'e.g. low, medium, high')}
+      </div>
+    );
+  }
+  return (
+    <div className="space-y-3">
+      <CollapsibleSection id="job-sub-source" level="subsection" title="Start From">
+        <div>
           <label className={labelClass} htmlFor="job-fromPatch">Seed Patch (applied to the worktree before the job)</label>
           <textarea
             id="job-fromPatch"
@@ -356,17 +368,23 @@ export default function JobOptionsForm({ value, onChange, namespace = 'default',
         </div>
         {text('fromWorktree', 'From Worktree', 'worktree path to start from (optional)')}
       </CollapsibleSection>
-
-      <CollapsibleSection
-        id="job-sub-model"
-        level="subsection"
-        title="Model and Execution"
-      >
+      <CollapsibleSection id="job-sub-execution" level="subsection" title="Execution">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          {text('model', 'Model Override', 'e.g. claude-3-5-sonnet, gemini-2.0-flash')}
-          {text('effort', 'Effort Level', 'e.g. low, medium, high')}
-          {tri('sandbox', 'Sandbox')}
+          {text('maxRuntime', 'Max Runtime', 'e.g. 30m, 2h (default: unlimited)')}
           {text('printTimeout', 'Print Timeout', 'e.g. 30s, 5m')}
+          {text('proxy', 'Proxy', 'http://proxy:3128')}
+          {tri('sandbox', 'Engine Sandbox')}
+        </div>
+        <div>
+          <label className={labelClass} htmlFor="job-addDirs">Additional Directories</label>
+          <ListEditor
+            id="job-addDirs"
+            values={value.addDirs.split(',').map((d) => d.trim()).filter(Boolean)}
+            onChange={(dirs) => set('addDirs', dirs.join(', '))}
+            placeholder="/opt/extra"
+            mono
+            aria-label="Additional Directories"
+          />
         </div>
         <Checkbox
           id="job-plan"
@@ -375,39 +393,14 @@ export default function JobOptionsForm({ value, onChange, namespace = 'default',
           label="Plan Mode (read-only plan before execution)"
         />
       </CollapsibleSection>
-
-      <CollapsibleSection
-        id="job-sub-advanced"
-        level="subsection"
-        title="Advanced"
-      >
-        <div className="space-y-4">
-          <div>
-            <label className={labelClass} htmlFor="job-addDirs">Additional Directories</label>
-            <ListEditor
-              id="job-addDirs"
-              values={value.addDirs.split(',').map((d) => d.trim()).filter(Boolean)}
-              onChange={(dirs) => set('addDirs', dirs.join(', '))}
-              placeholder="/opt/extra"
-              mono
-              aria-label="Additional Directories"
-            />
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            {text('proxy', 'Proxy', 'http://proxy:3128')}
-            {text('maxRuntime', 'Max Runtime', 'e.g. 30m, 2h (default: unlimited)')}
-            {tri('hindsight', 'Hindsight Memory')}
-            {tri('hindsightTurnSync', 'Per-Turn Hindsight Sync')}
-            {text('hindsightQuery', 'Hindsight Query', 'initial memory query (optional)')}
-          </div>
+      <CollapsibleSection id="job-sub-memory" level="subsection" title="Hindsight Memory">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          {tri('hindsight', 'Hindsight Memory')}
+          {tri('hindsightTurnSync', 'Per-Turn Hindsight Sync')}
+          {text('hindsightQuery', 'Hindsight Query', 'initial memory query (optional)')}
         </div>
       </CollapsibleSection>
-
-      <CollapsibleSection
-        id="job-sub-stall"
-        level="subsection"
-        title="Stall Policy"
-      >
+      <CollapsibleSection id="job-sub-stall" level="subsection" title="Stall Policy">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           {tri('stallPolicyEnabled', 'Stall Detection')}
           {text('stallPolicyThreshold', 'Threshold', 'e.g. 20m (default)')}
@@ -416,12 +409,7 @@ export default function JobOptionsForm({ value, onChange, namespace = 'default',
           {text('stallPolicyBackoffMax', 'Backoff Max', 'e.g. 10m (default)')}
         </div>
       </CollapsibleSection>
-
-      <CollapsibleSection
-        id="job-sub-compaction"
-        level="subsection"
-        title="Compaction"
-      >
+      <CollapsibleSection id="job-sub-compaction" level="subsection" title="Compaction">
         <div>
           {tri('compactBeforeRetry', 'Compact Before Retry')}
           <p className="mt-1 text-xs text-stone-500">
@@ -432,3 +420,13 @@ export default function JobOptionsForm({ value, onChange, namespace = 'default',
     </div>
   );
 }
+
+/** The values of the advanced part, for its counter. */
+export const jobOptionsAdvancedValues = ({
+  project: _project,
+  repository: _repository,
+  gitRef: _gitRef,
+  model: _model,
+  effort: _effort,
+  ...rest
+}: JobOptions): unknown[] => Object.values(rest);

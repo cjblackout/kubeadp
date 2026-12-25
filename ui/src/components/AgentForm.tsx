@@ -13,7 +13,7 @@ import api, {
 } from '../api/client';
 import { useToast } from '../contexts/ToastContext';
 import { useNamespace } from '../contexts/NamespaceContext';
-import FormShell, { FormSectionConfig } from './FormShell';
+import FormShell, { AdvancedPart, FormSectionConfig, countSet } from './FormShell';
 import Checkbox from './Checkbox';
 import Select from './Select';
 import { EngineLogo } from './EngineLabel';
@@ -30,6 +30,7 @@ import {
   AdvancedWorkerFields,
   AdvancedWorkerValue,
   QuotaProviderEditor,
+  quotaProviderAdvancedValues,
   QuotaProviderValue,
   advancedOrchestratorFromSpec,
   advancedOrchestratorToSpec,
@@ -38,7 +39,6 @@ import {
   configRefFromSpec,
   quotaProviderFromSpec,
   quotaProviderToSpec,
-  shareFromSpec,
 } from './AdvancedAgentConfig';
 import { BreadcrumbItem } from './Breadcrumbs';
 import { filled, list, number, specPatch, text } from '../forms/spec';
@@ -143,12 +143,6 @@ export default function AgentForm({
   const [defaultModel, setDefaultModel] = useState(stored.worker?.defaultModel ?? '');
   const [defaultEffort, setDefaultEffort] = useState(stored.worker?.defaultEffort ?? '');
   const [maxRuntime, setMaxRuntime] = useState(stored.worker?.maxRuntime ?? '');
-  const [sandboxROPaths, setSandboxROPaths] = useState<string[]>(
-    stored.worker?.sandbox?.roPaths ?? [],
-  );
-  const [sandboxEnvAllow, setSandboxEnvAllow] = useState<string[]>(
-    stored.worker?.sandbox?.envAllow ?? [],
-  );
 
   // Orchestrator settings
   const storedSessions = stored.sessions ?? stored.orchestrator;
@@ -194,11 +188,6 @@ export default function AgentForm({
   const [instructionsGlobalOptional, setInstructionsGlobalOptional] = useState(
     Boolean(stored.instructions?.global?.optional),
   );
-  // Share
-  const shareInit = shareFromSpec(stored.share);
-  const [shareEnabled, setShareEnabled] = useState(shareInit.enabled);
-  const [shareExpiresAt, setShareExpiresAt] = useState(shareInit.expiresAt);
-  const [shareAllowedIPs, setShareAllowedIPs] = useState<string[]>(shareInit.allowedIPs);
 
   // Quota provider
   const [quotaProvider, setQuotaProvider] = useState<QuotaProviderValue>(() =>
@@ -597,6 +586,7 @@ export default function AgentForm({
           return [entry.slice(0, idx).trim(), entry.slice(idx + 1).trim()];
         }),
     );
+    const sessionsSpec = advancedOrchestratorToSpec(stored.sessions ?? stored.orchestrator, advOrchestrator);
     const hasPreview = !!previewPortStart.trim() && !!previewPortEnd.trim();
     const effectiveEngine = engine || selectedTemplate?.engine || undefined;
     const includeEngineTerms =
@@ -712,21 +702,16 @@ export default function AgentForm({
             defaultModel: text(defaultModel),
             defaultEffort: text(defaultEffort),
             maxRuntime: text(maxRuntime),
-            sandbox: filled({
-              ...stored.worker?.sandbox,
-              roPaths: list(sandboxROPaths),
-              envAllow: list(sandboxEnvAllow),
-            }),
           })
         : undefined,
       sessions: hostsSessions
         ? filled({
-            ...advancedOrchestratorToSpec(stored.sessions ?? stored.orchestrator, advOrchestrator),
+            ...sessionsSpec,
             preview: hasPreview
               ? { portStart: Number(previewPortStart), portEnd: Number(previewPortEnd) }
               : undefined,
             a2a: filled({
-              ...(stored.sessions ?? stored.orchestrator)?.a2a,
+              ...sessionsSpec.a2a,
               labels: Object.keys(labels).length > 0 ? labels : undefined,
             }),
           })
@@ -744,14 +729,6 @@ export default function AgentForm({
             },
           }
         : undefined,
-      share:
-        shareEnabled || text(shareExpiresAt) || shareAllowedIPs.length > 0
-          ? {
-              enabled: shareEnabled,
-              expiresAt: text(shareExpiresAt),
-              allowedIPs: list(shareAllowedIPs),
-            }
-          : undefined,
       config: configJson.trim() ? JSON.parse(configJson) : undefined,
       podSpec,
     };
@@ -986,11 +963,10 @@ export default function AgentForm({
     {
       id: 'section-engine',
       title: 'Engine and Model',
-      description: 'Execution engine, workspace directory, and agent settings.',
-      hasError: showValidation && !!fieldErrors.workspaceDir,
+      description: 'Engine that runs the jobs and sessions, and its model.',
       render: () => (
         <div className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label htmlFor="agent-engine" className={labelClass}>
                 Engine
@@ -1018,70 +994,25 @@ export default function AgentForm({
                 ]}
               />
             </div>
-
-            <div>
-              <label htmlFor="agent-workspace-dir" className={labelClass}>
-                Workspace Directory
-              </label>
-              <input
-                id="agent-workspace-dir"
-                type="text"
-                value={workspaceDir}
-                onChange={(e) => {
-                  setWorkspaceDir(e.target.value);
-                  markDirty();
-                }}
-                placeholder="/workspace"
-                className={
-                  showValidation && fieldErrors.workspaceDir ? errorInputClass : monoInputClass
-                }
-              />
-              {showValidation && fieldErrors.workspaceDir && (
-                <p className="mt-1 text-xs text-red-600 dark:text-red-400">
-                  {fieldErrors.workspaceDir}
-                </p>
-              )}
-            </div>
-
-            <div>
-              <label htmlFor="agent-max-concurrent-jobs" className={labelClass}>
-                Max Concurrent Jobs
-              </label>
-              <input
-                id="agent-max-concurrent-jobs"
-                type="number"
-                min={0}
-                value={maxConcurrentJobs}
-                onChange={(e) => {
-                  setMaxConcurrentJobs(e.target.value);
-                  markDirty();
-                }}
-                placeholder="Unlimited"
-                className={inputClass}
-              />
-            </div>
-
-            <div>
-              <label htmlFor="agent-image" className={labelClass}>
-                Agent Image
-              </label>
-              <input
-                id="agent-image"
-                type="text"
-                value={kubeadpImage}
-                onChange={(e) => {
-                  setKubeadpImage(e.target.value);
-                  markDirty();
-                }}
-                placeholder="Defaults to the operator release image"
-                className={monoInputClass}
-              />
-              <p className="mt-1 text-xs text-stone-400">
-                The kubeadp-agent image that runs this agent.
-              </p>
-            </div>
+            {hostsJobs && (
+              <div>
+                <label htmlFor="worker-default-model" className={labelClass}>
+                  Default Model
+                </label>
+                <input
+                  id="worker-default-model"
+                  type="text"
+                  value={defaultModel}
+                  onChange={(e) => {
+                    setDefaultModel(e.target.value);
+                    markDirty();
+                  }}
+                  placeholder="e.g. gpt-5"
+                  className={monoInputClass}
+                />
+              </div>
+            )}
           </div>
-
           <EngineTermsFields
             engine={engine || selectedTemplate?.engine || undefined}
             value={{ accepted: termsAccepted, dataSharing }}
@@ -1092,29 +1023,18 @@ export default function AgentForm({
             }}
             idPrefix="agent-engine-terms"
           />
-
-          {hostsJobs && (
-            <div className="pt-3 border-t border-stone-100 space-y-4">
-              <p className="text-xs font-display font-semibold text-stone-600">
-                Job Settings
-              </p>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div>
-                  <label htmlFor="worker-default-model" className={labelClass}>
-                    Default Model
-                  </label>
-                  <input
-                    id="worker-default-model"
-                    type="text"
-                    value={defaultModel}
-                    onChange={(e) => {
-                      setDefaultModel(e.target.value);
-                      markDirty();
-                    }}
-                    placeholder="e.g. gpt-5"
-                    className={monoInputClass}
-                  />
-                </div>
+        </div>
+      ),
+      advanced: {
+        setCount: countSet(
+          hostsJobs && defaultEffort, workspaceDir, kubeadpImage, configRefName, configJson,
+          instructionsGlobalName,
+        ),
+        hasError: showValidation && (!!fieldErrors.workspaceDir || !!fieldErrors.configJson),
+        render: () => (
+          <div className="space-y-4">
+            {hostsJobs && (
+              <div className="sm:max-w-xs">
                 <div>
                   <label htmlFor="worker-default-effort" className={labelClass}>
                     Default Effort
@@ -1131,146 +1051,332 @@ export default function AgentForm({
                     className={inputClass}
                   />
                 </div>
+              </div>
+            )}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label htmlFor="agent-workspace-dir" className={labelClass}>
+                  Workspace Directory
+                </label>
+                <input
+                  id="agent-workspace-dir"
+                  type="text"
+                  value={workspaceDir}
+                  onChange={(e) => {
+                    setWorkspaceDir(e.target.value);
+                    markDirty();
+                  }}
+                  placeholder="/workspace"
+                  className={
+                    showValidation && fieldErrors.workspaceDir ? errorInputClass : monoInputClass
+                  }
+                />
+                {showValidation && fieldErrors.workspaceDir && (
+                  <p className="mt-1 text-xs text-red-600 dark:text-red-400">
+                    {fieldErrors.workspaceDir}
+                  </p>
+                )}
+              </div>
+              <div>
+                <label htmlFor="agent-image" className={labelClass}>
+                  Agent Image
+                </label>
+                <input
+                  id="agent-image"
+                  type="text"
+                  value={kubeadpImage}
+                  onChange={(e) => {
+                    setKubeadpImage(e.target.value);
+                    markDirty();
+                  }}
+                  placeholder="Defaults to the operator release image"
+                  className={monoInputClass}
+                />
+                <p className="mt-1 text-xs text-stone-400">
+                  The kubeadp-agent image that runs this agent.
+                </p>
+              </div>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label htmlFor="advanced-config-ref-kind" className={labelClass}>
+                  Engine Config Reference
+                </label>
+                <Select
+                  id="advanced-config-ref-kind"
+                  value={configRefKind}
+                  onChange={(v) => {
+                    setConfigRefKind(v as 'configMapRef' | 'secretRef');
+                    markDirty();
+                  }}
+                  options={[
+                    { value: 'configMapRef', label: 'Config Map' },
+                    { value: 'secretRef', label: 'Secret' },
+                  ]}
+                />
+                <p className="mt-1 text-xs text-stone-400">
+                  Load the engine config from a ConfigMap or Secret instead of inline JSON.
+                </p>
+              </div>
+              <div>
+                <label htmlFor="advanced-config-ref-name" className={labelClass}>
+                  Reference Name
+                </label>
+                <input
+                  id="advanced-config-ref-name"
+                  type="text"
+                  value={configRefName}
+                  onChange={(e) => {
+                    setConfigRefName(e.target.value);
+                    markDirty();
+                  }}
+                  className={monoInputClass}
+                />
+              </div>
+              <div>
+                <label htmlFor="advanced-config-ref-key" className={labelClass}>
+                  Key
+                </label>
+                <input
+                  id="advanced-config-ref-key"
+                  type="text"
+                  value={configRefKey}
+                  onChange={(e) => {
+                    setConfigRefKey(e.target.value);
+                    markDirty();
+                  }}
+                  className={monoInputClass}
+                />
+              </div>
+            </div>
+            <div>
+              <label htmlFor="agent-config-json" className={labelClass}>
+                Inline Config (JSON)
+              </label>
+              <textarea
+                id="agent-config-json"
+                rows={5}
+                value={configJson}
+                onChange={(e) => {
+                  setConfigJson(e.target.value);
+                  markDirty();
+                }}
+                placeholder='{"model": "opencode/big-pickle"}'
+                className={showValidation && fieldErrors.configJson ? errorInputClass : monoInputClass}
+              />
+              {showValidation && fieldErrors.configJson && (
+                <p className="mt-1 text-xs text-red-600 dark:text-red-400">{fieldErrors.configJson}</p>
+              )}
+            </div>
+            <div>
+              <p className={labelClass}>Instructions</p>
+              <p className="mb-2 text-xs text-stone-400">
+                Global instruction files mounted for every job, from a ConfigMap.
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div>
-                  <label htmlFor="worker-max-runtime" className={labelClass}>
-                    Max Runtime
+                  <label htmlFor="advanced-instructions-global-name" className={labelClass}>
+                    Global ConfigMap
                   </label>
                   <input
-                    id="worker-max-runtime"
+                    id="advanced-instructions-global-name"
                     type="text"
-                    value={maxRuntime}
+                    value={instructionsGlobalName}
                     onChange={(e) => {
-                      setMaxRuntime(e.target.value);
+                      setInstructionsGlobalName(e.target.value);
                       markDirty();
                     }}
-                    placeholder="e.g. 2h"
                     className={monoInputClass}
                   />
                 </div>
                 <div>
-                  <label htmlFor="worker-stall-minutes" className={labelClass}>
-                    Stall Threshold (min)
+                  <label htmlFor="advanced-instructions-global-key" className={labelClass}>
+                    ConfigMap Key
                   </label>
                   <input
-                    id="worker-stall-minutes"
-                    type="number"
-                    min={1}
-                    value={stallMinutes}
+                    id="advanced-instructions-global-key"
+                    type="text"
+                    value={instructionsGlobalKey}
                     onChange={(e) => {
-                      setStallMinutes(e.target.value);
+                      setInstructionsGlobalKey(e.target.value);
                       markDirty();
                     }}
-                    className={inputClass}
+                    className={monoInputClass}
                   />
                 </div>
-                <div>
-                  <label htmlFor="worker-gc-age" className={labelClass}>
-                    GC Max Age (days)
-                  </label>
-                  <input
-                    id="worker-gc-age"
-                    type="number"
-                    min={1}
-                    value={gcMaxAgeDays}
-                    onChange={(e) => {
-                      setGcMaxAgeDays(e.target.value);
+                <div className="flex items-end pb-1">
+                  <Checkbox
+                    id="advanced-instructions-global-optional"
+                    checked={instructionsGlobalOptional}
+                    onChange={(checked) => {
+                      setInstructionsGlobalOptional(checked);
                       markDirty();
                     }}
-                    className={inputClass}
-                  />
-                </div>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className={labelClass}>Sandbox Read-Only Paths</label>
-                  <ListEditor
-                    values={sandboxROPaths}
-                    onChange={(items) => {
-                      setSandboxROPaths(items);
-                      markDirty();
-                    }}
-                    placeholder="/opt/tools"
-                    addLabel="Add Path"
-                    mono
-                  />
-                </div>
-                <div>
-                  <label className={labelClass}>Sandbox Allowed Environment</label>
-                  <ListEditor
-                    values={sandboxEnvAllow}
-                    onChange={(items) => {
-                      setSandboxEnvAllow(items);
-                      markDirty();
-                    }}
-                    placeholder="MY_VAR"
-                    addLabel="Add Variable"
-                    mono
+                    label="Optional"
                   />
                 </div>
               </div>
             </div>
-          )}
-
-          {hostsSessions && (
-            <div className="pt-3 border-t border-stone-100 space-y-4">
-              <p className="text-xs font-display font-semibold text-stone-600">
-                Session Settings
-              </p>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label htmlFor="orch-preview-start" className={labelClass}>
-                    Preview Port Start
-                  </label>
-                  <input
-                    id="orch-preview-start"
-                    type="number"
-                    min={1024}
-                    max={65535}
-                    value={previewPortStart}
-                    onChange={(e) => {
-                      setPreviewPortStart(e.target.value);
-                      markDirty();
-                    }}
-                    placeholder="18060"
-                    className={inputClass}
-                  />
-                </div>
-                <div>
-                  <label htmlFor="orch-preview-end" className={labelClass}>
-                    Preview Port End
-                  </label>
-                  <input
-                    id="orch-preview-end"
-                    type="number"
-                    min={1024}
-                    max={65535}
-                    value={previewPortEnd}
-                    onChange={(e) => {
-                      setPreviewPortEnd(e.target.value);
-                      markDirty();
-                    }}
-                    placeholder="18079"
-                    className={inputClass}
-                  />
-                </div>
-              </div>
+          </div>
+        ),
+      },
+    },
+    {
+      id: 'section-jobs',
+      title: 'Jobs',
+      hidden: !hostsJobs,
+      description: 'How this agent runs jobs.',
+      render: () => (
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label htmlFor="agent-max-concurrent-jobs" className={labelClass}>
+              Max Concurrent Jobs
+            </label>
+            <input
+              id="agent-max-concurrent-jobs"
+              type="number"
+              min={0}
+              value={maxConcurrentJobs}
+              onChange={(e) => {
+                setMaxConcurrentJobs(e.target.value);
+                markDirty();
+              }}
+              placeholder="Unlimited"
+              className={inputClass}
+            />
+          </div>
+          <div>
+            <label htmlFor="worker-max-runtime" className={labelClass}>
+              Max Runtime
+            </label>
+            <input
+              id="worker-max-runtime"
+              type="text"
+              value={maxRuntime}
+              onChange={(e) => {
+                setMaxRuntime(e.target.value);
+                markDirty();
+              }}
+              placeholder="e.g. 2h"
+              className={monoInputClass}
+            />
+          </div>
+        </div>
+      ),
+      advanced: {
+        setCount: countSet(
+          stallMinutes, gcMaxAgeDays, advWorker.launchTimeoutSecs, advWorker.shutdownGraceSecs,
+          advWorker.stallPolicy, advWorker.proxy, advWorker.hindsight, advWorker.a2a,
+        ),
+        render: () => (
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className={labelClass}>A2A Labels (key=value)</label>
-                <ListEditor
-                  values={a2aLabels}
-                  onChange={(items) => {
-                    setA2aLabels(items);
+                <label htmlFor="worker-stall-minutes" className={labelClass}>
+                  Stall Threshold (min)
+                </label>
+                <input
+                  id="worker-stall-minutes"
+                  type="number"
+                  min={1}
+                  value={stallMinutes}
+                  onChange={(e) => {
+                    setStallMinutes(e.target.value);
                     markDirty();
                   }}
-                  placeholder="tier=primary"
-                  addLabel="Add Label"
-                  mono
+                  className={inputClass}
+                />
+              </div>
+              <div>
+                <label htmlFor="worker-gc-age" className={labelClass}>
+                  GC Max Age (days)
+                </label>
+                <input
+                  id="worker-gc-age"
+                  type="number"
+                  min={1}
+                  value={gcMaxAgeDays}
+                  onChange={(e) => {
+                    setGcMaxAgeDays(e.target.value);
+                    markDirty();
+                  }}
+                  className={inputClass}
                 />
               </div>
             </div>
-          )}
+            <AdvancedWorkerFields value={advWorker} onChange={setAdvWorker} />
+          </div>
+        ),
+      },
+    },
+    {
+      id: 'section-sessions',
+      title: 'Sessions',
+      hidden: !hostsSessions,
+      description: 'How this agent hosts sessions.',
+      render: () => (
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label htmlFor="orch-preview-start" className={labelClass}>
+              Preview Port Start
+            </label>
+            <input
+              id="orch-preview-start"
+              type="number"
+              min={1024}
+              max={65535}
+              value={previewPortStart}
+              onChange={(e) => {
+                setPreviewPortStart(e.target.value);
+                markDirty();
+              }}
+              placeholder="18060"
+              className={inputClass}
+            />
+          </div>
+          <div>
+            <label htmlFor="orch-preview-end" className={labelClass}>
+              Preview Port End
+            </label>
+            <input
+              id="orch-preview-end"
+              type="number"
+              min={1024}
+              max={65535}
+              value={previewPortEnd}
+              onChange={(e) => {
+                setPreviewPortEnd(e.target.value);
+                markDirty();
+              }}
+              placeholder="18079"
+              className={inputClass}
+            />
+          </div>
         </div>
       ),
+      advanced: {
+        setCount: countSet(
+          a2aLabels, ...Object.values(advOrchestrator),
+        ),
+        render: () => (
+          <div className="space-y-4">
+            <div>
+              <label className={labelClass}>A2A Labels (key=value)</label>
+              <ListEditor
+                values={a2aLabels}
+                onChange={(items) => {
+                  setA2aLabels(items);
+                  markDirty();
+                }}
+                placeholder="tier=primary"
+                addLabel="Add Label"
+                mono
+              />
+            </div>
+            <AdvancedOrchestratorFields value={advOrchestrator} onChange={setAdvOrchestrator} />
+          </div>
+        ),
+      },
     },
     {
       id: 'section-projects-team',
@@ -1397,25 +1503,42 @@ export default function AgentForm({
     {
       id: 'section-resources-pod',
       title: 'Resources and Pod',
-      hasError: showValidation && !!fieldErrors.podSpec,
-      description: 'Image pull secrets, compute resources, environment variables, volumes, scheduling, and advanced pod overrides.',
+      description: 'Compute resources of the agent pod.',
       render: () => (
-        <div className="space-y-5">
-          <div>
-            <label className={labelClass}>Image Pull Secrets</label>
-            <ListEditor
-              values={imagePullSecrets}
-              onChange={(items) => {
-                setImagePullSecrets(items);
-                markDirty();
-              }}
-              placeholder="registry-secret"
-              addLabel="Add Secret"
-              mono
-            />
-          </div>
-          <div className="border-t border-stone-200 pt-4">
+        <PodSpecEditor
+          part="resources"
+          value={podSpec}
+          onChange={(next) => {
+            setPodSpec(next);
+            markDirty();
+          }}
+          namespace={effectiveNamespace}
+          schemaKind="Agent"
+          onInvalidYamlChange={setInvalidYaml}
+        />
+      ),
+      advanced: {
+        setCount: countSet(
+          imagePullSecrets, podSpec && { ...podSpec, resources: undefined },
+        ),
+        hasError: showValidation && !!fieldErrors.podSpec,
+        render: () => (
+          <div className="space-y-4">
+            <div>
+              <label className={labelClass}>Image Pull Secrets</label>
+              <ListEditor
+                values={imagePullSecrets}
+                onChange={(items) => {
+                  setImagePullSecrets(items);
+                  markDirty();
+                }}
+                placeholder="registry-secret"
+                addLabel="Add Secret"
+                mono
+              />
+            </div>
             <PodSpecEditor
+              part="rest"
               value={podSpec}
               onChange={(next) => {
                 setPodSpec(next);
@@ -1426,183 +1549,186 @@ export default function AgentForm({
               onInvalidYamlChange={setInvalidYaml}
             />
           </div>
-        </div>
-      ),
+        ),
+      },
     },
     {
       id: 'section-network-ports',
       title: 'Network and Ports',
-      description: 'Server port, web terminal, extra ports, proxy, and CA bundle.',
-      render: () => (
-        <div className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div>
-              <label htmlFor="agent-port" className={labelClass}>
-                Server Port
-              </label>
-              <input
-                id="agent-port"
-                type="number"
-                min={1}
-                max={65535}
-                value={port}
-                onChange={(e) => {
-                  setPort(e.target.value);
-                  markDirty();
-                }}
-                placeholder="4096"
-                className={inputClass}
-              />
+      description: 'Server port, extra ports, proxy, and CA bundle.',
+      render: () => null,
+      advanced: {
+        setCount: countSet(
+          port, httpProxy, httpsProxy, noProxy, caBundleName, extraPorts,
+        ),
+        render: () => (
+          <div className="space-y-4">
+            <div className="sm:max-w-xs">
+              <div>
+                <label htmlFor="agent-port" className={labelClass}>
+                  Server Port
+                </label>
+                <input
+                  id="agent-port"
+                  type="number"
+                  min={1}
+                  max={65535}
+                  value={port}
+                  onChange={(e) => {
+                    setPort(e.target.value);
+                    markDirty();
+                  }}
+                  placeholder="4096"
+                  className={inputClass}
+                />
+              </div>
             </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div>
-              <label htmlFor="agent-http-proxy" className={labelClass}>
-                HTTP Proxy
-              </label>
-              <input
-                id="agent-http-proxy"
-                type="text"
-                value={httpProxy}
-                onChange={(e) => {
-                  setHttpProxy(e.target.value);
-                  markDirty();
-                }}
-                placeholder="http://proxy.example.org:8080"
-                className={monoInputClass}
-              />
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div>
+                <label htmlFor="agent-http-proxy" className={labelClass}>
+                  HTTP Proxy
+                </label>
+                <input
+                  id="agent-http-proxy"
+                  type="text"
+                  value={httpProxy}
+                  onChange={(e) => {
+                    setHttpProxy(e.target.value);
+                    markDirty();
+                  }}
+                  placeholder="http://proxy.example.org:8080"
+                  className={monoInputClass}
+                />
+              </div>
+              <div>
+                <label htmlFor="agent-https-proxy" className={labelClass}>
+                  HTTPS Proxy
+                </label>
+                <input
+                  id="agent-https-proxy"
+                  type="text"
+                  value={httpsProxy}
+                  onChange={(e) => {
+                    setHttpsProxy(e.target.value);
+                    markDirty();
+                  }}
+                  placeholder="http://proxy.example.org:8080"
+                  className={monoInputClass}
+                />
+              </div>
+              <div>
+                <label htmlFor="agent-no-proxy" className={labelClass}>
+                  No Proxy
+                </label>
+                <input
+                  id="agent-no-proxy"
+                  type="text"
+                  value={noProxy}
+                  onChange={(e) => {
+                    setNoProxy(e.target.value);
+                    markDirty();
+                  }}
+                  placeholder="localhost,127.0.0.1"
+                  className={monoInputClass}
+                />
+              </div>
             </div>
             <div>
-              <label htmlFor="agent-https-proxy" className={labelClass}>
-                HTTPS Proxy
+              <label htmlFor="agent-ca-bundle" className={labelClass}>
+                CA Bundle
               </label>
-              <input
-                id="agent-https-proxy"
-                type="text"
-                value={httpsProxy}
-                onChange={(e) => {
-                  setHttpsProxy(e.target.value);
-                  markDirty();
-                }}
-                placeholder="http://proxy.example.org:8080"
-                className={monoInputClass}
-              />
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <Select
+                  aria-label="CA Bundle Source"
+                  value={caBundleKind}
+                  onChange={(v) => {
+                    setCaBundleKind(v as 'configMapRef' | 'secretRef');
+                    markDirty();
+                  }}
+                  options={[
+                    { value: 'configMapRef', label: 'ConfigMap' },
+                    { value: 'secretRef', label: 'Secret' },
+                  ]}
+                />
+                <input
+                  id="agent-ca-bundle"
+                  type="text"
+                  value={caBundleName}
+                  onChange={(e) => {
+                    setCaBundleName(e.target.value);
+                    markDirty();
+                  }}
+                  placeholder="custom-ca-bundle"
+                  className={monoInputClass}
+                />
+                <input
+                  aria-label="CA Bundle Key"
+                  type="text"
+                  value={caBundleKey}
+                  onChange={(e) => {
+                    setCaBundleKey(e.target.value);
+                    markDirty();
+                  }}
+                  placeholder={caBundleKind === 'secretRef' ? 'ca.crt' : 'ca-bundle.crt'}
+                  className={monoInputClass}
+                />
+              </div>
             </div>
             <div>
-              <label htmlFor="agent-no-proxy" className={labelClass}>
-                No Proxy
-              </label>
-              <input
-                id="agent-no-proxy"
-                type="text"
-                value={noProxy}
-                onChange={(e) => {
-                  setNoProxy(e.target.value);
+              <label className={labelClass}>Extra Ports</label>
+              <ItemEditorTable<ExtraPortRow>
+                items={extraPorts}
+                onChange={(next) => {
+                  setExtraPorts(next);
                   markDirty();
                 }}
-                placeholder="localhost,127.0.0.1"
-                className={monoInputClass}
-              />
-            </div>
-          </div>
-
-          <div>
-            <label htmlFor="agent-ca-bundle" className={labelClass}>
-              CA Bundle
-            </label>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <Select
-                aria-label="CA Bundle Source"
-                value={caBundleKind}
-                onChange={(v) => {
-                  setCaBundleKind(v as 'configMapRef' | 'secretRef');
-                  markDirty();
-                }}
-                options={[
-                  { value: 'configMapRef', label: 'ConfigMap' },
-                  { value: 'secretRef', label: 'Secret' },
+                columns={[
+                  { key: 'name', header: 'Name', render: (r) => <span className="font-mono">{r.name}</span> },
+                  { key: 'port', header: 'Port', render: (r) => <span className="font-mono">{r.port}</span> },
+                  { key: 'protocol', header: 'Protocol', render: (r) => r.protocol || 'TCP' },
                 ]}
-              />
-              <input
-                id="agent-ca-bundle"
-                type="text"
-                value={caBundleName}
-                onChange={(e) => {
-                  setCaBundleName(e.target.value);
-                  markDirty();
+                createDraft={() => ({ name: '', port: '', protocol: 'TCP' })}
+                validateDraft={(d: ExtraPortRow) => {
+                  const errs: string[] = [];
+                  if (!d.name.trim()) errs.push('Port name is required.');
+                  if (!d.port.trim() || Number(d.port) <= 0) errs.push('Valid port number is required.');
+                  return errs;
                 }}
-                placeholder="custom-ca-bundle"
-                className={monoInputClass}
-              />
-              <input
-                aria-label="CA Bundle Key"
-                type="text"
-                value={caBundleKey}
-                onChange={(e) => {
-                  setCaBundleKey(e.target.value);
-                  markDirty();
-                }}
-                placeholder={caBundleKind === 'secretRef' ? 'ca.crt' : 'ca-bundle.crt'}
-                className={monoInputClass}
+                addLabel="Add Port"
+                itemLabel="port"
+                renderEditor={(draft, setDraft) => (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <input
+                      type="text"
+                      value={draft.name}
+                      onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+                      placeholder="Port name"
+                      className={monoInputClass}
+                    />
+                    <input
+                      type="number"
+                      min={1}
+                      max={65535}
+                      value={draft.port}
+                      onChange={(e) => setDraft({ ...draft, port: e.target.value })}
+                      placeholder="3000"
+                      className={inputClass}
+                    />
+                    <Select
+                      value={draft.protocol}
+                      onChange={(v) => setDraft({ ...draft, protocol: v })}
+                      options={[
+                        { value: 'TCP', label: 'TCP' },
+                        { value: 'UDP', label: 'UDP' },
+                      ]}
+                    />
+                  </div>
+                )}
               />
             </div>
           </div>
-
-          <div>
-            <label className={labelClass}>Extra Ports</label>
-            <ItemEditorTable<ExtraPortRow>
-              items={extraPorts}
-              onChange={(next) => {
-                setExtraPorts(next);
-                markDirty();
-              }}
-              columns={[
-                { key: 'name', header: 'Name', render: (r) => <span className="font-mono">{r.name}</span> },
-                { key: 'port', header: 'Port', render: (r) => <span className="font-mono">{r.port}</span> },
-                { key: 'protocol', header: 'Protocol', render: (r) => r.protocol || 'TCP' },
-              ]}
-              createDraft={() => ({ name: '', port: '', protocol: 'TCP' })}
-              validateDraft={(d: ExtraPortRow) => {
-                const errs: string[] = [];
-                if (!d.name.trim()) errs.push('Port name is required.');
-                if (!d.port.trim() || Number(d.port) <= 0) errs.push('Valid port number is required.');
-                return errs;
-              }}
-              addLabel="Add Port"
-              itemLabel="port"
-              renderEditor={(draft, setDraft) => (
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <input
-                    type="text"
-                    value={draft.name}
-                    onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-                    placeholder="Port name"
-                    className={monoInputClass}
-                  />
-                  <input
-                    type="number"
-                    min={1}
-                    max={65535}
-                    value={draft.port}
-                    onChange={(e) => setDraft({ ...draft, port: e.target.value })}
-                    placeholder="3000"
-                    className={inputClass}
-                  />
-                  <Select
-                    value={draft.protocol}
-                    onChange={(v) => setDraft({ ...draft, protocol: v })}
-                    options={[
-                      { value: 'TCP', label: 'TCP' },
-                      { value: 'UDP', label: 'UDP' },
-                    ]}
-                  />
-                </div>
-              )}
-            />
-          </div>
-        </div>
-      ),
+        ),
+      },
     },
     {
       id: 'section-credentials',
@@ -1668,13 +1794,18 @@ export default function AgentForm({
                 placeholder="Mount path (optional)"
                 className={monoInputClass}
               />
-              <input
-                type="text"
-                value={draft.fileMode ?? ''}
-                onChange={(e) => setDraft({ ...draft, fileMode: e.target.value })}
-                placeholder="File mode, e.g. 0440 (optional)"
-                className={monoInputClass}
-              />
+              <div className="sm:col-span-2">
+                <AdvancedPart id="agent-credential-advanced" setCount={countSet(draft.fileMode)}>
+                  <input
+                    type="text"
+                    aria-label="File mode"
+                    value={draft.fileMode ?? ''}
+                    onChange={(e) => setDraft({ ...draft, fileMode: e.target.value })}
+                    placeholder="File mode, e.g. 0440 (optional)"
+                    className={monoInputClass}
+                  />
+                </AdvancedPart>
+              </div>
             </div>
           )}
         />
@@ -1736,17 +1867,19 @@ export default function AgentForm({
                     ]}
                   />
                   <div className="sm:col-span-2">
-                    <label htmlFor="plugin-options" className={labelClass}>
-                      Options (JSON)
-                    </label>
-                    <textarea
-                      id="plugin-options"
-                      rows={3}
-                      value={draft.options}
-                      onChange={(e) => setDraft({ ...draft, options: e.target.value })}
-                      placeholder='{"key": "value"}'
-                      className={monoInputClass}
-                    />
+                    <AdvancedPart id="agent-plugin-advanced" setCount={countSet(draft.options)}>
+                      <label htmlFor="plugin-options" className={labelClass}>
+                        Options (JSON)
+                      </label>
+                      <textarea
+                        id="plugin-options"
+                        rows={3}
+                        value={draft.options}
+                        onChange={(e) => setDraft({ ...draft, options: e.target.value })}
+                        placeholder='{"key": "value"}'
+                        className={monoInputClass}
+                      />
+                    </AdvancedPart>
                   </div>
                 </div>
               )}
@@ -1758,61 +1891,61 @@ export default function AgentForm({
     {
       id: 'section-quota',
       title: 'Quota',
-      description: 'Rate limiting for job starts within a sliding time window.',
-      hasError: showValidation && !!fieldErrors.quota,
+      description: 'Limits from the quota of the engine account.',
       render: () => (
-        <div className="space-y-2">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label htmlFor="quota-max-starts" className={labelClass}>
-                Max Job Starts
-              </label>
-              <input
-                id="quota-max-starts"
-                type="number"
-                min={1}
-                value={maxJobStarts}
-                onChange={(e) => {
-                  setMaxJobStarts(e.target.value);
-                  markDirty();
-                }}
-                placeholder="e.g. 10"
-                className={showValidation && fieldErrors.quota ? errorInputClass : inputClass}
-              />
-            </div>
-            <div>
-              <label htmlFor="quota-window-seconds" className={labelClass}>
-                Window Seconds
-              </label>
-              <input
-                id="quota-window-seconds"
-                type="number"
-                min={60}
-                max={86400}
-                value={windowSeconds}
-                onChange={(e) => {
-                  setWindowSeconds(e.target.value);
-                  markDirty();
-                }}
-                placeholder="e.g. 3600"
-                className={showValidation && fieldErrors.quota ? errorInputClass : inputClass}
-              />
-            </div>
-          </div>
-          {showValidation && fieldErrors.quota && (
-            <p className="text-xs text-red-600 dark:text-red-400">{fieldErrors.quota}</p>
-          )}
-          <div className="pt-2">
-            <p className="block text-xs font-display font-medium text-stone-500 mb-1.5">
-              Provider Budgets
-            </p>
-            <p className="mb-2 text-xs text-stone-400">
-              Budgets enforced by the model provider. Leave empty to skip provider quota.
-            </p>
-            <QuotaProviderEditor value={quotaProvider} onChange={setQuotaProvider} />
-          </div>
-        </div>
+        <QuotaProviderEditor part="basic" value={quotaProvider} onChange={setQuotaProvider} />
       ),
+      advanced: {
+        setCount: countSet(
+          maxJobStarts, windowSeconds, ...quotaProviderAdvancedValues(quotaProvider),
+        ),
+        hasError: showValidation && !!fieldErrors.quota,
+        render: () => (
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label htmlFor="quota-max-starts" className={labelClass}>
+                  Max Job Starts
+                </label>
+                <input
+                  id="quota-max-starts"
+                  type="number"
+                  min={1}
+                  value={maxJobStarts}
+                  onChange={(e) => {
+                    setMaxJobStarts(e.target.value);
+                    markDirty();
+                  }}
+                  placeholder="e.g. 10"
+                  className={showValidation && fieldErrors.quota ? errorInputClass : inputClass}
+                />
+              </div>
+              <div>
+                <label htmlFor="quota-window-seconds" className={labelClass}>
+                  Window Seconds
+                </label>
+                <input
+                  id="quota-window-seconds"
+                  type="number"
+                  min={60}
+                  max={86400}
+                  value={windowSeconds}
+                  onChange={(e) => {
+                    setWindowSeconds(e.target.value);
+                    markDirty();
+                  }}
+                  placeholder="e.g. 3600"
+                  className={showValidation && fieldErrors.quota ? errorInputClass : inputClass}
+                />
+              </div>
+            </div>
+            {showValidation && fieldErrors.quota && (
+              <p className="text-xs text-red-600 dark:text-red-400">{fieldErrors.quota}</p>
+            )}
+            <QuotaProviderEditor part="advanced" value={quotaProvider} onChange={setQuotaProvider} />
+          </div>
+        ),
+      },
     },
     {
       id: 'section-compaction',
@@ -1820,6 +1953,7 @@ export default function AgentForm({
       description: 'Conversation compaction for sessions and jobs, on every engine.',
       render: () => (
         <CompactionSection
+          part="basic"
           value={compaction}
           inherited={selectedTemplate?.spec?.compaction ?? {}}
           showInherited={!!templateName}
@@ -1829,6 +1963,24 @@ export default function AgentForm({
           }}
         />
       ),
+      advanced: {
+        setCount: countSet(
+          compaction.beforeRetry !== undefined, compaction.keepTokens, compaction.model,
+          compaction.instructions,
+        ),
+        render: () => (
+          <CompactionSection
+            part="advanced"
+            value={compaction}
+            inherited={selectedTemplate?.spec?.compaction ?? {}}
+            showInherited={!!templateName}
+            onChange={(c) => {
+              setCompaction(c);
+              markDirty();
+            }}
+          />
+        ),
+      },
     },
     {
       id: 'section-standby-lifecycle',
@@ -1861,217 +2013,36 @@ export default function AgentForm({
               className={monoInputClass}
             />
           </div>
-          <div>
-            <label htmlFor="agent-update-max-wait" className={labelClass}>
-              Maximum Update Delay
-            </label>
-            <input
-              id="agent-update-max-wait"
-              type="text"
-              value={maxWait}
-              onChange={(e) => {
-                setMaxWait(e.target.value);
-                markDirty();
-              }}
-              placeholder="60m"
-              className={monoInputClass}
-            />
-            <p className="text-xs text-stone-500 mt-1">
-              A changed image or configuration waits for running jobs, at most this long. 0s updates at once.
-            </p>
-          </div>
         </div>
       ),
-    },
-    {
-      id: 'section-advanced',
-      title: 'Advanced',
-      description: 'Engine config reference, instructions, sharing, and job or session tuning.',
-      hasError: showValidation && !!fieldErrors.configJson,
-      render: () => (
-        <div className="space-y-6">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+      advanced: {
+        setCount: countSet(
+          maxWait,
+        ),
+        render: () => (
+          <div className="sm:max-w-xs">
             <div>
-              <label htmlFor="advanced-config-ref-kind" className={labelClass}>
-                Engine Config Reference
+              <label htmlFor="agent-update-max-wait" className={labelClass}>
+                Maximum Update Delay
               </label>
-              <Select
-                id="advanced-config-ref-kind"
-                value={configRefKind}
-                onChange={(v) => {
-                  setConfigRefKind(v as 'configMapRef' | 'secretRef');
+              <input
+                id="agent-update-max-wait"
+                type="text"
+                value={maxWait}
+                onChange={(e) => {
+                  setMaxWait(e.target.value);
                   markDirty();
                 }}
-                options={[
-                  { value: 'configMapRef', label: 'Config Map' },
-                  { value: 'secretRef', label: 'Secret' },
-                ]}
+                placeholder="60m"
+                className={monoInputClass}
               />
-              <p className="mt-1 text-xs text-stone-400">
-                Load the engine config from a ConfigMap or Secret instead of inline JSON.
+              <p className="text-xs text-stone-500 mt-1">
+                A changed image or configuration waits for running jobs, at most this long. 0s updates at once.
               </p>
             </div>
-            <div>
-              <label htmlFor="advanced-config-ref-name" className={labelClass}>
-                Reference Name
-              </label>
-              <input
-                id="advanced-config-ref-name"
-                type="text"
-                value={configRefName}
-                onChange={(e) => {
-                  setConfigRefName(e.target.value);
-                  markDirty();
-                }}
-                className={monoInputClass}
-              />
-            </div>
-            <div>
-              <label htmlFor="advanced-config-ref-key" className={labelClass}>
-                Key
-              </label>
-              <input
-                id="advanced-config-ref-key"
-                type="text"
-                value={configRefKey}
-                onChange={(e) => {
-                  setConfigRefKey(e.target.value);
-                  markDirty();
-                }}
-                className={monoInputClass}
-              />
-            </div>
           </div>
-
-          <div>
-            <p className={labelClass}>Instructions</p>
-            <p className="mb-2 text-xs text-stone-400">
-              Global instruction files mounted for every job, from a ConfigMap.
-            </p>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <div>
-                <label htmlFor="advanced-instructions-global-name" className={labelClass}>
-                  Global ConfigMap
-                </label>
-                <input
-                  id="advanced-instructions-global-name"
-                  type="text"
-                  value={instructionsGlobalName}
-                  onChange={(e) => {
-                    setInstructionsGlobalName(e.target.value);
-                    markDirty();
-                  }}
-                  className={monoInputClass}
-                />
-              </div>
-              <div>
-                <label htmlFor="advanced-instructions-global-key" className={labelClass}>
-                  ConfigMap Key
-                </label>
-                <input
-                  id="advanced-instructions-global-key"
-                  type="text"
-                  value={instructionsGlobalKey}
-                  onChange={(e) => {
-                    setInstructionsGlobalKey(e.target.value);
-                    markDirty();
-                  }}
-                  className={monoInputClass}
-                />
-              </div>
-              <div className="flex items-end pb-1">
-                <Checkbox
-                  id="advanced-instructions-global-optional"
-                  checked={instructionsGlobalOptional}
-                  onChange={(checked) => {
-                    setInstructionsGlobalOptional(checked);
-                    markDirty();
-                  }}
-                  label="Optional"
-                />
-              </div>
-            </div>
-          </div>
-
-          <div>
-            <p className={labelClass}>Share</p>
-            <p className="mb-2 text-xs text-stone-400">
-              Allow access to this agent through a shareable terminal link.
-            </p>
-            <div className="flex items-center gap-3 mb-3">
-              <Checkbox
-                id="advanced-share-enabled"
-                checked={shareEnabled}
-                onChange={(checked) => {
-                  setShareEnabled(checked);
-                  markDirty();
-                }}
-                label="Enable share link"
-              />
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label htmlFor="advanced-share-expires" className={labelClass}>
-                  Expires At
-                </label>
-                <input
-                  id="advanced-share-expires"
-                  type="text"
-                  value={shareExpiresAt}
-                  onChange={(e) => {
-                    setShareExpiresAt(e.target.value);
-                    markDirty();
-                  }}
-                  placeholder="e.g. 2027-01-01T00:00:00Z"
-                  className={monoInputClass}
-                />
-              </div>
-              <div>
-                <label className={labelClass}>Allowed IPs</label>
-                <ListEditor
-                  values={shareAllowedIPs}
-                  onChange={(items) => {
-                    setShareAllowedIPs(items);
-                    markDirty();
-                  }}
-                  placeholder="10.0.0.0/8"
-                  addLabel="Add CIDR"
-                  mono
-                />
-              </div>
-            </div>
-          </div>
-
-          <div className="pt-3 border-t border-stone-100 space-y-4">
-            {hostsJobs && (
-              <AdvancedWorkerFields value={advWorker} onChange={setAdvWorker} />
-            )}
-            {hostsSessions && (
-              <AdvancedOrchestratorFields value={advOrchestrator} onChange={setAdvOrchestrator} />
-            )}
-          </div>
-
-          <div className="pt-3 border-t border-stone-100">
-            <label htmlFor="agent-config-json" className={labelClass}>
-              Inline Config (JSON)
-            </label>
-            <textarea
-              id="agent-config-json"
-              rows={5}
-              value={configJson}
-              onChange={(e) => {
-                setConfigJson(e.target.value);
-                markDirty();
-              }}
-              placeholder='{"model": "opencode/big-pickle"}'
-              className={showValidation && fieldErrors.configJson ? errorInputClass : monoInputClass}
-            />
-            {showValidation && fieldErrors.configJson && (
-              <p className="mt-1 text-xs text-red-600 dark:text-red-400">{fieldErrors.configJson}</p>
-            )}
-          </div>
-        </div>
-      ),
+        ),
+      },
     },
   ];
 

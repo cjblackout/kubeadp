@@ -37,4 +37,11 @@ describe('form collapsible discipline', () => {
     }
     expect(violations).toEqual([]);
   });
+
+  it('has no section for leftovers: rare settings stand in the Advanced part of their section', () => {
+    const violations = FORM_FILES.filter((rel) =>
+      /title(?:: |=)["'{]*Advanced/.test(fs.readFileSync(path.join(COMPONENTS_DIR, rel), 'utf8')),
+    ).filter((rel) => rel !== 'pod/PodSpecEditor.tsx');
+    expect(violations).toEqual([]);
+  });
 });

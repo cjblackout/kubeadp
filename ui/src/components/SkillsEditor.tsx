@@ -3,7 +3,7 @@ import { AssemblySkillInput } from '../api/client';
 import ItemEditorTable, { ItemEditorColumn } from './ItemEditorTable';
 import ListEditor from './ListEditor';
 import Checkbox from './Checkbox';
-import CollapsibleSection from './CollapsibleSection';
+import { AdvancedPart, countSet } from './FormShell';
 
 const SKILL_NAME_RE = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/;
 const SKILL_DIR_RE = /^[a-zA-Z0-9]([a-zA-Z0-9._-]*[a-zA-Z0-9])?$/;
@@ -113,7 +113,10 @@ export default function SkillsEditor({ items, onChange }: SkillsEditorProps) {
                 />
               </div>
             </div>
-            <CollapsibleSection title="Advanced">
+            <AdvancedPart
+              id="skill-advanced"
+              setCount={countSet(git.ref, git.path, git.depth, git.recurseSubmodules, git.names, git.secretRef)}
+            >
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className={labelClass}>Ref</label>
@@ -179,7 +182,7 @@ export default function SkillsEditor({ items, onChange }: SkillsEditorProps) {
                   />
                 </div>
               </div>
-            </CollapsibleSection>
+            </AdvancedPart>
           </div>
         );
       }}

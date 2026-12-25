@@ -73,9 +73,9 @@ describe('SkillsEditor', () => {
       },
     });
     expect(cleaned.name).toBe('design');
-    expect(cleaned.git.repository).toBe('https://example.org/skills.git');
-    expect(cleaned.git.names).toBeUndefined();
-    expect(cleaned.git.recurseSubmodules).toBeUndefined();
-    expect(cleaned.git.secretRef).toBeUndefined();
+    expect(cleaned.git?.repository).toBe('https://example.org/skills.git');
+    expect(cleaned.git?.names).toBeUndefined();
+    expect(cleaned.git?.recurseSubmodules).toBeUndefined();
+    expect(cleaned.git?.secretRef).toBeUndefined();
   });
 });

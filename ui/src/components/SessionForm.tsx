@@ -14,7 +14,7 @@ import { useNamespace } from '../contexts/NamespaceContext';
 import { specPatch, text, number, list, filled } from '../forms/spec';
 import { useListAll, LIST_PAGE_SIZE } from '../hooks/useListAll';
 import { useDebouncedValue } from '../hooks/useDebounce';
-import FormShell, { FormSectionConfig } from './FormShell';
+import FormShell, { FormSectionConfig, countSet } from './FormShell';
 import AccessFormSection, { useAccessConfirm } from './AccessFormSection';
 import Checkbox from './Checkbox';
 import TriSelect, { boolToTri, triToBool, TriValue } from './TriSelect';
@@ -415,8 +415,10 @@ export default function SessionForm({
     {
       id: 'section-session',
       title: 'Session',
-      description: 'Target agent, session name, engine, and sandbox containment.',
-      hasError: showValidation && (!!fieldErrors.name || !!fieldErrors.agent),
+      description: 'Agent, project and repository.',
+      hasError:
+        showValidation &&
+        (!!fieldErrors.agent || !!fieldErrors.displayName || !!fieldErrors.project || (!!fieldErrors.name && !name.trim())),
       render: () => (
         <div className="space-y-4">
           {!isOrchestrator && targetAgent && (
@@ -427,8 +429,46 @@ export default function SessionForm({
               Sessions are only supported on agents that host sessions.
             </div>
           )}
-
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label htmlFor="session-display-name" className={labelClass}>
+                Display Name {!isEdit && <span className="text-red-500">*</span>}
+              </label>
+              <input
+                id="session-display-name"
+                type="text"
+                value={displayName}
+                onChange={(e) => {
+                  setDisplayName(e.target.value);
+                  markDirty();
+                }}
+                placeholder="e.g. Release retro"
+                className={showValidation && fieldErrors.displayName ? errorInputClass : inputClass}
+              />
+              {!isEdit && debouncedDisplayName.trim() && (
+                <p className="mt-1 text-xs text-stone-500">
+                  {previewFetching ? (
+                    'Name: …'
+                  ) : previewError ? (
+                    <span className="text-red-600 dark:text-red-400">
+                      {previewError instanceof Error && previewError.message
+                        ? previewError.message
+                        : 'Could not compute the object name.'}
+                    </span>
+                  ) : (
+                    <>
+                      Name:{' '}
+                      <span className="font-mono text-stone-600">
+                        {previewName || '…'}
+                      </span>
+                    </>
+                  )}
+                </p>
+              )}
+              {showValidation && fieldErrors.displayName && (
+                <p className="mt-1 text-xs text-red-600 dark:text-red-400">{fieldErrors.displayName}</p>
+              )}
+            </div>
             {!fixedAgent && (
               <div>
                 <label htmlFor="session-agent" className={labelClass}>
@@ -469,277 +509,245 @@ export default function SessionForm({
                 )}
               </div>
             )}
-
             <div>
-              <label htmlFor="session-display-name" className={labelClass}>
-                Display Name {!isEdit && <span className="text-red-500">*</span>}
-              </label>
-              <input
-                id="session-display-name"
-                type="text"
-                value={displayName}
-                onChange={(e) => {
-                  setDisplayName(e.target.value);
+              <ProjectPicker
+                namespace={effectiveNamespace}
+                agent={agentDetail}
+                project={project}
+                onProjectChange={(p) => {
+                  setProject(p);
                   markDirty();
                 }}
-                placeholder="e.g. Release retro"
-                className={showValidation && fieldErrors.displayName ? errorInputClass : inputClass}
               />
-              {!isEdit && debouncedDisplayName.trim() && (
-                <p className="mt-1 text-xs text-stone-500">
-                  {previewFetching ? (
-                    'Name: …'
-                  ) : previewError ? (
-                    <span className="text-red-600 dark:text-red-400">
-                      {previewError instanceof Error && previewError.message
-                        ? previewError.message
-                        : 'Could not compute the object name.'}
-                    </span>
-                  ) : (
-                    <>
-                      Name:{' '}
-                      <span className="font-mono text-stone-600">
-                        {previewName || '…'}
-                      </span>
-                    </>
-                  )}
-                </p>
-              )}
-              {showValidation && fieldErrors.displayName && (
-                <p className="mt-1 text-xs text-red-600 dark:text-red-400">{fieldErrors.displayName}</p>
+              {showValidation && fieldErrors.project && (
+                <p className="mt-1 text-xs text-red-600 dark:text-red-400">{fieldErrors.project}</p>
               )}
             </div>
-
-            <div>
-              <label htmlFor="session-name" className={labelClass}>
-                Name {isEdit ? '' : <span className="font-normal normal-case text-stone-400">(optional)</span>}
-              </label>
-              <input
-                id="session-name"
-                type="text"
-                value={name}
-                disabled={isEdit}
-                onChange={(e) => {
-                  setName(e.target.value);
-                  markDirty();
-                }}
-                placeholder="e.g. main-session"
-                className={showValidation && fieldErrors.name && name.trim() ? errorInputClass : monoInputClass}
-              />
-              {isEdit && (
-                <p className="mt-1 text-xs text-stone-400">Session name is immutable after creation.</p>
-              )}
-              {showValidation && fieldErrors.name && name.trim() && (
-                <p className="mt-1 text-xs text-red-600 dark:text-red-400">{fieldErrors.name}</p>
-              )}
-            </div>
-
-            <ProjectPicker
-              namespace={effectiveNamespace}
-              agent={agentDetail}
-              project={project}
-              onProjectChange={(p) => {
-                setProject(p);
-                markDirty();
-              }}
-            />
-            {showValidation && fieldErrors.project && (
-              <p className="mt-1 text-xs text-red-600 dark:text-red-400">{fieldErrors.project}</p>
-            )}
-
-            <div>
-              <label htmlFor="session-engine" className={labelClass}>
-                Engine (Inherited)
-              </label>
-              <input
-                id="session-engine"
-                type="text"
-                value={agentEngine ? engineDisplayName(agentEngine) : 'Inherited from Agent'}
-                disabled
-                readOnly
-                className={inputClass}
-              />
-              <p className="mt-1 text-xs text-stone-400">
-                Sessions always run the engine configured on their agent.
-              </p>
-            </div>
-
-            <div className="flex items-center pt-5">
-              <Checkbox
-                id="session-sandbox"
-                checked={sandbox}
-                onChange={(checked) => {
-                  setSandbox(checked);
-                  markDirty();
-                }}
-                label="Run in Sandbox"
-              />
-            </div>
-
-            {agentEngine !== 'opencode' && (
-              <div>
-                <TriSelect
-                  id="session-remote-control"
-                  value={remoteControl}
-                  onChange={(v) => {
-                    setRemoteControl(v);
-                    markDirty();
-                  }}
-                  label="Remote Control"
-                  effectiveDefault="On"
-                />
-              </div>
-            )}
           </div>
-
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label htmlFor="session-remote-name" className={labelClass}>
-                Remote Name
+              <label htmlFor="session-repo-url" className={labelClass}>
+                Repository URL
               </label>
               <input
-                id="session-remote-name"
+                id="session-repo-url"
                 type="text"
-                value={remoteName}
+                value={repoURL}
                 onChange={(e) => {
-                  setRemoteName(e.target.value);
+                  setRepoURL(e.target.value);
                   markDirty();
                 }}
-                placeholder="label for a remote session (optional)"
+                placeholder="https://github.com/example/repo.git"
                 className={monoInputClass}
               />
             </div>
             <div>
-              <label htmlFor="session-session-id" className={labelClass}>
-                Session ID
+              <label htmlFor="session-repo-ref" className={labelClass}>
+                Repository Ref
               </label>
               <input
-                id="session-session-id"
+                id="session-repo-ref"
                 type="text"
-                value={sessionId}
+                value={repoRef}
                 onChange={(e) => {
-                  setSessionId(e.target.value);
+                  setRepoRef(e.target.value);
                   markDirty();
                 }}
-                placeholder="bind to an engine session id (optional)"
+                placeholder="main"
                 className={monoInputClass}
               />
             </div>
-          </div>
-
-          <div>
-            <label className={labelClass}>Engine Arguments</label>
-            <ListEditor
-              values={claudeArgs}
-              onChange={(items) => {
-                setClaudeArgs(items);
-                markDirty();
-              }}
-              placeholder="argument"
-              addLabel="Add Argument"
-              mono
-            />
           </div>
         </div>
       ),
+      advanced: {
+        setCount: countSet(
+          !isEdit && name, !sandbox, remoteControl, remoteName, sessionId, repoSecretName,
+          claudeArgs,
+        ),
+        hasError: showValidation && !!fieldErrors.name && !!name.trim(),
+        render: () => (
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label htmlFor="session-name" className={labelClass}>
+                  Name {isEdit ? '' : <span className="font-normal normal-case text-stone-400">(optional)</span>}
+                </label>
+                <input
+                  id="session-name"
+                  type="text"
+                  value={name}
+                  disabled={isEdit}
+                  onChange={(e) => {
+                    setName(e.target.value);
+                    markDirty();
+                  }}
+                  placeholder="e.g. main-session"
+                  className={showValidation && fieldErrors.name && name.trim() ? errorInputClass : monoInputClass}
+                />
+                {isEdit && (
+                  <p className="mt-1 text-xs text-stone-400">Session name is immutable after creation.</p>
+                )}
+                {showValidation && fieldErrors.name && name.trim() && (
+                  <p className="mt-1 text-xs text-red-600 dark:text-red-400">{fieldErrors.name}</p>
+                )}
+              </div>
+              <div>
+                <label htmlFor="session-engine" className={labelClass}>
+                  Engine (Inherited)
+                </label>
+                <input
+                  id="session-engine"
+                  type="text"
+                  value={agentEngine ? engineDisplayName(agentEngine) : 'Inherited from Agent'}
+                  disabled
+                  readOnly
+                  className={inputClass}
+                />
+                <p className="mt-1 text-xs text-stone-400">
+                  Sessions always run the engine configured on their agent.
+                </p>
+              </div>
+            </div>
+            <Checkbox
+              id="session-sandbox"
+              checked={sandbox}
+              onChange={(checked) => {
+                setSandbox(checked);
+                markDirty();
+              }}
+              label="Run in Sandbox"
+            />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              {agentEngine !== 'opencode' && (
+                <div>
+                  <TriSelect
+                    id="session-remote-control"
+                    value={remoteControl}
+                    onChange={(v) => {
+                      setRemoteControl(v);
+                      markDirty();
+                    }}
+                    label="Remote Control"
+                    effectiveDefault="On"
+                  />
+                </div>
+              )}
+              <div>
+                <label htmlFor="session-remote-name" className={labelClass}>
+                  Remote Name
+                </label>
+                <input
+                  id="session-remote-name"
+                  type="text"
+                  value={remoteName}
+                  onChange={(e) => {
+                    setRemoteName(e.target.value);
+                    markDirty();
+                  }}
+                  placeholder="label for a remote session (optional)"
+                  className={monoInputClass}
+                />
+              </div>
+              <div>
+                <label htmlFor="session-session-id" className={labelClass}>
+                  Session ID
+                </label>
+                <input
+                  id="session-session-id"
+                  type="text"
+                  value={sessionId}
+                  onChange={(e) => {
+                    setSessionId(e.target.value);
+                    markDirty();
+                  }}
+                  placeholder="bind to an engine session id (optional)"
+                  className={monoInputClass}
+                />
+              </div>
+              <div>
+                <label htmlFor="session-repo-secret" className={labelClass}>
+                  Repository Credential
+                </label>
+                <input
+                  id="session-repo-secret"
+                  type="text"
+                  value={repoSecretName}
+                  onChange={(e) => {
+                    setRepoSecretName(e.target.value);
+                    markDirty();
+                  }}
+                  placeholder="git secret name (optional)"
+                  className={monoInputClass}
+                />
+              </div>
+            </div>
+            <div>
+              <label className={labelClass}>Engine Arguments</label>
+              <ListEditor
+                values={claudeArgs}
+                onChange={(items) => {
+                  setClaudeArgs(items);
+                  markDirty();
+                }}
+                placeholder="argument"
+                addLabel="Add Argument"
+                mono
+              />
+            </div>
+          </div>
+        ),
+      },
     },
     {
-      id: 'section-repo-instructions',
-      title: 'Repository and Instructions',
-      description: 'Optional Git repository clone and per-session instruction ConfigMap.',
+      id: 'section-instructions',
+      title: 'Instructions',
+      description: 'A ConfigMap key with instructions for this session.',
       render: () => (
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div>
-            <label htmlFor="session-repo-url" className={labelClass}>
-              Repository URL
-            </label>
-            <input
-              id="session-repo-url"
-              type="text"
-              value={repoURL}
-              onChange={(e) => {
-                setRepoURL(e.target.value);
-                markDirty();
-              }}
-              placeholder="https://github.com/example/repo.git"
-              className={monoInputClass}
-            />
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label htmlFor="session-instructions-name" className={labelClass}>
+                Instructions ConfigMap
+              </label>
+              <input
+                id="session-instructions-name"
+                type="text"
+                value={instructionsName}
+                onChange={(e) => {
+                  setInstructionsName(e.target.value);
+                  markDirty();
+                }}
+                placeholder="session-instructions"
+                className={monoInputClass}
+              />
+            </div>
+            <div>
+              <label htmlFor="session-instructions-key" className={labelClass}>
+                Instructions Key
+              </label>
+              <input
+                id="session-instructions-key"
+                type="text"
+                value={instructionsKey}
+                onChange={(e) => {
+                  setInstructionsKey(e.target.value);
+                  markDirty();
+                }}
+                placeholder="instructions.md"
+                className={monoInputClass}
+              />
+            </div>
           </div>
-          <div>
-            <label htmlFor="session-repo-ref" className={labelClass}>
-              Repository Ref
-            </label>
-            <input
-              id="session-repo-ref"
-              type="text"
-              value={repoRef}
-              onChange={(e) => {
-                setRepoRef(e.target.value);
-                markDirty();
-              }}
-              placeholder="main"
-              className={monoInputClass}
-            />
-          </div>
-          <div>
-            <label htmlFor="session-instructions-name" className={labelClass}>
-              Instructions ConfigMap
-            </label>
-            <input
-              id="session-instructions-name"
-              type="text"
-              value={instructionsName}
-              onChange={(e) => {
-                setInstructionsName(e.target.value);
-                markDirty();
-              }}
-              placeholder="session-instructions"
-              className={monoInputClass}
-            />
-          </div>
-          <div>
-            <label htmlFor="session-repo-secret" className={labelClass}>
-              Repository Credential
-            </label>
-            <input
-              id="session-repo-secret"
-              type="text"
-              value={repoSecretName}
-              onChange={(e) => {
-                setRepoSecretName(e.target.value);
-                markDirty();
-              }}
-              placeholder="git secret name (optional)"
-              className={monoInputClass}
-            />
-          </div>
-          <div>
-            <label htmlFor="session-instructions-key" className={labelClass}>
-              Instructions Key
-            </label>
-            <input
-              id="session-instructions-key"
-              type="text"
-              value={instructionsKey}
-              onChange={(e) => {
-                setInstructionsKey(e.target.value);
-                markDirty();
-              }}
-              placeholder="instructions.md"
-              className={monoInputClass}
-            />
-          </div>
-          <div className="flex items-end pb-1">
-            <Checkbox
-              id="session-instructions-optional"
-              checked={instructionsOptional}
-              onChange={(checked) => {
-                setInstructionsOptional(checked);
-                markDirty();
-              }}
-              label="Continue if Instructions Missing"
-            />
-          </div>
+          <Checkbox
+            id="session-instructions-optional"
+            checked={instructionsOptional}
+            onChange={(checked) => {
+              setInstructionsOptional(checked);
+              markDirty();
+            }}
+            label="Continue if Instructions Missing"
+          />
         </div>
       ),
     },
@@ -839,69 +847,93 @@ export default function SessionForm({
     {
       id: 'section-hindsight',
       title: 'Hindsight Memory',
-      description: 'Hindsight memory settings for this session (the bank always comes from the project).',
+      description: 'Memory of this session; the bank is the one of the project.',
       render: () => (
-        <div className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label htmlFor="session-hindsight-tag" className={labelClass}>
-                Tag
-              </label>
-              <input
-                id="session-hindsight-tag"
-                type="text"
-                value={hindsightTag}
-                onChange={(e) => {
-                  setHindsightTag(e.target.value);
-                  markDirty();
-                }}
-                placeholder="Inherited from agent or project"
-                className={monoInputClass}
-              />
-            </div>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <TriSelect
-              id="session-hindsight-enabled"
-              value={hindsightEnabled}
-              onChange={(v) => {
-                setHindsightEnabled(v);
-                markDirty();
-              }}
-              label="Memory"
-              hint="Overrides the inherited hindsight setting for this session."
-            />
-            <TriSelect
-              id="session-hindsight-autoretain"
-              value={hindsightAutoRetain}
-              onChange={(v) => {
-                setHindsightAutoRetain(v);
-                markDirty();
-              }}
-              label="Auto Retain"
-              hint="Retain new memories from the session automatically."
-            />
-            <TriSelect
-              id="session-hindsight-turnsync"
-              value={hindsightTurnSync}
-              onChange={(v) => {
-                setHindsightTurnSync(v);
-                markDirty();
-              }}
-              label="Save After Every Turn"
-              hint="On by default when the project has memory."
-              effectiveDefault="On"
-            />
-          </div>
+        <div className="sm:max-w-xs">
+          <TriSelect
+            id="session-hindsight-enabled"
+            value={hindsightEnabled}
+            onChange={(v) => {
+              setHindsightEnabled(v);
+              markDirty();
+            }}
+            label="Memory"
+            hint="Overrides the inherited hindsight setting for this session."
+          />
         </div>
       ),
+      advanced: {
+        setCount: countSet(
+          hindsightAutoRetain, hindsightTurnSync, hindsightTag,
+        ),
+        render: () => (
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <TriSelect
+                id="session-hindsight-autoretain"
+                value={hindsightAutoRetain}
+                onChange={(v) => {
+                  setHindsightAutoRetain(v);
+                  markDirty();
+                }}
+                label="Auto Retain"
+                hint="Retain new memories from the session automatically."
+              />
+              <TriSelect
+                id="session-hindsight-turnsync"
+                value={hindsightTurnSync}
+                onChange={(v) => {
+                  setHindsightTurnSync(v);
+                  markDirty();
+                }}
+                label="Save After Every Turn"
+                hint="On by default when the project has memory."
+                effectiveDefault="On"
+              />
+            </div>
+            <div className="sm:max-w-xs">
+              <div>
+                <label htmlFor="session-hindsight-tag" className={labelClass}>
+                  Tag
+                </label>
+                <input
+                  id="session-hindsight-tag"
+                  type="text"
+                  value={hindsightTag}
+                  onChange={(e) => {
+                    setHindsightTag(e.target.value);
+                    markDirty();
+                  }}
+                  placeholder="Inherited from agent or project"
+                  className={monoInputClass}
+                />
+              </div>
+            </div>
+          </div>
+        ),
+      },
     },
     {
       id: 'section-lifecycle',
       title: 'Lifecycle and Health',
-      description: 'Polling, timeouts, restart thresholds, and suspension.',
+      description: 'Suspension, timeouts and restarts.',
       render: () => (
-        <div className="space-y-4">
+        <Checkbox
+          id="session-suspended"
+          checked={suspended}
+          onChange={(checked) => {
+            setSuspended(checked);
+            markDirty();
+          }}
+          label="Start Suspended"
+        />
+      ),
+      advanced: {
+        setCount: countSet(
+          readinessPollSecs, hangTimeoutSecs, killGraceSecs, maxCrashes, crashWindowSecs,
+          failedCooldownSecs,
+        ),
+        render: () => (
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div>
               <label htmlFor="session-readiness-poll" className={labelClass}>
@@ -1000,17 +1032,8 @@ export default function SessionForm({
               />
             </div>
           </div>
-          <Checkbox
-            id="session-suspended"
-            checked={suspended}
-            onChange={(checked) => {
-              setSuspended(checked);
-              markDirty();
-            }}
-            label="Start Suspended"
-          />
-        </div>
-      ),
+        ),
+      },
     },
     {
       id: 'section-access',
