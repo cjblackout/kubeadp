@@ -132,13 +132,14 @@ pub fn execute_gvisor(
     fs::write("/proc/self/gid_map", format!("{gid} {gid} 1\n"))
         .map_err(|e| format!("write gid_map failed: {e}"))?;
 
-    // 3. Unshare Mount, PID, IPC, UTS namespaces
+    // 3. Unshare PID, IPC, UTS namespaces. The mount namespace is unshared by
+    //    the shim: this process removes the directories of the run at the end
+    //    and must see the shared /tmp, not the one of the sandbox.
     unsafe {
-        let flags =
-            libc::CLONE_NEWNS | libc::CLONE_NEWPID | libc::CLONE_NEWIPC | libc::CLONE_NEWUTS;
+        let flags = libc::CLONE_NEWPID | libc::CLONE_NEWIPC | libc::CLONE_NEWUTS;
         if libc::unshare(flags) != 0 {
             let err = std::io::Error::last_os_error();
-            return Err(format!("gvisor unshare(NS|PID|IPC|UTS) failed: {err}"));
+            return Err(format!("gvisor unshare(PID|IPC|UTS) failed: {err}"));
         }
     }
 
@@ -214,6 +215,14 @@ pub fn execute_gvisor(
     let shim_pid = unsafe { libc::getpid() };
     unsafe {
         libc::clearenv();
+    }
+
+    unsafe {
+        if libc::unshare(libc::CLONE_NEWNS) != 0 {
+            let err = std::io::Error::last_os_error();
+            eprintln!("kubeadp-agent sandbox setup error: unshare(CLONE_NEWNS) failed: {err}");
+            libc::_exit(125);
+        }
     }
 
     // Relay mode: this shim (and everything forked from it -- the relay-inner
