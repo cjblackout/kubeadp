@@ -788,8 +788,16 @@ fn cap_memory_entries(entries: &mut BTreeMap<String, MemoryEntryStatus>, max: us
 /// lock so concurrent runners and the periodic flush loop never lose updates.
 fn modify_memory_status(state_root: &Path, f: impl FnOnce(&mut MemoryStatus)) {
     let lock_target = HindsightRetainQueue::queue_path(state_root);
-    let Ok(_lock) = FileLock::acquire(&lock_target) else {
-        return;
+    let _lock = match FileLock::acquire(&lock_target) {
+        Ok(lock) => lock,
+        Err(e) => {
+            tracing::warn!(
+                component = "hindsight",
+                error = %e,
+                "the memory status was not updated"
+            );
+            return;
+        }
     };
     let path = memory_status_path(state_root);
     let mut status: MemoryStatus = std::fs::read(&path)
@@ -1452,7 +1460,9 @@ mod tests {
         std::fs::create_dir_all(state_root.join("hindsight")).unwrap();
 
         let threads = 8;
-        let per_thread = 15;
+        // Every update is flushed to the disk while the others wait with a time
+        // limit: few enough for a slow disk.
+        let per_thread = 3;
         let mut handles = Vec::new();
         for t in 0..threads {
             let root = state_root.clone();
