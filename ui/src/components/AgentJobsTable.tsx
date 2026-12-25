@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { engineDisplayName } from '../api/client';
+import { EngineLabel } from './EngineLabel';
 import { DisplayName } from './DisplayName';
 import { formatDateTime } from '../utils/time';
 import { toTitleCase } from '../lib/conditions';
@@ -143,7 +143,7 @@ export default function AgentJobsTable({
                 </span>
               </td>
               <td className="px-3 py-2.5 whitespace-nowrap font-mono text-stone-600">
-                {row.engine ? engineDisplayName(row.engine) : '-'}
+                {row.engine ? <EngineLabel engine={row.engine} /> : '-'}
               </td>
               <td className="px-3 py-2.5 whitespace-nowrap font-mono text-stone-500">
                 {row.startedAt ? formatDateTime(row.startedAt) : '-'}

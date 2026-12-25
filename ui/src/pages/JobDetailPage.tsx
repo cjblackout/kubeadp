@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { useParams, Link, useNavigate, useLocation } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import api, { engineDisplayName } from '../api/client';
+import api from '../api/client';
+import { EngineLabel } from '../components/EngineLabel';
 import StatusBadge from '../components/StatusBadge';
 import { jobStateLabel } from '../utils/jobStatus';
 import { formatDateTime } from '../utils/time';
@@ -447,7 +448,7 @@ function JobDetailPage() {
                   <span className="text-sm font-medium text-violet-700 group-hover:text-violet-800">{job.agentRef.name}</span>
                   {job.worker?.engine && (
                     <span className="text-xs font-mono px-1.5 py-0.5 rounded bg-violet-100 text-violet-700">
-                      {engineDisplayName(job.worker.engine)}
+                      <EngineLabel engine={job.worker.engine} />
                     </span>
                   )}
                   <svg className="w-3.5 h-3.5 text-violet-400 group-hover:text-violet-600 transition-colors" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">

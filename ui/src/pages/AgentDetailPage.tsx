@@ -2,7 +2,8 @@ import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { useParams, Link, useNavigate, useLocation, useSearchParams } from 'react-router-dom';
 import { formatDateTime, formatISODate } from '../utils/time';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import api, { Agent, Team, Project, agentHostsJobs, agentHostsSessions, formatHosts, engineDisplayName } from '../api/client';
+import api, { Agent, Team, Project, agentHostsJobs, agentHostsSessions, formatHosts } from '../api/client';
+import { EngineLabel } from '../components/EngineLabel';
 import { useToast } from '../contexts/ToastContext';
 import Labels from '../components/Labels';
 import AgentStatusBadge from '../components/AgentStatusBadge';
@@ -466,7 +467,7 @@ function AgentDetailPage() {
               <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
                 <h2 className="font-display text-xl font-bold text-stone-900">{agent.name}</h2>
                 <span className="text-xs px-2 py-0.5 rounded bg-stone-100 text-stone-800 font-mono font-medium border border-stone-200">
-                  {engineDisplayName(agent.engine || 'opencode')}
+                  <EngineLabel engine={agent.engine || 'opencode'} />
                   {agent.engineSource === 'default' && (
                     <span className="text-stone-500 ml-1">(default)</span>
                   )}

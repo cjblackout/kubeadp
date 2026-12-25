@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import api, { Agent, agentHostsJobs, agentHostsSessions, engineDisplayName } from '../api/client';
+import { EngineLabel } from '../components/EngineLabel';
 import AgentStatusBadge from '../components/AgentStatusBadge';
 import TimeAgo from '../components/TimeAgo';
 import EmptyState, { AgentIcon } from '../components/EmptyState';
@@ -145,7 +146,7 @@ function AgentsPage() {
         sortValue: (a) => engineDisplayName(a.engine || 'opencode'),
         render: (a) => (
           <span className="text-xs font-mono text-stone-700">
-            {engineDisplayName(a.engine || 'opencode')}
+            <EngineLabel engine={a.engine || 'opencode'} />
           </span>
         ),
       },
