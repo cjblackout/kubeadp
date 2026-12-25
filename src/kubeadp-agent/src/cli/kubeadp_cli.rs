@@ -5,7 +5,7 @@
 //! `KUBEADP_SERVER`, `KUBEADP_SERVER_CA_FILE`, and `KUBEADP_TOKEN_FILE` are
 //! picked up automatically.
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{Read, Write};
 use std::path::Path;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -1533,10 +1533,132 @@ fn stream_read_timeout(deadline: Option<Instant>) -> Option<Duration> {
     }
 }
 
+/// Query the job status and return its terminal exit code (0/2) when the job
+/// has finished, or `None` while it is still running.
+fn streaming_job_code(
+    client: &ClusterClient,
+    status_path: &str,
+    name: &str,
+) -> anyhow::Result<Option<i32>> {
+    match client.get_json(status_path) {
+        Ok(val) => Ok(job_terminal_exit_code(&val)),
+        Err(err) if is_retryable_error(&err) => {
+            eprintln!(
+                "kubeadp-cli: transient error checking job '{}': {err}; retrying",
+                name
+            );
+            Ok(None)
+        }
+        Err(err) => Err(err),
+    }
+}
+
+/// Shared streaming loop for `job logs --follow` and `job watch`.
+///
+/// Reads the byte stream on a single connection. A read timeout is only a
+/// chance to re-check the deadline and, roughly every 5s, the job state; it
+/// never drops the connection and never loses partial bytes mid-line (partial
+/// data stays buffered until the next chunk). A new connection is opened only
+/// when the server actually closed the stream (EOF) or a non-timeout error
+/// occurs, and only while the job is still running.
+fn stream_follow(
+    client: &ClusterClient,
+    stream_path: &str,
+    status_path: &str,
+    name: &str,
+    msgs: (&str, &str),
+    deadline: Option<Instant>,
+    mut on_line: impl FnMut(&str, &mut usize, &mut usize),
+) -> anyhow::Result<i32> {
+    let (stream_verb, interrupt_msg) = msgs;
+    let mut emitted = 0usize;
+    loop {
+        if let Some(dl) = deadline {
+            if Instant::now() >= dl {
+                return Ok(3);
+            }
+        }
+        let rt = stream_read_timeout(deadline);
+        let mut reader = match client.stream_get_with_read_timeout(stream_path, rt) {
+            Ok(r) => r,
+            Err(err) if is_retryable_error(&err) => {
+                eprintln!(
+                    "kubeadp-cli: transient error {} for job '{}': {err}; reconnecting",
+                    stream_verb, name
+                );
+                if let Some(dl) = deadline {
+                    if Instant::now() >= dl {
+                        return Ok(3);
+                    }
+                }
+                thread::sleep(Duration::from_millis(250));
+                continue;
+            }
+            Err(err) => return Err(err),
+        };
+        let mut seen_this_conn = 0usize;
+        let mut buf: Vec<u8> = Vec::new();
+        let mut chunk = [0u8; 4096];
+        let mut last_state_check = Instant::now();
+        'conn: loop {
+            if let Some(dl) = deadline {
+                if Instant::now() >= dl {
+                    return Ok(3);
+                }
+            }
+            match reader.read(&mut chunk) {
+                Ok(0) => {
+                    break 'conn;
+                }
+                Ok(n) => {
+                    buf.extend_from_slice(&chunk[..n]);
+                    while let Some(pos) = buf.iter().position(|&b| b == b'\n') {
+                        let line = String::from_utf8_lossy(&buf[..pos]).into_owned();
+                        buf.drain(..=pos);
+                        on_line(&line, &mut seen_this_conn, &mut emitted);
+                    }
+                }
+                Err(io_err) if is_io_timeout(&io_err) => {
+                    // A read timeout is only a look at the deadline (checked above) and,
+                    // roughly every 5s, at the job state. Keep reading on the same
+                    // connection; partial bytes stay in `buf`, so nothing is lost even
+                    // when the timeout lands mid-line.
+                    if last_state_check.elapsed() >= Duration::from_secs(5) {
+                        last_state_check = Instant::now();
+                        if let Some(code) = streaming_job_code(client, status_path, name)? {
+                            return Ok(code);
+                        }
+                    }
+                }
+                Err(io_err) => {
+                    eprintln!(
+                        "kubeadp-cli: {} for job '{}': {io_err}; reconnecting",
+                        interrupt_msg, name
+                    );
+                    break 'conn;
+                }
+            }
+        }
+
+        // Connection closed (EOF) or interrupted: confirm terminal state before
+        // returning 0/2; never assume success on EOF. If still running, reconnect
+        // on the outer loop without re-printing already-emitted lines.
+        if let Some(code) = streaming_job_code(client, status_path, name)? {
+            return Ok(code);
+        }
+        if let Some(dl) = deadline {
+            if Instant::now() >= dl {
+                return Ok(3);
+            }
+        }
+        thread::sleep(Duration::from_millis(200));
+    }
+}
+
 /// Stream SSE logs from `GET /api/v1/namespaces/{ns}/jobs/{name}/logs?follow=true`.
-/// Enforces `deadline` even on a silent stream, reconnects if the stream closes
-/// while the job is still running without re-printing already-emitted lines,
-/// and returns 0/2 only after confirming a terminal state.
+/// Enforces `deadline` even on a silent stream, reconnects only if the server
+/// closes the stream while the job is still running without re-printing
+/// already-emitted lines, and returns 0/2 only after confirming a terminal state.
 fn stream_job_logs(
     client: &ClusterClient,
     ns: &str,
@@ -1550,100 +1672,33 @@ fn stream_job_logs(
         urlencode(name)
     );
     let status_path = format!("/api/v1/namespaces/{}/jobs/{}", ns, urlencode(name));
-    let mut emitted_lines = 0usize;
-    loop {
-        if let Some(dl) = deadline {
-            if Instant::now() >= dl {
-                return Ok(3);
-            }
-        }
-        let rt = stream_read_timeout(deadline);
-        let reader = match client.stream_get_with_read_timeout(&stream_path, rt) {
-            Ok(r) => r,
-            Err(err) if is_retryable_error(&err) => {
-                eprintln!(
-                    "kubeadp-cli: transient error streaming logs for job '{}': {err}; reconnecting",
-                    name
-                );
-                if let Some(dl) = deadline {
-                    if Instant::now() >= dl {
-                        return Ok(3);
+    stream_follow(
+        client,
+        &stream_path,
+        &status_path,
+        name,
+        ("streaming logs", "log stream interrupted"),
+        deadline,
+        |line, seen_this_conn, emitted| {
+            let rendered = strip_sse_to_lines(line, color);
+            if !rendered.is_empty() {
+                for out_line in rendered.split_terminator('\n') {
+                    *seen_this_conn += 1;
+                    if *seen_this_conn > *emitted {
+                        println!("{}", out_line);
+                        std::io::stdout().flush().ok();
+                        *emitted = *seen_this_conn;
                     }
                 }
-                thread::sleep(Duration::from_millis(250));
-                continue;
             }
-            Err(err) => return Err(err),
-        };
-        let mut seen_this_conn = 0usize;
-        for line_res in BufReader::new(reader).lines() {
-            if let Some(dl) = deadline {
-                if Instant::now() >= dl {
-                    return Ok(3);
-                }
-            }
-            match line_res {
-                Ok(line) => {
-                    let rendered = strip_sse_to_lines(&line, color);
-                    if !rendered.is_empty() {
-                        for out_line in rendered.split_terminator('\n') {
-                            seen_this_conn += 1;
-                            if seen_this_conn > emitted_lines {
-                                println!("{}", out_line);
-                                std::io::stdout().flush().ok();
-                                emitted_lines = seen_this_conn;
-                            }
-                        }
-                    }
-                }
-                Err(io_err) if is_io_timeout(&io_err) => {
-                    if let Some(dl) = deadline {
-                        if Instant::now() >= dl {
-                            return Ok(3);
-                        }
-                    }
-                    // Silent stream tick: check job state; break only to reconnect if still running.
-                    break;
-                }
-                Err(io_err) => {
-                    eprintln!(
-                        "kubeadp-cli: log stream interrupted for job '{}': {io_err}; reconnecting",
-                        name
-                    );
-                    break;
-                }
-            }
-        }
-
-        // Stream ended or timed out on a silent tick: confirm terminal state
-        // before returning 0/2; never assume success on EOF.
-        match client.get_json(&status_path) {
-            Ok(val) => {
-                if let Some(code) = job_terminal_exit_code(&val) {
-                    return Ok(code);
-                }
-            }
-            Err(err) if is_retryable_error(&err) => {
-                eprintln!(
-                    "kubeadp-cli: transient error checking job '{}': {err}; retrying",
-                    name
-                );
-            }
-            Err(err) => return Err(err),
-        }
-        if let Some(dl) = deadline {
-            if Instant::now() >= dl {
-                return Ok(3);
-            }
-        }
-        thread::sleep(Duration::from_millis(200));
-    }
+        },
+    )
 }
 
 /// Stream SSE events from `GET /api/v1/namespaces/{ns}/jobs/{name}/events`.
-/// Enforces `deadline` even on a silent stream, reconnects if the stream closes
-/// while the job is still running without re-printing already-emitted events,
-/// and returns 0/2 only after confirming a terminal state.
+/// Enforces `deadline` even on a silent stream, reconnects only if the server
+/// closes the stream while the job is still running without re-printing
+/// already-emitted events, and returns 0/2 only after confirming a terminal state.
 fn stream_job_events(
     client: &ClusterClient,
     ns: &str,
@@ -1653,101 +1708,37 @@ fn stream_job_events(
 ) -> anyhow::Result<i32> {
     let stream_path = format!("/api/v1/namespaces/{}/jobs/{}/events", ns, urlencode(name));
     let status_path = format!("/api/v1/namespaces/{}/jobs/{}", ns, urlencode(name));
-    let mut emitted_events = 0usize;
-    loop {
-        if let Some(dl) = deadline {
-            if Instant::now() >= dl {
-                return Ok(3);
-            }
-        }
-        let rt = stream_read_timeout(deadline);
-        let reader = match client.stream_get_with_read_timeout(&stream_path, rt) {
-            Ok(r) => r,
-            Err(err) if is_retryable_error(&err) => {
-                eprintln!(
-                    "kubeadp-cli: transient error watching job '{}': {err}; reconnecting",
-                    name
-                );
-                if let Some(dl) = deadline {
-                    if Instant::now() >= dl {
-                        return Ok(3);
+    stream_follow(
+        client,
+        &stream_path,
+        &status_path,
+        name,
+        ("watching", "event stream interrupted"),
+        deadline,
+        |line, seen_this_conn, emitted| {
+            if let Some(data) = line.strip_prefix("data:").map(str::trim) {
+                *seen_this_conn += 1;
+                if *seen_this_conn > *emitted {
+                    if json_mode {
+                        println!("{}", data);
+                    } else if let Ok(v) = serde_json::from_str::<Value>(data) {
+                        let kind = v.get("kind").and_then(Value::as_str).unwrap_or("event");
+                        let text = v
+                            .get("text")
+                            .or_else(|| v.get("message"))
+                            .or_else(|| v.get("status"))
+                            .and_then(Value::as_str)
+                            .unwrap_or(data);
+                        println!("[{}] {}", kind, text);
+                    } else {
+                        println!("{}", data);
                     }
-                }
-                thread::sleep(Duration::from_millis(250));
-                continue;
-            }
-            Err(err) => return Err(err),
-        };
-        let mut seen_this_conn = 0usize;
-        for line_res in BufReader::new(reader).lines() {
-            if let Some(dl) = deadline {
-                if Instant::now() >= dl {
-                    return Ok(3);
+                    std::io::stdout().flush().ok();
+                    *emitted = *seen_this_conn;
                 }
             }
-            match line_res {
-                Ok(line) => {
-                    if let Some(data) = line.strip_prefix("data:").map(str::trim) {
-                        seen_this_conn += 1;
-                        if seen_this_conn > emitted_events {
-                            if json_mode {
-                                println!("{}", data);
-                            } else if let Ok(v) = serde_json::from_str::<Value>(data) {
-                                let kind = v.get("kind").and_then(Value::as_str).unwrap_or("event");
-                                let text = v
-                                    .get("text")
-                                    .or_else(|| v.get("message"))
-                                    .or_else(|| v.get("status"))
-                                    .and_then(Value::as_str)
-                                    .unwrap_or(data);
-                                println!("[{}] {}", kind, text);
-                            } else {
-                                println!("{}", data);
-                            }
-                            std::io::stdout().flush().ok();
-                            emitted_events = seen_this_conn;
-                        }
-                    }
-                }
-                Err(io_err) if is_io_timeout(&io_err) => {
-                    if let Some(dl) = deadline {
-                        if Instant::now() >= dl {
-                            return Ok(3);
-                        }
-                    }
-                    break;
-                }
-                Err(io_err) => {
-                    eprintln!(
-                        "kubeadp-cli: event stream interrupted for job '{}': {io_err}; reconnecting",
-                        name
-                    );
-                    break;
-                }
-            }
-        }
-
-        match client.get_json(&status_path) {
-            Ok(val) => {
-                if let Some(code) = job_terminal_exit_code(&val) {
-                    return Ok(code);
-                }
-            }
-            Err(err) if is_retryable_error(&err) => {
-                eprintln!(
-                    "kubeadp-cli: transient error checking job '{}': {err}; retrying",
-                    name
-                );
-            }
-            Err(err) => return Err(err),
-        }
-        if let Some(dl) = deadline {
-            if Instant::now() >= dl {
-                return Ok(3);
-            }
-        }
-        thread::sleep(Duration::from_millis(200));
-    }
+        },
+    )
 }
 
 fn resolve_cluster_target(
@@ -2918,6 +2909,82 @@ mod tests {
         assert!(
             log_calls.load(Ordering::SeqCst) >= 2,
             "must reconnect after EOF"
+        );
+        drop(handle);
+    }
+
+    #[test]
+    fn stream_job_logs_keeps_one_connection_across_silence_and_midline_split() {
+        use std::io::Read;
+        use std::net::TcpListener;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+
+        // The server stays silent for 3s, then sends one line split into two
+        // halves with a pause in between, and keeps the connection open. The
+        // client must consume it all on a single connection - a read timeout
+        // (1s here) must never reopen the stream or lose the partial line.
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let log_conns = Arc::new(AtomicUsize::new(0));
+        let lc = log_conns.clone();
+
+        let handle = std::thread::spawn(move || {
+            let mut status_calls = 0;
+            for stream in listener.incoming().flatten() {
+                let mut stream = stream;
+                let mut buf = [0u8; 1024];
+                let _ = stream.read(&mut buf);
+                let req = String::from_utf8_lossy(&buf);
+                if req.contains("/logs?") {
+                    lc.fetch_add(1, Ordering::SeqCst);
+                    let mut s = stream;
+                    std::thread::spawn(move || {
+                        let _ = s.write_all(
+                            b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n",
+                        );
+                        let _ = s.flush();
+                        thread::sleep(Duration::from_secs(3));
+                        // First half of the line (no newline yet).
+                        let _ = s.write_all(b"data: {\"type\":\"log\",\"content\":\"hello ");
+                        let _ = s.flush();
+                        thread::sleep(Duration::from_millis(400));
+                        // Second half completes the line; then a blank SSE line.
+                        let _ = s.write_all(b"world\\n\"}\n\n");
+                        let _ = s.flush();
+                        // Hold the connection open so the terminal state is
+                        // observed only via the periodic status check.
+                        thread::sleep(Duration::from_secs(30));
+                    });
+                } else {
+                    status_calls += 1;
+                    let body = r#"{"phase":"Completed"}"#;
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = stream.write_all(resp.as_bytes());
+                    if status_calls >= 3 {
+                        break;
+                    }
+                }
+            }
+        });
+
+        let client = ClusterClient::new(format!("http://{addr}"), None, None).unwrap();
+        let code = stream_job_logs(
+            &client,
+            "default",
+            "split-line-job",
+            "never",
+            Some(Instant::now() + Duration::from_secs(30)),
+        )
+        .expect("one-connection stream should complete");
+        assert_eq!(code, 0, "Completed must exit 0");
+        assert_eq!(
+            log_conns.load(Ordering::SeqCst),
+            1,
+            "a silent stream split mid-line must not reopen the connection"
         );
         drop(handle);
     }
