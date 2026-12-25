@@ -31,11 +31,15 @@ PORT="${PORT:-18002}"
 ONLY="${ONLY:-}"
 FAILURES=0
 TESTS_RUN=0
+PASSED=0
+SKIPPED=0
 
 # Black-box cases that need a real sandbox (user namespaces) run only on
-# GitHub; the workflow sets KUBEADP_SKIP_SANDBOX empty there. On hydra the
-# shared default list applies so those cases are skipped. See run_test().
-if [ -z "${KUBEADP_SKIP_SANDBOX+x}" ]; then
+# GitHub; the workflow sets KUBEADP_RUN_SANDBOX_CASES=1 there so the skip list
+# stays empty. On hydra the shared default list applies so those cases are
+# skipped. Treat an unset or empty variable as 'hydra' so a set-but-empty
+# environment cannot accidentally run the sandbox cases. See run_test().
+if [ -z "${KUBEADP_SKIP_SANDBOX:-}" ] && [ "${KUBEADP_RUN_SANDBOX_CASES:-0}" != "1" ]; then
   # shellcheck disable=SC1091
   . "$SCRIPT_DIR/../blackbox-sandbox.sh"
   KUBEADP_SKIP_SANDBOX="$BLACKBOX_SANDBOX_DEFAULT"
@@ -324,6 +328,7 @@ rec() {
   local id="$1" result="$2" msg="${3:-}"
   printf '%s\t%s\t%s\n' "$id" "$result" "$msg" >> "$RESULTS"
   if [ "$result" = "PASS" ]; then
+    PASSED=$((PASSED + 1))
     echo "PASS $id -- $msg"
   else
     echo "FAIL $id -- $msg" >&2
@@ -355,7 +360,7 @@ run_test() {
   fi
   if [ -n "${KUBEADP_SKIP_SANDBOX:-}" ]; then
     case " $KUBEADP_SKIP_SANDBOX " in
-      *" $id "*) echo "--- $id: $fn (skipped: needs a real sandbox)"; return 0 ;;
+      *" $id "*) echo "--- $id: $fn (skipped: needs a real sandbox)"; SKIPPED=$((SKIPPED + 1)); return 0 ;;
       *) ;;
     esac
   fi
@@ -6380,18 +6385,18 @@ teardown() {
     rm -rf "$TMPROOT"
   fi
   if [ $rc -ne 0 ]; then
-    echo "SUITE RESULT: ABORTED (exit $rc) after $TESTS_RUN test(s)" >&2
+    echo "SUITE RESULT: ABORTED (exit $rc) after $TESTS_RUN run, $PASSED passed, $FAILURES failed, $SKIPPED skipped" >&2
     exit "$rc"
   fi
   if [ $FAILURES -gt 0 ]; then
-    echo "SUITE RESULT: $FAILURES test(s) failed" >&2
+    echo "SUITE RESULT: $TESTS_RUN run, $PASSED passed, $FAILURES failed, $SKIPPED skipped ($FAILURES test(s) failed)" >&2
     exit 1
   fi
   if [ $TESTS_RUN -eq 0 ]; then
-    echo "SUITE RESULT: ABORTED (exit 2) after $TESTS_RUN test(s)" >&2
+    echo "SUITE RESULT: ABORTED (exit 2) after $TESTS_RUN run, $PASSED passed, $FAILURES failed, $SKIPPED skipped" >&2
     exit 2
   fi
-  echo "SUITE RESULT: all $TESTS_RUN tests passed"
+  echo "SUITE RESULT: $TESTS_RUN run, $PASSED passed, $FAILURES failed, $SKIPPED skipped (all passed)"
 }
 trap teardown EXIT
 

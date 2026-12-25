@@ -168,6 +168,23 @@ pub enum StreamMessage {
     Done,
     /// The harness reported an error on this line.
     Error { message: String },
+    /// A compaction boundary (`system` `subtype:"compact_boundary"`): the
+    /// program has just compacted the conversation. This is the engine's
+    /// own confirmation that a compaction happened. The token counts are
+    /// read from `compact_metadata.pre_tokens`/`post_tokens` and
+    /// `compactMetadata.preTokens`/`postTokens` when present.
+    CompactBoundary {
+        tokens_before: Option<u64>,
+        tokens_after: Option<u64>,
+    },
+    /// A compaction outcome report (`system` `subtype:"status"` carrying a
+    /// `compact_result`): the program reports whether `/compact` succeeded or
+    /// failed, with the reason in `compact_error` on failure. `result` is
+    /// `Some("success")` / `Some("failed")`.
+    CompactStatus {
+        result: Option<String>,
+        error: Option<String>,
+    },
     /// A line this parser does not model (system messages, etc.).
     Ignored,
 }
@@ -214,6 +231,39 @@ pub fn parse_stream_json_line(line: &str) -> Result<StreamMessage, String> {
                 .unwrap_or("stream-json system error")
                 .to_string();
             return Ok(StreamMessage::Error { message });
+        }
+        // A compaction boundary confirms the program compacted the
+        // conversation (the engine's own evidence of a `/compact`).
+        if value.get("subtype").and_then(|v| v.as_str()) == Some("compact_boundary") {
+            // The token counts travel in two spellings across versions:
+            // `compact_metadata.pre_tokens`/`post_tokens` (snake_case) and
+            // `compactMetadata.preTokens`/`postTokens` (camelCase). Read both;
+            // leave them empty when the program does not report them.
+            let before = compact_token(&value, "compact_metadata", "pre_tokens")
+                .or_else(|| compact_token(&value, "compactMetadata", "preTokens"));
+            let after = compact_token(&value, "compact_metadata", "post_tokens")
+                .or_else(|| compact_token(&value, "compactMetadata", "postTokens"));
+            return Ok(StreamMessage::CompactBoundary {
+                tokens_before: before,
+                tokens_after: after,
+            });
+        }
+        // A compaction outcome report: `compact_result` is `"success"` or
+        // `"failed"`; a failure may carry a `compact_error` reason. A bare
+        // progress status (e.g. `status:"compacting"`) without `compact_result`
+        // is ignored.
+        if value.get("subtype").and_then(|v| v.as_str()) == Some("status") {
+            if let Some(result) = value.get("compact_result").and_then(|v| v.as_str()) {
+                let error = value
+                    .get("compact_error")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string());
+                return Ok(StreamMessage::CompactStatus {
+                    result: Some(result.to_string()),
+                    error,
+                });
+            }
+            return Ok(StreamMessage::Ignored);
         }
         return Ok(StreamMessage::Ignored);
     }
@@ -288,6 +338,15 @@ pub fn parse_result_session_id(line: &str) -> Option<String> {
 }
 
 /// Maps the parsed [`StreamMessage`] stream to events, skipping `Ignored`.
+/// Reads a numeric token count from a nested object in the boundary line,
+/// e.g. `compactMetadata.preTokens` (camel) or `compact_metadata.pre_tokens`
+/// (snake). Returns `None` when the object or the key is absent or not a
+/// positive integer.
+fn compact_token(value: &serde_json::Value, obj: &str, key: &str) -> Option<u64> {
+    value.get(obj)?.get(key).and_then(|v| v.as_u64())
+}
+
+/// Maps a parsed stream message to engine events.
 pub fn stream_events(messages: &[StreamMessage]) -> Vec<EngineEvent> {
     let mut events = Vec::new();
     for message in messages {
@@ -320,6 +379,19 @@ pub fn stream_events(messages: &[StreamMessage]) -> Vec<EngineEvent> {
                     message: message.clone(),
                 });
             }
+            StreamMessage::CompactBoundary {
+                tokens_before,
+                tokens_after,
+            } => {
+                events.push(EngineEvent::Compaction {
+                    tokens_before: *tokens_before,
+                    tokens_after: *tokens_after,
+                });
+            }
+            // A compaction outcome report is only meaningful to the compaction
+            // probe (read_compact_stream reads it straight from the message);
+            // it contributes no public event.
+            StreamMessage::CompactStatus { .. } => {}
             StreamMessage::Ignored => {}
         }
     }
@@ -553,5 +625,89 @@ mod tests {
             }
         ));
         assert!(matches!(events[1], EngineEvent::Done { .. }));
+    }
+
+    /// A `system` `compact_boundary` line carries the token counts in two
+    /// spellings across claude versions: `compact_metadata.pre_tokens`
+    /// (snake_case) and `compactMetadata.preTokens` (camelCase). Both must be
+    /// read; when absent the counts stay empty.
+    #[test]
+    fn compact_boundary_parses_both_token_spellings() {
+        let snake = r#"{"type":"system","subtype":"compact_boundary","compact_metadata":{"pre_tokens":468547,"post_tokens":52482}}"#;
+        let msg = parse_stream_json_line(snake).unwrap();
+        assert!(matches!(
+            msg,
+            StreamMessage::CompactBoundary {
+                tokens_before: Some(468547),
+                tokens_after: Some(52482),
+            }
+        ));
+
+        let camel = r#"{"type":"system","subtype":"compact_boundary","compactMetadata":{"preTokens":1200,"postTokens":30}}"#;
+        let msg = parse_stream_json_line(camel).unwrap();
+        assert!(matches!(
+            msg,
+            StreamMessage::CompactBoundary {
+                tokens_before: Some(1200),
+                tokens_after: Some(30),
+            }
+        ));
+
+        // No counts reported -> both empty.
+        let bare = r#"{"type":"system","subtype":"compact_boundary"}"#;
+        let msg = parse_stream_json_line(bare).unwrap();
+        assert!(matches!(
+            msg,
+            StreamMessage::CompactBoundary {
+                tokens_before: None,
+                tokens_after: None,
+            }
+        ));
+    }
+
+    /// The stream-json compaction boundary surfaces as an
+    /// [`EngineEvent::Compaction`] so a consumer can both detect the
+    /// compaction and recover the token counts it reported.
+    #[test]
+    fn compact_boundary_maps_to_compaction_event() {
+        let line = r#"{"type":"system","subtype":"compact_boundary","compactMetadata":{"preTokens":5,"postTokens":1}}"#;
+        let msg = parse_stream_json_line(line).unwrap();
+        let events = stream_events(std::slice::from_ref(&msg));
+        assert!(matches!(
+            events.as_slice(),
+            [EngineEvent::Compaction {
+                tokens_before: Some(5),
+                tokens_after: Some(1),
+            }]
+        ));
+    }
+
+    #[test]
+    fn compact_status_parses_success_failure_and_bare_progress() {
+        // A success report carries the result with no error.
+        let line =
+            r#"{"type":"system","subtype":"status","status":null,"compact_result":"success"}"#;
+        let msg = parse_stream_json_line(line).unwrap();
+        assert!(matches!(
+            msg,
+            StreamMessage::CompactStatus {
+                result: Some(r),
+                error: None,
+            } if r == "success"
+        ));
+        // A failed report carries the reason as the error.
+        let line = r#"{"type":"system","subtype":"status","status":null,"compact_result":"failed","compact_error":"Not enough messages to compact."}"#;
+        let msg = parse_stream_json_line(line).unwrap();
+        assert!(matches!(
+            msg,
+            StreamMessage::CompactStatus {
+                result: Some(r),
+                error: Some(e),
+            } if r == "failed" && e == "Not enough messages to compact."
+        ));
+        // A bare progress status without a compact_result is ignored.
+        let line = r#"{"type":"system","subtype":"status","status":"compacting"}"#;
+        let msg = parse_stream_json_line(line).unwrap();
+        assert!(matches!(msg, StreamMessage::Ignored));
     }
 }

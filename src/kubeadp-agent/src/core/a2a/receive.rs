@@ -639,6 +639,26 @@ impl SocketInbox {
         Ok(())
     }
 
+    /// Sends a `memory_compact` request to the host supervisor over the
+    /// delivery socket. It tells the host that the session's conversation was
+    /// compacted so it can finalise session memory (close the open segment)
+    /// exactly once.
+    pub fn memory_compact(&self) -> Result<(), InboxApiError> {
+        let req = crate::core::a2a::local_api::LocalRequest::new(
+            crate::core::a2a::local_api::METH_MEMORY_COMPACT,
+        );
+        let resp = self.request(&req)?;
+        if !resp.ok {
+            let reason = resp.error.unwrap_or_default();
+            return Err(self.api_error(if reason.is_empty() {
+                "the host refused memory_compact".to_string()
+            } else {
+                reason
+            }));
+        }
+        Ok(())
+    }
+
     /// Sends one request to the delivery socket and reads one response,
     /// under [`SOCKET_TIMEOUT`]. Runs on a fresh OS thread so a hung
     /// listener cannot stall the async `mcp-a2a` tool handlers (the same

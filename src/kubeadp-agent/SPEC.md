@@ -544,7 +544,7 @@ processes run at nice 10, so a busy job does not starve the worker.
 | `interrupt` | Y | Y | emulated | emulated | emulated |
 | `pause` | Y | Y | emulated | emulated | emulated |
 | `fork` | Y | Y | emulated | emulated | emulated |
-| `compact` | Y | Y | emulated | emulated | emulated |
+| `compact` | Y | Y | native | native | native |
 | `revert` | Y | Y | emulated | emulated | emulated |
 | `todo` | Y | Y | emulated | emulated | emulated |
 | `permissions` | Y | Y | unsupported (empty list) | unsupported (empty list) | unsupported (empty list) |
@@ -592,11 +592,17 @@ emulation touches only the run's own worktree and state rows.
   Pause on a paused job and resume on a running job are idempotent no-ops; pause
   on a finished job is refused with `409`. Orchestrator sessions keep their
   existing supervisor stop/start pause behavior.
-- **compact**: summarise-then-restart. The summary comes from the run's own Git
-  history and worktree via hardened Git (no engine consulted), prefixed
-  `[engine compacted context follows; continue the same task from this
-  summary]`, recorded in `run_meta.compact_summary`; the continued run keeps
-  its conversation identifier.
+- **compact**: each engine compacts natively. A **job** compaction resumes the
+  run as a retry turn that issues the engine's compaction command (`/compact`
+  for claude and antigravity; the served `/compact` for opencode), with any
+  instructions appended; a job that is still running is refused with `409`.
+  A **session** compaction delivers `/compact` into the live session and
+  confirms it by a new compaction boundary (claude) or checkpoint line
+  (antigravity) behind the transcript cursor; a session in the middle of a
+  turn is refused, and the job is refused while running. There is no emulated
+  git-summary fallback: a job too small to compact, or a run with no
+  conversation, answers "nothing to compact". The continued run keeps its
+  conversation identifier.
 - **revert**: per-turn checkpoints at `refs/engine-checkpoints/<run id>`; work
   preserved under `refs/engine-checkpoints-work/<run id>` (outside the checkpoint
   namespace). An empty commit `{"commit":""}` is an *unrevert* restoring the

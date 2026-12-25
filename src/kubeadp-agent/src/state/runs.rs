@@ -242,8 +242,6 @@ impl RunRegistry {
                     None => "antigravity".to_string(),
                 };
                 let mut run = Run::from_job(&job, &engine, &self.state_root);
-                // Lazy import from worktree files if present
-                self.lazy_import_worktree_files(&run);
 
                 if let Some(ref conn) = conn {
                     if let Ok(Some(meta)) = RunMetaStore::get_with_conn(conn, &job.job_id) {
@@ -283,8 +281,6 @@ impl RunRegistry {
                         "start_time": row.get::<_, Option<String>>(2)?,
                         "status": status_raw,
                     });
-
-                    self.lazy_import_worktree_files(&run);
 
                     if let Ok(Some(meta)) = RunMetaStore::get_with_conn(conn, &name) {
                         apply_meta_to_run(&mut run, &meta);
@@ -497,26 +493,6 @@ impl RunRegistry {
         }
         removed
     }
-
-    /// Lazy import from worktree legacy file `.engine-compact.json`.
-    /// `.engine-message-queue` is intentionally left untouched so fallback
-    /// queued messages are never dropped before `retry` drains them.
-    fn lazy_import_worktree_files(&self, run: &Run) {
-        let compact_file = run.workdir.join(".engine-compact.json");
-        if compact_file.is_file() {
-            if let Ok(content) = std::fs::read_to_string(&compact_file) {
-                if let Ok(val) = serde_json::from_str::<serde_json::Value>(&content) {
-                    let summary = val.get("summary").and_then(|s| s.as_str()).unwrap_or("");
-                    if let Ok(db) = self.ensure_db() {
-                        let _ = db
-                            .runs_meta()
-                            .record_compact(&run.id, run.kind, summary, "action", None, None);
-                    }
-                }
-            }
-            let _ = std::fs::remove_file(compact_file);
-        }
-    }
 }
 
 fn apply_meta_to_run(run: &mut Run, meta: &RunMeta) {
@@ -549,26 +525,6 @@ fn apply_meta_to_run(run: &mut Run, meta: &RunMeta) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn test_lazy_import_preserves_message_queue_file() {
-        let dir = tempfile::tempdir().unwrap();
-        let db = StateDb::open(dir.path()).unwrap();
-        let reg = RunRegistry::new(db);
-        let worktree = dir.path().join("wt");
-        std::fs::create_dir_all(&worktree).unwrap();
-        let queue_file = worktree.join(".engine-message-queue");
-        std::fs::write(&queue_file, b"pending message\n").unwrap();
-
-        let mut run = Run::new("job-q".to_string(), RunKind::Job, dir.path());
-        run.workdir = worktree;
-        reg.lazy_import_worktree_files(&run);
-
-        assert!(
-            queue_file.is_file(),
-            ".engine-message-queue must not be deleted without importing"
-        );
-    }
 
     #[test]
     fn test_list_all_with_conn_returns_all_run_meta_rows() {

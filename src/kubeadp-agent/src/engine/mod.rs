@@ -742,10 +742,10 @@ impl EngineRegistry {
     pub fn with_builtin(config: &crate::core::config::Config) -> Self {
         let mut reg = Self::new();
         reg.register(Arc::new(AntigravityEngine::new(Arc::new(config.clone()))));
-        reg.register(Arc::new(claude_code::ClaudeCodeEngine::new(
-            config.claude_code_path.clone(),
-            None,
-        )));
+        reg.register(Arc::new(
+            claude_code::ClaudeCodeEngine::new(config.claude_code_path.clone(), None)
+                .with_config(std::sync::Arc::new(config.clone())),
+        ));
         reg.register(Arc::new(opencode::OpenCodeEngine::new(Arc::new(
             config.clone(),
         ))));
@@ -766,10 +766,10 @@ impl EngineRegistry {
             Arc::new(config.clone()),
             auth,
         )));
-        reg.register(Arc::new(claude_code::ClaudeCodeEngine::new(
-            config.claude_code_path.clone(),
-            None,
-        )));
+        reg.register(Arc::new(
+            claude_code::ClaudeCodeEngine::new(config.claude_code_path.clone(), None)
+                .with_config(std::sync::Arc::new(config.clone())),
+        ));
         reg.register(Arc::new(opencode::OpenCodeEngine::new(Arc::new(
             config.clone(),
         ))));
