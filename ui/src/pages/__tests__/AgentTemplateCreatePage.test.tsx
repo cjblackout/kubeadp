@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { screen, fireEvent } from '@testing-library/react';
 import { renderWithProviders } from '../../test/utils';
 import AgentTemplateCreatePage from '../AgentTemplateCreatePage';
+import { openAdvanced } from '../../test/forms';
 
 // Mock TimeAgo to avoid timing issues
 vi.mock('../../components/TimeAgo', () => ({
@@ -26,15 +27,16 @@ describe('AgentTemplateCreatePage', () => {
     renderWithProviders(<AgentTemplateCreatePage />, { initialEntries: ['/templates/create'] });
 
     expect(screen.getByText('Name')).toBeInTheDocument();
-    const runtimeButtons = screen.getAllByRole('button', { name: /Resources and Runtime/i });
-    fireEvent.click(runtimeButtons[runtimeButtons.length - 1]);
+    fireEvent.click(screen.getByRole('button', { name: /Expand All/i }));
+    openAdvanced();
     expect(screen.getByText(/Workspace Directory/)).toBeInTheDocument();
   });
 
   it('lists only engine display names without default wording', () => {
     renderWithProviders(<AgentTemplateCreatePage />, { initialEntries: ['/templates/create'] });
 
-    const engineBtn = screen.getByRole('button', { name: 'Default AI Engine' });
+    fireEvent.click(screen.getByRole('button', { name: /Expand All/i }));
+    const engineBtn = screen.getByRole('button', { name: 'Engine' });
     expect(engineBtn).toHaveTextContent('OpenCode');
     fireEvent.click(engineBtn);
 

@@ -16,10 +16,11 @@ describe('InstructionsEditor', () => {
 
   it('toggles the optional flag', () => {
     const onChange = vi.fn();
-    render(<InstructionsEditor value={{ name: 'cm' }} onChange={onChange} />);
+    const { rerender } = render(<InstructionsEditor value={{ name: 'cm' }} onChange={onChange} />);
     const box = screen.getByRole('checkbox');
     fireEvent.click(box);
     expect(onChange).toHaveBeenLastCalledWith({ name: 'cm', optional: true });
+    rerender(<InstructionsEditor value={{ name: 'cm', optional: true }} onChange={onChange} />);
     fireEvent.click(box);
     expect(onChange).toHaveBeenLastCalledWith({ name: 'cm', optional: undefined });
   });

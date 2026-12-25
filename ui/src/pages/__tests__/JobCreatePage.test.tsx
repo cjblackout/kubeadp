@@ -5,6 +5,7 @@ import { http, HttpResponse } from 'msw';
 import { server } from '../../mocks/server';
 import { renderWithProviders } from '../../test/utils';
 import JobCreatePage from '../JobCreatePage';
+import { openAdvanced } from '../../test/forms';
 
 // Mock TimeAgo to avoid timing issues
 vi.mock('../../components/TimeAgo', () => ({
@@ -18,6 +19,7 @@ describe('JobCreatePage', () => {
     // Use heading role to avoid matching breadcrumb text
     expect(screen.getByRole('heading', { name: 'New Job' })).toBeInTheDocument();
     expect(screen.getByText('Namespace')).toBeInTheDocument();
+    openAdvanced();
     expect(screen.getByPlaceholderText(/Auto-generated/)).toBeInTheDocument();
     expect(screen.getByText('Description')).toBeInTheDocument();
   });
@@ -130,6 +132,7 @@ describe('JobCreatePage', () => {
     });
 
     // Fill form
+    openAdvanced();
     await user.type(screen.getByPlaceholderText(/Auto-generated/), 'my-job');
     await user.type(screen.getByPlaceholderText('Describe what you want the AI agent to do...'), 'Fix the bug');
 
@@ -214,8 +217,7 @@ describe('JobCreatePage', () => {
 
     renderWithProviders(<JobCreatePage />, { initialEntries: ['/jobs/create?namespace=default'] });
 
-    const schedButtons = screen.getAllByRole('button', { name: /Scheduling and Attach/i });
-    await user.click(schedButtons[schedButtons.length - 1]);
+    openAdvanced();
     const attachBtn = screen.getByRole('button', { name: /Attach existing job/i });
     expect(attachBtn).toBeDisabled();
 

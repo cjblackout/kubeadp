@@ -3,6 +3,7 @@ import { fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { server } from '../../mocks/server';
+import { columnTexts } from '../../test/forms';
 import { renderWithProviders } from '../../test/utils';
 import JobDetailPage from '../JobDetailPage';
 import { Route, Routes } from 'react-router-dom';
@@ -109,9 +110,7 @@ describe('JobDetailPage', () => {
     expect(screen.getByRole('columnheader', { name: 'Source' })).toBeInTheDocument();
 
     // Sources are shown Title Case
-    expect(screen.getByText('Project')).toBeInTheDocument();
-    expect(screen.getByText('Agent')).toBeInTheDocument();
-    expect(screen.getByText('Config')).toBeInTheDocument();
+    expect(columnTexts(2)).toEqual(['Project', 'Agent', 'Project', 'Job', 'Config']);
   });
 
   it('renders LogViewer for running jobs', async () => {

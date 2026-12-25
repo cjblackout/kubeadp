@@ -7,6 +7,7 @@ import AgentForm from '../AgentForm';
 import { ToastProvider } from '../../contexts/ToastContext';
 import { NamespaceProvider } from '../../contexts/NamespaceContext';
 import api, { Agent } from '../../api/client';
+import { openAdvanced } from '../../test/forms';
 
 vi.mock('../../api/client', async () => {
   const actual = await vi.importActual<typeof import('../../api/client')>('../../api/client');
@@ -46,6 +47,7 @@ const SAMPLE_AGENT: Agent = {
 const EXPECTED_SECTIONS = [
   'Identity',
   'Engine and Model',
+  'Jobs',
   'Projects and Team',
   'Storage',
   'Resources and Pod',
@@ -53,8 +55,8 @@ const EXPECTED_SECTIONS = [
   'Credentials',
   'Plugins',
   'Quota',
+  'Compaction',
   'Standby and Lifecycle',
-  'Advanced',
 ];
 
 function renderWithProviders(ui: React.ReactElement) {
@@ -76,7 +78,7 @@ describe('AgentForm', () => {
     vi.clearAllMocks();
   });
 
-  it('renders the same 11 task-grouped sections in create and edit modes', () => {
+  it('renders the same task-grouped sections in create and edit modes', () => {
     const { unmount } = renderWithProviders(
       <AgentForm mode="create" onSuccess={vi.fn()} onCancel={vi.fn()} />,
     );
@@ -327,6 +329,7 @@ describe('AgentForm', () => {
     fireEvent.change(screen.getByPlaceholderText('npm package specifier'), {
       target: { value: '@acme/plugin' },
     });
+    openAdvanced();
     fireEvent.change(screen.getByPlaceholderText('{"key": "value"}'), {
       target: { value: '{' },
     });
@@ -406,6 +409,7 @@ describe('AgentForm', () => {
 
     renderWithProviders(<AgentForm mode="create" onSuccess={vi.fn()} onCancel={vi.fn()} />);
     fireEvent.click(screen.getByRole('button', { name: /Expand All/i }));
+    openAdvanced();
 
     fireEvent.change(document.getElementById('agent-name')!, { target: { value: 'inheriting-agent' } });
     fireEvent.change(screen.getByLabelText(/Workspace Directory/i), { target: { value: '/workspace' } });
@@ -551,6 +555,7 @@ describe('AgentForm', () => {
 
     renderWithProviders(<AgentForm mode="create" onSuccess={vi.fn()} onCancel={vi.fn()} />);
     fireEvent.click(screen.getByRole('button', { name: /Expand All/i }));
+    openAdvanced();
 
     fireEvent.change(document.getElementById('agent-name')!, { target: { value: 'override-delete' } });
     fireEvent.change(screen.getByLabelText(/Workspace Directory/i), { target: { value: '/workspace' } });

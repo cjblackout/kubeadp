@@ -1,7 +1,16 @@
 import React from 'react';
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
-import { CompactionSection } from '../CompactionSection';
+import { CompactionSection, CompactionSectionProps } from '../CompactionSection';
+
+function Both(props: Omit<CompactionSectionProps, 'part'>) {
+  return (
+    <>
+      <CompactionSection part="basic" {...props} />
+      <CompactionSection part="advanced" {...props} />
+    </>
+  );
+}
 
 function select(id: string): HTMLSelectElement {
   return screen.getByLabelText(id) as HTMLSelectElement;
@@ -9,7 +18,7 @@ function select(id: string): HTMLSelectElement {
 
 describe('CompactionSection tri-state', () => {
   it('renders Auto Compaction and Compact Before Retry as tri-state selects', () => {
-    render(<CompactionSection value={{}} onChange={() => {}} />);
+    render(<Both value={{}} onChange={() => {}} />);
     const auto = select('Auto Compaction');
     const before = select('Compact Before Retry');
     expect(auto.value).toBe('inherit');
@@ -19,19 +28,19 @@ describe('CompactionSection tri-state', () => {
   });
 
   it('maps an unset value to Inherited and an explicit value to On or Off', () => {
-    const { rerender } = render(<CompactionSection value={{}} onChange={() => {}} />);
+    const { rerender } = render(<Both value={{}} onChange={() => {}} />);
     expect(select('Auto Compaction').value).toBe('inherit');
 
-    rerender(<CompactionSection value={{ auto: true }} onChange={() => {}} />);
+    rerender(<Both value={{ auto: true }} onChange={() => {}} />);
     expect(select('Auto Compaction').value).toBe('on');
 
-    rerender(<CompactionSection value={{ auto: false }} onChange={() => {}} />);
+    rerender(<Both value={{ auto: false }} onChange={() => {}} />);
     expect(select('Auto Compaction').value).toBe('off');
   });
 
   it('reports On and Off through onChange', () => {
     const onChange = vi.fn();
-    render(<CompactionSection value={{}} onChange={onChange} />);
+    render(<Both value={{}} onChange={onChange} />);
 
     fireEvent.change(select('Auto Compaction'), { target: { value: 'on' } });
     expect(onChange).toHaveBeenLastCalledWith({ auto: true });
@@ -42,7 +51,7 @@ describe('CompactionSection tri-state', () => {
 
   it('shows the inherited hint for a tri-state field when unset', () => {
     render(
-      <CompactionSection
+      <Both
         value={{}}
         inherited={{ auto: false, beforeRetry: false }}
         showInherited

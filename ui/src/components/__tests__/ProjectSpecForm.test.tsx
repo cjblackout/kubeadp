@@ -1,3 +1,4 @@
+import React, { useState } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import ProjectSpecForm, {
@@ -55,13 +56,25 @@ describe('ProjectSpecForm', () => {
 
   it('edits MCP servers, instructions, and sandbox grants', () => {
     const onChange = vi.fn();
-    render(<ProjectSpecForm value={{}} onChange={onChange} />);
+    function Stateful() {
+      const [value, setValue] = useState<ProjectSpec>({});
+      return (
+        <ProjectSpecForm
+          value={value}
+          onChange={(next) => {
+            onChange(next);
+            setValue(next);
+          }}
+        />
+      );
+    }
+    render(<Stateful />);
 
     // MCP server: open the section, open the draft, confirm with required fields.
     fireEvent.click(screen.getByRole('button', { name: /MCP Servers/i }));
     fireEvent.click(screen.getByRole('button', { name: /\+ Add MCP Server/i }));
-    fireEvent.change(screen.getByPlaceholderText('server-filesystem'), { target: { value: 'fs' } });
-    fireEvent.change(screen.getByPlaceholderText('@modelcontextprotocol/server-filesystem'), { target: { value: '@modelcontextprotocol/server-filesystem' } });
+    fireEvent.change(screen.getByPlaceholderText('my-server'), { target: { value: 'fs' } });
+    fireEvent.change(screen.getByPlaceholderText('npm package specifier'), { target: { value: '@modelcontextprotocol/server-filesystem' } });
     fireEvent.click(screen.getByRole('button', { name: /^Add MCP Server$/i }));
     expect(onChange).toHaveBeenCalledWith(
       expect.objectContaining({

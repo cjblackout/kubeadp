@@ -7,6 +7,7 @@ import MCPServersEditor, {
   mcpInputsToRows,
 } from '../MCPServersEditor';
 import type { MCPServerInput } from '../../api/client';
+import { openAdvanced } from '../../test/forms';
 
 describe('MCPServersEditor', () => {
   it('renders the server table from items', () => {
@@ -40,6 +41,7 @@ describe('MCPServersEditor', () => {
     fireEvent.click(screen.getByRole('button', { name: /\+ Add MCP Server/i }));
     fireEvent.change(screen.getByPlaceholderText('my-server'), { target: { value: 'fs' } });
     fireEvent.change(screen.getByPlaceholderText('npm package specifier'), { target: { value: 'pkg' } });
+    openAdvanced();
     fireEvent.change(screen.getByPlaceholderText('{"KEY": "value"}'), { target: { value: 'nope' } });
     fireEvent.click(screen.getByRole('button', { name: /Add mcp server/i }));
     expect(onChange).not.toHaveBeenCalled();

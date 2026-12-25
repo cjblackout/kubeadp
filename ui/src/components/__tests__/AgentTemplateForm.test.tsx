@@ -7,6 +7,7 @@ import AgentTemplateForm from '../AgentTemplateForm';
 import { ToastProvider } from '../../contexts/ToastContext';
 import { NamespaceProvider } from '../../contexts/NamespaceContext';
 import { AgentTemplate } from '../../api/client';
+import { openAdvanced } from '../../test/forms';
 
 vi.mock('../../api/client', async () => {
   const actual = await vi.importActual<typeof import('../../api/client')>('../../api/client');
@@ -79,6 +80,7 @@ describe('AgentTemplateForm (edit mode)', () => {
       <AgentTemplateForm mode="edit" initial={SAMPLE_TEMPLATE} onSuccess={vi.fn()} onCancel={vi.fn()} />,
     );
     fireEvent.click(await screen.findByRole('button', { name: 'Expand All' }));
+    openAdvanced();
 
     // Proxy (the id distinguishes it from the advanced worker proxy field)
     fireEvent.change(container.querySelector<HTMLInputElement>('#agent-http-proxy')!, {
@@ -134,6 +136,7 @@ describe('AgentTemplateForm (edit mode)', () => {
       <AgentTemplateForm mode="edit" initial={SAMPLE_TEMPLATE} onSuccess={vi.fn()} onCancel={vi.fn()} />,
     );
     fireEvent.click(await screen.findByRole('button', { name: 'Expand All' }));
+    openAdvanced();
     fireEvent.change(screen.getByLabelText('Inline Config'), { target: { value: '{' } });
 
     // The form survives the re-render.
@@ -156,9 +159,11 @@ describe('AgentTemplateForm (edit mode)', () => {
       <AgentTemplateForm mode="edit" initial={SAMPLE_TEMPLATE} onSuccess={vi.fn()} onCancel={vi.fn()} />,
     );
     fireEvent.click(await screen.findByRole('button', { name: 'Expand All' }));
+    openAdvanced();
     fireEvent.click(screen.getByRole('button', { name: '+ Add Plugin' }));
 
     fireEvent.change(screen.getByLabelText('Package'), { target: { value: 'some-plugin' } });
+    openAdvanced();
     fireEvent.change(screen.getByLabelText('Options (JSON)'), { target: { value: '{' } });
     expect(screen.getByText('Options must be valid JSON.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Add plugin' })).toBeDisabled();

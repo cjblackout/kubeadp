@@ -3,6 +3,7 @@ import { screen, fireEvent, waitFor } from '@testing-library/react';
 import { renderWithProviders } from '../../test/utils';
 import SessionDrawer from '../SessionDrawer';
 import api, { Agent, AgentSessionRemoteControlStatus } from '../../api/client';
+import { columnTexts, openAdvanced } from '../../test/forms';
 
 vi.mock('../SessionTerminal', () => ({
   default: () => <div data-testid="session-terminal" />,
@@ -70,6 +71,7 @@ describe('SessionDrawer', () => {
       expect(screen.getByRole('heading', { name: 'New Session' })).toBeInTheDocument();
     });
 
+    openAdvanced();
     await waitFor(() => {
       expect(screen.getByDisplayValue('Claude Code')).toBeInTheDocument();
     });
@@ -90,9 +92,7 @@ describe('SessionDrawer', () => {
     });
     expect(screen.getAllByText(/already exists on this agent/i).length).toBeGreaterThan(0);
 
-    // Toggle Repository and Instructions section
-    expect(screen.queryByLabelText('Repository URL')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByText('Repository and Instructions'));
+    // The repository stands on the first level
     expect(screen.getByLabelText('Repository URL')).toBeInTheDocument();
   });
 
@@ -135,8 +135,7 @@ describe('SessionDrawer', () => {
 
     expect(await screen.findByRole('heading', { name: 'Effective Settings' })).toBeInTheDocument();
     expect(screen.getAllByRole('row')).toHaveLength(3);
-    expect(screen.getByText('Agent')).toBeInTheDocument();
-    expect(screen.getByText('Project')).toBeInTheDocument();
+    expect(columnTexts(2)).toEqual(['Agent', 'Project']);
   });
 
   const orchestrator: Agent = {

@@ -10,6 +10,7 @@ import type { AgentPodSpec } from '../types';
 import { ToastProvider } from '../../../contexts/ToastContext';
 import { NamespaceProvider } from '../../../contexts/NamespaceContext';
 import api, { type Agent } from '../../../api/client';
+import { openAdvanced } from '../../../test/forms';
 
 function buildFullPodSpec(): AgentPodSpec {
   return {
@@ -289,7 +290,7 @@ describe('PodSpecEditor', () => {
       <AgentForm mode="edit" initial={agent} onSuccess={() => {}} onCancel={() => {}} />,
     );
     fireEvent.click(screen.getByRole('button', { name: /Expand All/i }));
-    fireEvent.click(screen.getByRole('button', { name: /Advanced Pod Settings/i }));
+    openAdvanced();
     const lifecycle = screen.getByRole('button', { name: /^Lifecycle/i });
     fireEvent.click(lifecycle);
 

@@ -7,6 +7,7 @@ import CronJobForm from '../CronJobForm';
 import { ToastProvider } from '../../contexts/ToastContext';
 import { NamespaceProvider } from '../../contexts/NamespaceContext';
 import api, { CronJob } from '../../api/client';
+import { openAdvanced } from '../../test/forms';
 
 vi.mock('../../api/client', async () => {
   const actual = await vi.importActual<typeof import('../../api/client')>('../../api/client');
@@ -164,8 +165,8 @@ describe('CronJob round-trip (stored spec -> form -> patch)', () => {
 
     expect(screen.queryByLabelText(/Attach Job/i)).not.toBeInTheDocument();
 
-    fireEvent.click(within(document.getElementById('section-template')!).getByRole('button', { name: /Job Template/ }));
-    fireEvent.click(within(document.getElementById('section-advanced')!).getByRole('button', { name: /Advanced Settings/ }));
+    fireEvent.click(within(document.getElementById('section-template')!).getByRole('button', { name: /^Job/ }));
+    openAdvanced();
     expect(screen.queryByLabelText(/Attach Job/i)).not.toBeInTheDocument();
     fireEvent.click(screen.getByLabelText('Namespace'));
     fireEvent.click(await screen.findByRole('option', { name: 'default' }));
@@ -196,6 +197,7 @@ describe('CronJob round-trip (stored spec -> form -> patch)', () => {
       expect(api.listAllAgents).toHaveBeenCalled();
     });
 
+    fireEvent.click(within(document.getElementById('section-template')!).getByRole('button', { name: /^Job/ }));
     fireEvent.click(
       within(document.getElementById('section-skills')!).getByRole('button', { name: /Skills/ }),
     );
@@ -322,7 +324,7 @@ describe('CronJob round-trip (stored spec -> form -> patch)', () => {
     renderWithProviders(<CronJobForm mode="create" onSuccess={vi.fn()} onCancel={vi.fn()} />);
     await waitFor(() => expect(api.getNamespaces).toHaveBeenCalled());
     await waitFor(() => expect(api.listAllAgents).toHaveBeenCalled());
-    fireEvent.click(within(document.getElementById('section-template')!).getByRole('button', { name: /Job Template/ }));
+    fireEvent.click(within(document.getElementById('section-template')!).getByRole('button', { name: /^Job/ }));
     fireEvent.click(screen.getByLabelText('Namespace'));
     fireEvent.click(await screen.findByRole('option', { name: 'default' }));
     fireEvent.change(screen.getByLabelText('Description / Prompt'), { target: { value: 'nightly' } });
@@ -341,7 +343,7 @@ describe('CronJob round-trip (stored spec -> form -> patch)', () => {
     renderWithProviders(<CronJobForm mode="create" onSuccess={vi.fn()} onCancel={vi.fn()} />);
     await waitFor(() => expect(api.getNamespaces).toHaveBeenCalled());
     await waitFor(() => expect(api.listAllAgents).toHaveBeenCalled());
-    fireEvent.click(within(document.getElementById('section-template')!).getByRole('button', { name: /Job Template/ }));
+    fireEvent.click(within(document.getElementById('section-template')!).getByRole('button', { name: /^Job/ }));
     fireEvent.click(screen.getByLabelText('Namespace'));
     fireEvent.click(await screen.findByRole('option', { name: 'default' }));
     fireEvent.change(screen.getByLabelText('Description / Prompt'), { target: { value: 'nightly' } });
@@ -350,6 +352,7 @@ describe('CronJob round-trip (stored spec -> form -> patch)', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Project' })).toHaveTextContent('web-app'));
     // The input is type="number": a browser will not accept "1x", but it does
     // accept a fraction like "1.5", which parseInt used to silently truncate to 1.
+    openAdvanced();
     fireEvent.change(screen.getByLabelText('Max Retained Jobs'), { target: { value: '1.5' } });
     fireEvent.click(screen.getByRole('button', { name: 'Create' }));
     // The message renders both under the field and in the validation summary.

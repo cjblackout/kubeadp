@@ -7,6 +7,7 @@ import SessionForm from '../SessionForm';
 import { ToastProvider } from '../../contexts/ToastContext';
 import { NamespaceProvider } from '../../contexts/NamespaceContext';
 import api, { AgentSession, AgentSessionRawSpec } from '../../api/client';
+import { openAdvanced } from '../../test/forms';
 
 vi.mock('../../api/client', async () => {
   const actual = await vi.importActual<typeof import('../../api/client')>('../../api/client');
@@ -113,6 +114,7 @@ describe('SessionForm', () => {
     );
 
     expect(screen.queryByLabelText(/Host Agent/i)).not.toBeInTheDocument();
+    openAdvanced();
     await waitFor(() => {
       const engineInput = screen.getByLabelText(/Engine/i) as HTMLInputElement;
       expect(engineInput).toBeDisabled();
@@ -210,6 +212,7 @@ describe('SessionForm', () => {
       />,
     );
 
+    openAdvanced();
     // The control disappears once the agent's engine has been loaded.
     await waitFor(() => {
       expect(screen.queryByLabelText('Remote Control')).not.toBeInTheDocument();
@@ -224,6 +227,7 @@ describe('SessionForm', () => {
     await waitFor(() => {
       expect(api.getAgent).toHaveBeenCalled();
     });
+    openAdvanced();
 
     fireEvent.change(screen.getByLabelText(/Display Name/), { target: { value: 'New session' } });
     fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: 'new-sess' } });
@@ -258,6 +262,7 @@ describe('SessionForm', () => {
     await waitFor(() => {
       expect(api.getAgent).toHaveBeenCalled();
     });
+    openAdvanced();
 
     fireEvent.click(screen.getByLabelText('Remote Control'));
     fireEvent.click(screen.getByRole('option', { name: 'Off' }));
@@ -321,6 +326,7 @@ describe('SessionForm', () => {
     await waitFor(() => {
       expect(api.getAgent).toHaveBeenCalled();
     });
+    openAdvanced();
 
     fireEvent.change(screen.getByLabelText('Remote Name'), { target: { value: 'remote-b' } });
 
@@ -343,6 +349,7 @@ describe('SessionForm', () => {
     await waitFor(() => {
       expect(api.getAgent).toHaveBeenCalled();
     });
+    openAdvanced();
 
     fireEvent.change(screen.getByLabelText(/Display Name/), { target: { value: 'New session' } });
     fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: 'new-sess' } });
@@ -436,6 +443,7 @@ describe('SessionForm', () => {
     await waitFor(() => {
       expect(api.getAgent).toHaveBeenCalled();
     });
+    openAdvanced();
 
     fireEvent.change(screen.getByLabelText('Remote Name'), { target: { value: 'remote-b' } });
 

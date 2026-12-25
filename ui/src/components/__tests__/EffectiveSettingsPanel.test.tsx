@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import EffectiveSettingsPanel from '../EffectiveSettingsPanel';
 import type { RunEffectiveSettings } from '../../api/client';
+import { columnTexts } from '../../test/forms';
 
 const EFFECTIVE: RunEffectiveSettings = {
   grantsOrigin: 'project',
@@ -37,17 +38,8 @@ describe('EffectiveSettingsPanel', () => {
     expect(screen.getByRole('columnheader', { name: 'Source' })).toBeInTheDocument();
 
     // Source values are shown Title Case
-    expect(screen.getByText('Project')).toBeInTheDocument();
-    expect(screen.getByText('Agent')).toBeInTheDocument();
-    expect(screen.getByText('Job')).toBeInTheDocument();
-    expect(screen.getByText('Config')).toBeInTheDocument();
-
-    // Types
-    expect(screen.getByText('Grants')).toBeInTheDocument();
-    expect(screen.getByText('Credential')).toBeInTheDocument();
-    expect(screen.getByText('Context')).toBeInTheDocument();
-    expect(screen.getByText('Skill')).toBeInTheDocument();
-    expect(screen.getByText('MCP Server')).toBeInTheDocument();
+    expect(columnTexts(2)).toEqual(['Project', 'Agent', 'Project', 'Job', 'Config']);
+    expect(columnTexts(1)).toEqual(['Grants', 'Credential', 'Context', 'Skill', 'MCP Server']);
 
     // Names are shown exactly as stored
     expect(screen.getByText('gh')).toBeInTheDocument();

@@ -12,6 +12,7 @@ import CronJobForm from '../CronJobForm';
 import ProjectForm from '../ProjectForm';
 import TeamForm from '../TeamForm';
 import ConfigForm from '../ConfigForm';
+import { openAdvanced } from '../../test/forms';
 
 vi.mock('../../api/client', async () => {
   const actual = await vi.importActual<typeof import('../../api/client')>('../../api/client');
@@ -100,6 +101,7 @@ describe('Phase 2 Unified Forms', () => {
 
     vi.mocked(api.patchAgentTemplate).mockResolvedValueOnce({} as never);
     fireEvent.click(screen.getByRole('button', { name: /Expand All/i }));
+    openAdvanced();
     fireEvent.change(screen.getByDisplayValue('/workspace'), { target: { value: '/src' } });
     fireEvent.click(screen.getByRole('button', { name: /Save Changes/i }));
     await waitFor(() =>
@@ -180,7 +182,7 @@ describe('Phase 2 Unified Forms', () => {
     );
     expect(screen.getByRole('heading', { name: 'Edit nightly' })).toBeTruthy();
 
-    fireEvent.click(screen.getAllByRole('button', { name: /Job Template/i }).pop() as HTMLElement);
+    fireEvent.click(document.querySelector('#section-template > button')!);
     const descInput = screen.getByPlaceholderText('Describe what each cron job should do...');
     fireEvent.change(descInput, { target: { value: 'Run nightly checks' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));

@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { screen, fireEvent } from '@testing-library/react';
 import { renderWithProviders } from '../../test/utils';
 import CronJobCreatePage from '../CronJobCreatePage';
+import { openAdvanced } from '../../test/forms';
 
 // Mock TimeAgo to avoid timing issues
 vi.mock('../../components/TimeAgo', () => ({
@@ -23,8 +24,8 @@ describe('CronJobCreatePage', () => {
     expect(breadcrumb.textContent).toContain('CronJobs');
 
     expect(screen.getAllByText('Schedule').length).toBeGreaterThan(0);
-    expect(screen.getAllByText('Job Template').length).toBeGreaterThan(0);
-    expect(screen.getAllByText('Advanced Settings').length).toBeGreaterThan(0);
+    expect(document.getElementById('section-template')).toHaveTextContent('Job');
+    expect(screen.getAllByText('Model and Execution').length).toBeGreaterThan(0);
   });
 
   it('shows inline validation when submitting with missing required fields', () => {
@@ -38,12 +39,11 @@ describe('CronJobCreatePage', () => {
     expect(screen.getByText(/Please fix the following before submitting/i)).toBeInTheDocument();
   });
 
-  it('toggles Advanced Settings section', () => {
+  it('shows the starting deadline in the Advanced part of the schedule', () => {
     renderWithProviders(<CronJobCreatePage />, { initialEntries: ['/cronjobs/create'] });
 
     expect(screen.queryByLabelText(/Starting Deadline/)).not.toBeInTheDocument();
-    const advButtons = screen.getAllByRole('button', { name: /Advanced Settings/i });
-    fireEvent.click(advButtons[advButtons.length - 1]);
+    openAdvanced();
     expect(screen.getByLabelText(/Starting Deadline/)).toBeInTheDocument();
   });
 
