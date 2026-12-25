@@ -64,6 +64,11 @@ jobs:
           cache-dependency-path: ui/pnpm-lock.yaml
       - name: Build UI
         run: cd ui && pnpm install --frozen-lockfile && pnpm run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dashboard-build
+          path: ui/dist/
+          retention-days: 3
       - name: Install test dependencies
         run: cd tests/ui && npm ci
       - name: Install Chromium

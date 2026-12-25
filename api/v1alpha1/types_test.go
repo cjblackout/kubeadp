@@ -114,20 +114,16 @@ func TestAgentWorkerConfigJSONRoundTrip(t *testing.T) {
 			Namespace: "default",
 		},
 		Spec: AgentSpec{
-			Engine: &eng,
+			Engine:            &eng,
+			MaxConcurrentJobs: ptrInt32(8),
 			Worker: &WorkerConfig{
-				MaxParallel:       ptrInt32(8),
 				GCMaxAgeDays:      ptrInt32(7),
 				StallMinutes:      ptrInt32(15),
 				LaunchTimeoutSecs: ptrInt32(30),
 				ShutdownGraceSecs: ptrInt32(25),
 				DefaultModel:      "claude-3-7-sonnet",
 				DefaultEffort:     "medium",
-				DefaultBaseBranch: "main",
-				DefaultEngine:     &eng,
 				MaxRuntime:        "2h",
-				JobsDirName:       ".agent-jobs",
-				ReposRoot:         "/workspace/.agent-repos",
 				Proxy: &WorkerProxyConfig{
 					HTTP: &ValueOrSecretRef{
 						SecretKeyRef: &corev1.SecretKeySelector{
@@ -219,8 +215,8 @@ func TestAgentWorkerConfigJSONRoundTrip(t *testing.T) {
 		t.Fatalf("failed to unmarshal agent: %v", err)
 	}
 
-	if decoded.Spec.Worker == nil || *decoded.Spec.Worker.MaxParallel != 8 {
-		t.Errorf("expected MaxParallel 8, got %+v", decoded.Spec.Worker)
+	if decoded.Spec.MaxConcurrentJobs == nil || *decoded.Spec.MaxConcurrentJobs != 8 {
+		t.Errorf("expected MaxConcurrentJobs 8, got %+v", decoded.Spec.MaxConcurrentJobs)
 	}
 	if decoded.Status.Worker == nil || decoded.Status.Worker.Capacity.Running != 2 {
 		t.Errorf("expected worker status running 2, got %+v", decoded.Status.Worker)
@@ -266,7 +262,6 @@ func TestCRDYAMLsContainCELRulesAndEnums(t *testing.T) {
 			}
 		case filepath.Base(rel) == "kubeadp.io_agents.yaml":
 			for _, exp := range []string{
-				"spec.engine must match spec.worker.defaultEngine when both are",
 				"opencode",
 				"antigravity",
 				"claude-code",

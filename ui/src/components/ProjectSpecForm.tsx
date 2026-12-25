@@ -43,6 +43,7 @@ export function getUnifiedContexts(spec: ProjectSpec): ProjectContextSpec[] {
     type: 'Git',
     mountPath: r.name,
     git: { ...r.git },
+    baseBranch: r.baseBranch,
   }));
   const fromContexts: ProjectContextSpec[] = spec.contexts || [];
   const fromSkills: ProjectContextSpec[] = (spec.skills || []).map((s) => ({
@@ -728,6 +729,16 @@ export const ProjectSpecForm: React.FC<ProjectSpecFormProps> = ({
                           })
                         }
                         placeholder="HEAD"
+                        className={inputClass}
+                      />
+                    </div>
+                    <div>
+                      <label className={labelClass}>Base Branch</label>
+                      <input
+                        type="text"
+                        value={ctx.baseBranch || ''}
+                        onChange={(e) => setCtx({ ...ctx, baseBranch: e.target.value || undefined })}
+                        placeholder="Remote default branch"
                         className={inputClass}
                       />
                     </div>

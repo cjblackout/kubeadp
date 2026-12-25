@@ -65,7 +65,7 @@ func (r *AgentTemplateReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 
 // templateReadyMessage says which Agents the template is for, and warns about a missing engine.
 func templateReadyMessage(tmpl *kubeadpv1alpha1.AgentTemplate) string {
-	if tmpl.Spec.Engine != nil || (tmpl.Spec.Worker != nil && tmpl.Spec.Worker.DefaultEngine != nil) {
+	if tmpl.Spec.Engine != nil {
 		return "The template can be used"
 	}
 	return "The template can be used. It names no engine and is read as a template for the default engine: set spec.engine, a later release requires it"

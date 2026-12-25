@@ -1,4 +1,4 @@
-import type { LogLine } from './logTypes';
+import { lineSource, type LogLine } from './logTypes';
 import { LEVEL_ORDER } from './parseLogLine';
 
 // Time ranges offered by the filter bar; "all" sends no sinceSeconds.
@@ -165,7 +165,7 @@ export function lineToText(line: LogLine): string {
   const parts = [
     line.time ? formatLineTime(line.time) : '',
     line.level.toUpperCase(),
-    line.agent ?? line.component ?? '',
+    lineSource(line),
     line.object ?? '',
     line.text,
     fieldsToText(line),

@@ -12,6 +12,9 @@ rules:
   resources: ["jobs", "cronjobs", "agents", "agenttemplates", "projects", "agentsessions", "teams", "a2apolicies", "kubeadpconfigs"]
   verbs: ["get", "list", "watch"]
 - apiGroups: ["kubeadp.io"]
+  resources: ["roles", "clusterroles"]
+  verbs: ["get", "list"]
+- apiGroups: ["kubeadp.io"]
   resources:
     - "jobs/logs"
     - "jobs/session"
@@ -57,6 +60,12 @@ rules:
 - apiGroups: ["kubeadp.io"]
   resources: ["jobs", "agentsessions"]
   verbs: ["create", "update", "patch", "delete"]
+- apiGroups: ["kubeadp.io"]
+  resources: ["roles", "clusterroles"]
+  verbs: ["get", "list", "create", "update", "delete"]
+- apiGroups: ["kubeadp.io"]
+  resources: ["roles/available", "clusterroles/available"]
+  verbs: ["update"]
 - apiGroups: ["kubeadp.io"]
   resources:
     - "jobs/logs"

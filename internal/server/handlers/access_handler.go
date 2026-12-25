@@ -115,7 +115,7 @@ func (h *AccessHandler) GetRoles(w http.ResponseWriter, r *http.Request) {
 	}
 	if res := r.URL.Query().Get("resource"); res != "" {
 		switch res {
-		case "agents", "agentsessions", "jobs", "cronjobs":
+		case "agentsessions", "jobs", "cronjobs":
 			allowed := h.callerMayUpdate(r, res, namespace, r.URL.Query().Get("name"))
 			resp.CanUpdate = &allowed
 		}

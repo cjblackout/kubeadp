@@ -20,12 +20,14 @@ const UNHEALTHY_TRUE_TYPES = new Set([
   'QuotaDenied',
   'QuotaHeld',
   'GitSyncPending',
+  'EngineSetupRequired',
 ]);
 
 function isConditionInformational(c: ConditionItem): boolean {
   if (c.status !== 'False') return false;
   if (c.type === 'TeamValid' && c.reason === 'NoTeam') return true;
   if (c.type === 'InstructionsLoaded' && c.reason === 'NotConfigured') return true;
+  if (c.type === 'EngineSetupRequired' && c.reason === 'Ready') return true;
   return false;
 }
 

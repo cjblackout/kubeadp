@@ -87,7 +87,7 @@ describe('JobTranscriptViewer', () => {
     expect(read.mock.calls[0]?.[2]).toBe(2 ** 32);
     expect(read.mock.calls[1]?.[2]).toBe(RAW_PORTION_BYTES);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Load Earlier' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Load Earlier' }));
     // The response covers the earlier portion AND the tail again; only the
     // requested window is kept.
     await vi.waitFor(() => expect(pre.textContent).toBe(first + last));

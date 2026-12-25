@@ -176,7 +176,7 @@ var _ = Describe("AgentController", func() {
 			}
 			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
 
-			By("Expecting Deployment with 3 container ports (http + webapp + vscode)")
+			By("Expecting Deployment with 4 container ports (http + webapp + vscode + liveness)")
 			deploymentName := ServerDeploymentName(agentName)
 			Eventually(func() int {
 				var deployment appsv1.Deployment
@@ -190,7 +190,7 @@ var _ = Describe("AgentController", func() {
 					return 0
 				}
 				return len(deployment.Spec.Template.Spec.Containers[0].Ports)
-			}, timeout, interval).Should(Equal(3))
+			}, timeout, interval).Should(Equal(4))
 
 			By("Expecting Service with 3 ports")
 			serviceName := ServerServiceName(agentName)
@@ -226,7 +226,7 @@ var _ = Describe("AgentController", func() {
 			}
 			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
 
-			By("Waiting for Deployment to be created with 1 port")
+			By("Waiting for Deployment to be created with 2 ports (http + liveness)")
 			deploymentName := ServerDeploymentName(agentName)
 			Eventually(func() int {
 				var deployment appsv1.Deployment
@@ -240,7 +240,7 @@ var _ = Describe("AgentController", func() {
 					return 0
 				}
 				return len(deployment.Spec.Template.Spec.Containers[0].Ports)
-			}, timeout, interval).Should(Equal(1))
+			}, timeout, interval).Should(Equal(2))
 
 			By("Updating the Agent to add ExtraPorts")
 			var updatedAgent kubeadpv1alpha1.Agent
@@ -253,7 +253,7 @@ var _ = Describe("AgentController", func() {
 			}
 			Expect(k8sClient.Update(ctx, &updatedAgent)).Should(Succeed())
 
-			By("Expecting Deployment to be updated with 2 ports")
+			By("Expecting Deployment to be updated with 3 ports (http + webapp + liveness)")
 			Eventually(func() int {
 				var deployment appsv1.Deployment
 				if err := k8sClient.Get(ctx, types.NamespacedName{
@@ -266,7 +266,7 @@ var _ = Describe("AgentController", func() {
 					return 0
 				}
 				return len(deployment.Spec.Template.Spec.Containers[0].Ports)
-			}, timeout, interval).Should(Equal(2))
+			}, timeout, interval).Should(Equal(3))
 
 			By("Expecting Service to be updated with 2 ports")
 			serviceName := ServerServiceName(agentName)
@@ -828,164 +828,6 @@ var _ = Describe("AgentController", func() {
 		It("Should generate correct names", func() {
 			Expect(ServerDeploymentName("my-agent")).To(Equal("my-agent-server"))
 			Expect(ServerServiceName("my-agent")).To(Equal("my-agent"))
-		})
-	})
-
-	Context("When enabling share link", func() {
-		It("Should create a share Secret with a valid token", func() {
-			agentName := "test-share-agent"
-
-			By("Creating an Agent with share enabled")
-			agent := &kubeadpv1alpha1.Agent{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      agentName,
-					Namespace: agentNamespace,
-				},
-				Spec: kubeadpv1alpha1.AgentSpec{
-					WorkspaceDir: "/workspace",
-					Port:         4096,
-					Share: &kubeadpv1alpha1.ShareConfig{
-						Enabled: true,
-					},
-				},
-			}
-			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
-
-			By("Expecting a share Secret to be created")
-			secretName := ShareSecretName(agentName)
-			Eventually(func() error {
-				var secret corev1.Secret
-				return k8sClient.Get(ctx, types.NamespacedName{
-					Name:      secretName,
-					Namespace: agentNamespace,
-				}, &secret)
-			}, timeout, interval).Should(Succeed())
-
-			By("Verifying the Secret has correct labels and annotations")
-			var secret corev1.Secret
-			Expect(k8sClient.Get(ctx, types.NamespacedName{
-				Name:      secretName,
-				Namespace: agentNamespace,
-			}, &secret)).Should(Succeed())
-
-			Expect(secret.Labels).To(HaveKeyWithValue(LabelShareToken, "true"))
-			Expect(secret.Annotations).To(HaveKeyWithValue(AnnotationShareAgentName, agentName))
-			Expect(secret.Annotations).To(HaveKeyWithValue(AnnotationShareAgentNamespace, agentNamespace))
-
-			By("Verifying the token is non-empty and has correct length")
-			token, ok := secret.Data[ShareTokenKey]
-			Expect(ok).To(BeTrue())
-			Expect(string(token)).ToNot(BeEmpty())
-			// base64url of 32 bytes = 43 characters
-			Expect(len(token)).To(Equal(43))
-
-			By("Verifying the Agent status has share info")
-			Eventually(func() bool {
-				var updatedAgent kubeadpv1alpha1.Agent
-				if err := k8sClient.Get(ctx, types.NamespacedName{
-					Name:      agentName,
-					Namespace: agentNamespace,
-				}, &updatedAgent); err != nil {
-					return false
-				}
-				return updatedAgent.Status.Share != nil && updatedAgent.Status.Share.SecretName == secretName
-			}, timeout, interval).Should(BeTrue())
-		})
-
-		It("Should delete share Secret when share is disabled", func() {
-			agentName := "test-share-disable-agent"
-
-			By("Creating an Agent with share enabled")
-			agent := &kubeadpv1alpha1.Agent{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      agentName,
-					Namespace: agentNamespace,
-				},
-				Spec: kubeadpv1alpha1.AgentSpec{
-					WorkspaceDir: "/workspace",
-					Port:         4096,
-					Share: &kubeadpv1alpha1.ShareConfig{
-						Enabled: true,
-					},
-				},
-			}
-			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
-
-			By("Waiting for the share Secret to be created")
-			secretName := ShareSecretName(agentName)
-			Eventually(func() error {
-				var secret corev1.Secret
-				return k8sClient.Get(ctx, types.NamespacedName{
-					Name:      secretName,
-					Namespace: agentNamespace,
-				}, &secret)
-			}, timeout, interval).Should(Succeed())
-
-			By("Disabling share")
-			var updatedAgent kubeadpv1alpha1.Agent
-			Expect(k8sClient.Get(ctx, types.NamespacedName{
-				Name:      agentName,
-				Namespace: agentNamespace,
-			}, &updatedAgent)).Should(Succeed())
-
-			updatedAgent.Spec.Share = nil
-			Expect(k8sClient.Update(ctx, &updatedAgent)).Should(Succeed())
-
-			By("Expecting the share Secret to be deleted")
-			Eventually(func() bool {
-				var secret corev1.Secret
-				err := k8sClient.Get(ctx, types.NamespacedName{
-					Name:      secretName,
-					Namespace: agentNamespace,
-				}, &secret)
-				return err != nil // Should be NotFound
-			}, timeout, interval).Should(BeTrue())
-
-			By("Verifying the Agent status has no share info")
-			Eventually(func() bool {
-				var a kubeadpv1alpha1.Agent
-				if err := k8sClient.Get(ctx, types.NamespacedName{
-					Name:      agentName,
-					Namespace: agentNamespace,
-				}, &a); err != nil {
-					return false
-				}
-				return a.Status.Share == nil
-			}, timeout, interval).Should(BeTrue())
-		})
-
-		It("Should mark share as expired when expiresAt is in the past", func() {
-			agentName := "test-share-expired-agent"
-
-			By("Creating an Agent with expired share link")
-			pastTime := metav1.NewTime(time.Now().Add(-1 * time.Hour))
-			agent := &kubeadpv1alpha1.Agent{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      agentName,
-					Namespace: agentNamespace,
-				},
-				Spec: kubeadpv1alpha1.AgentSpec{
-					WorkspaceDir: "/workspace",
-					Port:         4096,
-					Share: &kubeadpv1alpha1.ShareConfig{
-						Enabled:   true,
-						ExpiresAt: &pastTime,
-					},
-				},
-			}
-			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
-
-			By("Verifying the share status shows inactive (expired)")
-			Eventually(func() bool {
-				var a kubeadpv1alpha1.Agent
-				if err := k8sClient.Get(ctx, types.NamespacedName{
-					Name:      agentName,
-					Namespace: agentNamespace,
-				}, &a); err != nil {
-					return false
-				}
-				return a.Status.Share != nil && !a.Status.Share.Active
-			}, timeout, interval).Should(BeTrue())
 		})
 	})
 

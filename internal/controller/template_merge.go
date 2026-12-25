@@ -96,7 +96,6 @@ func MergeAgentWithTemplate(agent *kubeadpv1alpha1.Agent, tmpl *kubeadpv1alpha1.
 		maxConcurrentJobs: firstNonNilPtr(agent.Spec.MaxConcurrentJobs, tmpl.Spec.MaxConcurrentJobs),
 		quota:             mergeQuota(agent.Spec.Quota, tmpl.Spec.Quota),
 
-		command:          firstNonEmptyStringSlice(agent.Spec.Command, tmpl.Spec.Command),
 		contexts:         inheritNamed(agent.Spec.Contexts, tmpl.Spec.Contexts, omit, contextKeys),
 		skills:           inheritNamed(agent.Spec.Skills, tmpl.Spec.Skills, omit, skillKeys),
 		plugins:          inheritNamed(agent.Spec.Plugins, tmpl.Spec.Plugins, omit, pluginKeys),
@@ -114,6 +113,7 @@ func MergeAgentWithTemplate(agent *kubeadpv1alpha1.Agent, tmpl *kubeadpv1alpha1.
 		suspend:          agent.Spec.Suspend,
 		serverReady:      agent.Status.Ready,
 		engine:           firstNonNilPtr(agent.Spec.Engine, tmpl.Spec.Engine),
+		engineTerms:      firstNonNilPtr(agent.Spec.EngineTerms, tmpl.Spec.EngineTerms),
 		updatePolicy:     firstNonNilPtr(agent.Spec.UpdatePolicy, tmpl.Spec.UpdatePolicy),
 		worker: func() *kubeadpv1alpha1.WorkerConfig {
 			m := MergeWorkerConfigs(agent.Spec.Worker, tmpl.Spec.Worker, nil)
@@ -147,11 +147,13 @@ func mergePersistence(agent, tmpl *kubeadpv1alpha1.PersistenceConfig) *kubeadpv1
 		out.DeletionPolicy = tmpl.DeletionPolicy
 		if tmpl.Sessions != nil {
 			out.Sessions = &kubeadpv1alpha1.VolumePersistence{}
+			out.Sessions.DeletionPolicy = tmpl.Sessions.DeletionPolicy
 			out.Sessions.StorageClassName = tmpl.Sessions.StorageClassName
 			out.Sessions.Size = tmpl.Sessions.Size
 		}
 		if tmpl.Workspace != nil {
 			out.Workspace = &kubeadpv1alpha1.VolumePersistence{}
+			out.Workspace.DeletionPolicy = tmpl.Workspace.DeletionPolicy
 			out.Workspace.StorageClassName = tmpl.Workspace.StorageClassName
 			out.Workspace.Size = tmpl.Workspace.Size
 		}
@@ -164,6 +166,9 @@ func mergePersistence(agent, tmpl *kubeadpv1alpha1.PersistenceConfig) *kubeadpv1
 			if out.Sessions == nil {
 				out.Sessions = &kubeadpv1alpha1.VolumePersistence{}
 			}
+			if agent.Sessions.DeletionPolicy != "" {
+				out.Sessions.DeletionPolicy = agent.Sessions.DeletionPolicy
+			}
 			if agent.Sessions.StorageClassName != nil {
 				out.Sessions.StorageClassName = agent.Sessions.StorageClassName
 			}
@@ -175,6 +180,9 @@ func mergePersistence(agent, tmpl *kubeadpv1alpha1.PersistenceConfig) *kubeadpv1
 			if out.Workspace == nil {
 				out.Workspace = &kubeadpv1alpha1.VolumePersistence{}
 			}
+			if agent.Workspace.DeletionPolicy != "" {
+				out.Workspace.DeletionPolicy = agent.Workspace.DeletionPolicy
+			}
 			if agent.Workspace.StorageClassName != nil {
 				out.Workspace.StorageClassName = agent.Workspace.StorageClassName
 			}
@@ -183,7 +191,47 @@ func mergePersistence(agent, tmpl *kubeadpv1alpha1.PersistenceConfig) *kubeadpv1
 			}
 		}
 	}
+	// Resolve each volume's effective deletionPolicy with agent always winning over
+	// template: agent.<vol> > agent.deletionPolicy > tmpl.<vol> > tmpl.deletionPolicy.
+	if p := firstDeletionPolicy(
+		persistenceVol(agent, "session").DeletionPolicy,
+		topDeletionPolicy(agent),
+		persistenceVol(tmpl, "session").DeletionPolicy,
+		topDeletionPolicy(tmpl),
+	); p != "" {
+		if out.Sessions == nil {
+			out.Sessions = &kubeadpv1alpha1.VolumePersistence{}
+		}
+		out.Sessions.DeletionPolicy = p
+	}
+	if p := firstDeletionPolicy(
+		persistenceVol(agent, "workspace").DeletionPolicy,
+		topDeletionPolicy(agent),
+		persistenceVol(tmpl, "workspace").DeletionPolicy,
+		topDeletionPolicy(tmpl),
+	); p != "" {
+		if out.Workspace == nil {
+			out.Workspace = &kubeadpv1alpha1.VolumePersistence{}
+		}
+		out.Workspace.DeletionPolicy = p
+	}
 	return out
+}
+
+func topDeletionPolicy(p *kubeadpv1alpha1.PersistenceConfig) kubeadpv1alpha1.DeletionPolicy {
+	if p == nil {
+		return ""
+	}
+	return p.DeletionPolicy
+}
+
+func firstDeletionPolicy(vals ...kubeadpv1alpha1.DeletionPolicy) kubeadpv1alpha1.DeletionPolicy {
+	for _, v := range vals {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 func firstNonEmptyStringSlice(a, b []string) []string {
@@ -582,7 +630,6 @@ func MergeOrchestrator(a, t *kubeadpv1alpha1.OrchestratorConfig) *kubeadpv1alpha
 	}
 	return &kubeadpv1alpha1.OrchestratorConfig{
 		A2A:          firstNonNilPtr(a.A2A, t.A2A),
-		WebTerminal:  firstNonNilPtr(a.WebTerminal, t.WebTerminal),
 		Preview:      firstNonNilPtr(a.Preview, t.Preview),
 		Instructions: firstNonNilPtr(a.Instructions, t.Instructions),
 		Supervisor:   firstNonNilPtr(a.Supervisor, t.Supervisor),

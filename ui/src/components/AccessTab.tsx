@@ -20,7 +20,7 @@ import {
   hasHighPrivilegeChanges,
 } from './AccessEditor';
 
-export type AccessOwnerKind = 'agents' | 'agentsessions' | 'jobs';
+export type AccessOwnerKind = 'agentsessions' | 'jobs';
 
 export interface AccessTabProps {
   ownerKind: AccessOwnerKind;
@@ -126,8 +126,6 @@ function specsEqual(a: AccessSpec, b: AccessSpec): boolean {
 
 function ownerWord(ownerKind: AccessOwnerKind): string {
   switch (ownerKind) {
-    case 'agents':
-      return 'agent';
     case 'agentsessions':
       return 'session';
     case 'jobs':
@@ -137,8 +135,6 @@ function ownerWord(ownerKind: AccessOwnerKind): string {
 
 function ownerEffectText(ownerKind: AccessOwnerKind): string {
   switch (ownerKind) {
-    case 'agents':
-      return 'Changes take effect within a few seconds and apply to new API calls made by this agent. Sessions and jobs do not inherit these rights.';
     case 'agentsessions':
       return 'Changes take effect within a few seconds and apply to new API calls made by this session.';
     case 'jobs':
@@ -196,8 +192,6 @@ export function AccessTab({
           : next;
       const gen = generation ?? 0;
       switch (ownerKind) {
-        case 'agents':
-          return api.updateAgentAccess(namespace, name, payload, gen);
         case 'agentsessions':
           return api.updateSessionAccess(namespace, name, payload, gen);
         case 'jobs':
@@ -208,9 +202,9 @@ export function AccessTab({
       setEditing(false);
       setErrorMessage(null);
       setConflict(false);
-      const itemKey = ownerKind === 'agents' ? 'agent' : ownerKind === 'jobs' ? 'job' : 'session';
+      const itemKey = ownerKind === 'jobs' ? 'job' : 'session';
       queryClient.invalidateQueries({ queryKey: [itemKey, namespace, name] });
-      queryClient.invalidateQueries({ queryKey: [ownerKind === 'agents' ? 'agents' : ownerKind === 'jobs' ? 'jobs' : 'sessions'] });
+      queryClient.invalidateQueries({ queryKey: [ownerKind === 'jobs' ? 'jobs' : 'sessions'] });
       onUpdated?.();
     },
     onError: (err: unknown) => {
@@ -311,7 +305,7 @@ export function AccessTab({
     setConflict(false);
     setErrorMessage(null);
     setEditing(false);
-    const itemKey = ownerKind === 'agents' ? 'agent' : ownerKind === 'jobs' ? 'job' : 'session';
+    const itemKey = ownerKind === 'jobs' ? 'job' : 'session';
     queryClient.invalidateQueries({ queryKey: [itemKey, namespace, name] });
     rolesQuery.refetch();
     onUpdated?.();

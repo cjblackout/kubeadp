@@ -229,10 +229,10 @@ function CronJobsPage() {
     if (!deleteTarget) return;
     try {
       await api.deleteCronJob(deleteTarget.namespace, deleteTarget.name);
-      addToast(`Scheduled job ${deleteTarget.name} deleted`, 'success');
+      addToast(`Cron job ${deleteTarget.name} deleted`, 'success');
       queryClient.invalidateQueries({ queryKey: ['cronjobs'] });
     } catch (err) {
-      addToast(`Failed to delete scheduled job: ${(err as Error).message}`, 'error');
+      addToast(`Failed to delete cron job: ${(err as Error).message}`, 'error');
     } finally {
       setDeleteTarget(null);
     }
@@ -242,7 +242,7 @@ function CronJobsPage() {
     <div className="animate-fade-in">
       <div className="sm:flex sm:items-center sm:justify-between gap-4 mb-6">
         <div>
-          <h2 className="font-display text-2xl font-bold text-stone-900 tracking-tight">Scheduled Jobs</h2>
+          <h2 className="font-display text-2xl font-bold text-stone-900 tracking-tight">Cron Jobs</h2>
           <p className="mt-1 text-sm text-stone-500">
             AI agent jobs running on a cron schedule.
           </p>
@@ -255,7 +255,7 @@ function CronJobsPage() {
             <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
               <path d="M12 5v14M5 12h14" strokeLinecap="round" />
             </svg>
-            New Scheduled Job
+            New Cron Job
           </Link>
         </div>
       </div>
@@ -264,7 +264,7 @@ function CronJobsPage() {
         <ResourceFilter
           filters={filters}
           onFilterChange={setFilters}
-          placeholder="Filter scheduled jobs by name..."
+          placeholder="Filter cron jobs by name..."
         >
           <MultiSelect
             label="State"
@@ -282,7 +282,7 @@ function CronJobsPage() {
         getRowKey={(ct) => `${ct.namespace}/${ct.name}`}
         isLoading={isLoading}
         error={error as Error | null}
-        errorTitle="Error loading scheduled jobs"
+        errorTitle="Error loading cron jobs"
         onRetry={() => refetch()}
         sortKey={sort.key}
         sortOrder={sort.order}
@@ -291,13 +291,13 @@ function CronJobsPage() {
           setCurrentPage(1);
         }}
         serverSort={serverSort}
-        ariaLabel="Scheduled Jobs"
+        ariaLabel="Cron Jobs"
         emptyState={
           <EmptyState
             icon={<CronIcon />}
-            title="No Scheduled Jobs Found"
-            description="Scheduled jobs run AI agent jobs on a cron schedule, like daily code scans or weekly reviews."
-            action={{ label: 'Create Scheduled Job', to: '/cronjobs/create' }}
+            title="No Cron Jobs Found"
+            description="Cron jobs run AI agent jobs on a cron schedule, like daily code scans or weekly reviews."
+            action={{ label: 'Create Cron Job', to: '/cronjobs/create' }}
           />
         }
         rowActions={(ct) => (
@@ -334,8 +334,8 @@ function CronJobsPage() {
 
       <ConfirmDialog
         open={deleteTarget !== null}
-        title="Delete Scheduled Job"
-        message={`Are you sure you want to delete scheduled job "${deleteTarget?.name}"? This action cannot be undone.`}
+        title="Delete Cron Job"
+        message={`Are you sure you want to delete cron job "${deleteTarget?.name}"? This action cannot be undone.`}
         confirmLabel="Delete"
         variant="danger"
         onConfirm={handleDelete}

@@ -528,6 +528,46 @@ fn run_meta_paused_at_v15(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// Adds compaction status columns (`compact_cause`, `compact_tokens_before`,
+/// `compact_tokens_after`) to `run_meta` (migration 16) so a job or session can
+/// report its last compaction: when it happened, why (automatic / action /
+/// retry), and the token counts the engine reported when it provides them.
+fn run_meta_compact_status_v16(conn: &Connection) -> Result<()> {
+    let columns: Vec<String> = {
+        let mut stmt = conn
+            .prepare("PRAGMA table_info(run_meta)")
+            .context("Failed to inspect the run_meta table")?;
+        let rows = stmt
+            .query_map([], |row| row.get::<_, String>(1))
+            .context("Failed to read the run_meta table columns")?;
+        rows.filter_map(|r| r.ok()).collect()
+    };
+    let add = |column: &str, sql: &str| -> Result<()> {
+        if columns.iter().any(|c| c == column) {
+            return Ok(());
+        }
+        if let Err(e) = conn.execute_batch(sql) {
+            if !e.to_string().contains("duplicate column") {
+                return Err(e).context(format!("Failed to add run_meta.{column} column"));
+            }
+        }
+        Ok(())
+    };
+    add(
+        "compact_cause",
+        "ALTER TABLE run_meta ADD COLUMN compact_cause TEXT;",
+    )?;
+    add(
+        "compact_tokens_before",
+        "ALTER TABLE run_meta ADD COLUMN compact_tokens_before INTEGER;",
+    )?;
+    add(
+        "compact_tokens_after",
+        "ALTER TABLE run_meta ADD COLUMN compact_tokens_after INTEGER;",
+    )?;
+    Ok(())
+}
+
 /// Every declared migration, in application order. Append new migrations at
 /// the end (additive, ascending version); see the module docs.
 pub const MIGRATIONS: &[Migration] = &[
@@ -605,6 +645,11 @@ pub const MIGRATIONS: &[Migration] = &[
         version: 15,
         name: "run_meta paused_at column",
         apply: run_meta_paused_at_v15,
+    },
+    Migration {
+        version: 16,
+        name: "run_meta compaction status columns",
+        apply: run_meta_compact_status_v16,
     },
 ];
 

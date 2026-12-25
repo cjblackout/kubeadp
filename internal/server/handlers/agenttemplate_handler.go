@@ -331,7 +331,6 @@ func templateToResponse(tmpl *kubeadpv1alpha1.AgentTemplate) types.AgentTemplate
 	return types.AgentTemplateResponse{
 		Name:             tmpl.Name,
 		Namespace:        tmpl.Namespace,
-		AgentImage:       tmpl.Spec.AgentImage,
 		KubeadpImage:     tmpl.Spec.KubeadpImage,
 		WorkspaceDir:     tmpl.Spec.WorkspaceDir,
 		ContextsCount:    len(tmpl.Spec.Contexts),

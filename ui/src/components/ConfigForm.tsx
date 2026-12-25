@@ -143,18 +143,13 @@ export default function ConfigForm({ initial, onSuccess, onCancel }: ConfigFormP
   const [invalidYaml, setInvalidYaml] = useState<InvalidYaml>({});
 
   // Worker defaults - scalars
-  const [wdMaxParallel, setWdMaxParallel] = useState(w.maxParallel != null ? String(w.maxParallel) : '');
   const [wdGc, setWdGc] = useState(w.gcMaxAgeDays != null ? String(w.gcMaxAgeDays) : '');
   const [wdStallMinutes, setWdStallMinutes] = useState(w.stallMinutes != null ? String(w.stallMinutes) : '');
   const [wdLaunch, setWdLaunch] = useState(w.launchTimeoutSecs != null ? String(w.launchTimeoutSecs) : '');
   const [wdShutdown, setWdShutdown] = useState(w.shutdownGraceSecs != null ? String(w.shutdownGraceSecs) : '');
   const [wdDefaultModel, setWdDefaultModel] = useState(w.defaultModel ?? '');
   const [wdDefaultEffort, setWdDefaultEffort] = useState(w.defaultEffort ?? '');
-  const [wdDefaultBaseBranch, setWdDefaultBaseBranch] = useState(w.defaultBaseBranch ?? '');
-  const [wdDefaultEngine, setWdDefaultEngine] = useState<string>(w.defaultEngine ?? '');
   const [wdMaxRuntime, setWdMaxRuntime] = useState(w.maxRuntime ?? '');
-  const [wdJobsDir, setWdJobsDir] = useState(w.jobsDirName ?? '');
-  const [wdReposRoot, setWdReposRoot] = useState(w.reposRoot ?? '');
 
   // Worker defaults - stall policy
   const sp = (w.stallPolicy ?? {}) as WorkerStallPolicyInput;
@@ -280,18 +275,13 @@ export default function ConfigForm({ initial, onSuccess, onCancel }: ConfigFormP
         secretKeyRef: p.srcName.trim() ? filled({ name: p.srcName.trim(), key: text(p.srcKey), optional: p.srcOptional ? true : undefined }) : undefined,
       });
     const wd: Record<string, any> = { ...w };
-    setOrDel(wd, 'maxParallel', number(wdMaxParallel));
     setOrDel(wd, 'gcMaxAgeDays', number(wdGc));
     setOrDel(wd, 'stallMinutes', number(wdStallMinutes));
     setOrDel(wd, 'launchTimeoutSecs', number(wdLaunch));
     setOrDel(wd, 'shutdownGraceSecs', number(wdShutdown));
     setOrDel(wd, 'defaultModel', text(wdDefaultModel));
     setOrDel(wd, 'defaultEffort', text(wdDefaultEffort));
-    setOrDel(wd, 'defaultBaseBranch', text(wdDefaultBaseBranch));
-    setOrDel(wd, 'defaultEngine', text(wdDefaultEngine));
     setOrDel(wd, 'maxRuntime', text(wdMaxRuntime));
-    setOrDel(wd, 'jobsDirName', text(wdJobsDir));
-    setOrDel(wd, 'reposRoot', text(wdReposRoot));
     setObj(wd, 'stallPolicy', filled({ ...sp, enabled: triToBool(wdStallEnabled), threshold: text(wdStallThreshold), maxRetries: number(wdStallMaxRetries), backoff: text(wdStallBackoff), backoffMax: text(wdStallBackoffMax) }));
     setObj(wd, 'proxy', filled({ http: proxyValObj(wdProxyHttp), https: proxyValObj(wdProxyHttps), noProxy: proxyValObj(wdProxyNoProxy) }));
     setObj(wd, 'hindsight', filled({ ...wh, enabled: triToBool(wdHindEnabled), tag: text(wdHindTag), url: text(wdHindUrl), profile: text(wdHindProfile), autoRecall: triToBool(wdHindAutoRecall), autoRetain: triToBool(wdHindAutoRetain), turnSync: triToBool(wdHindTurnSync), apiKeySecretRef: wdHindApiName.trim() ? filled({ name: wdHindApiName.trim(), key: text(wdHindApiKey), optional: wdHindApiOptional ? true : undefined }) : undefined }));
@@ -521,17 +511,11 @@ export default function ConfigForm({ initial, onSuccess, onCancel }: ConfigFormP
       render: () => (
         <div className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            <Field label="Default Engine" help="Engine used when an Agent does not set one." htmlFor="cfg-wd-engine">
-              <Select id="cfg-wd-engine" value={wdDefaultEngine} onChange={setWdDefaultEngine} options={[{ value: '', label: 'Default' }, { value: 'opencode', label: 'opencode' }, { value: 'antigravity', label: 'antigravity' }, { value: 'claude-code', label: 'claude-code' }]} />
-            </Field>
             <Field label="Default Model" help="Model passed to jobs by default." htmlFor="cfg-wd-model">
               <input id="cfg-wd-model" type="text" value={wdDefaultModel} onChange={(e) => setWdDefaultModel(e.target.value)} placeholder="model-name" className={monoInputClass} />
             </Field>
             <Field label="Default Effort" help="Reasoning effort used by default." htmlFor="cfg-wd-effort">
               <Select id="cfg-wd-effort" value={wdDefaultEffort} onChange={setWdDefaultEffort} options={[{ value: '', label: 'Default' }, { value: 'low', label: 'low' }, { value: 'medium', label: 'medium' }, { value: 'high', label: 'high' }, { value: 'max', label: 'max' }]} />
-            </Field>
-            <Field label="Max Parallel" help="Concurrent jobs per worker (1-64)." htmlFor="cfg-wd-parallel">
-              <input id="cfg-wd-parallel" type="number" min={1} max={64} value={wdMaxParallel} onChange={(e) => setWdMaxParallel(e.target.value)} placeholder="e.g. 4" className={inputClass} />
             </Field>
             <Field label="GC Max Age Days" help="Age before completed jobs are garbage collected." htmlFor="cfg-wd-gc">
               <input id="cfg-wd-gc" type="number" min={1} value={wdGc} onChange={(e) => setWdGc(e.target.value)} placeholder="e.g. 7" className={inputClass} />
@@ -547,15 +531,6 @@ export default function ConfigForm({ initial, onSuccess, onCancel }: ConfigFormP
             </Field>
             <Field label="Shutdown Grace (s)" help="Graceful shutdown period for job processes." htmlFor="cfg-wd-shutdown">
               <input id="cfg-wd-shutdown" type="number" min={1} value={wdShutdown} onChange={(e) => setWdShutdown(e.target.value)} placeholder="e.g. 30" className={inputClass} />
-            </Field>
-            <Field label="Default Base Branch" help="Base branch for git worktrees." htmlFor="cfg-wd-base">
-              <input id="cfg-wd-base" type="text" value={wdDefaultBaseBranch} onChange={(e) => setWdDefaultBaseBranch(e.target.value)} placeholder="main" className={monoInputClass} />
-            </Field>
-            <Field label="Jobs Directory" help="Directory name for job worktrees." htmlFor="cfg-wd-jobs-dir">
-              <input id="cfg-wd-jobs-dir" type="text" value={wdJobsDir} onChange={(e) => setWdJobsDir(e.target.value)} placeholder="jobs" className={monoInputClass} />
-            </Field>
-            <Field label="Repos Root" help="Path to the bare repository cache." htmlFor="cfg-wd-repos-root">
-              <input id="cfg-wd-repos-root" type="text" value={wdReposRoot} onChange={(e) => setWdReposRoot(e.target.value)} placeholder="/var/lib/repos" className={monoInputClass} />
             </Field>
           </div>
 

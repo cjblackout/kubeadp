@@ -52,7 +52,9 @@ use crate::core::job::{compute_status, JobMetadata, JobStatus};
 
 use crate::engine::capability::{Capability, CapabilityTable};
 use crate::engine::claude_code::session_pty::ClaudePtyAdapter;
-use crate::engine::run::{ContextId, EngineEvent, ExitInfo, Run, RunId, RunKind, RunStatus};
+use crate::engine::run::{
+    Compaction, ContextId, EngineEvent, ExitInfo, Run, RunId, RunKind, RunStatus,
+};
 use crate::engine::{
     Engine, EngineCtx, EngineError, JobSpec, LaunchPlan, ResumeMode, ServerDelivery, SessionDef,
     SessionSpec, StdinMode, TurnInput,
@@ -98,12 +100,19 @@ pub struct OpenCodeEngine {
     /// unlike antigravity's PTY flow the opencode CLI has no code-submission
     /// subcommand, so the child is parked until authorized or cancelled.
     auth_slot: std::sync::Mutex<Option<OpencodeAuthFlow>>,
+    /// Job ids with a compaction in progress, so two compactions of the same
+    /// job at once answer a conflict instead of racing two serve processes.
+    compact_jobs: std::sync::Mutex<std::collections::HashSet<String>>,
 }
 
 /// How long `auth_start` waits for `opencode auth login` to print the
 /// device-code lines before failing (the CLI can spend a moment initialising
 /// its first-run dependency install).
 const OPENCODE_AUTH_URL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// How long `compact` waits for an opencode compaction to finish (the engine
+/// runs it before its next model call).
+const COMPACTION_LIMIT: std::time::Duration = std::time::Duration::from_secs(300);
 
 /// Where the parked opencode auth child's pid lives (survives the engine's
 /// in-memory slot across restarts; the pidfile is how `cancel` finds a flow
@@ -289,6 +298,7 @@ impl OpenCodeEngine {
             config,
             pty: None,
             auth_slot: std::sync::Mutex::new(None),
+            compact_jobs: std::sync::Mutex::new(Default::default()),
         }
     }
 
@@ -299,6 +309,7 @@ impl OpenCodeEngine {
             config,
             pty,
             auth_slot: std::sync::Mutex::new(None),
+            compact_jobs: std::sync::Mutex::new(Default::default()),
         }
     }
 
@@ -306,6 +317,66 @@ impl OpenCodeEngine {
         self.pty
             .as_ref()
             .ok_or_else(|| EngineError::unsupported(OPENCODE_ENGINE_ID, endpoint))
+    }
+
+    /// Compacts an ended opencode job by serving its stored conversation:
+    /// starts `opencode serve` with the exact environment a retry of the job
+    /// uses, waits for readiness, compacts the conversation, and always stops
+    /// the serve process again (also on error or on the time limit) so no
+    /// process or port is left behind. A job still running answers a conflict;
+    /// a job that never reached a conversation compacts to nothing. A second,
+    /// concurrent compaction of the same job answers a conflict.
+    async fn compact_job(&self, run: &Run) -> Result<Compaction, EngineError> {
+        {
+            let mut active = self.compact_jobs.lock().unwrap_or_else(|e| e.into_inner());
+            if !active.insert(run.id.clone()) {
+                return Err(EngineError::Conflict(format!(
+                    "a compaction of opencode job '{}' is already in progress",
+                    run.id
+                )));
+            }
+        }
+        let outcome = self.compact_job_inner(run).await;
+        self.compact_jobs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&run.id);
+        outcome
+    }
+
+    async fn compact_job_inner(&self, run: &Run) -> Result<Compaction, EngineError> {
+        // A dropped job row (or one that was never materialized) is an error,
+        // not "nothing to compact": nothing-to-compact is reserved for a job
+        // that exists but has no conversation to compress.
+        let meta = JobMetadata::load(&self.config.state_root, &run.id).map_err(|_| {
+            EngineError::NotFound {
+                run: run.id.clone(),
+            }
+        })?;
+        if compute_status(&meta, &self.config.state_root) == JobStatus::Running {
+            return Err(EngineError::Conflict(format!(
+                "opencode job '{}' is still running; wait for it to finish before compacting",
+                run.id
+            )));
+        }
+        let Some(session_id) = run.context_id.clone() else {
+            return Ok(Compaction::NothingToCompact);
+        };
+        // The serve process for the job's conversation is launched exactly as a
+        // retry of this job would be, through core::runner::sandboxed(), so it
+        // runs under the job's sandbox policy with its cleaned environment and
+        // working directory; the serve password is the only addition.
+        let port = serve::pick_free_port()
+            .map_err(|e| EngineError::Internal(format!("pick a free port: {e}")))?;
+        let password = serve::generate_password();
+        let config = self.config.clone();
+        let limit = COMPACTION_LIMIT;
+        tokio::task::spawn_blocking(move || {
+            serve::compact_job_serve(&config, &meta, port, &password, &session_id, limit)
+        })
+        .await
+        .map_err(|e| EngineError::Internal(format!("opencode compaction task failed: {e}")))?
+        .map_err(|e| EngineError::Internal(format!("opencode compaction failed: {e}")))
     }
 
     /// The process-wide config this engine runs jobs under.
@@ -470,6 +541,50 @@ impl Engine for OpenCodeEngine {
     async fn stop_session(&self, run: &Run, restart: bool) -> Result<(), EngineError> {
         let adapter = self.adapter("session.stop")?;
         adapter.stop(&run.id, restart)
+    }
+
+    async fn compact(
+        &self,
+        run: &Run,
+        instructions: Option<&str>,
+    ) -> Result<Compaction, EngineError> {
+        // opencode's own way is to compact its server-backed session: queue the
+        // session's `/compact` and wait for `session.compaction.ended`/`.failed`
+        // in the session event log. The opencode endpoint does not take per-run
+        // compaction instructions, so they are surfaced (not dropped silently)
+        // before compacting.
+        if instructions.is_some() {
+            tracing::warn!(
+                run_id = %run.id,
+                "opencode compaction ignores per-run instructions; using the engine default"
+            );
+        }
+        let Some(state) = serve::read_state(&serve::state_path(&self.config.state_root, &run.id))
+        else {
+            // No served session for this run. A session is compacted once its
+            // serve backend exists; an opencode job runs headless through the
+            // engine command layer, so its conversation is compacted by
+            // serving it (start `opencode serve` for the job, compact, stop).
+            return match run.kind {
+                RunKind::Session => Ok(Compaction::NothingToCompact),
+                RunKind::Job => self.compact_job(run).await,
+            };
+        };
+        let Some(session_id) = state.session_id.as_deref() else {
+            return Ok(Compaction::NothingToCompact);
+        };
+        // `serve::compact` polls the session event log with a blocking sleep; run
+        // it on the blocking pool so it never stalls an async worker.
+        let port = state.port;
+        let password = state.password.clone();
+        let session_id = session_id.to_string();
+        let limit = COMPACTION_LIMIT;
+        tokio::task::spawn_blocking(move || {
+            serve::compact(port, password.as_deref(), &session_id, limit)
+        })
+        .await
+        .map_err(|e| EngineError::Internal(format!("opencode compaction task failed: {e}")))?
+        .map_err(|e| EngineError::Internal(format!("opencode compaction failed: {e}")))
     }
 
     fn job_command(
@@ -1315,8 +1430,10 @@ impl Engine for OpenCodeEngine {
         // engine-aware runner provides the same start/status/retry/events
         // lifecycle over the JSON-event log) plus `workspace.*` (operates on
         // the job row / worktree, engine-independent). Session mode mirrors
-        // the antigravity live-stream PTY. `interrupt`/`pause`/`fork`/`compact`/
-        // `revert`/`todo` are emulated by the E4 layer, never 501. The A2A
+        // the antigravity live-stream PTY. `compact` is native: it is the
+        // server-backed session's own `/compact` (POST + `session.compaction`
+        // events). `interrupt`/`pause`/`fork`/`revert`/`todo` are emulated by
+        // the E4 layer, never 501. The A2A
         // inject channels are `hook`, `tool_result` and `idle_turn`,
         // carried by the harness plugin + `mcp-a2a` config (SPEC §7.14).
         let native: &[crate::engine::capability::CapEndpointKey] = &[
@@ -1329,12 +1446,12 @@ impl Engine for OpenCodeEngine {
             "job.result",
             "workspace.*",
             "a2a.inject",
+            "compact",
         ];
         let emulated: &[crate::engine::capability::CapEndpointKey] = &[
             "interrupt",
             "pause",
             "fork",
-            "compact",
             "revert",
             "todo",
             "session.start",
@@ -1965,6 +2082,7 @@ mod tests {
     use crate::orchestrate::session_log::SessionLogs;
     use crate::orchestrate::sessions_api::SessionsApiState;
     use crate::orchestrate::state::{SessionState, SessionStatus, SupervisorState};
+    use std::io::{Read, Write};
     use std::sync::Mutex;
 
     #[test]
@@ -1975,6 +2093,116 @@ mod tests {
             "opencode reads stdin until EOF and must not use live stdin"
         );
         assert_eq!(engine.id(), "opencode");
+    }
+
+    #[tokio::test]
+    async fn compact_with_an_absent_job_row_answers_nothing_to_compact() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = Config {
+            state_root: dir.path().to_path_buf(),
+            ..Config::default()
+        };
+        let engine = OpenCodeEngine::new(Arc::new(config));
+        // A job run whose row is gone answers NotFound (a missing job is an
+        // error, not "nothing to compact").
+        let run = Run::new("job-1", RunKind::Job, dir.path().join("w"));
+        let err = engine.compact(&run, None).await.unwrap_err();
+        assert!(
+            matches!(err, EngineError::NotFound { .. }),
+            "expected NotFound for an absent job row, got {err:?}"
+        );
+        // A session with no serve backend yet is nothing to compact.
+        let run = Run::new("sess-1", RunKind::Session, dir.path().join("w"));
+        let outcome = engine.compact(&run, None).await.unwrap();
+        assert_eq!(outcome, Compaction::NothingToCompact);
+    }
+
+    #[tokio::test]
+    async fn a_second_compaction_of_the_same_job_answers_conflict() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = Config {
+            state_root: dir.path().to_path_buf(),
+            ..Config::default()
+        };
+        let engine = OpenCodeEngine::new(Arc::new(config));
+        let run = Run::new("job-1", RunKind::Job, dir.path().join("w"));
+
+        // Order A: a compaction of this job is already in progress (its id is
+        // in the per-job set, which a live compaction holds for its whole
+        // lifetime) -- a second one must be refused with a conflict that names
+        // the job and the reason, so exactly one serve process writes the
+        // conversation.
+        engine
+            .compact_jobs
+            .lock()
+            .unwrap()
+            .insert("job-1".to_string());
+        let err = engine.compact_job(&run).await.unwrap_err();
+        assert!(
+            matches!(&err, EngineError::Conflict(msg) if msg.contains("job-1") && msg.contains("already in progress")),
+            "a second compaction while one runs must be a conflict, got {err:?}"
+        );
+
+        // Order B: once the first compaction has finished (its id was removed
+        // from the set), a new compaction proceeds past the lock and reaches
+        // the job row -- here an absent row, so NotFound, not a conflict.
+        engine.compact_jobs.lock().unwrap().remove("job-1");
+        let err = engine.compact_job(&run).await.unwrap_err();
+        assert!(
+            matches!(err, EngineError::NotFound { .. }),
+            "after release a compaction must proceed past the lock, got {err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn compact_compacts_a_run_via_its_serve_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let sock = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = sock.local_addr().unwrap().port();
+        let answers: Vec<String> = vec![
+            // POST /compact answers the id of the compaction message.
+            "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{\"data\":{\"id\":\"msg_1\",\"sessionID\":\"ses_abc\",\"type\":\"compaction\",\"payload\":{},\"delivery\":\"steer\"}}"
+                .to_string(),
+            // The message list shows the compaction completed, with the input
+            // token count (the context size before the compaction).
+            "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{\"data\":[{\"type\":\"compaction\",\"id\":\"msg_1\",\"status\":\"completed\",\"tokens\":{\"input\":300}}]}"
+                .to_string(),
+        ];
+        std::thread::spawn(move || {
+            for answer in answers {
+                let Ok((mut s, _)) = sock.accept() else {
+                    return;
+                };
+                let mut buf = [0u8; 4096];
+                let _ = s.read(&mut buf);
+                let _ = s.write_all(answer.as_bytes());
+            }
+        });
+
+        let config = Config {
+            state_root: dir.path().to_path_buf(),
+            ..Config::default()
+        };
+        let engine = OpenCodeEngine::new(Arc::new(config));
+        let run = Run::new("sess-x", RunKind::Session, dir.path().join("w"));
+        crate::engine::opencode::serve::write_state(
+            &crate::engine::opencode::serve::state_path(&engine.config.state_root, "sess-x"),
+            &crate::engine::opencode::serve::ServeState {
+                port,
+                session_id: Some("ses_abc".to_string()),
+                password: None,
+                ready: true,
+            },
+        )
+        .unwrap();
+        let outcome = engine.compact(&run, None).await.unwrap();
+        assert_eq!(
+            outcome,
+            Compaction::Done {
+                tokens_before: Some(300),
+                tokens_after: None,
+            }
+        );
     }
 
     #[test]

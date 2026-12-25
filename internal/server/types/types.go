@@ -4,10 +4,12 @@
 package types
 
 import (
+	"encoding/json"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	"github.com/cjblackout/kubeadp/internal/features"
@@ -37,6 +39,7 @@ type AgentSessionResponse struct {
 	Generation       int64                         `json:"generation,omitempty"`
 	Access           *kubeadpv1alpha1.AccessSpec   `json:"access,omitempty"`
 	AccessStatus     *kubeadpv1alpha1.AccessStatus `json:"accessStatus,omitempty"`
+	Share            *ShareStatusInfo              `json:"share,omitempty"`
 	Spec             *AgentSessionSpecResponse     `json:"spec,omitempty"`
 	// RawSpec is the stored spec so a form can carry along the fields it does not show.
 	RawSpec *kubeadpv1alpha1.AgentSessionSpec `json:"rawSpec,omitempty"`
@@ -46,27 +49,26 @@ type AgentSessionResponse struct {
 // (the "Config" view). It mirrors kubeadpv1alpha1.AgentSessionSpec without
 // the k8s types.
 type AgentSessionSpecResponse struct {
-	AgentRef             string   `json:"agentRef"`
-	Project              string   `json:"project,omitempty"`
-	RepoURL              string   `json:"repoURL,omitempty"`
-	RepoRef              string   `json:"repoRef,omitempty"`
-	SessionID            string   `json:"sessionID,omitempty"`
-	RemoteName           string   `json:"remoteName,omitempty"`
-	ClaudeArgs           []string `json:"claudeArgs,omitempty"`
-	InstructionsName     string   `json:"instructionsName,omitempty"`
-	InstructionsKey      string   `json:"instructionsKey,omitempty"`
-	Sandbox              *bool    `json:"sandbox,omitempty"`
-	GrantsServiceAccount bool     `json:"grantsServiceAccount,omitempty"`
-	GrantsROPaths        []string `json:"grantsROPaths,omitempty"`
-	GrantsRWPaths        []string `json:"grantsRWPaths,omitempty"`
-	GrantsEnv            []string `json:"grantsEnv,omitempty"`
-	ReadinessPollSecs    *int32   `json:"readinessPollSecs,omitempty"`
-	HangTimeoutSecs      *int32   `json:"hangTimeoutSecs,omitempty"`
-	KillGraceSecs        *int32   `json:"killGraceSecs,omitempty"`
-	MaxCrashes           *int32   `json:"maxCrashes,omitempty"`
-	CrashWindowSecs      *int32   `json:"crashWindowSecs,omitempty"`
-	FailedCooldownSecs   *int32   `json:"failedCooldownSecs,omitempty"`
-	Suspended            bool     `json:"suspended"`
+	AgentRef           string   `json:"agentRef"`
+	Project            string   `json:"project,omitempty"`
+	RepoURL            string   `json:"repoURL,omitempty"`
+	RepoRef            string   `json:"repoRef,omitempty"`
+	SessionID          string   `json:"sessionID,omitempty"`
+	RemoteName         string   `json:"remoteName,omitempty"`
+	ClaudeArgs         []string `json:"claudeArgs,omitempty"`
+	InstructionsName   string   `json:"instructionsName,omitempty"`
+	InstructionsKey    string   `json:"instructionsKey,omitempty"`
+	Sandbox            *bool    `json:"sandbox,omitempty"`
+	GrantsROPaths      []string `json:"grantsROPaths,omitempty"`
+	GrantsRWPaths      []string `json:"grantsRWPaths,omitempty"`
+	GrantsEnv          []string `json:"grantsEnv,omitempty"`
+	ReadinessPollSecs  *int32   `json:"readinessPollSecs,omitempty"`
+	HangTimeoutSecs    *int32   `json:"hangTimeoutSecs,omitempty"`
+	KillGraceSecs      *int32   `json:"killGraceSecs,omitempty"`
+	MaxCrashes         *int32   `json:"maxCrashes,omitempty"`
+	CrashWindowSecs    *int32   `json:"crashWindowSecs,omitempty"`
+	FailedCooldownSecs *int32   `json:"failedCooldownSecs,omitempty"`
+	Suspended          bool     `json:"suspended"`
 }
 
 // AgentSessionListResponse represents a list of AgentSessions.
@@ -353,12 +355,6 @@ type HindsightInfo struct {
 	TurnSync *bool  `json:"turnSync,omitempty"`
 }
 
-// WebTerminalConfig represents the authenticated ttyd web terminal configuration.
-type WebTerminalConfig struct {
-	Enabled *bool `json:"enabled,omitempty"`
-	Port    int32 `json:"port,omitempty"`
-}
-
 // JobResponse represents a job in API responses
 type JobResponse struct {
 	Name           string                           `json:"name"`
@@ -510,7 +506,6 @@ type AgentResponse struct {
 	TeamRef            *AgentReference                     `json:"teamRef,omitempty"`
 	Projects           []kubeadpv1alpha1.ProjectReference  `json:"projects,omitempty"`
 	KubeadpImage       string                              `json:"kubeadpImage,omitempty"`
-	AgentImage         string                              `json:"agentImage,omitempty"`
 	WorkspaceDir       string                              `json:"workspaceDir,omitempty"`
 	ContextsCount      int                                 `json:"contextsCount"`
 	CredentialsCount   int                                 `json:"credentialsCount"`
@@ -531,14 +526,12 @@ type AgentResponse struct {
 	Features           map[string]features.FeatureState    `json:"features,omitempty"`
 	Standby            *StandbyInfo                        `json:"standby,omitempty"`
 	UpdatePolicy       *UpdatePolicyInfo                   `json:"updatePolicy,omitempty"`
-	Share              *ShareStatusInfo                    `json:"share,omitempty"`
 	Conditions         []Condition                         `json:"conditions,omitempty"`
 	ServerStatus       *ServerStatusInfo                   `json:"serverStatus,omitempty"`
 	Engine             *kubeadpv1alpha1.AgentEngine        `json:"engine,omitempty"`
 	EngineSource       string                              `json:"engineSource,omitempty"`
 	Role               *kubeadpv1alpha1.AgentRole          `json:"role,omitempty"`
 	Worker             *kubeadpv1alpha1.WorkerConfig       `json:"worker,omitempty"`
-	WebTerminal        *WebTerminalConfig                  `json:"webTerminal,omitempty"`
 	WorkerStatus       *kubeadpv1alpha1.WorkerStatus       `json:"workerStatus,omitempty"`
 	Orchestrator       *kubeadpv1alpha1.OrchestratorConfig `json:"orchestrator,omitempty"`
 	OrchestratorStatus *kubeadpv1alpha1.OrchestratorStatus `json:"orchestratorStatus,omitempty"`
@@ -546,8 +539,6 @@ type AgentResponse struct {
 	Persistence        *kubeadpv1alpha1.PersistenceConfig  `json:"persistence,omitempty"`
 	ResourceVersion    string                              `json:"resourceVersion,omitempty"`
 	Generation         int64                               `json:"generation,omitempty"`
-	Access             *kubeadpv1alpha1.AccessSpec         `json:"access,omitempty"`
-	AccessStatus       *kubeadpv1alpha1.AccessStatus       `json:"accessStatus,omitempty"`
 	// Inherited lists what the Agent takes from its template and the platform defaults.
 	Inherited []kubeadpv1alpha1.InheritedValue `json:"inherited,omitempty"`
 	PodSpec   *kubeadpv1alpha1.AgentPodSpec    `json:"podSpec,omitempty"`
@@ -559,7 +550,6 @@ type AgentResponse struct {
 type AgentTemplateResponse struct {
 	Name             string                          `json:"name"`
 	Namespace        string                          `json:"namespace"`
-	AgentImage       string                          `json:"agentImage,omitempty"`
 	KubeadpImage     string                          `json:"kubeadpImage,omitempty"`
 	WorkspaceDir     string                          `json:"workspaceDir,omitempty"`
 	ContextsCount    int                             `json:"contextsCount"`
@@ -966,35 +956,39 @@ type CronJobListResponse struct {
 	Pagination *Pagination       `json:"pagination,omitempty"`
 }
 
-// ShareTokenResponse is returned by GET /agents/{name}/share with the actual token value
+// ShareTokenResponse is returned by GET /agentsessions/{name}/share with the actual token value.
 type ShareTokenResponse struct {
 	Enabled    bool       `json:"enabled"`
 	Active     bool       `json:"active"`
+	ReadOnly   bool       `json:"readOnly"`
 	Token      string     `json:"token,omitempty"`
 	Path       string     `json:"path,omitempty"`
 	ExpiresAt  *time.Time `json:"expiresAt,omitempty"`
 	AllowedIPs []string   `json:"allowedIPs,omitempty"`
 }
 
-// UpdateShareRequest is the request body for POST /agents/{name}/share
+// UpdateShareRequest is the request body for POST /agentsessions/{name}/share.
 type UpdateShareRequest struct {
 	Enabled    bool     `json:"enabled"`
-	ExpiresIn  string   `json:"expiresIn,omitempty"` // Go duration string (e.g., "24h")
+	ReadOnly   *bool    `json:"readOnly,omitempty"`
+	ExpiresIn  string   `json:"expiresIn,omitempty"` // Go duration string (e.g., "24h"); "0" removes the expiry, empty keeps it
 	AllowedIPs []string `json:"allowedIPs,omitempty"`
 }
 
-// ShareInfoResponse represents agent info returned for share link pages
+// ShareInfoResponse represents session info returned for share link pages.
 type ShareInfoResponse struct {
-	AgentName string  `json:"agentName"`
-	Namespace string  `json:"namespace"`
-	Profile   string  `json:"profile,omitempty"`
-	ExpiresAt *string `json:"expiresAt,omitempty"`
+	SessionName string  `json:"sessionName"`
+	AgentName   string  `json:"agentName"`
+	Namespace   string  `json:"namespace"`
+	ReadOnly    bool    `json:"readOnly"`
+	ExpiresAt   *string `json:"expiresAt,omitempty"`
 }
 
-// ShareStatusInfo represents share configuration in API responses
+// ShareStatusInfo represents share configuration in API responses.
 type ShareStatusInfo struct {
 	Enabled    bool       `json:"enabled"`
 	Active     bool       `json:"active"`
+	ReadOnly   bool       `json:"readOnly"`
 	SecretName string     `json:"secretName,omitempty"`
 	URL        string     `json:"url,omitempty"`
 	ExpiresAt  *time.Time `json:"expiresAt,omitempty"`
@@ -1098,8 +1092,81 @@ type AccessDiscoveryResponse struct {
 	Groups []AccessAPIGroup `json:"groups"`
 }
 
-// UpdateAccessRequest replaces access settings on an Agent, AgentSession or Job.
+// UpdateAccessRequest replaces access settings on an AgentSession or Job.
 type UpdateAccessRequest struct {
 	Access     *kubeadpv1alpha1.AccessSpec `json:"access"`
 	Generation *int64                      `json:"generation"`
+}
+
+// RoleUser names one kubeadp object (session, job or cronjob) whose access
+// spec binds the role.
+type RoleUser struct {
+	Kind      string `json:"kind"`
+	Name      string `json:"name"`
+	Namespace string `json:"namespace,omitempty"`
+}
+
+// RoleItem is one Role or ClusterRole as presented by the console roles page.
+// It carries the raw object (for the Raw view) plus console-oriented fields.
+type RoleItem struct {
+	Kind      string              `json:"kind"`
+	Name      string              `json:"name"`
+	Namespace string              `json:"namespace,omitempty"`
+	Scope     string              `json:"scope"`
+	System    bool                `json:"system"`
+	Rules     []rbacv1.PolicyRule `json:"rules"`
+	// AvailableForAccess reports whether the operator may bind the role: the
+	// API server answers a SubjectAccessReview (verb bind) for the controller
+	// ServiceAccount, so both a release created here and one granted by the
+	// installation (Helm grantableRoles) show as available. It is null when the
+	// review failed, in which case AvailableError carries the reason.
+	AvailableForAccess *bool  `json:"availableForAccess"`
+	AvailableError     string `json:"availableError,omitempty"`
+	// ReleasedHere reports whether kubeadp itself created the grant. Only such
+	// a release can be switched off from the console; one granted by the
+	// installation cannot.
+	ReleasedHere bool       `json:"releasedHere"`
+	UsedBy       []RoleUser `json:"usedBy,omitempty"`
+	// UsedByIncomplete reports that the UsedBy list was assembled from what the
+	// caller may list, so it may leave out objects the caller cannot see.
+	UsedByIncomplete  bool            `json:"usedByIncomplete,omitempty"`
+	CreationTimestamp metav1.Time     `json:"creationTimestamp"`
+	ResourceVersion   string          `json:"resourceVersion"`
+	Object            json.RawMessage `json:"object"`
+}
+
+// ListRolesResponse is the response of the roles and cluster roles list
+// endpoints.
+type ListRolesResponse struct {
+	Items []RoleItem `json:"items"`
+}
+
+// RoleWriteResponse is the create/update response. Item is the role as it now
+// stands; when the role was saved but making it available for access failed,
+// Warning carries the failure and Item reflects the actual available state.
+type RoleWriteResponse struct {
+	Item    RoleItem `json:"item"`
+	Warning string   `json:"warning,omitempty"`
+}
+
+// RoleRequest is the create/update body for a Role or ClusterRole. The rules
+// replace the role's entire rule set; resourceVersion must match for updates
+// (the server answers 409 Conflict otherwise). AvailableForAccess makes the
+// operator able to grant the role once the write succeeds.
+type RoleRequest struct {
+	// Name is the object name. Required for create (the collection route carries
+	// no name); ignored for update (the name comes from the URL).
+	Name  string              `json:"name,omitempty"`
+	Rules []rbacv1.PolicyRule `json:"rules,omitempty"`
+	// AvailableForAccess makes the operator able to grant the role once the
+	// write succeeds. When nil the release is left untouched (a plain rule edit
+	// never switches a release off).
+	AvailableForAccess *bool  `json:"availableForAccess"`
+	ResourceVersion    string `json:"resourceVersion,omitempty"`
+}
+
+// SetRoleAvailableRequest toggles the 'Available for Access' switch on a Role
+// or ClusterRole.
+type SetRoleAvailableRequest struct {
+	Available bool `json:"available"`
 }

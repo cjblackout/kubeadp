@@ -73,7 +73,7 @@ export const NAV_SECTIONS: NavSection[] = [
       },
       {
         to: '/cronjobs',
-        label: 'Scheduled Jobs',
+        label: 'Cron Jobs',
         matchPrefix: '/cronjobs/',
         icon: (
           <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">

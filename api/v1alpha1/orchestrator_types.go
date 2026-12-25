@@ -49,21 +49,6 @@ type OrchestratorA2AConfig struct {
 	Labels map[string]string `json:"labels,omitempty"`
 }
 
-// OrchestratorWebTerminalConfig exposes a ttyd web terminal (opt-in).
-type OrchestratorWebTerminalConfig struct {
-	// Enabled starts ttyd next to the orchestrator and exposes it on the Agent Service.
-	// Requires a ttyd binary in the image (the kubeadp-agent image ships one).
-	// +optional
-	Enabled bool `json:"enabled,omitempty"`
-
-	// Port is the ttyd listen port (default 8443).
-	// +optional
-	// +kubebuilder:default=8443
-	// +kubebuilder:validation:Minimum=1
-	// +kubebuilder:validation:Maximum=65535
-	Port int32 `json:"port,omitempty"`
-}
-
 // OrchestratorPreviewConfig exposes a port range of the pod on a second Service
 // named <agent>-preview.
 // +kubebuilder:validation:XValidation:rule="self.portEnd >= self.portStart",message="portEnd must be >= portStart"
@@ -121,20 +106,6 @@ type OrchestratorSupervisor struct {
 	// +optional
 	// +kubebuilder:validation:MaxLength=1024
 	ClaudeSessionArgs string `json:"claudeSessionArgs,omitempty"`
-
-	// LegacySessionPrefix is the session prefix generated sessions used before
-	// the current derivation (CLAUDE_LEGACY_SESSION_PREFIX). When set, a
-	// workspace that stored transcripts or state under it keeps its old session
-	// id and remote prefix; new workspaces use the current derivation.
-	// +optional
-	// +kubebuilder:validation:MaxLength=256
-	LegacySessionPrefix string `json:"legacySessionPrefix,omitempty"`
-
-	// ClaudeConfigDir is the base Claude configuration directory.
-	// +optional
-	// +kubebuilder:validation:MaxLength=4096
-	// +kubebuilder:validation:XValidation:rule="self.startsWith('/') && !self.contains('..')",message="claudeConfigDir must be an absolute path without .."
-	ClaudeConfigDir string `json:"claudeConfigDir,omitempty"`
 }
 
 // OrchestratorConfig configures an orchestrator Agent (spec.role=orchestrator).
@@ -144,10 +115,6 @@ type OrchestratorConfig struct {
 	// A2A configures the agent-to-agent surface and the orchestrator listen port.
 	// +optional
 	A2A *OrchestratorA2AConfig `json:"a2a,omitempty"`
-
-	// WebTerminal exposes a ttyd terminal (opt-in).
-	// +optional
-	WebTerminal *OrchestratorWebTerminalConfig `json:"webTerminal,omitempty"`
 
 	// Preview exposes a port range on the Service <agent>-preview.
 	// +optional

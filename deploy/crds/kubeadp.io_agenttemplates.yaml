@@ -55,20 +55,6 @@ spec:
           spec:
             description: Spec defines the template configuration
             properties:
-              agentImage:
-                description: |-
-                  AgentImage specifies the OpenCode init container image.
-
-                  Deprecated: ignored. The kubeadp-agent image bundles the opencode CLI
-                  engine, so no separate opencode init container image is
-                  used any more. Kept for CRD compatibility.
-                type: string
-              attachImage:
-                description: |-
-                  AttachImage specifies the lightweight image used for --attach Pods.
-
-                  Deprecated: ignored. Kept for CRD compatibility.
-                type: string
               caBundle:
                 description: CABundle configures custom CA certificates for TLS verification.
                 properties:
@@ -109,13 +95,6 @@ spec:
                   rule: has(self.configMapRef) || has(self.secretRef)
                 - message: only one of configMapRef or secretRef can be specified
                   rule: '!(has(self.configMapRef) && has(self.secretRef))'
-              command:
-                description: |-
-                  Deprecated: ignored. The kubeadp-agent of the image starts the engine. Kept for CRD
-                  compatibility.
-                items:
-                  type: string
-                type: array
               config:
                 description: |-
                   Config provides OpenCode configuration as an inline object.
@@ -553,6 +532,28 @@ spec:
                   Engine is the engine of every Agent of this template. An Agent that names another one is
                   refused. Without it the template is for the default engine.
                 type: string
+              engineTerms:
+                description: |-
+                  EngineTerms declares default engine terms acceptance and data-sharing
+                  settings for Agents of this template. The Agent's own engineTerms wins
+                  when set. kubeadp never accepts terms itself.
+                properties:
+                  accepted:
+                    default: false
+                    description: |-
+                      Accepted declares that the administrator has accepted the terms of service
+                      of the engine. Defaults to false; kubeadp never sets this to true.
+                    type: boolean
+                  dataSharing:
+                    default: false
+                    description: |-
+                      DataSharing controls whether the engine may share usage data or telemetry
+                      with the provider where the engine offers a supported setting.
+                      Defaults to false.
+                    type: boolean
+                required:
+                - accepted
+                type: object
               extraPorts:
                 description: ExtraPorts defines additional ports to expose on the
                   Agent's Service and Deployment.
@@ -793,15 +794,6 @@ spec:
                   supervisor:
                     description: Supervisor holds the global supervisor options.
                     properties:
-                      claudeConfigDir:
-                        description: ClaudeConfigDir is the base Claude configuration
-                          directory.
-                        maxLength: 4096
-                        type: string
-                        x-kubernetes-validations:
-                        - message: claudeConfigDir must be an absolute path without
-                            ..
-                          rule: self.startsWith('/') && !self.contains('..')
                       claudeSessionArgs:
                         description: |-
                           ClaudeSessionArgs are extra arguments appended to every session invocation
@@ -818,14 +810,6 @@ spec:
                         format: int32
                         minimum: 1
                         type: integer
-                      legacySessionPrefix:
-                        description: |-
-                          LegacySessionPrefix is the session prefix generated sessions used before
-                          the current derivation (CLAUDE_LEGACY_SESSION_PREFIX). When set, a
-                          workspace that stored transcripts or state under it keeps its old session
-                          id and remote prefix; new workspaces use the current derivation.
-                        maxLength: 256
-                        type: string
                       shutdownGraceSecs:
                         description: ShutdownGraceSecs is the grace before SIGKILL
                           on supervisor shutdown.
@@ -839,22 +823,6 @@ spec:
                         minimum: 1
                         type: integer
                     type: object
-                  webTerminal:
-                    description: WebTerminal exposes a ttyd terminal (opt-in).
-                    properties:
-                      enabled:
-                        description: |-
-                          Enabled starts ttyd next to the orchestrator and exposes it on the Agent Service.
-                          Requires a ttyd binary in the image (the kubeadp-agent image ships one).
-                        type: boolean
-                      port:
-                        default: 8443
-                        description: Port is the ttyd listen port (default 8443).
-                        format: int32
-                        maximum: 65535
-                        minimum: 1
-                        type: integer
-                    type: object
                 type: object
               persistence:
                 description: |-
@@ -865,6 +833,8 @@ spec:
                     description: |-
                       DeletionPolicy controls what happens to the Agent's persistent volumes when the
                       Agent is deleted. Defaults to "Delete".
+                      Deprecated: use Sessions.DeletionPolicy and Workspace.DeletionPolicy instead.
+                      Still used as the fallback for any volume that does not set its own DeletionPolicy.
                     enum:
                     - Delete
                     - Retain
@@ -873,6 +843,14 @@ spec:
                     description: Sessions configures the PVC for OpenCode/worker session
                       data (state, SQLite DB).
                     properties:
+                      deletionPolicy:
+                        description: |-
+                          DeletionPolicy controls what happens to this volume's PVC when the Agent is
+                          deleted. Falls back to PersistenceConfig.DeletionPolicy, then "Delete".
+                        enum:
+                        - Delete
+                        - Retain
+                        type: string
                       size:
                         description: |-
                           Size of the PVC.
@@ -892,6 +870,14 @@ spec:
                   workspace:
                     description: Workspace configures the PVC for the workspace directory.
                     properties:
+                      deletionPolicy:
+                        description: |-
+                          DeletionPolicy controls what happens to this volume's PVC when the Agent is
+                          deleted. Falls back to PersistenceConfig.DeletionPolicy, then "Delete".
+                        enum:
+                        - Delete
+                        - Retain
+                        type: string
                       size:
                         description: |-
                           Size of the PVC.
@@ -6100,22 +6086,6 @@ spec:
                     pattern: ^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
                     type: string
                 type: object
-              webTerminal:
-                description: 'WebTerminal configures the authenticated ttyd web terminal
-                  (default: enabled on port 8443).'
-                properties:
-                  enabled:
-                    description: 'Enabled controls whether ttyd is started in the
-                      Agent pod (default: true).'
-                    type: boolean
-                  port:
-                    default: 8443
-                    description: 'Port is the TCP port ttyd listens on (default: 8443).'
-                    format: int32
-                    maximum: 65535
-                    minimum: 1
-                    type: integer
-                type: object
               worker:
                 description: Worker configures default worker daemon settings for
                   Agents using this template.
@@ -6179,29 +6149,10 @@ spec:
                           Maps to [worker] a2a_mcp_enabled / AGENT_RUN_A2A_MCP_ENABLED.
                         type: boolean
                     type: object
-                  defaultBaseBranch:
-                    description: |-
-                      DefaultBaseBranch specifies default base branch for git worktrees.
-                      Maps to [worker] default_base_branch / AGENT_RUN_DEFAULT_BASE_BRANCH.
-                    type: string
                   defaultEffort:
                     description: |-
                       DefaultEffort specifies default reasoning effort.
                       Maps to [worker] default_effort / AGENT_RUN_DEFAULT_EFFORT.
-                    type: string
-                  defaultEngine:
-                    allOf:
-                    - enum:
-                      - opencode
-                      - antigravity
-                      - claude-code
-                    - enum:
-                      - opencode
-                      - antigravity
-                      - claude-code
-                    description: |-
-                      DefaultEngine specifies default engine.
-                      Maps to [worker] default_engine / AGENT_RUN_DEFAULT_ENGINE.
                     type: string
                   defaultModel:
                     description: |-
@@ -6281,24 +6232,11 @@ spec:
                           Maps to [worker] hindsight_url / AGENT_RUN_HINDSIGHT_URL.
                         type: string
                     type: object
-                  jobsDirName:
-                    description: |-
-                      JobsDirName specifies directory name for job worktrees under workspace root.
-                      Maps to [worker] jobs_dir_name / AGENT_RUN_JOBS_DIR_NAME.
-                    type: string
                   launchTimeoutSecs:
                     description: |-
                       LaunchTimeoutSecs specifies timeout in seconds for agent process launch.
                       Maps to [worker] launch_timeout_secs / AGENT_RUN_LAUNCH_TIMEOUT_SECS.
                     format: int32
-                    minimum: 1
-                    type: integer
-                  maxParallel:
-                    description: |-
-                      MaxParallel limits concurrent jobs on this worker.
-                      Maps to [worker] max_parallel / AGENT_RUN_MAX_PARALLEL.
-                    format: int32
-                    maximum: 64
                     minimum: 1
                     type: integer
                   maxRuntime:
@@ -6442,11 +6380,6 @@ spec:
                           Maps to [worker] remote_control / AGENT_RUN_REMOTE_CONTROL.
                         type: boolean
                     type: object
-                  reposRoot:
-                    description: |-
-                      ReposRoot specifies path to bare repository cache.
-                      Maps to [worker] repos_root / AGENT_RUN_REPOS_ROOT.
-                    type: string
                   sandbox:
                     description: Sandbox defines sandbox read-only paths and allowed
                       environment variables.
@@ -6614,10 +6547,6 @@ spec:
         - spec
         type: object
         x-kubernetes-validations:
-        - message: spec.engine must match spec.worker.defaultEngine when both are
-            set
-          rule: '!has(self.spec.engine) || !has(self.spec.worker) || !has(self.spec.worker.defaultEngine)
-            || self.spec.engine == self.spec.worker.defaultEngine'
         - message: spec.orchestrator requires spec.role=orchestrator
           rule: '!has(self.spec.orchestrator) || self.spec.role == ''orchestrator'''
         - message: spec.worker is not allowed when spec.role=orchestrator

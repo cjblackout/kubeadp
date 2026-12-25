@@ -439,9 +439,7 @@ spec:
   workspaceDir: /workspace
   engine: opencode
   config: $(mock_config)
-  maxConcurrentJobs: 2
-  worker:
-    maxParallel: 1
+  maxConcurrentJobs: 1
   podSpec:
     resources:
       requests:
@@ -728,6 +726,121 @@ EOF
   assert_http_status "200" "resume paused job" || return 1
 
   wait_job_phase "$name" "Completed" 120 || return 1
+}
+
+# Reading the mock model's recorded requests (used by the compaction cases).
+mock_reqs() {
+  kctl -n "$STRESS_NS" exec deploy/mock-llm -- cat /tmp/reqs.jsonl 2>/dev/null || true
+}
+
+# An OpenCode job compacted through the REST action shrinks the context: the
+# next model request (the summary request the engine makes while compacting)
+# carries fewer messages and bytes than the largest request before it.
+case_jobs_36_opencode_compact_makes_the_next_request_smaller() {
+  cleanup_init
+  trap cleanup_run RETURN
+  local name="stress-job-compact-small"
+  cleanup_k8s jobs.kubeadp.io "$name" "$STRESS_NS"
+  ensure_mock_llm && ensure_worker_agent "stress-worker" || return $?
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Job
+metadata:
+  name: ${name}
+spec:
+  agentRef:
+    name: stress-worker
+  project: stress-worker
+  model: mock/mock-model
+  description: 'RUN: echo one && echo two && echo three'
+EOF
+  wait_job_phase "$name" "Completed" 180 || return 1
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then
+    return 0
+  fi
+
+  local before largest_bytes=0 largest_msgs=0
+  before="$(mock_reqs)"
+  largest_bytes="$(printf '%s\n' "$before" | python3 -c '
+import sys,json
+rows=[json.loads(l) for l in sys.stdin if l.strip()]
+r=[x for x in rows if not x.get("is_compact_summary")]
+print(max((x["bytes"] for x in r), default=0))
+')"
+  largest_msgs="$(printf '%s\n' "$before" | python3 -c '
+import sys,json
+rows=[json.loads(l) for l in sys.stdin if l.strip()]
+r=[x for x in rows if not x.get("is_compact_summary")]
+print(max((x["msgs"] for x in r), default=0))
+')"
+  assert_ne "0" "$largest_bytes" "the mock must have seen the job's model requests" || return 1
+
+  rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/jobs/${name}/compact" ''
+  assert_http_in "200 202" "POST compact on an OpenCode job" || return 1
+
+  local summary_bytes="" summary_msgs="" row found=0
+  for _ in $(seq 1 90); do
+    row="$(mock_reqs)"
+    summary_bytes="$(printf '%s\n' "$row" | python3 -c '
+import sys,json
+rows=[json.loads(l) for l in sys.stdin if l.strip()]
+s=[x for x in rows if x.get("is_compact_summary")]
+print(s[-1]["bytes"] if s else "")
+')"
+    if [[ -n "$summary_bytes" ]]; then
+      summary_msgs="$(printf '%s\n' "$row" | python3 -c '
+import sys,json
+rows=[json.loads(l) for l in sys.stdin if l.strip()]
+s=[x for x in rows if x.get("is_compact_summary")]
+print(s[-1]["msgs"] if s else "")
+')"
+      found=1
+      break
+    fi
+    sleep 2
+  done
+  assert_eq "1" "$found" "the OpenCode compaction must ask the model to write a summary" || return 1
+  if [[ "$summary_bytes" -ge "$largest_bytes" || "$summary_msgs" -ge "$largest_msgs" ]]; then
+    echo "expected the compacted request to be smaller (bytes ${summary_bytes}<${largest_bytes}, msgs ${summary_msgs}<${largest_msgs})" >&2
+    return 1
+  fi
+}
+
+# A compaction is reported as failed, with the program's own text, when the
+# summary the model returns does not match what the engine requires.
+case_jobs_37_opencode_compact_failure_reports_the_program_text() {
+  cleanup_init
+  trap cleanup_run RETURN
+  local name="stress-job-compact-fail"
+  cleanup_k8s jobs.kubeadp.io "$name" "$STRESS_NS"
+  ensure_mock_llm && ensure_worker_agent "stress-worker" || return $?
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Job
+metadata:
+  name: ${name}
+spec:
+  agentRef:
+    name: stress-worker
+  project: stress-worker
+  model: mock/mock-model
+  description: 'RUN: echo one && echo two WRONG_SUMMARY'
+EOF
+  wait_job_phase "$name" "Completed" 180 || return 1
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then
+    return 0
+  fi
+
+  # The WRONG_SUMMARY marker travels in the conversation into the compaction
+  # summary request, so the mock answers with a short body and the engine
+  # reports the compaction as failed with its own message (not a 2xx).
+  rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/jobs/${name}/compact" ''
+  if [[ "$REST_STATUS" == 2* ]]; then
+    echo "expected the OpenCode compaction to fail when the summary is wrong, got ${REST_STATUS} ${REST_BODY}" >&2
+    return 1
+  fi
+  assert_contains "$REST_BODY" "did not match" \
+    "the compaction failure must carry the program's text" || return 1
 }
 
 # A Job must name a Project (spec.project) attached to its Agent. Missing it is

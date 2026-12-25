@@ -1496,7 +1496,7 @@ JSON, snake_case keys, no renames; unknown keys are a hard parse error
 | `env_allow` | globs | `["PATH","HOME","LANG","TERM","SSL_CERT_FILE","REQUESTS_CA_BUNDLE","NODE_USE_SYSTEM_CA","A2A_*","KUBEADP_JOBSET_ID","KUBEADP_JOBSET_CREDENTIALS_FILE","KUBEADP_JOBSET_EPOCH","KUBEADP_SANDBOX_HOME","KUBEADP_A2A_LOCAL_SOCKET","KUBEADP_A2A_INBOX_DIR","KUBEADP_A2A_INBOX_TOKEN","KUBEADP_A2A_INBOX_URL","KUBEADP_A2A_ECHO","KUBEADP_SELF_AGENT_ID"]` | env filter (only allowlist; anything else dropped); exact or trailing `*`. Hard-denies operator tokens (`KUBEADP_API_TOKEN*`, `KUBEADP_JOBSET_ROOT_KEY*`, `KUBEADP_GIT_*`, `*_TOKEN_FILE`, `*_ROOT_KEY_FILE`) and any variable whose value names the operator token or root key file path (`is_env_denied`). |
 | `net` | `host`/`shared`/`relay` | `host` | `shared` = legacy alias of `host` |
 
-`grants` (`GrantsConfig`): `serviceaccount` (bool, default false), `ro_paths`,
+`grants` (`GrantsConfig`): `ro_paths`,
 `rw_paths` (entries may be directories -- granted recursively, read-only for
 `ro_paths` -- or single regular files), `env` (globs).
 
@@ -1541,9 +1541,8 @@ file (`KUBEADP_API_TOKEN_FILE`) and the agent's mesh token
   applied after its parent; fail-closed (125) like every mount. A `rw` path not
   under any `ro` path needs no extra mount.
 - Kata/Landlock: hidden paths are structurally absent (default-deny); a directory grant that contains a hidden regular file or directory (for example the default read-only `/etc` and the Secret mounted below it) is granted entry by entry without the hidden path (`expand_grant_around_hidden`), because a Landlock rule on a directory covers everything beneath it. If reading a directory fails during expansion, it fails closed (exit 125). FDs > 2 are closed prior to spawning relay-inner and before exec. The
-  ServiceAccount dir `/var/run/secrets/kubernetes.io` is never granted unless the
-  `serviceaccount` grant lifts it read-only; write access refused unconditionally;
-  anything under/containing it still denied; any `hide` entry that is a git repo
+  ServiceAccount dir `/var/run/secrets/kubernetes.io` is always denied (read and
+  write); anything under/containing it is denied; any `hide` entry that is a git repo
   is denied. Sandboxed Kata sessions mount a private tmpfs over `/dev/shm`
   (`size=64m,nr_inodes=65536,mode=0700`) in unprivileged user and mount namespaces
   prior to Landlock enforcement, granting Landlock read-write access to `/dev/shm`.
@@ -1570,8 +1569,8 @@ no HMAC tuples; the pre-mesh `jobset-credentials.json` shape no longer exists.
 
 ### 6.6 Session grants
 - Grants are trusted supervisor config (validated at load), never a runtime API.
-- `serviceaccount: true` = read-only `/var/run/secrets/kubernetes.io`; write
-  always denied.
+- The pod's ServiceAccount token directory `/var/run/secrets/kubernetes.io` is
+  never granted to a session; use per-session `spec.access` instead.
 - `ro_paths`/`rw_paths` entries may be directories or single files. A directory
   grant covers its contents recursively (read-only for `ro_paths`) and is the
   supported way to grant a whole mounted-secret directory; a single-file grant

@@ -70,19 +70,28 @@ func RenderWorkerConfig(
 	merged := MergeWorkerConfigs(agentWorker, tmplWorker, clusterWorker)
 
 	// Ensure engine setting aligns using the shared resolution chain
-	if (agent != nil && (agent.Spec.Engine != nil || (agent.Spec.Worker != nil && agent.Spec.Worker.DefaultEngine != nil))) ||
-		(tmpl != nil && (tmpl.Spec.Engine != nil || (tmpl.Spec.Worker != nil && tmpl.Spec.Worker.DefaultEngine != nil))) ||
-		(clusterCfg != nil && clusterCfg.Spec.WorkerDefaults != nil && clusterCfg.Spec.WorkerDefaults.DefaultEngine != nil) {
+	var defaultEngine *kubeadpv1alpha1.AgentEngine
+	if (agent != nil && agent.Spec.Engine != nil) ||
+		(tmpl != nil && tmpl.Spec.Engine != nil) ||
+		(clusterCfg != nil && clusterCfg.Spec.AgentDefaults != nil && clusterCfg.Spec.AgentDefaults.Engine != nil) {
 		eff := ResolveEffectiveEngine(agent, tmpl, clusterCfg)
-		merged.DefaultEngine = &eff
+		defaultEngine = &eff
+	}
+
+	// Resolve max parallel jobs from spec.maxConcurrentJobs (Agent > Template).
+	var maxParallel *int32
+	if agent != nil && agent.Spec.MaxConcurrentJobs != nil && *agent.Spec.MaxConcurrentJobs > 0 {
+		maxParallel = agent.Spec.MaxConcurrentJobs
+	} else if tmpl != nil && tmpl.Spec.MaxConcurrentJobs != nil && *tmpl.Spec.MaxConcurrentJobs > 0 {
+		maxParallel = tmpl.Spec.MaxConcurrentJobs
 	}
 
 	// Validate bounds and constraints
-	if merged.MaxParallel != nil {
-		if *merged.MaxParallel < 1 || *merged.MaxParallel > 64 {
+	if maxParallel != nil {
+		if *maxParallel < 1 || *maxParallel > 64 {
 			errors = append(errors, WorkerConfigError{
 				Key:     "worker.max_parallel",
-				Message: fmt.Sprintf("value %d out of bounds (1-64)", *merged.MaxParallel),
+				Message: fmt.Sprintf("value %d out of bounds (1-64)", *maxParallel),
 			})
 		}
 	}
@@ -182,8 +191,8 @@ func RenderWorkerConfig(
 	}
 
 	// Worker fields
-	if merged.MaxParallel != nil {
-		workerKeys["max_parallel"] = strconv.FormatInt(int64(*merged.MaxParallel), 10)
+	if maxParallel != nil {
+		workerKeys["max_parallel"] = strconv.FormatInt(int64(*maxParallel), 10)
 	}
 	if merged.GCMaxAgeDays != nil {
 		workerKeys["gc_max_age_days"] = strconv.FormatInt(int64(*merged.GCMaxAgeDays), 10)
@@ -203,20 +212,11 @@ func RenderWorkerConfig(
 	if merged.DefaultEffort != "" {
 		workerKeys["default_effort"] = quoteTOML(merged.DefaultEffort)
 	}
-	if merged.DefaultBaseBranch != "" {
-		workerKeys["default_base_branch"] = quoteTOML(merged.DefaultBaseBranch)
-	}
-	if merged.DefaultEngine != nil && *merged.DefaultEngine != "" {
-		workerKeys["default_engine"] = quoteTOML(string(*merged.DefaultEngine))
+	if defaultEngine != nil && *defaultEngine != "" {
+		workerKeys["default_engine"] = quoteTOML(string(*defaultEngine))
 	}
 	if merged.MaxRuntime != "" {
 		workerKeys["max_runtime"] = quoteTOML(merged.MaxRuntime)
-	}
-	if merged.JobsDirName != "" {
-		workerKeys["jobs_dir_name"] = quoteTOML(merged.JobsDirName)
-	}
-	if merged.ReposRoot != "" {
-		workerKeys["repos_root"] = quoteTOML(merged.ReposRoot)
 	}
 
 	// Hindsight
@@ -342,6 +342,21 @@ func RenderWorkerConfig(
 		for _, k := range sortedKeys {
 			buf.WriteString(fmt.Sprintf("%s = %s\n", k, quotaKeys[k]))
 		}
+		buf.WriteString("\n")
+	}
+
+	// Engine terms (only emitted when set on Agent or template, Agent wins).
+	var effectiveEngineTerms *kubeadpv1alpha1.EngineTermsConfig
+	if agent != nil && agent.Spec.EngineTerms != nil {
+		effectiveEngineTerms = agent.Spec.EngineTerms
+	} else if tmpl != nil && tmpl.Spec.EngineTerms != nil {
+		effectiveEngineTerms = tmpl.Spec.EngineTerms
+	}
+
+	if effectiveEngineTerms != nil {
+		buf.WriteString("[engine_terms]\n")
+		buf.WriteString(fmt.Sprintf("accepted = %s\n", strconv.FormatBool(effectiveEngineTerms.Accepted)))
+		buf.WriteString(fmt.Sprintf("data_sharing = %s\n", strconv.FormatBool(effectiveEngineTerms.DataSharing)))
 		buf.WriteString("\n")
 	}
 
@@ -481,9 +496,6 @@ func MergeWorkerConfigs(
 		if c == nil {
 			continue
 		}
-		if c.MaxParallel != nil {
-			merged.MaxParallel = c.MaxParallel
-		}
 		if c.GCMaxAgeDays != nil {
 			merged.GCMaxAgeDays = c.GCMaxAgeDays
 		}
@@ -502,20 +514,8 @@ func MergeWorkerConfigs(
 		if c.DefaultEffort != "" {
 			merged.DefaultEffort = c.DefaultEffort
 		}
-		if c.DefaultBaseBranch != "" {
-			merged.DefaultBaseBranch = c.DefaultBaseBranch
-		}
-		if c.DefaultEngine != nil {
-			merged.DefaultEngine = c.DefaultEngine
-		}
 		if c.MaxRuntime != "" {
 			merged.MaxRuntime = c.MaxRuntime
-		}
-		if c.JobsDirName != "" {
-			merged.JobsDirName = c.JobsDirName
-		}
-		if c.ReposRoot != "" {
-			merged.ReposRoot = c.ReposRoot
 		}
 
 		if c.Proxy != nil {

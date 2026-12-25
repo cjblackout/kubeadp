@@ -5,9 +5,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"net"
 	"net/http"
 	"sort"
 	"time"
@@ -15,10 +13,8 @@ import (
 	"github.com/go-chi/chi/v5"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes"
-	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
@@ -271,7 +267,6 @@ func agentToResponse(agent *kubeadpv1alpha1.Agent) types.AgentResponse {
 		Profile:          agent.Spec.Profile,
 		Projects:         agent.Spec.Projects,
 		KubeadpImage:     agent.Spec.KubeadpImage,
-		AgentImage:       agent.Spec.AgentImage,
 		WorkspaceDir:     agent.Spec.WorkspaceDir,
 		ContextsCount:    len(agent.Spec.Contexts),
 		CredentialsCount: len(agent.Spec.Credentials),
@@ -279,8 +274,6 @@ func agentToResponse(agent *kubeadpv1alpha1.Agent) types.AgentResponse {
 		Labels:           agent.Labels,
 		ResourceVersion:  agent.ResourceVersion,
 		Generation:       agent.Generation,
-		Access:           agent.Spec.Access,
-		AccessStatus:     agent.Status.Access,
 		PodSpec:          agent.Spec.PodSpec,
 	}
 
@@ -308,24 +301,6 @@ func agentToResponse(agent *kubeadpv1alpha1.Agent) types.AgentResponse {
 		}
 	}
 	resp.UpdatePolicy = updatePolicyToInfo(agent.Spec.UpdatePolicy)
-
-	// Populate share status
-	if agent.Spec.Share != nil {
-		shareInfo := &types.ShareStatusInfo{
-			Enabled:    agent.Spec.Share.Enabled,
-			AllowedIPs: agent.Spec.Share.AllowedIPs,
-		}
-		if agent.Spec.Share.ExpiresAt != nil {
-			t := agent.Spec.Share.ExpiresAt.Time
-			shareInfo.ExpiresAt = &t
-		}
-		if agent.Status.Share != nil {
-			shareInfo.Active = agent.Status.Share.Active
-			shareInfo.SecretName = agent.Status.Share.SecretName
-			shareInfo.URL = agent.Status.Share.URL
-		}
-		resp.Share = shareInfo
-	}
 
 	resp.Persistence = agent.Spec.Persistence
 
@@ -394,12 +369,6 @@ func agentToResponse(agent *kubeadpv1alpha1.Agent) types.AgentResponse {
 		resp.QuotaStatus = qs
 	}
 
-	if agent.Spec.WebTerminal != nil {
-		resp.WebTerminal = &types.WebTerminalConfig{
-			Enabled: agent.Spec.WebTerminal.Enabled,
-			Port:    agent.Spec.WebTerminal.Port,
-		}
-	}
 	resp.Features = features.Compute(features.ScopeInput{Agent: agent})
 	return resp
 }
@@ -550,50 +519,6 @@ func (h *AgentHandler) Update(w http.ResponseWriter, r *http.Request) {
 	writeResourceOutput(w, r, http.StatusOK, &existing, agentToResponse(&existing))
 }
 
-// UpdateAccess updates an Agent's access configuration with optimistic concurrency control.
-func (h *AgentHandler) UpdateAccess(w http.ResponseWriter, r *http.Request) {
-	namespace := chi.URLParam(r, "namespace")
-	name := chi.URLParam(r, "name")
-	ctx := r.Context()
-	k8sClient := h.getClient(ctx)
-
-	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
-	var req types.UpdateAccessRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "Invalid request body", err.Error())
-		return
-	}
-	if req.Generation == nil {
-		writeError(w, http.StatusBadRequest, "Missing generation", "The current generation is required to update access.")
-		return
-	}
-
-	var existing kubeadpv1alpha1.Agent
-	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &existing); err != nil {
-			return err
-		}
-		if existing.Generation != *req.Generation {
-			return errGenerationConflict
-		}
-		existing.Spec.Access = normalizeAccessSpec(req.Access)
-		return k8sClient.Update(ctx, &existing)
-	})
-	if err != nil {
-		if errors.Is(err, errGenerationConflict) {
-			writeError(w, http.StatusConflict, "Conflict", "This agent was modified by someone else. Reload and try again.")
-			return
-		}
-		if apierrors.IsNotFound(err) {
-			writeError(w, http.StatusNotFound, "Agent not found", err.Error())
-			return
-		}
-		writeK8sError(w, "Failed to update agent access", err)
-		return
-	}
-	writeJSON(w, http.StatusOK, agentToResponse(&existing))
-}
-
 // Suspend scales the server deployment to 0 replicas.
 func (h *AgentHandler) Suspend(w http.ResponseWriter, r *http.Request) {
 	h.setSuspendState(w, r, true)
@@ -602,140 +527,6 @@ func (h *AgentHandler) Suspend(w http.ResponseWriter, r *http.Request) {
 // Resume scales the server deployment back to 1 replica.
 func (h *AgentHandler) Resume(w http.ResponseWriter, r *http.Request) {
 	h.setSuspendState(w, r, false)
-}
-
-// GetShare returns the share token and configuration for an agent.
-// GET /namespaces/{namespace}/agents/{name}/share
-func (h *AgentHandler) GetShare(w http.ResponseWriter, r *http.Request) {
-	namespace := chi.URLParam(r, "namespace")
-	name := chi.URLParam(r, "name")
-	ctx := r.Context()
-	k8sClient := h.getClient(ctx)
-
-	var agent kubeadpv1alpha1.Agent
-	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &agent); err != nil {
-		writeK8sError(w, "Failed to get Agent", err)
-		return
-	}
-
-	resp := types.ShareTokenResponse{
-		Enabled: agent.Spec.Share != nil && agent.Spec.Share.Enabled,
-	}
-
-	if agent.Spec.Share != nil {
-		resp.AllowedIPs = agent.Spec.Share.AllowedIPs
-		if agent.Spec.Share.ExpiresAt != nil {
-			t := agent.Spec.Share.ExpiresAt.Time
-			resp.ExpiresAt = &t
-		}
-	}
-
-	if resp.Enabled && agent.Status.Share != nil {
-		resp.Active = agent.Status.Share.Active
-	}
-
-	// Read the token from the Secret (using server's default client to bypass user RBAC)
-	if agent.Status.Share != nil && agent.Status.Share.SecretName != "" {
-		var secret corev1.Secret
-		if err := h.defaultClient.Get(ctx, client.ObjectKey{
-			Namespace: namespace,
-			Name:      agent.Status.Share.SecretName,
-		}, &secret); err == nil {
-			if token, ok := secret.Data[controller.ShareTokenKey]; ok {
-				resp.Token = string(token)
-				resp.Path = fmt.Sprintf("/s/%s", string(token))
-			}
-		}
-	}
-
-	writeJSON(w, http.StatusOK, resp)
-}
-
-// UpdateShare enables or updates the share configuration for an agent.
-// POST /namespaces/{namespace}/agents/{name}/share
-func (h *AgentHandler) UpdateShare(w http.ResponseWriter, r *http.Request) {
-	namespace := chi.URLParam(r, "namespace")
-	name := chi.URLParam(r, "name")
-	ctx := r.Context()
-	// Authorized via agents/share subresource by authzMiddleware; use server client
-	// so callers with only agents/share do not need full update on agents.
-	k8sClient := h.defaultClient
-
-	var req types.UpdateShareRequest
-	r.Body = http.MaxBytesReader(w, r.Body, 1<<20) // 1 MiB limit
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "Invalid request body", err.Error())
-		return
-	}
-
-	var agent kubeadpv1alpha1.Agent
-	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &agent); err != nil {
-		if apierrors.IsNotFound(err) {
-			writeError(w, http.StatusNotFound, "Agent not found", err.Error())
-			return
-		}
-		writeK8sError(w, "Failed to get agent", err)
-		return
-	}
-
-	for _, entry := range req.AllowedIPs {
-		if _, _, err := net.ParseCIDR(entry); err != nil && net.ParseIP(entry) == nil {
-			writeError(w, http.StatusBadRequest, "Invalid allowedIPs entry", fmt.Sprintf("%q is not a valid IP address or CIDR", entry))
-			return
-		}
-	}
-
-	shareConfig := &kubeadpv1alpha1.ShareConfig{
-		Enabled:    req.Enabled,
-		AllowedIPs: req.AllowedIPs,
-	}
-
-	if req.ExpiresIn != "" {
-		d, err := time.ParseDuration(req.ExpiresIn)
-		if err != nil || d <= 0 {
-			writeError(w, http.StatusBadRequest, "Invalid expiresIn format", "expected a positive Go duration (e.g. 1h, 24h)")
-			return
-		}
-		expiresAt := metav1.NewTime(time.Now().Add(d))
-		shareConfig.ExpiresAt = &expiresAt
-	}
-
-	agent.Spec.Share = shareConfig
-	if err := k8sClient.Update(ctx, &agent); err != nil {
-		writeK8sError(w, "Failed to update agent share config", err)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, agentToResponse(&agent))
-}
-
-// DeleteShare disables the share link for an agent.
-// DELETE /namespaces/{namespace}/agents/{name}/share
-func (h *AgentHandler) DeleteShare(w http.ResponseWriter, r *http.Request) {
-	namespace := chi.URLParam(r, "namespace")
-	name := chi.URLParam(r, "name")
-	ctx := r.Context()
-	// Authorized via agents/share subresource by authzMiddleware; use server client
-	// so callers with only agents/share do not need full update on agents.
-	k8sClient := h.defaultClient
-
-	var agent kubeadpv1alpha1.Agent
-	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &agent); err != nil {
-		if apierrors.IsNotFound(err) {
-			writeError(w, http.StatusNotFound, "Agent not found", err.Error())
-			return
-		}
-		writeK8sError(w, "Failed to get agent", err)
-		return
-	}
-
-	agent.Spec.Share = nil
-	if err := k8sClient.Update(ctx, &agent); err != nil {
-		writeK8sError(w, "Failed to disable share", err)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, agentToResponse(&agent))
 }
 
 func (h *AgentHandler) setSuspendState(w http.ResponseWriter, r *http.Request, suspend bool) {

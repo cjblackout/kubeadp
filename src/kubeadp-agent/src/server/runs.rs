@@ -25,7 +25,7 @@ use crate::core::output::CommandOutput;
 use crate::engine::capability::{CapEndpointKey, Capability};
 use crate::engine::emulate::EmulatingEngine;
 use crate::engine::errors::EngineError;
-use crate::engine::run::Run;
+use crate::engine::run::{Compaction, Run};
 use crate::engine::{Engine, EngineRegistry, RunKind};
 use crate::server::{ApiJson, ApiPath, AppState};
 use crate::state::RunRegistry;
@@ -188,6 +188,37 @@ pub async fn pause_run(
     }
 }
 
+/// Builds the JSON body for a compact endpoint answer from the engine's
+/// [`Compaction`] outcome.
+fn compact_answer(
+    run_id: Option<String>,
+    job_id: Option<String>,
+    outcome: Compaction,
+) -> serde_json::Value {
+    let (compacted, tokens_before, tokens_after) = match outcome {
+        Compaction::Done {
+            tokens_before,
+            tokens_after,
+        } => (true, tokens_before, tokens_after),
+        Compaction::NothingToCompact => (false, None, None),
+    };
+    let mut obj = serde_json::Map::new();
+    if let Some(run_id) = run_id {
+        obj.insert("run_id".to_string(), json!(run_id));
+    }
+    if let Some(job_id) = job_id {
+        obj.insert("job_id".to_string(), json!(job_id));
+    }
+    obj.insert("compacted".to_string(), json!(compacted));
+    if let Some(t) = tokens_before {
+        obj.insert("tokens_before".to_string(), json!(t));
+    }
+    if let Some(t) = tokens_after {
+        obj.insert("tokens_after".to_string(), json!(t));
+    }
+    serde_json::Value::Object(obj)
+}
+
 /// `POST /api/v1/runs/{id}/compact` -- compact a run's context (native or
 /// emulated summarise-then-restart).
 pub async fn compact_run(
@@ -196,11 +227,11 @@ pub async fn compact_run(
     ApiPath(run_id): ApiPath<String>,
 ) -> Response {
     let result = match resolve_run_control(&registry, &runs, &run_id, "compact") {
-        Ok((run, engine)) => engine.compact(&run).await,
+        Ok((run, engine)) => engine.compact(&run, None).await,
         Err(err) => Err(err),
     };
     match result {
-        Ok(()) => Json(json!({ "run_id": run_id, "compacted": true })).into_response(),
+        Ok(outcome) => Json(compact_answer(Some(run_id), None, outcome)).into_response(),
         Err(err) => crate::engine::errors::to_response(&err),
     }
 }
@@ -454,15 +485,13 @@ pub async fn compact_job(
         &registry,
         &job_id,
         "compact",
-        |engine, run| async move { engine.compact(&run).await },
+        |engine, run| async move { engine.compact(&run, None).await },
     )
     .await;
     match result {
-        Ok(()) => {
-            let mut output = CommandOutput::new(json!({
-                "job_id": job_id,
-                "compacted": true,
-            }));
+        Ok(outcome) => {
+            let mut output =
+                CommandOutput::new(compact_answer(None, Some(job_id.clone()), outcome));
             output.push_out(format!("Job '{job_id}' compacted."));
             Json(output).into_response()
         }

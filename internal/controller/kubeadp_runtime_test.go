@@ -11,9 +11,11 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
@@ -27,6 +29,9 @@ func kubeadpTestScheme(t *testing.T) *runtime.Scheme {
 		t.Fatal(err)
 	}
 	if err := corev1.AddToScheme(s); err != nil {
+		t.Fatal(err)
+	}
+	if err := rbacv1.AddToScheme(s); err != nil {
 		t.Fatal(err)
 	}
 	if err := kubeadpv1alpha1.AddToScheme(s); err != nil {
@@ -91,11 +96,15 @@ func TestBuildServerDeployment_RunsKubeadpWorker(t *testing.T) {
 		t.Errorf("server command must handle the legacy workspace repository once: %s", script)
 	}
 
-	// Probes use the worker health endpoints.
-	if c.StartupProbe == nil || c.StartupProbe.HTTPGet == nil || c.StartupProbe.HTTPGet.Path != "/healthz" {
+	// Probes use the worker health endpoints. Startup and liveness go to the
+	// dedicated liveness port (its own thread inside the daemon); readiness
+	// keeps the richer check on the API port.
+	if c.StartupProbe == nil || c.StartupProbe.HTTPGet == nil || c.StartupProbe.HTTPGet.Path != "/healthz" ||
+		c.StartupProbe.HTTPGet.Port != intstr.FromInt32(4096+LivenessPortOffset) {
 		t.Errorf("startup probe = %+v", c.StartupProbe)
 	}
-	if c.LivenessProbe == nil || c.LivenessProbe.HTTPGet == nil || c.LivenessProbe.HTTPGet.Path != "/healthz" {
+	if c.LivenessProbe == nil || c.LivenessProbe.HTTPGet == nil || c.LivenessProbe.HTTPGet.Path != "/healthz" ||
+		c.LivenessProbe.HTTPGet.Port != intstr.FromInt32(4096+LivenessPortOffset) {
 		t.Errorf("liveness probe = %+v", c.LivenessProbe)
 	}
 	if c.LivenessProbe != nil {
@@ -109,17 +118,19 @@ func TestBuildServerDeployment_RunsKubeadpWorker(t *testing.T) {
 			t.Errorf("liveness failure threshold = %d, want %d", c.LivenessProbe.FailureThreshold, DefaultLivenessFailureThreshold)
 		}
 	}
-	if c.ReadinessProbe == nil || c.ReadinessProbe.HTTPGet == nil || c.ReadinessProbe.HTTPGet.Path != "/readyz" {
+	if c.ReadinessProbe == nil || c.ReadinessProbe.HTTPGet == nil || c.ReadinessProbe.HTTPGet.Path != "/readyz" ||
+		c.ReadinessProbe.HTTPGet.Port != intstr.FromInt32(4096) {
 		t.Errorf("readiness probe = %+v", c.ReadinessProbe)
 	}
 
 	// Worker configuration.
 	wants := map[string]string{
-		"KUBEADP_ROLE":             "worker",
-		"KUBEADP_API_TOKEN_FILE":   KubeadpSecretMountPath + "/" + KubeadpAPITokenKey,
-		"AGENT_RUN_WORKSPACE_ROOT": "/workspace",
-		"AGENT_RUN_OPENCODE_PATH":  "/usr/local/bin/opencode",
-		"AGENT_RUN_API_LISTEN":     "0.0.0.0:4096",
+		"KUBEADP_ROLE":              "worker",
+		"KUBEADP_API_TOKEN_FILE":    KubeadpSecretMountPath + "/" + KubeadpAPITokenKey,
+		"AGENT_RUN_WORKSPACE_ROOT":  "/workspace",
+		"AGENT_RUN_OPENCODE_PATH":   "/usr/local/bin/opencode",
+		"AGENT_RUN_API_LISTEN":      "0.0.0.0:4096",
+		"AGENT_RUN_LIVENESS_LISTEN": "0.0.0.0:5096",
 	}
 	for k, want := range wants {
 		if got, ok := envValue(c.Env, k); !ok || got != want {

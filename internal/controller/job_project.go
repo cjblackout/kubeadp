@@ -60,60 +60,66 @@ var (
 // (spec.project) and optional repository (spec.repository), using the Project
 // CR attached to the Agent named in the Job. It returns the repository name
 // (which is also the worker project name and the checkout directory name).
-//
-//   - When spec.project is not one of the Agent's projects, it returns
-//     errProjectNotAttached (wrapped, naming both).
-//   - When spec.repository is set it must be a repository of the Project (or,
-//     for a Project without repositories, the Project's own name), else
-//     errRepositoryRequired (wrapped, listing the repositories).
-//   - When spec.repository is empty the Project must have exactly one
-//     repository, else errRepositoryRequired (wrapped, listing them). A Project
-//     with no repositories runs as its own repository (the server Pod creates
-//     it empty), so its name is returned.
 func resolveJobRepository(ctx context.Context, reader client.Reader, job *kubeadpv1alpha1.Job, agent *kubeadpv1alpha1.Agent) (string, error) {
+	repo, _, err := resolveJobRepositoryWithBaseBranch(ctx, reader, job, agent)
+	return repo, err
+}
+
+// resolveJobRepositoryWithBaseBranch resolves the repository name and its
+// optional baseBranch from the Project CR attached to the Agent.
+func resolveJobRepositoryWithBaseBranch(ctx context.Context, reader client.Reader, job *kubeadpv1alpha1.Job, agent *kubeadpv1alpha1.Agent) (string, string, error) {
 	if job.Spec.Project == "" {
-		return "", fmt.Errorf("%w: a job runs in a Project; name one in spec.project", errProjectNotAttached)
+		return "", "", fmt.Errorf("%w: a job runs in a Project; name one in spec.project", errProjectNotAttached)
 	}
 	if agent == nil {
-		return "", fmt.Errorf("%w: project %q has no Agent to check against", errProjectNotAttached, job.Spec.Project)
+		return "", "", fmt.Errorf("%w: project %q has no Agent to check against", errProjectNotAttached, job.Spec.Project)
 	}
 	if !agentHasProject(agent, job.Spec.Project) {
-		return "", fmt.Errorf("%w: project %q is not attached to agent %q", errProjectNotAttached, job.Spec.Project, agent.Name)
+		return "", "", fmt.Errorf("%w: project %q is not attached to agent %q", errProjectNotAttached, job.Spec.Project, agent.Name)
 	}
 
 	var p kubeadpv1alpha1.Project
 	if err := reader.Get(ctx, types.NamespacedName{Name: job.Spec.Project, Namespace: job.Namespace}, &p); err != nil {
 		if apierrors.IsNotFound(err) {
-			return "", fmt.Errorf("%w: project %q does not exist in namespace %q", errProjectNotFound, job.Spec.Project, job.Namespace)
+			return "", "", fmt.Errorf("%w: project %q does not exist in namespace %q", errProjectNotFound, job.Spec.Project, job.Namespace)
 		}
-		return "", err
+		return "", "", err
 	}
 
 	if job.Spec.Repository != "" {
 		for _, repo := range p.Spec.Repos {
 			if repo.Name == job.Spec.Repository {
-				return repo.Name, nil
+				return repo.Name, repo.BaseBranch, nil
 			}
 		}
 		// A Project without repositories takes its own name as the repository,
 		// so naming it explicitly is accepted too.
 		if len(p.Spec.Repos) == 0 && job.Spec.Repository == p.Name {
-			return p.Name, nil
+			return p.Name, "", nil
 		}
-		return "", fmt.Errorf("%w: project %q has repositories %s; %q is not one of them",
+		return "", "", fmt.Errorf("%w: project %q has repositories %s; %q is not one of them",
 			errRepositoryRequired, p.Name, projectRepoNames(&p), job.Spec.Repository)
 	}
 	switch len(p.Spec.Repos) {
 	case 1:
-		return p.Spec.Repos[0].Name, nil
+		return p.Spec.Repos[0].Name, p.Spec.Repos[0].BaseBranch, nil
 	case 0:
 		// A Project without repositories runs as its own repository: the server
 		// Pod creates an empty repository named after the Project.
-		return p.Name, nil
+		return p.Name, "", nil
 	default:
-		return "", fmt.Errorf("%w: project %q has %d repositories; name one with spec.repository (%s)",
+		return "", "", fmt.Errorf("%w: project %q has %d repositories; name one with spec.repository (%s)",
 			errRepositoryRequired, p.Name, len(p.Spec.Repos), projectRepoNames(&p))
 	}
+}
+
+// resolveJobGitRef chooses the git ref a Job starts from:
+// job.spec.gitRef > Project repository baseBranch > "" (remote default branch).
+func resolveJobGitRef(jobGitRef, repoBaseBranch string) string {
+	if jobGitRef != "" {
+		return jobGitRef
+	}
+	return repoBaseBranch
 }
 
 // projectRepoNames returns the comma-joined repository names of a Project, or

@@ -45,6 +45,20 @@ pub struct JobUsage {
 /// conversation id. `None` until the engine has created one.
 pub type ContextId = String;
 
+/// The outcome of a compaction request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Compaction {
+    /// The engine compacted the run's context. Token counts are reported
+    /// when the engine knows them (before/after, as reported by the harness).
+    Done {
+        tokens_before: Option<u64>,
+        tokens_after: Option<u64>,
+    },
+    /// There was nothing to compact (e.g. an empty conversation). Not a
+    /// failure: the operation succeeds without restarting anything.
+    NothingToCompact,
+}
+
 /// How a claude run talks to the harness. `None` (no transport) for engines
 /// without transports.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

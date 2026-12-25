@@ -23,6 +23,24 @@ pub async fn run() -> Result<()> {
     let config = Config::load_skipping_startup_scan()
         .context("failed to load kubeadp-agent configuration")?;
 
+    // Liveness heartbeat: a task on this (main) runtime keeps ticking an
+    // atomic that the dedicated liveness thread serves on its own port. A
+    // merely busy runtime keeps ticking, so a busy agent never fails its
+    // liveness probe; a stuck one stops ticking and the probe catches it.
+    let liveness_heartbeat = Arc::new(crate::liveness::Heartbeat::new());
+    {
+        let heartbeat = Arc::clone(&liveness_heartbeat);
+        tokio::spawn(async move {
+            heartbeat.tick();
+            let mut iv = tokio::time::interval(crate::liveness::TICK_INTERVAL);
+            iv.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                iv.tick().await;
+                heartbeat.tick();
+            }
+        });
+    }
+
     // The single engine this worker serves by default. Only this engine's home
     // is prepared at startup; the other engines are prepared on-demand before
     // a job or session that runs them (opencode through
@@ -261,6 +279,41 @@ pub async fn run() -> Result<()> {
         .with_context(|| {
             format!("AGENT_RUN_API_LISTEN must be a host:port address (default {DEFAULT_LISTEN})")
         })?;
+
+    // The liveness listener runs on its own OS thread, runtime and port so
+    // the probe answers even when every worker thread of the main runtime is
+    // blocked by job work (see crate::liveness). The controller sets
+    // AGENT_RUN_LIVENESS_LISTEN; without it the port is derived from the API
+    // port the same way the controller derives it.
+    let liveness_listen: SocketAddr = std::env::var(crate::liveness::LIVENESS_LISTEN_ENV)
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or_else(|| {
+            format!(
+                "0.0.0.0:{}",
+                listen.port().saturating_add(crate::liveness::PORT_OFFSET)
+            )
+            .parse()
+            .expect("derived liveness address is a valid SocketAddr")
+        });
+    match crate::liveness::spawn(
+        liveness_listen,
+        Arc::clone(&liveness_heartbeat),
+        crate::liveness::MAX_HEARTBEAT_AGE,
+        None,
+    ) {
+        Ok(_) => {
+            tracing::info!(component = "worker", listen = %liveness_listen, "liveness listener started")
+        }
+        Err(e) => {
+            tracing::error!(
+                component = "worker",
+                listen = %liveness_listen,
+                error = %e,
+                "failed to start liveness listener"
+            )
+        }
+    }
 
     // Startup config summary: which settings are actually active.
     tracing::info!(

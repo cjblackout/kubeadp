@@ -644,7 +644,7 @@ mod tests {
             ("interrupt", Capability::Emulated),
             ("pause", Capability::Emulated),
             ("fork", Capability::Emulated),
-            ("compact", Capability::Emulated),
+            ("compact", Capability::Native),
             ("revert", Capability::Emulated),
             ("todo", Capability::Emulated),
             ("permissions", Capability::Unsupported),

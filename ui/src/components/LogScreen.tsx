@@ -4,7 +4,7 @@ import { FitAddon } from '@xterm/addon-fit';
 import { SearchAddon } from '@xterm/addon-search';
 import { WebglAddon } from '@xterm/addon-webgl';
 import '@xterm/xterm/css/xterm.css';
-import type { LogLine } from '../utils/logTypes';
+import { lineSource, type LogLine } from '../utils/logTypes';
 import { lineToText, formatLineTime } from '../utils/logFilters';
 import { TERMINAL_THEME } from '../utils/terminal';
 
@@ -66,7 +66,7 @@ function renderLine(line: LogLine): string {
   const seg: string[] = [];
   seg.push(line.time ? `${DIM}${plainLogText(formatLineTime(line.time))}${RESET}` : '');
   seg.push(`${LEVEL_COLOR[line.level] ?? ''}${line.level.toUpperCase().padEnd(5)}${RESET}`);
-  const source = line.agent ?? line.component ?? '';
+  const source = lineSource(line);
   seg.push(source ? `${BOLD}${plainLogText(source)}${RESET}` : '');
   seg.push(plainLogText(objectText(line)));
   seg.push(plainLogText(line.text));
@@ -123,12 +123,16 @@ class JobSessionLinkProvider implements ILinkProvider {
 }
 
 export interface LogScreenProps {
+  /** Every live stream has ended and is not reopened. */
+  stopped?: boolean;
   /** The filtered lines to show, oldest first. */
   lines: LogLine[];
   /** Follow the end of the log; new lines scroll into view. */
   follow: boolean;
   /** Called when the reader scrolls up, to stop following. */
   onUserScrollUp?: () => void;
+  /** Called by Jump to End; the view resumes following. */
+  onJumpToEnd?: () => void;
   onJobLink?: (job: { namespace: string; name: string; displayName?: string }) => void;
   onSessionLink?: (session: { namespace: string; name: string; displayName?: string; agentRef?: string }) => void;
 }
@@ -136,7 +140,9 @@ export interface LogScreenProps {
 export const LogScreen: React.FC<LogScreenProps> = ({
   lines,
   follow,
+  stopped = false,
   onUserScrollUp,
+  onJumpToEnd,
   onJobLink,
   onSessionLink,
 }) => {
@@ -252,14 +258,26 @@ export const LogScreen: React.FC<LogScreenProps> = ({
     }
 
     const prevIds = renderedIdsRef.current;
+    const renderedSet = new Set(prevIds);
+    // Append when the new lines are the rendered ones (possibly without the
+    // front lines the cap trimmed) plus new lines at the end. A line that was
+    // already rendered somewhere else means a reorder: full rewrite.
     let appendFrom = -1;
-    if (lines.length >= prevIds.length) {
-      appendFrom = prevIds.length;
-      for (let i = 0; i < prevIds.length; i++) {
-        if (lines[i].id !== prevIds[i]) {
-          appendFrom = -1;
-          break;
+    if (lines.length > 0) {
+      for (let d = 0; d <= prevIds.length; d++) {
+        const keep = prevIds.length - d;
+        if (keep > lines.length) break;
+        let match = true;
+        for (let i = 0; i < keep; i++) {
+          if (lines[i].id !== prevIds[d + i]) {
+            match = false;
+            break;
+          }
         }
+        if (!match) continue;
+        if (lines.slice(keep).some((l) => renderedSet.has(l.id))) continue;
+        appendFrom = keep;
+        break;
       }
     }
 
@@ -298,7 +316,8 @@ export const LogScreen: React.FC<LogScreenProps> = ({
     termRef.current?.scrollToBottom();
     programmaticRef.current = false;
     setAtEnd(true);
-  }, []);
+    onJumpToEnd?.();
+  }, [onJumpToEnd]);
 
   const doSearch = useCallback(
     (direction: 1 | -1) => {
@@ -332,7 +351,7 @@ export const LogScreen: React.FC<LogScreenProps> = ({
     <div className="always-dark flex h-full min-h-0 flex-col overflow-hidden rounded-xl border border-stone-800 bg-stone-950">
       <div className="flex flex-wrap items-center gap-2 border-b border-stone-800 bg-stone-900 px-3 py-2">
         <span className="text-xs font-medium text-stone-300" data-testid="log-follow-state">
-          {follow ? 'Following' : 'Paused'}
+          {stopped ? 'Stopped' : follow ? 'Following' : 'Paused'}
         </span>
         <div className="ml-auto flex flex-wrap items-center gap-2">
           {searchOpen ? (

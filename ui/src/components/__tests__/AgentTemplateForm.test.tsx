@@ -90,9 +90,8 @@ describe('AgentTemplateForm (edit mode)', () => {
     fireEvent.change(screen.getByLabelText('Max Job Starts'), { target: { value: '10' } });
     fireEvent.change(screen.getByLabelText('Window Seconds'), { target: { value: '3600' } });
     // Storage
-    fireEvent.change(screen.getByLabelText('Session Volume Size'), { target: { value: '1Gi' } });
+    fireEvent.change(document.getElementById('storage-sessions-size')!, { target: { value: '1Gi' } });
     // Web terminal
-    fireEvent.click(screen.getByLabelText('Enable Web Terminal'));
     // CA bundle
     fireEvent.change(screen.getByPlaceholderText('Name of the ConfigMap or Secret'), {
       target: { value: 'ca-bundle' },
@@ -125,7 +124,6 @@ describe('AgentTemplateForm (edit mode)', () => {
       'proxy changed',
       'CA bundle changed',
       'image pull secrets changed',
-      'web terminal changed',
       'inline config changed',
     ]) {
       expect(summary, entry).toHaveTextContent(entry);

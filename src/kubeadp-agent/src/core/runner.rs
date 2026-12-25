@@ -614,20 +614,32 @@ pub(crate) fn detached_session(cmd: &mut Command) {
     }
 }
 
+/// Nice value for job child processes: they run at a lower CPU scheduling
+/// priority than the daemon itself, so the daemon's HTTP routes and the
+/// liveness heartbeat keep their time slice even when the container's CPU
+/// quota is saturated by job work.
+const JOB_NICE_PRIORITY: libc::c_int = 10;
+
 /// Sets the job spawn's `pre_exec` to start a new session / process group
-/// (`setsid`, exactly [`detached_session`]).
+/// (`setsid`, exactly [`detached_session`]) and to lower the CPU priority
+/// of the job process ([`JOB_NICE_PRIORITY`]).
 fn attach_session(cmd: &mut Command) {
     // SAFETY: the closure runs in the forked child between fork and exec and
-    // only makes the async-signal-safe `setsid` call plus errno inspection.
+    // only makes async-signal-safe syscalls (`setsid`, `setpriority`) plus
+    // errno inspection; no allocation in the child.
     unsafe {
         cmd.pre_exec(move || {
             if libc::setsid() == -1 {
                 let err = std::io::Error::last_os_error();
                 if err.raw_os_error() == Some(libc::EPERM) {
-                    return Ok(());
+                    // EPERM: already a session/process-group leader.
+                } else {
+                    return Err(err);
                 }
-                return Err(err);
             }
+            // Best effort: raising the nice value is always allowed for the
+            // process itself, and a failure here must not kill the job.
+            let _ = libc::setpriority(libc::PRIO_PROCESS, 0, JOB_NICE_PRIORITY);
             Ok(())
         });
     }

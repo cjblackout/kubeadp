@@ -22,7 +22,6 @@ import (
 // When created, the controller provisions a Deployment (running OpenCode server) and a Service.
 // Jobs reference Agents via agentRef and connect using `opencode run --attach`.
 //
-// +kubebuilder:validation:XValidation:rule="!has(self.spec.engine) || !has(self.spec.worker) || !has(self.spec.worker.defaultEngine) || self.spec.engine == self.spec.worker.defaultEngine",message="spec.engine must match spec.worker.defaultEngine when both are set"
 // +kubebuilder:validation:XValidation:rule="!has(self.spec.orchestrator) || (has(self.spec.role) ? self.spec.role == 'orchestrator' : has(self.spec.templateRef))",message="spec.orchestrator requires spec.role=orchestrator"
 // +kubebuilder:validation:XValidation:rule="!has(self.spec.role) || self.spec.role != 'orchestrator' || !has(self.spec.worker)",message="spec.worker is not allowed when spec.role=orchestrator"
 // +kubebuilder:validation:XValidation:rule="!has(self.spec.config) || !has(self.spec.configRef)",message="spec.config and spec.configRef are mutually exclusive"
@@ -105,6 +104,8 @@ const (
 type PersistenceConfig struct {
 	// DeletionPolicy controls what happens to the Agent's persistent volumes when the
 	// Agent is deleted. Defaults to "Delete".
+	// Deprecated: use Sessions.DeletionPolicy and Workspace.DeletionPolicy instead.
+	// Still used as the fallback for any volume that does not set its own DeletionPolicy.
 	// +optional
 	// +kubebuilder:validation:Enum=Delete;Retain
 	DeletionPolicy DeletionPolicy `json:"deletionPolicy,omitempty"`
@@ -120,6 +121,12 @@ type PersistenceConfig struct {
 
 // VolumePersistence defines PVC configuration for a persistent volume.
 type VolumePersistence struct {
+	// DeletionPolicy controls what happens to this volume's PVC when the Agent is
+	// deleted. Falls back to PersistenceConfig.DeletionPolicy, then "Delete".
+	// +optional
+	// +kubebuilder:validation:Enum=Delete;Retain
+	DeletionPolicy DeletionPolicy `json:"deletionPolicy,omitempty"`
+
 	// StorageClassName for the PVC. If empty, uses cluster default StorageClass.
 	// +optional
 	StorageClassName *string `json:"storageClassName,omitempty"`
@@ -314,14 +321,6 @@ type AgentSpec struct {
 	// +optional
 	Profile string `json:"profile,omitempty"`
 
-	// AgentImage specifies the OpenCode init container image.
-	//
-	// Deprecated: ignored. The kubeadp-agent image bundles the opencode CLI
-	// engine, so no separate opencode init container image is
-	// used any more. Kept for CRD compatibility.
-	// +optional
-	AgentImage string `json:"agentImage,omitempty"`
-
 	// KubeadpImage specifies the kubeadp-agent image.
 	// This image contains the kubeadp-agent and kubeadp-cli binaries and the
 	// bundled CLI engines; it runs the worker or orchestrator directly as the
@@ -329,12 +328,6 @@ type AgentSpec struct {
 	// If not specified, defaults to the kubeadp-agent image pinned by the operator release.
 	// +optional
 	KubeadpImage string `json:"kubeadpImage,omitempty"`
-
-	// AttachImage specifies the lightweight image used for --attach Pods.
-	//
-	// Deprecated: ignored. Kept for CRD compatibility.
-	// +optional
-	AttachImage string `json:"attachImage,omitempty"`
 
 	// WorkspaceDir specifies the working directory inside the agent container.
 	// This is where projects and context files are placed.
@@ -345,11 +338,6 @@ type AgentSpec struct {
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:Pattern=`^/.*`
 	WorkspaceDir string `json:"workspaceDir,omitempty"`
-
-	// Deprecated: ignored. The kubeadp-agent of the image starts the engine. Kept for CRD
-	// compatibility.
-	// +optional
-	Command []string `json:"command,omitempty"`
 
 	// Contexts provides default contexts for all jobs using this Agent.
 	// A Job can add its own contexts.
@@ -534,8 +522,8 @@ type AgentSpec struct {
 	// ImagePullSecrets is a list of references to secrets for pulling container images
 	// from private registries. These are added to the Pod spec's imagePullSecrets field.
 	//
-	// This is useful when kubeadpImage (or deprecated agentImage/attachImage) is hosted in
-	// private registries that require authentication (e.g., Harbor, AWS ECR, GCR).
+	// This is useful when kubeadpImage is hosted in private registries
+	// that require authentication (e.g., Harbor, AWS ECR, GCR).
 	//
 	// The referenced Secrets must exist in the same namespace as the Agent and be
 	// of type kubernetes.io/dockerconfigjson.
@@ -616,30 +604,17 @@ type AgentSpec struct {
 	// +optional
 	UpdatePolicy *UpdatePolicy `json:"updatePolicy,omitempty"`
 
-	// Share configures a shareable terminal link for this Agent.
-	// When enabled, the controller generates a cryptographic share token and stores it
-	// in a Secret. The kubeadp server exposes a standalone terminal page at
-	// /s/{token} that requires no Kubernetes credentials.
-	//
-	// This enables Agent developers to share terminal access with "Agent Consumers"
-	// (e.g., QA engineers, stakeholders) who don't have cluster access.
-	//
-	// Example:
-	//   share:
-	//     enabled: true
-	//     expiresAt: "2026-05-01T00:00:00Z"
-	// +optional
-	Share *ShareConfig `json:"share,omitempty"`
-
-	// WebTerminal configures the authenticated ttyd web terminal for this Agent (default: enabled on port 8443).
-	// +optional
-	WebTerminal *WebTerminalConfig `json:"webTerminal,omitempty"`
-
 	// Engine specifies the execution engine for the Agent.
 	// Single source of truth that maps to worker.default_engine.
 	// +optional
 	// +kubebuilder:validation:Enum=opencode;antigravity;claude-code
 	Engine *AgentEngine `json:"engine,omitempty"`
+
+	// EngineTerms declares that the administrator has accepted the legal terms
+	// of the engine and sets the data-sharing choice. kubeadp never accepts
+	// terms itself.
+	// +optional
+	EngineTerms *EngineTermsConfig `json:"engineTerms,omitempty"`
 
 	// Worker configures the kubeadp-agent worker daemon settings.
 	// Mirrors SPEC 9.2 [common] and [worker] configuration keys.
@@ -678,11 +653,6 @@ type AgentSpec struct {
 	// orchestrator.instructions.
 	// +optional
 	Instructions *OrchestratorInstructions `json:"instructions,omitempty"`
-
-	// Access declares the Kubernetes access granted to this Agent's own
-	// ServiceAccount. It is not inherited by the Agent's sessions and jobs.
-	// +optional
-	Access *AccessSpec `json:"access,omitempty"`
 }
 
 // AgentStatus defines the observed state of Agent
@@ -696,11 +666,6 @@ type AgentStatus struct {
 	// +listType=map
 	// +listMapKey=type
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
-
-	// Access reports the observed state of the Kubernetes access granted to
-	// this Agent's ServiceAccount.
-	// +optional
-	Access *AccessStatus `json:"access,omitempty"`
 
 	// JobStartHistory tracks recent Job starts for quota enforcement.
 	// The controller prunes entries older than the quota window automatically.
@@ -740,10 +705,6 @@ type AgentStatus struct {
 	// when to auto-suspend.
 	// +optional
 	IdleSince *metav1.Time `json:"idleSince,omitempty"`
-
-	// Share contains the status of the share link feature.
-	// +optional
-	Share *ShareStatus `json:"share,omitempty"`
 
 	// Worker contains the observed status of the kubeadp-agent worker daemon.
 	// Mirrored from the worker API.
@@ -865,18 +826,20 @@ type UpdatePolicy struct {
 // When enabled, the controller generates a cryptographic token stored in a Secret,
 // and the kubeadp server exposes a standalone terminal page at /s/{token}
 // that requires no Kubernetes credentials.
-// WebTerminalConfig configures the authenticated ttyd web terminal.
-type WebTerminalConfig struct {
-	// Enabled controls whether ttyd is started in the Agent pod (default: true).
-	// +optional
-	Enabled *bool `json:"enabled,omitempty"`
+// EngineTermsConfig declares the administrator's acceptance of the engine's
+// legal terms and data-sharing choice. kubeadp never accepts terms itself.
+type EngineTermsConfig struct {
+	// Accepted declares that the administrator has accepted the terms of service
+	// of the engine. Defaults to false; kubeadp never sets this to true.
+	// +kubebuilder:default=false
+	Accepted bool `json:"accepted"`
 
-	// Port is the TCP port ttyd listens on (default: 8443).
+	// DataSharing controls whether the engine may share usage data or telemetry
+	// with the provider where the engine offers a supported setting.
+	// Defaults to false.
 	// +optional
-	// +kubebuilder:default=8443
-	// +kubebuilder:validation:Minimum=1
-	// +kubebuilder:validation:Maximum=65535
-	Port int32 `json:"port,omitempty"`
+	// +kubebuilder:default=false
+	DataSharing bool `json:"dataSharing,omitempty"`
 }
 
 type ShareConfig struct {
@@ -899,12 +862,23 @@ type ShareConfig struct {
 	//   allowedIPs: ["10.0.0.0/8", "192.168.1.0/24"]
 	// +optional
 	AllowedIPs []string `json:"allowedIPs,omitempty"`
+
+	// ReadOnly keeps the shared terminal link read-only (default: true).
+	// Typing into the session terminal is allowed only when set to false.
+	// +optional
+	// +kubebuilder:default=true
+	ReadOnly *bool `json:"readOnly,omitempty"`
+}
+
+// IsReadOnly returns true unless ReadOnly is explicitly set to false.
+func (s *ShareConfig) IsReadOnly() bool {
+	return s == nil || s.ReadOnly == nil || *s.ReadOnly
 }
 
 // ShareStatus represents the observed state of the share link feature.
 type ShareStatus struct {
 	// SecretName is the name of the Secret containing the share token.
-	// Format: "{agent-name}-share"
+	// Format: "{session-name}-share"
 	// +optional
 	SecretName string `json:"secretName,omitempty"`
 
@@ -914,7 +888,7 @@ type ShareStatus struct {
 	URL string `json:"url,omitempty"`
 
 	// Active indicates whether the share link is currently valid.
-	// False when: share is disabled, expired, or Agent is not ready.
+	// False when: share is disabled, expired, or session is not running.
 	// +optional
 	Active bool `json:"active,omitempty"`
 }

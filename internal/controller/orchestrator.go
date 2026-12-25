@@ -39,8 +39,6 @@ const (
 	PreviewServiceSuffix = "-preview"
 	// DefaultA2APort is the default orchestrator listen port.
 	DefaultA2APort int32 = 8002
-	// DefaultWebTerminalPort is the default ttyd port.
-	DefaultWebTerminalPort int32 = 8443
 	// OrchestratorHomeDir is the HOME of an orchestrator (a subdirectory of the session volume).
 	OrchestratorHomeDir = "/home/agent"
 
@@ -82,13 +80,6 @@ func orchestratorPort(agent *kubeadpv1alpha1.Agent) int32 {
 	return DefaultA2APort
 }
 
-func webTerminalPort(o *kubeadpv1alpha1.OrchestratorConfig) int32 {
-	if o.WebTerminal != nil && o.WebTerminal.Port != 0 {
-		return o.WebTerminal.Port
-	}
-	return DefaultWebTerminalPort
-}
-
 // OrchestratorConfigMapName returns the ConfigMap name of the supervisor configuration.
 func OrchestratorConfigMapName(agentName string) string {
 	return agentName + OrchestratorConfigMapSuffix
@@ -128,10 +119,9 @@ func SessionRemoteName(s *kubeadpv1alpha1.AgentSession) string {
 }
 
 type supervisorGrants struct {
-	ServiceAccount bool     `json:"serviceaccount,omitempty"`
-	ROPaths        []string `json:"ro_paths,omitempty"`
-	RWPaths        []string `json:"rw_paths,omitempty"`
-	Env            []string `json:"env,omitempty"`
+	ROPaths []string `json:"ro_paths,omitempty"`
+	RWPaths []string `json:"rw_paths,omitempty"`
+	Env     []string `json:"env,omitempty"`
 }
 
 type supervisorSession struct {
@@ -152,13 +142,18 @@ type supervisorSession struct {
 	Env                map[string]string `json:"env,omitempty"`
 }
 
+type supervisorEngineTerms struct {
+	Accepted    bool `json:"accepted"`
+	DataSharing bool `json:"data_sharing"`
+}
+
 type supervisorConfig struct {
-	HeartbeatIntervalSecs *int32              `json:"heartbeat_interval_secs,omitempty"`
-	StaleHeartbeatSecs    *int32              `json:"stale_heartbeat_secs,omitempty"`
-	ShutdownGraceSecs     *int32              `json:"shutdown_grace_secs,omitempty"`
-	DefaultSandbox        *bool               `json:"default_sandbox,omitempty"`
-	ClaudeConfigDir       string              `json:"claude_config_dir,omitempty"`
-	Sessions              []supervisorSession `json:"sessions"`
+	HeartbeatIntervalSecs *int32                 `json:"heartbeat_interval_secs,omitempty"`
+	StaleHeartbeatSecs    *int32                 `json:"stale_heartbeat_secs,omitempty"`
+	ShutdownGraceSecs     *int32                 `json:"shutdown_grace_secs,omitempty"`
+	DefaultSandbox        *bool                  `json:"default_sandbox,omitempty"`
+	EngineTerms           *supervisorEngineTerms `json:"engine_terms,omitempty"`
+	Sessions              []supervisorSession    `json:"sessions"`
 }
 
 // renderSupervisorSession renders one AgentSession as a supervisor session entry.
@@ -192,7 +187,7 @@ func renderSupervisorSessionWithHindsight(agent *kubeadpv1alpha1.Agent, s *kubea
 		roPaths := append([]string(nil), g.ROPaths...)
 		rwPaths := append([]string(nil), g.RWPaths...)
 		env := append([]string(nil), g.Env...)
-		out.Grants = &supervisorGrants{ServiceAccount: g.ServiceAccount, ROPaths: roPaths, RWPaths: rwPaths, Env: env}
+		out.Grants = &supervisorGrants{ROPaths: roPaths, RWPaths: rwPaths, Env: env}
 	}
 	if hindsightBank != "" {
 		out.Env = map[string]string{
@@ -374,10 +369,22 @@ func sortedSessions(sessions []kubeadpv1alpha1.AgentSession) []kubeadpv1alpha1.A
 
 // RenderOrchestratorConfig renders the supervisor configuration (config.json).
 func RenderOrchestratorConfig(agent *kubeadpv1alpha1.Agent, sessions []kubeadpv1alpha1.AgentSession, workspaceDir string) []byte {
+	return RenderOrchestratorConfigWithTerms(agent, sessions, workspaceDir, agent.Spec.EngineTerms)
+}
+
+// RenderOrchestratorConfigWithTerms renders the supervisor configuration
+// (config.json) with the effective (template-merged) engineTerms declaration.
+func RenderOrchestratorConfigWithTerms(agent *kubeadpv1alpha1.Agent, sessions []kubeadpv1alpha1.AgentSession, workspaceDir string, engineTerms *kubeadpv1alpha1.EngineTermsConfig) []byte {
 	cfg := supervisorConfig{Sessions: []supervisorSession{}}
 	if sv := orchestratorSpec(agent).Supervisor; sv != nil {
 		cfg.HeartbeatIntervalSecs, cfg.StaleHeartbeatSecs, cfg.ShutdownGraceSecs = sv.HeartbeatIntervalSecs, sv.StaleHeartbeatSecs, sv.ShutdownGraceSecs
-		cfg.DefaultSandbox, cfg.ClaudeConfigDir = sv.DefaultSandbox, sv.ClaudeConfigDir
+		cfg.DefaultSandbox = sv.DefaultSandbox
+	}
+	if engineTerms != nil {
+		cfg.EngineTerms = &supervisorEngineTerms{
+			Accepted:    engineTerms.Accepted,
+			DataSharing: engineTerms.DataSharing,
+		}
 	}
 	if !AgentHasFeature(agent, kubeadp.FeatureSessionsApply) {
 		for _, s := range sortedSessions(sessions) {
@@ -555,11 +562,19 @@ func applyOrchestrator(dep *appsv1.Deployment, agent *kubeadpv1alpha1.Agent, age
 		if sv.ClaudeSessionArgs != "" {
 			env = append(env, corev1.EnvVar{Name: "CLAUDE_SESSION_ARGS", Value: sv.ClaudeSessionArgs})
 		}
-		if sv.LegacySessionPrefix != "" {
-			env = append(env, corev1.EnvVar{Name: "CLAUDE_LEGACY_SESSION_PREFIX", Value: sv.LegacySessionPrefix})
-		}
 	}
 	main.Env = setEnv(main.Env, env...)
+	// The liveness thread (and with it the dedicated liveness port) only
+	// exists in the worker role. The orchestrator's HTTP server already runs
+	// on its own dedicated thread, so point the startup and liveness probes
+	// back at the main port's /healthz. Templates may legitimately carry no
+	// probes at all, so only adjust the ones that exist.
+	if main.StartupProbe != nil && main.StartupProbe.HTTPGet != nil {
+		main.StartupProbe.HTTPGet.Port = intstr.FromInt32(port)
+	}
+	if main.LivenessProbe != nil && main.LivenessProbe.HTTPGet != nil {
+		main.LivenessProbe.HTTPGet.Port = intstr.FromInt32(port)
+	}
 	main.VolumeMounts = append(main.VolumeMounts,
 		corev1.VolumeMount{Name: ServerSessionVolumeName, MountPath: OrchestratorHomeDir, SubPath: "home"},
 		corev1.VolumeMount{Name: orchestratorConfigVolume, MountPath: OrchestratorConfigMountDir, ReadOnly: true})
@@ -569,14 +584,6 @@ func applyOrchestrator(dep *appsv1.Deployment, agent *kubeadpv1alpha1.Agent, age
 	if src := instructionSources(agent, sessions); len(src) > 0 {
 		pod.Volumes = append(pod.Volumes, corev1.Volume{Name: instructionsVolume, VolumeSource: corev1.VolumeSource{Projected: &corev1.ProjectedVolumeSource{Sources: src}}})
 		main.VolumeMounts = append(main.VolumeMounts, corev1.VolumeMount{Name: instructionsVolume, MountPath: InstructionsMountPath, ReadOnly: true})
-	}
-
-	if o.WebTerminal != nil && o.WebTerminal.Enabled {
-		wp := webTerminalPort(o)
-		if len(main.Command) > 2 {
-			main.Command[2] = fmt.Sprintf("ttyd -W -p %d bash >/dev/null 2>&1 & %s", wp, main.Command[2])
-		}
-		main.Ports = append(main.Ports, corev1.ContainerPort{Name: "web", ContainerPort: wp, Protocol: corev1.ProtocolTCP})
 	}
 
 	// Init containers: stale locks first, session clones last (after repo-sync).
@@ -635,10 +642,6 @@ func orchestratorServiceExtras(svc *corev1.Service, agent *kubeadpv1alpha1.Agent
 		for k, v := range o.A2A.Labels {
 			svc.Labels[k] = v
 		}
-	}
-	if o.WebTerminal != nil && o.WebTerminal.Enabled {
-		wp := webTerminalPort(o)
-		svc.Spec.Ports = append(svc.Spec.Ports, corev1.ServicePort{Name: "web", Port: wp, TargetPort: intstr.FromInt32(wp), Protocol: corev1.ProtocolTCP})
 	}
 }
 

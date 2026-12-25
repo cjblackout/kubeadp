@@ -226,13 +226,6 @@ type WorkerSandboxConfig struct {
 // mirroring SPEC 9.2 [common] and [worker] configuration keys.
 // All fields are optional. Secrets are never stored inline.
 type WorkerConfig struct {
-	// MaxParallel limits concurrent jobs on this worker.
-	// Maps to [worker] max_parallel / AGENT_RUN_MAX_PARALLEL.
-	// +optional
-	// +kubebuilder:validation:Minimum=1
-	// +kubebuilder:validation:Maximum=64
-	MaxParallel *int32 `json:"maxParallel,omitempty"`
-
 	// GCMaxAgeDays specifies maximum age in days before completed jobs are garbage collected.
 	// Maps to [worker] gc_max_age_days / AGENT_RUN_GC_MAX_AGE_DAYS.
 	// +optional
@@ -277,31 +270,10 @@ type WorkerConfig struct {
 	// +optional
 	DefaultEffort string `json:"defaultEffort,omitempty"`
 
-	// DefaultBaseBranch specifies default base branch for git worktrees.
-	// Maps to [worker] default_base_branch / AGENT_RUN_DEFAULT_BASE_BRANCH.
-	// +optional
-	DefaultBaseBranch string `json:"defaultBaseBranch,omitempty"`
-
-	// DefaultEngine specifies default engine.
-	// Maps to [worker] default_engine / AGENT_RUN_DEFAULT_ENGINE.
-	// +optional
-	// +kubebuilder:validation:Enum=opencode;antigravity;claude-code
-	DefaultEngine *AgentEngine `json:"defaultEngine,omitempty"`
-
 	// MaxRuntime specifies maximum execution duration string for jobs (e.g. "2h", "30m").
 	// Maps to [worker] max_runtime / AGENT_RUN_MAX_RUNTIME.
 	// +optional
 	MaxRuntime string `json:"maxRuntime,omitempty"`
-
-	// JobsDirName specifies directory name for job worktrees under workspace root.
-	// Maps to [worker] jobs_dir_name / AGENT_RUN_JOBS_DIR_NAME.
-	// +optional
-	JobsDirName string `json:"jobsDirName,omitempty"`
-
-	// ReposRoot specifies path to bare repository cache.
-	// Maps to [worker] repos_root / AGENT_RUN_REPOS_ROOT.
-	// +optional
-	ReposRoot string `json:"reposRoot,omitempty"`
 
 	// Proxy defines HTTP/HTTPS/NO_PROXY settings.
 	// +optional

@@ -39,7 +39,7 @@ describe('Layout sidebar sections and collapsed navigation', () => {
       'aria-controls',
       'sidebar-section-system'
     );
-    expect(screen.getByRole('link', { name: 'Scheduled Jobs' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Cron Jobs' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Sessions' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Templates' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Messaging' })).toBeInTheDocument();
@@ -53,7 +53,7 @@ describe('Layout sidebar sections and collapsed navigation', () => {
     expect(workBtn).toHaveAttribute('aria-expanded', 'true');
     fireEvent.click(workBtn);
     expect(workBtn).toHaveAttribute('aria-expanded', 'false');
-    expect(screen.queryByRole('link', { name: 'Scheduled Jobs' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Cron Jobs' })).not.toBeInTheDocument();
     expect(JSON.parse(localStorage.getItem('kubeadp:sidebar-collapsed-sections') || '{}')).toEqual({
       work: true,
     });
@@ -74,7 +74,7 @@ describe('Layout sidebar sections and collapsed navigation', () => {
 
     fireEvent.click(collapseBtn);
     expect(screen.getByTitle('Sessions')).toBeInTheDocument();
-    expect(screen.getByTitle('Scheduled Jobs')).toBeInTheDocument();
+    expect(screen.getByTitle('Cron Jobs')).toBeInTheDocument();
     expect(screen.getByTitle('Templates')).toBeInTheDocument();
     expect(screen.getByTitle('Messaging')).toBeInTheDocument();
     expect(screen.getByTitle('Configuration')).toBeInTheDocument();

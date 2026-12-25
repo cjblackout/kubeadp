@@ -65,6 +65,18 @@ rules:
 - apiGroups: ["kubeadp.io"]
   resources: ["access/roles", "access/discovery"]
   verbs: ["list"]
+# Console Roles page: view Roles/ClusterRoles
+- apiGroups: ["kubeadp.io"]
+  resources: ["roles", "clusterroles"]
+  verbs: ["get", "list"]
+# Console Roles page: create, edit and delete Roles/ClusterRoles
+- apiGroups: ["kubeadp.io"]
+  resources: ["roles", "clusterroles"]
+  verbs: ["create", "update", "delete"]
+# Console Roles page: switch 'Available for Access'
+- apiGroups: ["kubeadp.io"]
+  resources: ["roles/available", "clusterroles/available"]
+  verbs: ["update"]
 # Job subresources (actions and inspections)
 - apiGroups: ["kubeadp.io"]
   resources:

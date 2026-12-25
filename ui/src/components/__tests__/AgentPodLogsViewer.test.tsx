@@ -81,7 +81,7 @@ describe('AgentPodLogsViewer', () => {
     vi.spyOn(api, 'listAgentSessions').mockResolvedValue({ sessions: [], total: 0 });
     vi.spyOn(api, 'getAgentPods').mockResolvedValue({ pods: [] });
     renderWithProviders(<AgentPodLogsViewer namespace="test" agentName="my-agent" />);
-    await waitFor(() => expect(screen.getByText('No pods found for this agent.')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('Agent my-agent is not reachable.')).toBeInTheDocument());
   });
 
   it('renders the shared filter bar and streams the agent lines', async () => {

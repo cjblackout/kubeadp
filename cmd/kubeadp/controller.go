@@ -197,10 +197,8 @@ func runController(cmd *cobra.Command, args []string) error {
 	controller.SetOperatorURL(a2aOperatorURL)
 	controller.SetServerCA(serverCASecret, serverCAKey, serverCANamespace)
 	controller.SetHeldQuotaRefreshInterval(quotaHeldRefreshInterval)
-	accessCfg := controller.AccessConfig{
-		GrantAny:       os.Getenv("KUBEADP_ACCESS_GRANT_ANY") == "true",
-		GrantableRoles: splitComma(os.Getenv("KUBEADP_ACCESS_GRANTABLE_ROLES")),
-	}
+	accessAny := os.Getenv("KUBEADP_ACCESS_GRANT_ANY") == "true"
+	accessRoles := splitComma(os.Getenv("KUBEADP_ACCESS_GRANTABLE_ROLES"))
 
 	ctrl.SetLogger(zap.New(zap.UseFlagOptions(structuredLogOptions())))
 
@@ -279,6 +277,11 @@ func runController(cmd *cobra.Command, args []string) error {
 	jobReconcileEvents := make(chan event.GenericEvent, 256)
 	sessionReconcileEvents := make(chan event.GenericEvent, 256)
 
+	// The operator answers "may I bind this role" with a SelfSubjectAccessReview
+	// asked of the API server, so the installation's grantableRoles stay as
+	// rights on the controller ClusterRole while the review is the runtime truth.
+	accessCfg := controller.NewAccessConfig(accessAny, accessRoles, mgr.GetClient())
+
 	jobReconciler := controller.NewJobReconciler(
 		mgr.GetClient(),
 		mgr.GetScheme(),
@@ -332,10 +335,9 @@ func runController(cmd *cobra.Command, args []string) error {
 	}
 
 	if err = (&controller.AgentReconciler{
-		Client:       mgr.GetClient(),
-		Scheme:       mgr.GetScheme(),
-		Recorder:     controller.WithObjectRecorder(mgr.GetEventRecorder("agent-controller")),
-		AccessConfig: accessCfg,
+		Client:   mgr.GetClient(),
+		Scheme:   mgr.GetScheme(),
+		Recorder: controller.WithObjectRecorder(mgr.GetEventRecorder("agent-controller")),
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "Agent")
 		os.Exit(1)

@@ -115,9 +115,6 @@ type AgentReconciler struct {
 	// InvalidProjects — the cache can lag behind a Project create.
 	APIReader client.Reader
 
-	// AccessConfig controls what spec.access rights the operator may grant.
-	AccessConfig AccessConfig
-
 	// Clock provides current time (defaults to clock.RealClock{}).
 	Clock clock.PassiveClock
 }
@@ -317,6 +314,21 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 		return ctrl.Result{}, err
 	}
 
+	// Upgrade safety guard: refuse to roll/start an Agent whose spec.engine is
+	// unset when the engine it now resolves to differs from the engine previously
+	// recorded in status.engine (e.g. after worker.defaultEngine was dropped).
+	if changed, msg := engineChangedGuard(&agent, tmpl, sysCfg.clusterConfig); changed {
+		logger.Info("Refusing to change Agent engine implicitly", "agent", agent.Name, "message", msg)
+		setAgentCondition(&agent, AgentConditionReady, metav1.ConditionFalse, "EngineChanged", msg)
+		if err := r.Status().Update(ctx, &agent); err != nil {
+			if apierrors.IsConflict(err) {
+				return ctrl.Result{Requeue: true}, nil
+			}
+			return ctrl.Result{}, err
+		}
+		return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
+	}
+
 	// Reconcile kubeadp auth Secret (<agent>-kubeadp)
 	if err := r.reconcileKubeadpSecret(ctx, &agent); err != nil {
 		logger.Error(err, "Failed to reconcile kubeadp secret")
@@ -353,9 +365,11 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 		return ctrl.Result{}, err
 	}
 
-	// Reconcile the Agent's own access bindings if any are declared.
-	if err := r.reconcileAgentAccess(ctx, &agent); err != nil {
-		logger.Error(err, "Failed to reconcile Agent access")
+	// Upgrade cleanup: remove any RBAC bindings/roles left over from a prior
+	// release's Agent spec.access (identified strictly by owner labels) and
+	// drop the access finalizer once nothing is left.
+	if err := r.reconcileAgentAccessCleanup(ctx, &agent); err != nil {
+		logger.Error(err, "Failed to clean up legacy Agent access")
 		return ctrl.Result{}, err
 	}
 
@@ -546,32 +560,12 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 		}
 	}
 
-	// Reconcile share token Secret (after status update to check Ready).
-	// Capture previous share status to detect changes and avoid redundant updates.
-	prevShareStatus := agent.Status.Share
-	shareRequeueAfter, err := r.reconcileShare(ctx, &agent)
-	if err != nil {
-		logger.Error(err, "Failed to reconcile share")
-		return ctrl.Result{}, err
-	}
-
-	// Re-update status only if share reconciliation actually changed it
-	shareChanged := (prevShareStatus == nil) != (agent.Status.Share == nil) ||
-		(prevShareStatus != nil && agent.Status.Share != nil &&
-			(prevShareStatus.Active != agent.Status.Share.Active ||
-				prevShareStatus.SecretName != agent.Status.Share.SecretName))
-	if shareChanged {
-		if err := r.Status().Update(ctx, &agent); err != nil {
-			if apierrors.IsConflict(err) {
-				return ctrl.Result{Requeue: true}, nil
-			}
-			logger.Error(err, "Failed to update Agent status after share reconciliation")
-			return ctrl.Result{}, err
-		}
+	if err := cleanupLegacyAgentShareSecret(ctx, r.Client, &agent); err != nil {
+		logger.Error(err, "Failed to clean up legacy Agent share Secret")
 	}
 
 	// Calculate optimal requeue interval.
-	// Use the shortest of: default interval, standby idle timeout, share expiry, worker sync interval.
+	// Use the shortest of: default interval, standby idle timeout, worker sync interval.
 	requeueAfter := DefaultServerReconcileInterval
 	if workerSyncInterval > 0 && workerSyncInterval < requeueAfter {
 		requeueAfter = workerSyncInterval
@@ -582,10 +576,24 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 			requeueAfter = remaining
 		}
 	}
-	if shareRequeueAfter > 0 && shareRequeueAfter < requeueAfter {
-		requeueAfter = shareRequeueAfter
-	}
 	return ctrl.Result{RequeueAfter: requeueAfter}, nil
+}
+
+// engineChangedGuard reports whether an Agent without spec.engine would
+// silently switch from status.engine to a different engine (for example when
+// worker.defaultEngine was dropped during an upgrade).
+func engineChangedGuard(agent *kubeadpv1alpha1.Agent, tmpl *kubeadpv1alpha1.AgentTemplate, clusterCfg *kubeadpv1alpha1.KubeadpConfig) (bool, string) {
+	if agent == nil || (agent.Spec.Engine != nil && *agent.Spec.Engine != "") || agent.Status.Engine == "" {
+		return false, ""
+	}
+	resolved := ResolveEffectiveEngine(agent, tmpl, clusterCfg)
+	if resolved == agent.Status.Engine {
+		return false, ""
+	}
+	return true, fmt.Sprintf(
+		"status.engine is %q but spec.engine is unset and now resolves to %q; set spec.engine: %s to keep the existing engine (or explicitly set spec.engine: %s to switch)",
+		agent.Status.Engine, resolved, agent.Status.Engine, resolved,
+	)
 }
 
 // deploymentUpdateHold describes a pod-template update the controller is
@@ -1250,14 +1258,8 @@ func (r *AgentReconciler) reconcileServerCAConfigMap(ctx context.Context, agent 
 // the server pod, so that running Jobs see their worker disappear, and only when
 // no pod is left is the Agent released and the rest garbage collected.
 func (r *AgentReconciler) finalizeAgent(ctx context.Context, agent *kubeadpv1alpha1.Agent) (ctrl.Result, error) {
-	if controllerutil.ContainsFinalizer(agent, AccessFinalizer) {
-		if err := reconcileAccessCleanup(ctx, r.Client, agent, agent.Spec.Access); err != nil {
-			return ctrl.Result{}, err
-		}
-		controllerutil.RemoveFinalizer(agent, AccessFinalizer)
-		if err := r.Update(ctx, agent); err != nil {
-			return ctrl.Result{}, client.IgnoreNotFound(err)
-		}
+	if err := r.reconcileAgentAccessCleanup(ctx, agent); err != nil {
+		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 	if !controllerutil.ContainsFinalizer(agent, AgentFinalizer) {
 		return ctrl.Result{}, nil
@@ -1266,15 +1268,13 @@ func (r *AgentReconciler) finalizeAgent(ctx context.Context, agent *kubeadpv1alp
 		return ctrl.Result{}, fmt.Errorf("end the server pod: %w", err)
 	}
 
-	policy, err := r.deletionPolicy(ctx, agent)
+	persistence, err := r.mergedPersistence(ctx, agent)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-	var retained []string
-	if policy == kubeadpv1alpha1.DeletionPolicyRetain {
-		if retained, err = r.retainExistingClaims(ctx, agent); err != nil {
-			return ctrl.Result{}, err
-		}
+	retained, err := r.retainExistingClaims(ctx, agent, persistence)
+	if err != nil {
+		return ctrl.Result{}, err
 	}
 
 	// Terminating pods count: the worker runs until its pod is gone.
@@ -1300,23 +1300,24 @@ func (r *AgentReconciler) finalizeAgent(ctx context.Context, agent *kubeadpv1alp
 	return ctrl.Result{}, nil
 }
 
-// deletionPolicy returns the policy to apply to the claims of an Agent that is
-// being deleted. When its template is already gone (both deleted together, or the
-// whole namespace) the claims stay as the last reconcile left them, which has
-// applied the policy: the Agent must not wait for a template that never returns.
-func (r *AgentReconciler) deletionPolicy(ctx context.Context, agent *kubeadpv1alpha1.Agent) (kubeadpv1alpha1.DeletionPolicy, error) {
+// mergedPersistence returns the persistence configuration for an Agent that is
+// being deleted, merged over its template. When its template is already gone (both
+// deleted together, or the whole namespace) the claims stay as the last reconcile
+// left them, which has applied the policy: the Agent must not wait for a template
+// that never returns.
+func (r *AgentReconciler) mergedPersistence(ctx context.Context, agent *kubeadpv1alpha1.Agent) (*kubeadpv1alpha1.PersistenceConfig, error) {
 	persistence := agent.Spec.Persistence
 	if agent.Spec.TemplateRef != nil {
 		var tmpl kubeadpv1alpha1.AgentTemplate
 		err := r.Get(ctx, types.NamespacedName{Name: agent.Spec.TemplateRef.Name, Namespace: agent.Namespace}, &tmpl)
 		if client.IgnoreNotFound(err) != nil {
-			return "", fmt.Errorf("resolve AgentTemplate %q: %w", agent.Spec.TemplateRef.Name, err)
+			return nil, fmt.Errorf("resolve AgentTemplate %q: %w", agent.Spec.TemplateRef.Name, err)
 		}
 		if err == nil {
 			persistence = mergePersistence(persistence, tmpl.Spec.Persistence)
 		}
 	}
-	return DeletionPolicyOf(persistence), nil
+	return persistence, nil
 }
 
 // endServerPod ends the Agent's server Deployment during deletion, which stops the
@@ -1354,20 +1355,41 @@ func DeletionPolicyOf(p *kubeadpv1alpha1.PersistenceConfig) kubeadpv1alpha1.Dele
 	return kubeadpv1alpha1.DeletionPolicyDelete
 }
 
-// retainExistingClaims applies a Retain policy to the Agent's existing claims during
-// deletion: it removes the Agent as controller owner from each claim that still carries
-// it, so the claims survive the deletion with their data. It returns the names of all
-// claims that stay. Only claims carrying this Agent's labels are touched.
-func (r *AgentReconciler) retainExistingClaims(ctx context.Context, agent *kubeadpv1alpha1.Agent) ([]string, error) {
+// VolumeDeletionPolicyOf returns the effective deletion policy for one volume
+// ("session" or "workspace") of a (merged) persistence config: the volume's own
+// policy, falling back to the deprecated top-level DeletionPolicy, then Delete.
+func VolumeDeletionPolicyOf(p *kubeadpv1alpha1.PersistenceConfig, label string) kubeadpv1alpha1.DeletionPolicy {
+	if vol := persistenceVol(p, label); vol.DeletionPolicy != "" {
+		return vol.DeletionPolicy
+	}
+	return DeletionPolicyOf(p)
+}
+
+// retainExistingClaims applies the per-volume Retain policy to the Agent's existing
+// claims during deletion: for each volume whose effective policy is Retain, it
+// removes the Agent as controller owner from the claim that still carries it, so the
+// claim survives the deletion with its data. It returns the names of all claims that
+// stay. Only claims carrying this Agent's labels are touched.
+func (r *AgentReconciler) retainExistingClaims(ctx context.Context, agent *kubeadpv1alpha1.Agent, persistence *kubeadpv1alpha1.PersistenceConfig) ([]string, error) {
 	var retained []string
-	for _, name := range []string{ServerSessionPVCName(agent.Name), ServerWorkspacePVCName(agent.Name)} {
+	vols := []struct {
+		label string
+		name  string
+	}{
+		{"session", ServerSessionPVCName(agent.Name)},
+		{"workspace", ServerWorkspacePVCName(agent.Name)},
+	}
+	for _, v := range vols {
+		if VolumeDeletionPolicyOf(persistence, v.label) != kubeadpv1alpha1.DeletionPolicyRetain {
+			continue
+		}
 		var existing corev1.PersistentVolumeClaim
-		err := r.Get(ctx, client.ObjectKey{Namespace: agent.Namespace, Name: name}, &existing)
+		err := r.Get(ctx, client.ObjectKey{Namespace: agent.Namespace, Name: v.name}, &existing)
 		if err != nil {
 			if apierrors.IsNotFound(err) {
 				continue
 			}
-			return retained, fmt.Errorf("failed to get PVC %s during deletion: %w", name, err)
+			return retained, fmt.Errorf("failed to get PVC %s during deletion: %w", v.name, err)
 		}
 		if !labelsMatchAgent(&existing, agent.Name) {
 			continue
@@ -1382,10 +1404,10 @@ func (r *AgentReconciler) retainExistingClaims(ctx context.Context, agent *kubea
 		}
 		if changed {
 			if err := r.Update(ctx, &existing); err != nil {
-				return retained, fmt.Errorf("failed to remove owner from PVC %s during deletion: %w", name, err)
+				return retained, fmt.Errorf("failed to remove owner from PVC %s during deletion: %w", v.name, err)
 			}
 		}
-		retained = append(retained, name)
+		retained = append(retained, v.name)
 	}
 	return retained, nil
 }
@@ -1410,7 +1432,7 @@ func (r *AgentReconciler) retainExistingClaims(ctx context.Context, agent *kubea
 func (r *AgentReconciler) reconcilePVC(ctx context.Context, agent *kubeadpv1alpha1.Agent, persistence *kubeadpv1alpha1.PersistenceConfig, label string, create bool) error {
 	logger := log.FromContext(ctx)
 
-	policy := DeletionPolicyOf(persistence)
+	policy := VolumeDeletionPolicyOf(persistence, label)
 
 	var desired *corev1.PersistentVolumeClaim
 	var err error

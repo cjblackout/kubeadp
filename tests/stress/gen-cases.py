@@ -154,6 +154,14 @@ def _enum_patch(kind, path, value):
         return [setp(prefix + "persistence", {"deletionPolicy": value,
                                               "sessions": {"size": "1Gi"},
                                               "workspace": {"size": "1Gi"}})]
+    if path.endswith("persistence.sessions.deletionPolicy"):
+        prefix = path[: -len("persistence.sessions.deletionPolicy")]
+        return [setp(prefix + "persistence", {"sessions": {"size": "1Gi", "deletionPolicy": value},
+                                              "workspace": {"size": "1Gi"}})]
+    if path.endswith("persistence.workspace.deletionPolicy"):
+        prefix = path[: -len("persistence.workspace.deletionPolicy")]
+        return [setp(prefix + "persistence", {"sessions": {"size": "1Gi"},
+                                              "workspace": {"size": "1Gi", "deletionPolicy": value}})]
     if path.endswith("plugins[].target"):
         prefix = path[: -len("plugins[].target")]
         return [setp(prefix + "plugins", [{"name": "gen-plugin", "target": value}])]
@@ -177,6 +185,8 @@ def _enum_patch(kind, path, value):
     if path.endswith("effort"):
         prefix = path[: -len("effort")]
         return [setp(prefix + "effort", value)]
+    if path == "spec.agentDefaults.engine":
+        return [setp("spec.agentDefaults.engine", value)]
     if path == "spec.systemImage.imagePullPolicy":
         return [setp("spec.systemImage", {"image": "registry.example.com/gen/sys:1",
                                           "imagePullPolicy": value})]
@@ -250,8 +260,6 @@ def _cel_patch(kind, path, message):
         if path.endswith("from"):
             return [setp("spec.rules", [{"name": "gen-rule", "effect": "Allow", "from": {}}])], message
         return [setp("spec.rules", [{"name": "gen-rule", "effect": "Allow", "to": {}}])], message
-    if message == "spec.engine must match spec.worker.defaultEngine when both are set":
-        return [setp("spec.engine", "opencode"), setp("spec.worker.defaultEngine", "claude-code")], message
     if message == "spec.orchestrator requires spec.role=orchestrator":
         return [setp("spec.orchestrator", {})], message
     if message == "spec.worker is not allowed when spec.role=orchestrator":
@@ -288,9 +296,6 @@ def _cel_patch(kind, path, message):
     if message == "at most 100 preview ports":
         return [setp("spec.role", "orchestrator"),
                 setp("spec.orchestrator.preview", {"portStart": 9000, "portEnd": 9200})], message
-    if message == "claudeConfigDir must be an absolute path without ..":
-        return [setp("spec.role", "orchestrator"),
-                setp("spec.orchestrator.supervisor.claudeConfigDir", "/gen/../etc")], message
     if message.startswith("size must be a valid resource quantity"):
         which = "sessions" if "sessions" in path else "workspace"
         return [setp(f"spec.persistence.{which}", {"size": "1gib"})], message

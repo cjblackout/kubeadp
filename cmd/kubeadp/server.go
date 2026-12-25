@@ -121,17 +121,18 @@ func runServer(cmd *cobra.Command, args []string) error {
 
 	// Create server options
 	serverOpts := server.Options{
-		Address:            serverAddress,
-		BaseURL:            serverBaseURL,
-		AuthEnabled:        serverAuthEnabled,
-		AuthAllowAnonymous: serverAuthAllowAnon,
-		CORSAllowedOrigins: serverCORSAllowedOri,
-		APIRateLimit:       serverAPIRateLimit,
-		TrustedProxyCIDRs:  serverTrustedProxies,
-		AccessGrantAny:     os.Getenv("KUBEADP_ACCESS_GRANT_ANY") == "true",
-		AccessGrantRoles:   splitComma(os.Getenv("KUBEADP_ACCESS_GRANTABLE_ROLES")),
-		TLSCertPath:        serverTLSCert,
-		TLSKeyPath:         serverTLSKey,
+		Address:                  serverAddress,
+		BaseURL:                  serverBaseURL,
+		AuthEnabled:              serverAuthEnabled,
+		AuthAllowAnonymous:       serverAuthAllowAnon,
+		CORSAllowedOrigins:       serverCORSAllowedOri,
+		APIRateLimit:             serverAPIRateLimit,
+		TrustedProxyCIDRs:        serverTrustedProxies,
+		AccessGrantAny:           os.Getenv("KUBEADP_ACCESS_GRANT_ANY") == "true",
+		AccessGrantRoles:         splitComma(os.Getenv("KUBEADP_ACCESS_GRANTABLE_ROLES")),
+		ControllerServiceAccount: os.Getenv("KUBEADP_CONTROLLER_SERVICE_ACCOUNT"),
+		TLSCertPath:              serverTLSCert,
+		TLSKeyPath:               serverTLSKey,
 	}
 
 	if (serverTLSCert == "") != (serverTLSKey == "") {

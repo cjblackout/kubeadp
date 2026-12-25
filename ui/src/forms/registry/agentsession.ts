@@ -19,7 +19,6 @@ const paths = [
   'spec.grants.env[]',
   'spec.grants.roPaths[]',
   'spec.grants.rwPaths[]',
-  'spec.grants.serviceAccount',
   'spec.hangTimeoutSecs',
   'spec.hindsight.autoRecall',
   'spec.hindsight.autoRetain',
@@ -39,6 +38,10 @@ const paths = [
   'spec.repo.url',
   'spec.sandbox',
   'spec.sessionId',
+  'spec.share.allowedIPs[]',
+  'spec.share.enabled',
+  'spec.share.expiresAt',
+  'spec.share.readOnly',
   'spec.suspended',
 ];
 

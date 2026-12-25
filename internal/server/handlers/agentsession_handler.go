@@ -615,6 +615,23 @@ func (h *AgentSessionHandler) toResponse(s *kubeadpv1alpha1.AgentSession) types.
 	if displayName == "" {
 		displayName = s.Name
 	}
+	var shareInfo *types.ShareStatusInfo
+	if s.Spec.Share != nil {
+		shareInfo = &types.ShareStatusInfo{
+			Enabled:    s.Spec.Share.Enabled,
+			ReadOnly:   s.Spec.Share.IsReadOnly(),
+			AllowedIPs: s.Spec.Share.AllowedIPs,
+		}
+		if s.Spec.Share.ExpiresAt != nil {
+			t := s.Spec.Share.ExpiresAt.Time
+			shareInfo.ExpiresAt = &t
+		}
+		if s.Status.Share != nil {
+			shareInfo.Active = s.Status.Share.Active
+			shareInfo.SecretName = s.Status.Share.SecretName
+			shareInfo.URL = s.Status.Share.URL
+		}
+	}
 	return types.AgentSessionResponse{
 		Name:             s.Name,
 		DisplayName:      displayName,
@@ -638,6 +655,7 @@ func (h *AgentSessionHandler) toResponse(s *kubeadpv1alpha1.AgentSession) types.
 		Generation:       s.Generation,
 		Access:           s.Spec.Access,
 		AccessStatus:     s.Status.Access,
+		Share:            shareInfo,
 		Spec:             specToResponse(s.Spec),
 		RawSpec:          &s.Spec,
 	}
@@ -684,7 +702,6 @@ func specToResponse(spec kubeadpv1alpha1.AgentSessionSpec) *types.AgentSessionSp
 		resp.InstructionsKey = spec.Instructions.Key
 	}
 	if g := spec.Grants; g != nil {
-		resp.GrantsServiceAccount = g.ServiceAccount
 		resp.GrantsROPaths = g.ROPaths
 		resp.GrantsRWPaths = g.RWPaths
 		resp.GrantsEnv = g.Env

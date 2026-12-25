@@ -255,22 +255,10 @@ function ConfigPage() {
                     <div className="bg-stone-50 border border-stone-200 rounded-lg p-4 space-y-2">
                       <h4 className="text-xs font-semibold text-stone-800">Worker Defaults</h4>
                       <dl className="text-xs space-y-1 font-mono text-stone-600">
-                        {config.workerDefaults.defaultEngine && (
-                          <div className="flex justify-between">
-                            <dt className="text-stone-400">Default Engine:</dt>
-                            <dd>{config.workerDefaults.defaultEngine}</dd>
-                          </div>
-                        )}
                         {config.workerDefaults.defaultModel && (
                           <div className="flex justify-between">
                             <dt className="text-stone-400">Default Model:</dt>
                             <dd>{config.workerDefaults.defaultModel}</dd>
-                          </div>
-                        )}
-                        {config.workerDefaults.maxParallel && (
-                          <div className="flex justify-between">
-                            <dt className="text-stone-400">Max Parallel:</dt>
-                            <dd>{config.workerDefaults.maxParallel}</dd>
                           </div>
                         )}
                         {config.workerDefaults.gcMaxAgeDays && (

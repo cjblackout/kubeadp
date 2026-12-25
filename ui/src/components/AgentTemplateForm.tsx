@@ -14,10 +14,12 @@ import { useToast } from '../contexts/ToastContext';
 import FormShell, { FormSectionConfig } from './FormShell';
 import Checkbox from './Checkbox';
 import Select from './Select';
+import { StorageSection } from './StorageSection';
 import ReferencePicker from './ReferencePicker';
 import ListEditor from './ListEditor';
 import ItemEditorTable, { ItemEditorColumn } from './ItemEditorTable';
 import ContextsEditor, { cleanContextItem } from './ContextsEditor';
+import EngineTermsFields, { engineHasTermsScreen } from './EngineTermsFields';
 import {
   AdvancedOrchestratorFields,
   AdvancedOrchestratorValue,
@@ -124,12 +126,11 @@ export default function AgentTemplateForm({
   const [engine, setEngine] = useState<'opencode' | 'antigravity' | 'claude-code'>(
     stored.engine || 'opencode',
   );
+  const [termsAccepted, setTermsAccepted] = useState(stored.engineTerms?.accepted ?? false);
+  const [dataSharing, setDataSharing] = useState(stored.engineTerms?.dataSharing ?? false);
   const [workspaceDir, setWorkspaceDir] = useState(stored.workspaceDir || '');
   const [kubeadpImage, setKubeadpImage] = useState(stored.kubeadpImage || '');
   const [defaultModel, setDefaultModel] = useState(stored.worker?.defaultModel || '');
-  const [maxParallel, setMaxParallel] = useState(
-    stored.worker?.maxParallel != null ? String(stored.worker.maxParallel) : '',
-  );
   const [maxConcurrentJobs, setMaxConcurrentJobs] = useState(
     stored.maxConcurrentJobs != null ? String(stored.maxConcurrentJobs) : '',
   );
@@ -148,12 +149,15 @@ export default function AgentTemplateForm({
   const [sessionsStorageClass, setSessionsStorageClass] = useState(
     stored.persistence?.sessions?.storageClassName ?? '',
   );
+  const [sessionsDeletionPolicy, setSessionsDeletionPolicy] = useState<DeletionPolicy>(
+    stored.persistence?.sessions?.deletionPolicy ?? stored.persistence?.deletionPolicy ?? 'Delete',
+  );
   const [workspaceSize, setWorkspaceSize] = useState(stored.persistence?.workspace?.size ?? '');
   const [workspaceStorageClass, setWorkspaceStorageClass] = useState(
     stored.persistence?.workspace?.storageClassName ?? '',
   );
-  const [deletionPolicy, setDeletionPolicy] = useState<DeletionPolicy | ''>(
-    stored.persistence?.deletionPolicy ?? '',
+  const [workspaceDeletionPolicy, setWorkspaceDeletionPolicy] = useState<DeletionPolicy>(
+    stored.persistence?.workspace?.deletionPolicy ?? stored.persistence?.deletionPolicy ?? 'Delete',
   );
 
   // Quota
@@ -168,12 +172,6 @@ export default function AgentTemplateForm({
   );
 
   // Network & ports
-  const [webTerminalEnabled, setWebTerminalEnabled] = useState(
-    stored.webTerminal ? stored.webTerminal.enabled : true,
-  );
-  const [webTerminalPort, setWebTerminalPort] = useState(
-    stored.webTerminal?.port ? String(stored.webTerminal.port) : '',
-  );
   const [extraPorts, setExtraPorts] = useState<ExtraPortRow[]>(() =>
     (stored.extraPorts ?? []).map((p) => ({
       name: p.name,
@@ -240,9 +238,6 @@ export default function AgentTemplateForm({
     stored.worker?.stallMinutes != null ? String(stored.worker.stallMinutes) : '',
   );
   const [defaultEffort, setDefaultEffort] = useState(stored.worker?.defaultEffort ?? '');
-  const [defaultBaseBranch, setDefaultBaseBranch] = useState(
-    stored.worker?.defaultBaseBranch ?? '',
-  );
   const [maxRuntime, setMaxRuntime] = useState(stored.worker?.maxRuntime ?? '');
   const [sandboxROPaths, setSandboxROPaths] = useState<string[]>(
     stored.worker?.sandbox?.roPaths ?? [],
@@ -332,36 +327,58 @@ export default function AgentTemplateForm({
         }),
     );
     const hasPreview = !!previewPortStart.trim() && !!previewPortEnd.trim();
+    const includeEngineTerms =
+      engineHasTermsScreen(engine) &&
+      (Boolean(stored.engineTerms) || termsAccepted || dataSharing);
     return {
       role,
       engine: engine || undefined,
+      engineTerms: includeEngineTerms
+        ? { accepted: termsAccepted, dataSharing }
+        : undefined,
       workspaceDir: text(workspaceDir),
       teamRef: scope === 'team' ? { name: selectedTeam } : undefined,
       projectRef: scope === 'project' ? { name: selectedProject } : undefined,
       kubeadpImage: text(kubeadpImage),
       command: stored.command,
       maxConcurrentJobs: number(maxConcurrentJobs),
-      persistence: filled({
-        ...stored.persistence,
-        deletionPolicy: deletionPolicy || undefined,
-        sessions: filled({
-          ...stored.persistence?.sessions,
-          size: text(sessionsSize),
-          storageClassName: text(sessionsStorageClass),
-        }),
-        workspace: filled({
-          ...stored.persistence?.workspace,
-          size: text(workspaceSize),
-          storageClassName: text(workspaceStorageClass),
-        }),
-      }),
+      persistence: (() => {
+        const initSessionsPolicy =
+          stored.persistence?.sessions?.deletionPolicy ?? stored.persistence?.deletionPolicy ?? 'Delete';
+        const initWorkspacePolicy =
+          stored.persistence?.workspace?.deletionPolicy ?? stored.persistence?.deletionPolicy ?? 'Delete';
+        const hasStoredPolicy =
+          !!stored.persistence?.deletionPolicy ||
+          !!stored.persistence?.sessions?.deletionPolicy ||
+          !!stored.persistence?.workspace?.deletionPolicy;
+        const writePolicies =
+          !isEdit ||
+          hasStoredPolicy ||
+          sessionsDeletionPolicy !== initSessionsPolicy ||
+          workspaceDeletionPolicy !== initWorkspacePolicy;
+        return filled({
+          ...stored.persistence,
+          deletionPolicy: undefined,
+          sessions: filled({
+            ...stored.persistence?.sessions,
+            deletionPolicy: writePolicies ? sessionsDeletionPolicy : undefined,
+            size: text(sessionsSize),
+            storageClassName: text(sessionsStorageClass),
+          }),
+          workspace: filled({
+            ...stored.persistence?.workspace,
+            deletionPolicy: writePolicies ? workspaceDeletionPolicy : undefined,
+            size: text(workspaceSize),
+            storageClassName: text(workspaceStorageClass),
+          }),
+        });
+      })(),
       quota: filled({
         ...stored.quota,
         maxJobStarts: number(maxJobStarts),
         windowSeconds: number(windowSeconds),
         provider: quotaProviderToSpec(quotaProvider),
       }),
-      webTerminal: { enabled: webTerminalEnabled, port: number(webTerminalPort) },
       extraPorts: list(
         extraPorts
           .filter((p) => p.name.trim() && p.port.trim())
@@ -445,11 +462,9 @@ export default function AgentTemplateForm({
         ? filled({
             ...advancedWorkerToSpec(stored.worker, advWorker),
             defaultModel: text(defaultModel),
-            maxParallel: number(maxParallel),
             gcMaxAgeDays: number(gcMaxAgeDays),
             stallMinutes: number(stallMinutes),
             defaultEffort: text(defaultEffort),
-            defaultBaseBranch: text(defaultBaseBranch),
             maxRuntime: text(maxRuntime),
             sandbox: filled({
               ...stored.worker?.sandbox,
@@ -557,6 +572,12 @@ export default function AgentTemplateForm({
     if ((stored.engine || 'opencode') !== engine) {
       list.push(`engine: ${stored.engine || 'opencode'} -> ${engine}`);
     }
+    if ((stored.engineTerms?.accepted ?? false) !== termsAccepted) {
+      list.push(`Terms Accepted: ${stored.engineTerms?.accepted ? 'Yes' : 'No'} → ${termsAccepted ? 'Yes' : 'No'}`);
+    }
+    if ((stored.engineTerms?.dataSharing ?? false) !== dataSharing) {
+      list.push(`Data Sharing: ${stored.engineTerms?.dataSharing ? 'Yes' : 'No'} → ${dataSharing ? 'Yes' : 'No'}`);
+    }
     if ((stored.workspaceDir || '') !== workspaceDir) {
       list.push(`workspaceDir: ${stored.workspaceDir || ''} -> ${workspaceDir}`);
     }
@@ -626,12 +647,6 @@ export default function AgentTemplateForm({
     if (JSON.stringify(stored.mcpServers || []) !== JSON.stringify(spec.mcpServers || [])) {
       list.push('MCP servers changed');
     }
-    const nextWeb = spec.webTerminal;
-    // buildSpec always emits a web terminal object, so compare against the
-    // form's own baseline (first render) rather than the stored spec.
-    if (JSON.stringify(nextWeb) !== JSON.stringify(original.webTerminal)) {
-      list.push('web terminal changed');
-    }
     if ((stored.configRef && JSON.stringify(stored.configRef) !== JSON.stringify(spec.configRef)) ||
         (!stored.configRef && spec.configRef)) {
       list.push('config ref changed');
@@ -643,15 +658,15 @@ export default function AgentTemplateForm({
     list.push(...diffPodSpec(stored.podSpec, podSpec));
     return list;
   }, [
-    isEdit, initial, stored, original, scope, selectedTeam, selectedProject, role, engine,
-    workspaceDir, kubeadpImage, defaultModel, maxParallel, maxConcurrentJobs,
+    isEdit, initial, stored, original, scope, selectedTeam, selectedProject, role, engine, termsAccepted, dataSharing,
+    workspaceDir, kubeadpImage, defaultModel, maxConcurrentJobs,
     maxJobStarts, windowSeconds, quotaProvider, credentials, contexts, skills,
     plugins, mcpServers, advWorker, advOrchestrator, gcMaxAgeDays, stallMinutes, defaultEffort,
-    defaultBaseBranch, maxRuntime, sandboxROPaths, sandboxEnvAllow,
+    maxRuntime, sandboxROPaths, sandboxEnvAllow,
     sessionsSize, sessionsStorageClass, workspaceSize, workspaceStorageClass,
-    deletionPolicy, extraPorts, httpProxy, httpsProxy, noProxy, caBundleKind,
-    caBundleName, caBundleKey, imagePullSecrets, webTerminalEnabled,
-    webTerminalPort, previewPortStart, previewPortEnd, a2aLabels, configRefKind,
+    sessionsDeletionPolicy, workspaceDeletionPolicy, extraPorts, httpProxy, httpsProxy, noProxy, caBundleKind,
+    caBundleName, caBundleKey, imagePullSecrets,
+    previewPortStart, previewPortEnd, a2aLabels, configRefKind,
     configRefName, configRefKey, maxWait, configJson, podSpec,
   ]);
 
@@ -836,7 +851,6 @@ export default function AgentTemplateForm({
                   setRole(nextRole);
                   if (nextRole === 'orchestrator') {
                     setDefaultModel('');
-                    setMaxParallel('');
                   }
                 }}
                 options={[
@@ -861,6 +875,15 @@ export default function AgentTemplateForm({
               />
             </div>
           </div>
+          <EngineTermsFields
+            engine={engine}
+            value={{ accepted: termsAccepted, dataSharing }}
+            onChange={(next) => {
+              setTermsAccepted(next.accepted);
+              setDataSharing(next.dataSharing);
+            }}
+            idPrefix="template-engine-terms"
+          />
         </div>
       ),
     },
@@ -923,77 +946,21 @@ export default function AgentTemplateForm({
       title: 'Storage',
       description: 'Persistent volumes for sessions and the workspace.',
       render: () => (
-        <div className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label htmlFor="storage-sessions-size" className={labelClass}>
-                Session Volume Size
-              </label>
-              <input
-                type="text"
-                id="storage-sessions-size"
-                value={sessionsSize}
-                onChange={(e) => setSessionsSize(e.target.value)}
-                placeholder="1Gi"
-                className={monoInputClass}
-              />
-            </div>
-            <div>
-              <label htmlFor="storage-sessions-class" className={labelClass}>
-                Session Storage Class
-              </label>
-              <input
-                type="text"
-                id="storage-sessions-class"
-                value={sessionsStorageClass}
-                onChange={(e) => setSessionsStorageClass(e.target.value)}
-                placeholder="Cluster default"
-                className={monoInputClass}
-              />
-            </div>
-            <div>
-              <label htmlFor="storage-workspace-size" className={labelClass}>
-                Workspace Volume Size
-              </label>
-              <input
-                type="text"
-                id="storage-workspace-size"
-                value={workspaceSize}
-                onChange={(e) => setWorkspaceSize(e.target.value)}
-                placeholder="10Gi"
-                className={monoInputClass}
-              />
-            </div>
-            <div>
-              <label htmlFor="storage-workspace-class" className={labelClass}>
-                Workspace Storage Class
-              </label>
-              <input
-                type="text"
-                id="storage-workspace-class"
-                value={workspaceStorageClass}
-                onChange={(e) => setWorkspaceStorageClass(e.target.value)}
-                placeholder="Cluster default"
-                className={monoInputClass}
-              />
-            </div>
-          </div>
-          <div>
-            <label htmlFor="storage-deletion-policy" className={labelClass}>
-              Delete Volumes When Agent Is Removed
-            </label>
-            <Select
-              id="storage-deletion-policy"
-              value={deletionPolicy}
-              onChange={(v) => setDeletionPolicy(v as DeletionPolicy | '')}
-              options={[
-                { value: '', label: 'Default' },
-                { value: 'Delete', label: 'Delete the volumes' },
-                { value: 'Retain', label: 'Keep the volumes' },
-              ]}
-            />
-          </div>
-        </div>
+        <StorageSection
+          namespace={selectedNamespace}
+          sessionsSize={sessionsSize}
+          onSessionsSizeChange={setSessionsSize}
+          sessionsDeletionPolicy={sessionsDeletionPolicy}
+          onSessionsDeletionPolicyChange={setSessionsDeletionPolicy}
+          sessionsStorageClass={sessionsStorageClass}
+          onSessionsStorageClassChange={setSessionsStorageClass}
+          workspaceSize={workspaceSize}
+          onWorkspaceSizeChange={setWorkspaceSize}
+          workspaceDeletionPolicy={workspaceDeletionPolicy}
+          onWorkspaceDeletionPolicyChange={setWorkspaceDeletionPolicy}
+          workspaceStorageClass={workspaceStorageClass}
+          onWorkspaceStorageClassChange={setWorkspaceStorageClass}
+        />
       ),
     },
     {
@@ -1384,36 +1351,9 @@ export default function AgentTemplateForm({
     {
       id: 'section-network-ports',
       title: 'Network and Ports',
-      description: 'Web terminal, proxies, CA bundle, and extra container ports.',
+      description: 'Proxies, CA bundle, and extra container ports.',
       render: () => (
         <div className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div className="flex items-end pb-2">
-              <Checkbox
-                id="agent-web-terminal"
-                checked={webTerminalEnabled}
-                onChange={setWebTerminalEnabled}
-                label="Enable Web Terminal"
-              />
-            </div>
-            <div>
-              <label htmlFor="agent-web-terminal-port" className={labelClass}>
-                Web Terminal Port
-              </label>
-              <input
-                type="number"
-                id="agent-web-terminal-port"
-                min={1}
-                max={65535}
-                value={webTerminalPort}
-                onChange={(e) => setWebTerminalPort(e.target.value)}
-                disabled={!webTerminalEnabled}
-                placeholder="8443"
-                className={inputClass}
-              />
-            </div>
-          </div>
-
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div>
               <label htmlFor="agent-http-proxy" className={labelClass}>
@@ -1627,20 +1567,6 @@ export default function AgentTemplateForm({
             />
           </div>
           <div>
-            <label htmlFor="maxParallel" className={labelClass}>
-              Max Parallel
-            </label>
-            <input
-              type="number"
-              id="maxParallel"
-              min={1}
-              value={maxParallel}
-              onChange={(e) => setMaxParallel(e.target.value)}
-              placeholder="Default"
-              className={inputClass}
-            />
-          </div>
-          <div>
             <label htmlFor="maxConcurrentJobs" className={labelClass}>
               Max Concurrent Jobs
             </label>
@@ -1656,7 +1582,7 @@ export default function AgentTemplateForm({
           </div>
           <div>
             <label htmlFor="updateMaxWait" className={labelClass}>
-              Longest Wait Before an Update
+              Maximum Update Delay
             </label>
             <input
               type="text"
@@ -1775,19 +1701,6 @@ export default function AgentTemplateForm({
                     id="worker-default-effort"
                     value={defaultEffort}
                     onChange={(e) => setDefaultEffort(e.target.value)}
-                    placeholder="Default"
-                    className={monoInputClass}
-                  />
-                </div>
-                <div>
-                  <label htmlFor="worker-default-base-branch" className={labelClass}>
-                    Default Base Branch
-                  </label>
-                  <input
-                    type="text"
-                    id="worker-default-base-branch"
-                    value={defaultBaseBranch}
-                    onChange={(e) => setDefaultBaseBranch(e.target.value)}
                     placeholder="Default"
                     className={monoInputClass}
                   />

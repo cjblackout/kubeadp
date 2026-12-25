@@ -83,6 +83,11 @@ type Options struct {
 	// AccessGrantRoles is the allow-list of Role/ClusterRole names the operator
 	// may bind when AccessGrantAny is false.
 	AccessGrantRoles []string
+	// ControllerServiceAccount is the name of the operator ServiceAccount that
+	// 'Available for Access' grant objects are bound to. It lives in the same
+	// namespace as the server. Empty (KUBEADP_CONTROLLER_SERVICE_ACCOUNT not
+	// set) disables releases with a clear error rather than guessing a name.
+	ControllerServiceAccount string
 	// TLSCertPath is the path to a PEM server certificate. When non-empty the
 	// server serves HTTPS on the same address as plain HTTP; an empty value
 	// leaves the server on plain HTTP. The certificate and key are re-read when
@@ -119,6 +124,9 @@ type Server struct {
 	// route registration.
 	accessGrantAny   bool
 	accessGrantRoles []string
+	// controllerServiceAccount is the operator ServiceAccount that 'Available
+	// for Access' grant objects are bound to. Empty disables releases.
+	controllerServiceAccount string
 
 	// a2aStore is the single compiled-policy store shared by the messages and
 	// policy handlers. Its rebuild is driven by informer events below.
@@ -169,16 +177,17 @@ func New(opts Options) (*Server, error) {
 	}
 
 	s := &Server{
-		opts:             opts,
-		k8sClient:        k8sClient,
-		clientset:        clientset,
-		restConfig:       cfg,
-		startTime:        time.Now(),
-		clusterDomain:    "cluster.local", // Default value
-		accessGrantAny:   opts.AccessGrantAny,
-		accessGrantRoles: opts.AccessGrantRoles,
-		cache:            infCache,
-		a2aStore:         a2a.NewBundleStore(),
+		opts:                     opts,
+		k8sClient:                k8sClient,
+		clientset:                clientset,
+		restConfig:               cfg,
+		startTime:                time.Now(),
+		clusterDomain:            "cluster.local", // Default value
+		accessGrantAny:           opts.AccessGrantAny,
+		accessGrantRoles:         opts.AccessGrantRoles,
+		controllerServiceAccount: opts.ControllerServiceAccount,
+		cache:                    infCache,
+		a2aStore:                 a2a.NewBundleStore(),
 	}
 
 	// Register the mesh informers before the cache starts, so WaitForCacheSync
@@ -608,15 +617,22 @@ func (s *Server) setupRoutes() *chi.Mux {
 			r.With(s.authzMiddleware).Get("/{name}/log", agentSessionHandler.Log)
 			r.With(s.authzMiddleware).Post("/{name}/message", agentSessionHandler.Message)
 			r.With(s.authzMiddleware).Get("/{name}/terminal", agentSessionHandler.ServeSessionTerminal)
+			r.With(s.authzMiddleware).Get("/{name}/share", agentSessionHandler.GetShare)
+			r.With(s.authzMiddleware).Post("/{name}/share", agentSessionHandler.UpdateShare)
+			r.With(s.authzMiddleware).Delete("/{name}/share", agentSessionHandler.DeleteShare)
 		})
 
 		// Team endpoints
 		teamHandler := handlers.NewTeamHandler(s.k8sClient)
 		featuresHandler := handlers.NewFeaturesHandler(s.k8sClient)
 		referencesHandler := handlers.NewReferencesHandler(s.k8sClient)
+		storageClassesHandler := handlers.NewStorageClassesHandler(s.clientset)
 		r.Get("/features", featuresHandler.Get)
 		r.With(s.authzMiddleware).Get("/schemas/{kind}", featuresHandler.Schema)
 		r.With(s.authzMiddleware).Get("/namespaces/{namespace}/references/{kind}", referencesHandler.List)
+		// Authorization (create or update on agents in the namespace) is
+		// enforced inside the handler before reading with the server client.
+		r.Get("/namespaces/{namespace}/storageclasses", storageClassesHandler.List)
 
 		r.Route("/namespaces/{namespace}/teams", func(r chi.Router) {
 			r.With(s.authzMiddleware).Get("/", teamHandler.List)
@@ -662,14 +678,10 @@ func (s *Server) setupRoutes() *chi.Mux {
 			r.With(s.authzMiddleware).Get("/{name}/contexts/{context}", agentHandler.GetContext)
 			r.With(s.authzMiddleware).Put("/{name}", agentHandler.Update)
 			r.With(s.authzMiddleware).Patch("/{name}", agentHandler.Patch)
-			r.With(s.authzMiddleware).Put("/{name}/access", agentHandler.UpdateAccess)
 			r.With(s.authzMiddleware).Delete("/{name}", agentHandler.Delete)
 			r.With(s.authzMiddleware).Post("/{name}/suspend", agentHandler.Suspend)
 			r.With(s.authzMiddleware).Post("/{name}/resume", agentHandler.Resume)
 			r.With(s.authzMiddleware).Post("/{name}/update-now", agentHandler.UpdateNow)
-			r.With(s.authzMiddleware).Get("/{name}/share", agentHandler.GetShare)
-			r.With(s.authzMiddleware).Post("/{name}/share", agentHandler.UpdateShare)
-			r.With(s.authzMiddleware).Delete("/{name}/share", agentHandler.DeleteShare)
 
 			// Agent terminal - WebSocket terminal to agent server pods
 			agentTerminalHandler := handlers.NewAgentTerminalHandler(s.k8sClient, s.clientset, s.restConfig)
@@ -727,6 +739,27 @@ func (s *Server) setupRoutes() *chi.Mux {
 			r.With(s.authzMiddleware).Get("/roles", accessHandler.GetRoles)
 			r.With(s.authzMiddleware).Get("/discovery", accessHandler.GetDiscovery)
 		})
+
+		// Roles and ClusterRoles (rbac.authorization.k8s.io). Every read and
+		// write runs as the caller through the impersonated client, so the
+		// server never needs (and never has) rights on roles. The 'available'
+		// subresource toggles the operator's grant object for the role.
+		controllerSAName := s.controllerServiceAccount
+		rolesHandler := handlers.NewRolesHandler(s.k8sClient, s.clientset, controllerSAName, os.Getenv("POD_NAMESPACE"))
+		r.Route("/namespaces/{namespace}/roles", func(r chi.Router) {
+			r.With(s.authzMiddleware).Get("/", rolesHandler.ListRoles)
+			r.With(s.authzMiddleware).Post("/", rolesHandler.CreateRole)
+			r.With(s.authzMiddleware).Get("/{name}", rolesHandler.GetRole)
+			r.With(s.authzMiddleware).Put("/{name}", rolesHandler.UpdateRole)
+			r.With(s.authzMiddleware).Delete("/{name}", rolesHandler.DeleteRole)
+			r.With(s.authzMiddleware).Post("/{name}/available", rolesHandler.SetRoleAvailable)
+		})
+		r.With(s.authzMiddleware).Get("/clusterroles", rolesHandler.ListClusterRoles)
+		r.With(s.authzMiddleware).Post("/clusterroles", rolesHandler.CreateClusterRole)
+		r.With(s.authzMiddleware).Get("/clusterroles/{name}", rolesHandler.GetClusterRole)
+		r.With(s.authzMiddleware).Put("/clusterroles/{name}", rolesHandler.UpdateClusterRole)
+		r.With(s.authzMiddleware).Delete("/clusterroles/{name}", rolesHandler.DeleteClusterRole)
+		r.With(s.authzMiddleware).Post("/clusterroles/{name}/available", rolesHandler.SetClusterRoleAvailable)
 
 	})
 

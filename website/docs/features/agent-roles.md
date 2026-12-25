@@ -65,7 +65,6 @@ spec:
   repo: {url: https://github.com/org/repo.git, ref: main}   # a real clone used as the session's workdir
   sandbox: true
   grants:                             # what a sandboxed session may still use
-    serviceAccount: true              # a read-only ServiceAccount token
     roPaths: [/workspace]
     rwPaths: [/home/agent]
     env: [GH_TOKEN, EXAMPLE_*]

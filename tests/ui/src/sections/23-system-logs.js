@@ -1,9 +1,12 @@
 // Covers the Logs page (/logs) and the agent Logs tab: the shared read-only
-// terminal screen with follow and one-shot mode, the filter bar (source,
-// level, object, job, session, time range, text plain/regex and field
-// key=value, combined with AND), the removable chips, the URL state, the
-// Previous Container toggle for a restarted control-plane pod, and the
-// Agents source group with the unreachable-agent warning.
+// terminal screen (following by default, paused when the reader scrolls up or
+// turns follow off — the stream stays open either way), the filter bar
+// (source, level, object, job, session, time range, text plain/regex and
+// field key=value, combined with AND), the removable chips, the URL state,
+// the Previous Container toggle for a restarted control-plane pod, and the
+// Agents source group with the unreachable-agent warning. The fixture streams
+// the same lines for follow and one-shot, so a reconnect replays the tail
+// and the screen deduplicates it.
 
 const { gotoAndWaitReady } = require('../lib');
 
@@ -60,8 +63,9 @@ async function runSection(page, h, ctx) {
       await filtersToggle.click();
     }
 
-    // Default view: all control-plane sources, following, nothing loaded yet
-    // (the fixture stream is empty) and no active filters.
+    // Default view: all control-plane sources (three pods in the fixture),
+    // following, and the streamed lines loaded (six lines per pod) with no
+    // active filters.
     const sourceButton = page.getByRole('button', { name: 'Source: Default' });
     await sourceButton.waitFor({ state: 'visible', timeout: STEP_TIMEOUT });
     h.assert((await page.getByRole('button', { name: 'Level' }).count()) > 0, 'Expected the Level select');
@@ -81,7 +85,7 @@ async function runSection(page, h, ctx) {
 
     const followState = page.getByTestId('log-follow-state');
     h.assert((await followState.textContent()) === 'Following', 'Expected the screen to follow by default');
-    await waitForCounter(page, '0 of 0 lines');
+    await waitForCounter(page, '18 of 18 lines');
 
     // The screen action buttons.
     h.assert((await page.getByRole('button', { name: 'Search', exact: true }).count()) > 0, 'Expected the Search button');
@@ -89,10 +93,11 @@ async function runSection(page, h, ctx) {
     h.assert((await page.getByRole('button', { name: 'Download', exact: true }).count()) > 0, 'Expected the Download button');
   });
 
-  await h.step('ui_logs_one_shot_and_level_filter', async () => {
-    // Switch to one-shot mode: the screen reads the last lines of every
-    // selected source once (the fixture returns six lines per pod, and three
-    // control-plane pods are selected by default).
+  await h.step('ui_logs_pause_and_level_filter', async () => {
+    // Turning follow off pauses the view only: the stream stays open and the
+    // loaded lines remain. (Jump to End is only reachable when the screen is
+    // scrolled up; the fixture lines fit the viewport, so the component tests
+    // cover it.)
     await toggle(page, 'Follow');
     h.assert((await page.getByTestId('log-follow-state').textContent()) === 'Paused', 'Expected the paused state after turning follow off');
     await waitForCounter(page, '18 of 18 lines');
@@ -173,6 +178,8 @@ async function runSection(page, h, ctx) {
     const trackerOption = page.getByRole('button', { name: 'Tracker · kubeadp-tracker-bridge-5a6b7c8d9-ghi56', exact: true });
     await trackerOption.waitFor({ state: 'visible', timeout: STEP_TIMEOUT });
     await trackerOption.click();
+    // The list stays open for several choices: close it like a user does.
+    await page.keyboard.press('Escape');
     await page.getByRole('button', { name: 'Source: Tracker · kubeadp-tracker-bridge-5a6b7c8d9-ghi56', exact: true }).waitFor({ state: 'visible', timeout: STEP_TIMEOUT });
     await waitForCounter(page, '6 of 6 lines');
     h.assert((await hasChip(page, 'Source: Tracker').count()) === 1, 'Expected the Source chip');
@@ -195,6 +202,7 @@ async function runSection(page, h, ctx) {
     // lines, the unreachable ones produce the warning.
     await page.getByRole('button', { name: 'Source: Default' }).click();
     await page.getByRole('button', { name: 'All Agents', exact: true }).click();
+    await page.keyboard.press('Escape');
     await page.getByRole('button', { name: 'Source: All Agents', exact: true }).waitFor({ state: 'visible', timeout: STEP_TIMEOUT });
 
     // The three lines of the reachable agent (job wrk-job-101 belongs to
@@ -223,12 +231,15 @@ async function runSection(page, h, ctx) {
     const viewer = page.getByTestId('agent-pod-logs-viewer');
     await viewer.waitFor({ state: 'visible', timeout: STEP_TIMEOUT });
     h.assert((await viewer.getByTestId('log-follow-state').textContent()) === 'Following', 'Expected the agent Logs tab to follow by default');
-    await waitForCounter(page, '0 of 0 lines');
+    // The three lines of the agent's pod stream in while following.
+    await waitForCounter(page, '3 of 3 lines');
 
     if (isMobile) {
       await page.getByRole('button', { name: 'Filters', exact: true }).click();
     }
+    // Pausing keeps the stream open and the loaded lines.
     await toggle(page, 'Follow');
+    h.assert((await viewer.getByTestId('log-follow-state').textContent()) === 'Paused', 'Expected the paused state after turning follow off');
     await waitForCounter(page, '3 of 3 lines');
 
     await page.locator('#log-text').fill('fetch failed');

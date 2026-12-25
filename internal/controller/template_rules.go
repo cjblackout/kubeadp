@@ -31,9 +31,6 @@ type templateProblem struct{ Reason, Message string }
 // members only. It returns nil when the Agent may use the template.
 func checkTemplate(agent *kubeadpv1alpha1.Agent, tmpl *kubeadpv1alpha1.AgentTemplate, clusterCfg *kubeadpv1alpha1.KubeadpConfig) *templateProblem {
 	engine := agent.Spec.Engine
-	if engine == nil && agent.Spec.Worker != nil {
-		engine = agent.Spec.Worker.DefaultEngine
-	}
 	if tmplEngine := ResolveEffectiveEngine(nil, tmpl, clusterCfg); engine != nil && *engine != "" && *engine != tmplEngine {
 		return &templateProblem{"EngineMismatch", fmt.Sprintf(
 			"template %q is for the engine %s, the Agent asks for %s: use a template for %s", tmpl.Name, tmplEngine, *engine, *engine)}
@@ -111,7 +108,7 @@ func inheritedValues(agent *kubeadpv1alpha1.Agent, tmpl *kubeadpv1alpha1.AgentTe
 	}
 	if tmpl != nil {
 		from := specMap(tmpl.Spec)
-		for _, k := range []string{"teamRef", "projectRef", "agentImage", "attachImage", "command"} {
+		for _, k := range []string{"teamRef", "projectRef"} {
 			delete(from, k)
 		}
 		omitTemplateEntries(from, agent.Spec.TemplateRef)

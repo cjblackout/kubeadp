@@ -800,7 +800,6 @@ export const mockAgents: Agent[] = [
     skillsCount: 0,
     pluginsCount: 0,
     maxConcurrentJobs: 4,
-    orchestrator: { webTerminal: { enabled: true } },
     projects: [{ name: 'web' }],
     orchestratorStatus: {
       deploymentReady: true,

@@ -5,6 +5,7 @@ import api, { AgentSession, AgentSessionSpec, engineDisplayName } from '../api/c
 import { useToast } from '../contexts/ToastContext';
 import { useListAll, LIST_PAGE_SIZE } from '../hooks/useListAll';
 import SessionTerminal from './SessionTerminal';
+import SessionShareDialog from './SessionShareDialog';
 import ConfirmDialog from './ConfirmDialog';
 import SessionForm from './SessionForm';
 import RawButton from './RawButton';
@@ -79,7 +80,6 @@ function SessionConfigView({ spec, configHash, conditions, hindsightBank, hindsi
           <SpecRow label="Engine Arguments" value={claudeArgs || undefined} />
           <SpecRow label="Instructions" value={spec?.instructionsName ? `${spec.instructionsName}${spec.instructionsKey ? `:${spec.instructionsKey}` : ''}` : undefined} />
           <SpecRow label="Sandbox" value={spec?.sandbox !== undefined ? (spec.sandbox ? 'enabled' : 'disabled') : undefined} />
-          <SpecRow label="Service Account" value={spec?.grantsServiceAccount ? 'enabled' : undefined} />
           <SpecRow label="Read-Only Paths" value={spec?.grantsROPaths?.length ? spec.grantsROPaths.join(', ') : undefined} />
           <SpecRow label="Read-Write Paths" value={spec?.grantsRWPaths?.length ? spec.grantsRWPaths.join(', ') : undefined} />
           <SpecRow label="Environment" value={grantsEnv.length ? grantsEnv.join(', ') : undefined} />
@@ -163,6 +163,7 @@ export default function SessionDrawer({
   const [creating, setCreating] = useState(false);
   const [messageText, setMessageText] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<AgentSession | null>(null);
+  const [shareTarget, setShareTarget] = useState<AgentSession | null>(null);
 
   const { data: sessionsData, isLoading, error } = useListAll<AgentSession>(
     ['agentsessions', namespace, 'by-agent', agentName],
@@ -381,6 +382,18 @@ export default function SessionDrawer({
                     )}
                     <button
                       type="button"
+                      onClick={() => setShareTarget(s)}
+                      title="Share Link"
+                      aria-label={`Share Link ${s.name}`}
+                      className="inline-flex items-center justify-center w-10 h-10 sm:w-auto sm:h-auto sm:p-1.5 text-stone-500 hover:text-stone-700 hover:bg-stone-100 rounded-lg"
+                    >
+                      <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+                        <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+                      </svg>
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => restartMutation.mutate(s.name)}
                       disabled={restartMutation.isPending}
                       title="Restart session"
@@ -533,6 +546,13 @@ export default function SessionDrawer({
           })}
         </div>
       )}
+
+      <SessionShareDialog
+        namespace={namespace}
+        sessionName={shareTarget?.name ?? ''}
+        open={!!shareTarget}
+        onClose={() => setShareTarget(null)}
+      />
 
       <ConfirmDialog
         open={!!deleteTarget}

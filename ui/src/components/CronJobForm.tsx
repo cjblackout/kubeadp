@@ -525,7 +525,7 @@ export default function CronJobForm({
               onChange={(e) => setDescription(e.target.value)}
               rows={6}
               required
-              placeholder="Describe what each scheduled job should do..."
+              placeholder="Describe what each cron job should do..."
               className={`${monoInputClass} ${
                 showValidation && errors.description ? 'border-red-500' : ''
               }`}

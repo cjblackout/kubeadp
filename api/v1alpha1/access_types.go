@@ -64,9 +64,8 @@ type AccessRule struct {
 	Verbs []string `json:"verbs,omitempty"`
 }
 
-// AccessSpec declares the Kubernetes access a run is granted through its own
-// ServiceAccount. It is not inherited by the runs of an Agent: an Agent
-// declares its own access only.
+// AccessSpec declares the Kubernetes access a run (AgentSession or Job) is
+// granted through its own ServiceAccount.
 type AccessSpec struct {
 	// Roles binds existing Roles or ClusterRoles to the run's ServiceAccount.
 	// +optional

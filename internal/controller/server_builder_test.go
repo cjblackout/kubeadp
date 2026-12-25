@@ -5,6 +5,7 @@
 package controller
 
 import (
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -14,6 +15,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/utils/ptr"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
@@ -1793,9 +1795,9 @@ func TestBuildServerDeployment_WithExtraPorts(t *testing.T) {
 
 	container := deployment.Spec.Template.Spec.Containers[0]
 
-	// Should have main port + 3 extra ports = 4 total
-	if len(container.Ports) != 4 {
-		t.Fatalf("expected 4 container ports, got %d", len(container.Ports))
+	// Should have main port + 3 extra ports + liveness = 5 total
+	if len(container.Ports) != 5 {
+		t.Fatalf("expected 5 container ports, got %d", len(container.Ports))
 	}
 
 	// Main port
@@ -1826,6 +1828,13 @@ func TestBuildServerDeployment_WithExtraPorts(t *testing.T) {
 			t.Errorf("port[%d] protocol = %q, want %q", i+1, actual.Protocol, expected.protocol)
 		}
 	}
+
+	// Liveness port (dedicated endpoint probed by the kubelet)
+	if container.Ports[4].Name != "liveness" ||
+		container.Ports[4].ContainerPort != 4096+LivenessPortOffset {
+		t.Errorf("expected liveness port liveness:%d, got %s:%d",
+			4096+LivenessPortOffset, container.Ports[4].Name, container.Ports[4].ContainerPort)
+	}
 }
 
 func TestBuildServerDeployment_WithoutExtraPorts(t *testing.T) {
@@ -1846,12 +1855,17 @@ func TestBuildServerDeployment_WithoutExtraPorts(t *testing.T) {
 	deployment := BuildServerDeployment(agent, cfg, defaultSystemConfig(), nil, nil, nil, nil, nil)
 	container := deployment.Spec.Template.Spec.Containers[0]
 
-	// Should have only the main port
-	if len(container.Ports) != 1 {
-		t.Fatalf("expected 1 container port, got %d", len(container.Ports))
+	// Should have the main port and the liveness port
+	if len(container.Ports) != 2 {
+		t.Fatalf("expected 2 container ports, got %d", len(container.Ports))
 	}
 	if container.Ports[0].Name != "http" || container.Ports[0].ContainerPort != 4096 {
 		t.Errorf("expected main port http:4096, got %s:%d", container.Ports[0].Name, container.Ports[0].ContainerPort)
+	}
+	if container.Ports[1].Name != "liveness" ||
+		container.Ports[1].ContainerPort != 4096+LivenessPortOffset {
+		t.Errorf("expected liveness port liveness:%d, got %s:%d",
+			4096+LivenessPortOffset, container.Ports[1].Name, container.Ports[1].ContainerPort)
 	}
 }
 
@@ -2684,5 +2698,105 @@ func TestBuildServerDeployment_WithMCPServers(t *testing.T) {
 	}
 	if !strings.Contains(mcpEnv, `"name":"filesystem"`) || !strings.Contains(mcpEnv, `"package":"@modelcontextprotocol/server-filesystem"`) {
 		t.Errorf("KUBEADP_MCP_SERVERS = %q, missing the server payload", mcpEnv)
+	}
+}
+
+func TestBuildServerDeployment_LivenessProbesOnDedicatedPort(t *testing.T) {
+	agent := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "ag", Namespace: "ns"},
+		Spec:       kubeadpv1alpha1.AgentSpec{Port: 4096},
+	}
+	cfg := agentConfig{
+		kubeadpImage:  "kubeadp:v1",
+		workspaceDir:  "/workspace",
+		emptyProjects: []string{"app"},
+	}
+	deployment := BuildServerDeployment(agent, cfg, defaultSystemConfig(), nil, nil, nil, nil, nil)
+	if deployment == nil {
+		t.Fatal("BuildServerDeployment returned nil")
+	}
+	var c *corev1.Container
+	for i := range deployment.Spec.Template.Spec.Containers {
+		if deployment.Spec.Template.Spec.Containers[i].Name == ServerContainerName {
+			c = &deployment.Spec.Template.Spec.Containers[i]
+		}
+	}
+	if c == nil {
+		t.Fatal("server container not found")
+	}
+
+	apiPort := intstr.FromInt32(4096)
+	livenessPort := intstr.FromInt32(4096 + LivenessPortOffset)
+
+	// The startup and liveness probes target the dedicated liveness port so
+	// they do not depend on the daemon's main runtime; the readiness probe
+	// keeps the richer check on the API port.
+	if c.StartupProbe == nil || c.StartupProbe.HTTPGet == nil ||
+		c.StartupProbe.HTTPGet.Path != ServerStartupHealthPath ||
+		c.StartupProbe.HTTPGet.Port != livenessPort {
+		t.Errorf("startup probe = %+v, want /healthz on the liveness port", c.StartupProbe)
+	}
+	if c.LivenessProbe == nil || c.LivenessProbe.HTTPGet == nil ||
+		c.LivenessProbe.HTTPGet.Path != ServerStartupHealthPath ||
+		c.LivenessProbe.HTTPGet.Port != livenessPort {
+		t.Errorf("liveness probe = %+v, want /healthz on the liveness port", c.LivenessProbe)
+	}
+	if c.LivenessProbe != nil {
+		if c.LivenessProbe.PeriodSeconds != DefaultLivenessPeriodSeconds {
+			t.Errorf("liveness period = %d, want %d", c.LivenessProbe.PeriodSeconds, DefaultLivenessPeriodSeconds)
+		}
+		if c.LivenessProbe.TimeoutSeconds != DefaultLivenessTimeoutSeconds {
+			t.Errorf("liveness timeout = %d, want %d", c.LivenessProbe.TimeoutSeconds, DefaultLivenessTimeoutSeconds)
+		}
+		if c.LivenessProbe.FailureThreshold != DefaultLivenessFailureThreshold {
+			t.Errorf("liveness failure threshold = %d, want %d", c.LivenessProbe.FailureThreshold, DefaultLivenessFailureThreshold)
+		}
+	}
+	if c.ReadinessProbe == nil || c.ReadinessProbe.HTTPGet == nil ||
+		c.ReadinessProbe.HTTPGet.Path != ServerHealthPath ||
+		c.ReadinessProbe.HTTPGet.Port != apiPort {
+		t.Errorf("readiness probe = %+v, want /readyz on the API port", c.ReadinessProbe)
+	}
+
+	// The daemon is told where to listen for the liveness endpoint.
+	if v, ok := envValue(c.Env, LivenessListenEnv); !ok || v != fmt.Sprintf("0.0.0.0:%d", 4096+LivenessPortOffset) {
+		t.Errorf("%s env = %q (ok=%v), want 0.0.0.0:%d", LivenessListenEnv, v, ok, 4096+LivenessPortOffset)
+	}
+
+	// The liveness port is declared on the container (probes only, never in
+	// the Service).
+	found := false
+	for _, p := range c.Ports {
+		if p.Name == "liveness" && p.ContainerPort == 4096+LivenessPortOffset {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("container ports %+v missing the liveness port %d", c.Ports, 4096+LivenessPortOffset)
+	}
+}
+
+func TestApplyOrchestrator_LivenessProbesBackOnMainPort(t *testing.T) {
+	agent := orchestratorTestAgent("orch-liveness")
+	dep := BuildServerDeployment(agent, agentConfig{}, defaultSystemConfig(), nil, nil, nil, nil, nil)
+	applyOrchestrator(dep, agent, agentConfig{}, nil, "hash", "")
+
+	c := &dep.Spec.Template.Spec.Containers[0]
+	mainPort := intstr.FromInt32(orchestratorPort(agent))
+
+	// The orchestrator has no liveness thread: its probes go back to the
+	// main port, whose /healthz is served by the orchestrator's own
+	// dedicated HTTP thread.
+	if c.StartupProbe == nil || c.StartupProbe.HTTPGet == nil ||
+		c.StartupProbe.HTTPGet.Port != mainPort {
+		t.Errorf("orchestrator startup probe = %+v, want the main port", c.StartupProbe)
+	}
+	if c.LivenessProbe == nil || c.LivenessProbe.HTTPGet == nil ||
+		c.LivenessProbe.HTTPGet.Port != mainPort {
+		t.Errorf("orchestrator liveness probe = %+v, want the main port", c.LivenessProbe)
+	}
+	if c.ReadinessProbe == nil || c.ReadinessProbe.HTTPGet == nil ||
+		c.ReadinessProbe.HTTPGet.Port != mainPort {
+		t.Errorf("orchestrator readiness probe = %+v, want the main port", c.ReadinessProbe)
 	}
 }

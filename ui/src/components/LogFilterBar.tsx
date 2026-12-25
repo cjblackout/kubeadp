@@ -129,7 +129,6 @@ export const LogFilterBar: React.FC<LogFilterBarProps> = ({
         {/* Controls */}
         <div className="flex flex-wrap items-end gap-3 border-t border-stone-100 px-3 py-3">
           <div className="min-w-[160px]">
-            <span className={LABEL}>Source</span>
             <MultiSelect
               options={sourceOptions}
               selected={filters.sources}
@@ -205,11 +204,19 @@ export const LogFilterBar: React.FC<LogFilterBarProps> = ({
             <input
               id="log-text"
               className={`${INPUT} ${regexInvalid ? 'border-rose-400 focus:border-rose-400 focus:ring-rose-100' : ''}`}
-              placeholder="Search plain or regular expression"
+              placeholder="Search text"
               value={filters.text}
               onChange={(e) => set({ text: e.target.value })}
             />
             {regexInvalid && <span className="mt-1 block text-[10px] text-rose-500">Invalid regular expression</span>}
+          </div>
+          <div className="pb-1.5">
+            <Checkbox
+              id="log-regex"
+              checked={filters.textIsRegex}
+              onChange={(b) => set({ textIsRegex: b })}
+              label="Regex"
+            />
           </div>
           <div className="w-44">
             <label className={LABEL} htmlFor="log-field">Field</label>
@@ -232,12 +239,6 @@ export const LogFilterBar: React.FC<LogFilterBarProps> = ({
             </div>
           </div>
           <div className="flex items-center gap-4 pb-1.5">
-            <Checkbox
-              id="log-regex"
-              checked={filters.textIsRegex}
-              onChange={(b) => set({ textIsRegex: b })}
-              label="Regex"
-            />
             {canPrevious && (
               <Checkbox
                 id="log-previous"
@@ -260,6 +261,7 @@ export const LogFilterBar: React.FC<LogFilterBarProps> = ({
                 onClick={() => onFiltersChange(removeChip(filters, chip.key))}
                 className="flex items-center gap-1 rounded-full bg-stone-100 px-2.5 py-1 text-xs text-stone-600 hover:bg-stone-200"
                 data-testid="log-filter-chip"
+                aria-label={`Remove Filter ${chip.label}`}
               >
                 {chip.label}
                 <span aria-hidden="true" className="text-stone-400">

@@ -609,6 +609,12 @@ spec:
                     checks it out at ${WORKSPACE_DIR}/<name> and keeps it current, and the name is the
                     worker project name that Jobs use (Job.spec.project).
                   properties:
+                    baseBranch:
+                      description: |-
+                        BaseBranch is the default base branch for jobs that do not set spec.gitRef.
+                        When unset, the worker starts from the default branch of the remote.
+                      maxLength: 256
+                      type: string
                     description:
                       description: Description documents what the repository is for.
                       type: string

@@ -88,6 +88,8 @@ kubeadp_io_keys:
   kubeadp.io/agent: { cases: [case_agents_01_worker_create_ready] }
   kubeadp.io/agent-name: { cases: [case_agents_01_worker_create_ready] }
   kubeadp.io/agent-namespace: { cases: [case_agents_01_worker_create_ready] }
+  kubeadp.io/session-name: { cases: [case_agents_05_share_link_lifecycle] }
+  kubeadp.io/session-namespace: { cases: [case_agents_05_share_link_lifecycle] }
   kubeadp.io/agent-session: { cases: [case_sessions_01_orchestrator_lifecycle] }
   kubeadp.io/agent-template: { cases: [case_crds_01_valid_minimal_all_kinds] }
   kubeadp.io/job: { cases: [case_jobs_01_simple_completed] }

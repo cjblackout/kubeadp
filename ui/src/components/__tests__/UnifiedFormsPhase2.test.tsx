@@ -25,6 +25,9 @@ vi.mock('../../api/client', async () => {
       listAgentTemplates: vi.fn().mockResolvedValue({ templates: [] }),
       listTeams: vi.fn().mockResolvedValue({ teams: [] }),
       listProjects: vi.fn().mockResolvedValue({ projects: [] }),
+      listStorageClasses: vi.fn().mockResolvedValue({
+        items: [{ name: 'standard', provisioner: 'rancher.io/local-path', default: true }],
+      }),
       getAgentWorkerJobs: vi.fn().mockResolvedValue([]),
       createAgentTemplate: vi.fn(),
       patchAgentTemplate: vi.fn(),
@@ -180,7 +183,7 @@ describe('Phase 2 Unified Forms', () => {
     expect(screen.getByRole('heading', { name: 'Edit nightly' })).toBeTruthy();
 
     fireEvent.click(screen.getAllByRole('button', { name: /Job Template/i }).pop() as HTMLElement);
-    const descInput = screen.getByPlaceholderText('Describe what each scheduled job should do...');
+    const descInput = screen.getByPlaceholderText('Describe what each cron job should do...');
     fireEvent.change(descInput, { target: { value: 'Run nightly checks' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
 

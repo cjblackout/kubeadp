@@ -170,6 +170,16 @@ const (
 	ReasonSandboxProbePassed = "ProbePassed"
 	// ReasonSandboxProbeFailed is the reason when the sandbox cannot start.
 	ReasonSandboxProbeFailed = "ProbeFailed"
+	// ConditionTypeEngineSetupRequired reports whether the engine requires
+	// administrator action (such as declaring terms acceptance) before a session
+	// or job can start. Written only when the agent program reports engine_setup.
+	ConditionTypeEngineSetupRequired = "EngineSetupRequired"
+	// ReasonEngineSetupReady is the reason when the engine setup is ready.
+	ReasonEngineSetupReady = "Ready"
+	// ReasonEngineSetupRequired is the reason when the engine requires setup before starting.
+	ReasonEngineSetupRequired = "SetupRequired"
+	// ReasonEngineSetupBlocked is the reason when the engine is blocked on an unknown setup screen.
+	ReasonEngineSetupBlocked = "SetupBlocked"
 	// ConditionTypeMountsVisible reports volume mounts or environment variables
 	// a job cannot see: mounted under the sandbox /tmp or under the server HOME
 	// without being covered by worker.sandbox.roPaths / envAllow.
