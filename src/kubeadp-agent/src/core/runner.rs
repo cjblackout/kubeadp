@@ -1642,29 +1642,42 @@ pub fn run_internal_runner(
     // UPDATE closes the TOCTOU race of a re-read-then-unconditional-save
     // atomically in the database.
     let computed_status = compute_status(&meta, &config.state_root);
-    let applied = match save_final_status_unless_killed(
-        &config.state_root,
-        &meta.job_id,
-        computed_status,
-        Some(exit_code),
-        meta.conversation_id.as_deref(),
-        // This monitor belongs to attempt `meta.retry_count`; if `agent-run
-        // retry` has since started a newer attempt on the same row, this
-        // (late) write must not clobber it.
-        Some(meta.retry_count),
-    ) {
-        Ok(applied) => applied,
-        Err(e) => {
-            // A real DB error (I/O, lock timeout, ...) is not the same as
-            // "row already carries killed" -- treat it as unapplied, but keep
-            // the real cause visible.
-            tracing::warn!(
-                component = "runner",
-                job = %meta.job_id,
-                error = %e,
-                "failed to save final status for job"
-            );
-            false
+    // A lost write would leave a finished job without its exit code, which reads
+    // as `self-terminated`: a busy or full volume gets time to recover.
+    const FINAL_STATUS_TRIES: u32 = 30;
+    let mut tries = 0;
+    let applied = loop {
+        tries += 1;
+        match save_final_status_unless_killed(
+            &config.state_root,
+            &meta.job_id,
+            computed_status,
+            Some(exit_code),
+            meta.conversation_id.as_deref(),
+            // This monitor belongs to attempt `meta.retry_count`; if `agent-run
+            // retry` has since started a newer attempt on the same row, this
+            // (late) write must not clobber it.
+            Some(meta.retry_count),
+        ) {
+            Ok(applied) => break applied,
+            Err(e) => {
+                let last = tries == FINAL_STATUS_TRIES;
+                if tries == 1 || last {
+                    tracing::error!(
+                        component = "runner",
+                        job = %meta.job_id,
+                        status = computed_status.as_str(),
+                        exit_code,
+                        error = %format!("{e:#}"),
+                        action = if last { "status_lost" } else { "retrying" },
+                        "the final status of the job is not saved"
+                    );
+                }
+                if last {
+                    break false;
+                }
+                thread::sleep(Duration::from_secs(1));
+            }
         }
     };
     // Keep the child tracked until `save_final_status_unless_killed` has
