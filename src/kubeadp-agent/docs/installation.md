@@ -66,23 +66,22 @@ The default job engine `antigravity` requires OAuth credentials stored under `/h
 ### Interactive OAuth Flow
 1. Start authentication:
    ```bash
-   kubeadp-cli worker --remote <REMOTE> auth
+   kubeadp-cli agent auth <agent> start
    ```
-   The command queries `GET /api/v1/auth/status`. If unauthenticated, it invokes `POST /api/v1/auth` and outputs the OAuth login URL.
+   The command queries the kubeadp server to start the engine OAuth flow and outputs the login URL.
 2. Complete verification:
    Visit the URL in a browser, grant permissions, and copy the authorization code.
 3. Submit verification code:
-   Enter the code into stdin when prompted, or pass directly:
    ```bash
-   kubeadp-cli worker --remote <REMOTE> auth --code <AUTHORIZATION_CODE>
+   kubeadp-cli agent auth <agent> code --code <AUTHORIZATION_CODE>
    ```
-   The client relays the code via `POST /api/v1/auth/code`, and `antigravity` writes credential files directly to the server home volume.
+   The client relays the code through the kubeadp server, and the engine writes credential files directly to the agent home volume.
 
 ### Flow Management
-- **Reset parked flow**: If an auth flow is abandoned, clear the server slot by calling the worker's `POST /api/v1/auth/cancel` endpoint (the `kubeadp-cli` surface has no cancel verb for the worker auth flow).
+- **Reset parked flow**: If an auth flow is abandoned, clear the server slot with `kubeadp-cli agent auth-cancel <agent>`.
 - **Automated setup**: Ensure directories exist and extract secret tokens from server environment:
   ```bash
-  kubeadp-cli worker --remote <REMOTE> init --from-env SECRET_KEY --to /home/agent/.secrets/key.txt
+  kubeadp-cli agent init <agent> --from-env SECRET_KEY --to /home/agent/.secrets/key.txt
   ```
 
 ## Client Installation
@@ -93,7 +92,7 @@ Copy the compiled `kubeadp-cli` binary to a path in `$PATH`:
 install -m 0755 src/kubeadp-agent/target/release/kubeadp-cli /usr/local/bin/kubeadp-cli
 ```
 
-Ensure `AGENT_RUN_REMOTE` points to the cluster service or gateway ingress URL.
+Ensure `KUBEADP_SERVER` points to the kubeadp server URL (or add a context with `kubeadp-cli auth login`).
 
 ## Upgrade Procedures
 

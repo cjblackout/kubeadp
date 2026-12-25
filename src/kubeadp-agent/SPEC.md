@@ -1316,13 +1316,13 @@ not given, the CLI prints `{question} [y/N]` to **stderr** and defaults to
 either stdin or stderr is not a terminal (scripts, agents, CI), no question is
 asked and the command proceeds exactly as before. The global `--yes`/`-y`
 flag skips the question regardless of terminal state.
-With `--remote <url>` every command goes over HTTP to the worker. Output
+All `kubeadp-cli` commands go over HTTP to the kubeadp server using object names and the caller's own rights. Output
 formats include `json` (keys incl. `elapsed_seconds`,
 `last_activity_seconds`, `possibly_stalled` for `list`) and
 `stream-json`. `GET /api/v1/quota` (`?fresh=false` default: cached snapshots only; `?fresh=true`:
 runs the same rate-limited 1/5s provider refresh as `POST /api/v1/quota/refresh`
 and returns the refreshed snapshots with `decision.refreshed: true`).
-`kubeadp-cli quota show` parses the unified `GET /api/v1/quota`
+`kubeadp-cli agent quota <agent>` reads the agent's quota from the kubeadp server (`GET /api/v1/namespaces/{ns}/agents/{agent}/quota`)
 snapshot/decision JSON (rendering the `GROUP / LIMIT / REMAINING / RESETS (UTC) / IN`
 table, `pacing:`/`warning:` lines, and `decision:` summary, or passing the raw JSON
 through with `--json`), falling back to legacy `CommandOutput` for older workers.
@@ -1436,7 +1436,7 @@ Admission is evaluated by `core/quota/policy.rs::admit` before `start` and `retr
   `stale_after_secs` (`21600`), `opencode_tap` (`true`),
   `probe_opencode` (`true`), and `budgets.{five_hour_tokens, five_hour_cost_usd,
   weekly_tokens, weekly_cost_usd}`.
-- **CLI (`kubeadp-cli quota show`)**: renders the `GROUP / LIMIT / REMAINING / RESETS (UTC) / IN`
+- **CLI (`kubeadp-cli agent quota <agent>`)**: renders the agent quota from the kubeadp server
   table, `pacing:` / `warning:` lines, `source:` notes, and
   `decision: mode=<mode>, can_use=<x.x>%, allowed=<bool> [(<reasons>)]`, or
   raw JSON with `--json` (falling back to legacy `CommandOutput` for older

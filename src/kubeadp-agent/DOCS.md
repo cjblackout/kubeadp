@@ -741,11 +741,11 @@ When a launcher exits `125` for a supervised session, the supervisor records the
 
 If repository checkout updates detach worktree references, Git commands inside the worktree fail. Resolve via the CLI:
 ```bash
-kubeadp-cli worker --remote http://<worker-api>:8002 repair <job-id>
+kubeadp-cli agent repair <agent> --all
 ```
 To sweep and repair all orphaned worktrees across the host:
 ```bash
-kubeadp-cli worker --remote http://<worker-api>:8002 repair --all
+kubeadp-cli agent repair <agent> --all
 ```
 
 ---
