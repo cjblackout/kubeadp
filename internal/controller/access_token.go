@@ -4,6 +4,9 @@ package controller
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -479,6 +482,7 @@ type sessionApplyRequest struct {
 	supervisorSession
 	AccessToken     *kubeadp.AccessTokenSpec `json:"access_token,omitempty"`
 	Credentials     *kubeadp.RunCredsPayload `json:"credentials,omitempty"`
+	Contexts        *kubeadp.JobContexts     `json:"contexts,omitempty"`
 	credsHash       string
 	effectiveStatus *kubeadpv1alpha1.RunEffectiveSettings
 }
@@ -511,6 +515,27 @@ func (r *AgentSessionReconciler) sessionApplyBody(
 	}
 	body.Credentials = res.Payload
 	body.credsHash = res.Hash
+	// Send Project + AgentSession contexts in the same JobContexts form as Jobs,
+	// and include them in the hash so context changes trigger live re-apply.
+	if session.Spec.Project != "" || len(session.Spec.Contexts) > 0 {
+		cfg := ResolveAgentConfig(agent)
+		cfg.workspaceDir = workspaceDir
+		jr := &JobReconciler{Client: r.Client, Scheme: r.Scheme}
+		ctxs, ctxErr := buildSessionContexts(ctx, jr, session.Namespace, session.Spec.Project, session.Spec.Contexts, cfg)
+		if ctxErr != nil {
+			run.setCondition(metav1.ConditionFalse, runCredsReasonSettingsInvalid, ctxErr.Error())
+			return body, ctxErr
+		}
+		if ctxs != nil {
+			body.Contexts = ctxs
+			h := sha256.New()
+			h.Write([]byte(body.credsHash))
+			h.Write([]byte{0})
+			raw, _ := json.Marshal(ctxs)
+			h.Write(raw)
+			body.credsHash = hex.EncodeToString(h.Sum(nil))
+		}
+	}
 	// Hold effectiveStatus until the daemon confirms the live apply.
 	body.effectiveStatus = res.EffectiveStatus
 	return body, nil
