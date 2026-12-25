@@ -210,6 +210,8 @@ spec:
   teamRef: { name: ${team} }
   projects: [{ name: hosts-proj }]
   engine: ${eng}
+  # The programs are stand-ins, so there are no terms to accept.
+  engineTerms: { accepted: true }
   workspaceDir: /workspace
 ${extra}
 EOF

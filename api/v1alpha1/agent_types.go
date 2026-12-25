@@ -795,10 +795,6 @@ type UpdatePolicy struct {
 	MaxWait *metav1.Duration `json:"maxWait,omitempty"`
 }
 
-// ShareConfig configures a shareable terminal link for an Agent.
-// When enabled, the controller generates a cryptographic token stored in a Secret,
-// and the kubeadp server exposes a standalone terminal page at /s/{token}
-// that requires no Kubernetes credentials.
 // EngineTermsConfig declares the administrator's acceptance of the engine's
 // legal terms and data-sharing choice. kubeadp never accepts terms itself.
 type EngineTermsConfig struct {
@@ -815,6 +811,10 @@ type EngineTermsConfig struct {
 	DataSharing bool `json:"dataSharing,omitempty"`
 }
 
+// ShareConfig configures a shareable terminal link for an Agent.
+// When enabled, the controller generates a cryptographic token stored in a Secret,
+// and the kubeadp server exposes a standalone terminal page at /s/{token}
+// that requires no Kubernetes credentials.
 type ShareConfig struct {
 	// Enabled enables the share link feature.
 	// When set to true, the controller generates a share token and stores it in a Secret.

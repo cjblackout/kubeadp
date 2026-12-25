@@ -193,6 +193,8 @@ metadata:
 spec:
   hosts: [sessions]
   engine: ${eng}
+  # The programs are stand-ins, so there are no terms to accept.
+  engineTerms: { accepted: true }
   projects:
   - name: ${A2A_PROJECT}
   teamRef:

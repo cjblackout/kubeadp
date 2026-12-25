@@ -91,6 +91,8 @@ spec:
   - name: ${orch_name}
   hosts: [sessions]
   engine: ${eng}
+  # The program is /bin/false, so there are no terms to accept.
+  engineTerms: { accepted: true }
   workspaceDir: /workspace${img_yaml}
   config: $(mock_config)
   teamRef:
