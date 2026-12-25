@@ -224,6 +224,10 @@ RUN apt_update() { for i in 1 2 3 4 5 6; do apt-get -o Acquire::Retries=5 update
 # fsGroup of the pods.
 RUN groupadd -g 1000 agent && useradd -m -u 1000 -g 1000 -s /bin/bash agent
 
+# The sandbox mounts the credentials of a run below this folder. It has to create
+# the mount points there, whatever user the pod runs as.
+RUN install -d -m 1777 /etc/kubeadp-run
+
 # agy (Antigravity CLI), at the default antigravity_path of kubeadp-agent.
 RUN mkdir -p /usr/local/libexec \
     && curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors https://antigravity.google/cli/install.sh | bash -s -- -d /usr/local/libexec \

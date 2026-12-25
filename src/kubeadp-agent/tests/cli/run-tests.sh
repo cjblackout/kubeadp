@@ -135,6 +135,10 @@ fi
 STATE_ROOT="$TMPROOT/state"
 WORKSPACE="$TMPROOT/workspace"
 FAKE_HOME="$TMPROOT/home"
+# The fake engines log here. Every run has a home of its own, so the logs lie in
+# one of the few folders of the agent home that all runs write (a cache).
+FAKE_LOGS="$FAKE_HOME/.cache/pip"
+mkdir -p "$FAKE_LOGS"
 SERVER_LOG="$TMPROOT/server.log"
 CUR_SERVER_LOG="$SERVER_LOG"
 RESULTS="$TMPROOT/results.tsv"
@@ -199,13 +203,13 @@ start_server() {
       AGENT_RUN_JOBS_DIR_NAME=".agent-jobs" \
       AGENT_RUN_MAX_PARALLEL=3 \
       AGENT_RUN_HINDSIGHT_ENABLED=false \
-      FAKE_ARGV_LOG="$FAKE_HOME/argv.log" \
-      FAKE_CONVMAP_LOG="$FAKE_HOME/convmap.log" \
-      KUBEADP_ARGV_LOG="$FAKE_HOME/argv.log" \
-      KUBEADP_CONVMAP_LOG="$FAKE_HOME/convmap.log" \
+      FAKE_ARGV_LOG="$FAKE_LOGS/argv.log" \
+      FAKE_CONVMAP_LOG="$FAKE_LOGS/convmap.log" \
+      KUBEADP_ARGV_LOG="$FAKE_LOGS/argv.log" \
+      KUBEADP_CONVMAP_LOG="$FAKE_LOGS/convmap.log" \
       KUBEADP_ROLE=worker \
       KUBEADP_SANDBOX_ENV_ALLOW="KUBEADP_ARGV_LOG,KUBEADP_CONVMAP_LOG,KUBEADP_STDIN_LOG" \
-      KUBEADP_STDIN_LOG="$FAKE_HOME/stdin.log" \
+      KUBEADP_STDIN_LOG="$FAKE_LOGS/stdin.log" \
       "$KUBEADP_AGENT" >"$logname" 2>&1
   ) &
   SERVER_PID=$!
@@ -1742,8 +1746,8 @@ t_t28() {
   fi
   # The model list must really come from the server's antigravity (fake-antigravity): the
   # invocation of the models subcommand must have been logged by the fake.
-  if [ -f "$FAKE_HOME/argv.log" ] && ! tail -n 1 "$FAKE_HOME/argv.log" | grep -q "models"; then
-    rec T28 FAIL "fake-antigravity argv log shows no recent 'models' invocation (list not served by the server's antigravity): $(tail -n 1 "$FAKE_HOME/argv.log")"
+  if [ -f "$FAKE_LOGS/argv.log" ] && ! tail -n 1 "$FAKE_LOGS/argv.log" | grep -q "models"; then
+    rec T28 FAIL "fake-antigravity argv log shows no recent 'models' invocation (list not served by the server's antigravity): $(tail -n 1 "$FAKE_LOGS/argv.log")"
     return
   fi
   rec T28 PASS "models lists all three fake antigravity models with their labels (LABEL table, served by the server's antigravity)"
@@ -2153,7 +2157,7 @@ t_t36() {
   wait_state "$id" done 60 >/dev/null || { cleanup_job "$id"; rec T36 FAIL "job did not reach done"; return; }
   local tag out rc st
   tag="T36-FOLLOWUP-$(date +%s%N | tail -c 7)"
-  : > "$FAKE_HOME/argv.log"
+  : > "$FAKE_LOGS/argv.log"
   out=$(ar retry "$id" --prompt "please apply $tag now" 2>&1)
   rc=$?
   if [ $rc -ne 0 ]; then
@@ -2175,8 +2179,8 @@ t_t36() {
   # argv log line for the retry is prompt-free but resumes the conversation.
   local argv wt argvf stdinf stdin_line i
   wt="$WORKSPACE/.agent-jobs/proj/$id"
-  argvf="$FAKE_HOME/argv.log.job-$id"
-  stdinf="$FAKE_HOME/stdin.log"
+  argvf="$FAKE_LOGS/argv.log.job-$id"
+  stdinf="$FAKE_LOGS/stdin.log"
   for i in $(seq 1 20); do
     [ -s "$stdinf" ] && break
     sleep 0.5
@@ -2277,21 +2281,21 @@ t_t37() {
   }
   # The follow-up prompt travels over stdin (framed); the argv log carries
   # only the flags, including the recovered --conversation <id>.
-  stdin_line=$(grep -F "t37 follow-up turn" "$FAKE_HOME/stdin.log" 2>/dev/null | tail -n 1)
+  stdin_line=$(grep -F "t37 follow-up turn" "$FAKE_LOGS/stdin.log" 2>/dev/null | tail -n 1)
   if [ -z "$stdin_line" ]; then
     cleanup_job "$id"
-    rec T37 FAIL "the follow-up prompt never reached antigravity over stdin (stdin log tail: $(tail -n 3 "$FAKE_HOME/stdin.log" 2>/dev/null))"
+    rec T37 FAIL "the follow-up prompt never reached antigravity over stdin (stdin log tail: $(tail -n 3 "$FAKE_LOGS/stdin.log" 2>/dev/null))"
     return
   fi
-  if grep -F "t37 follow-up turn" "$FAKE_HOME/argv.log" 2>/dev/null | grep -q .; then
+  if grep -F "t37 follow-up turn" "$FAKE_LOGS/argv.log" 2>/dev/null | grep -q .; then
     cleanup_job "$id"
-    rec T37 FAIL "the follow-up prompt leaked onto antigravity's argv: $(grep -F "t37 follow-up turn" "$FAKE_HOME/argv.log")"
+    rec T37 FAIL "the follow-up prompt leaked onto antigravity's argv: $(grep -F "t37 follow-up turn" "$FAKE_LOGS/argv.log")"
     return
   fi
-  convline=$(grep -F -- "--conversation	$conv" "$FAKE_HOME/argv.log" | tail -n 1)
+  convline=$(grep -F -- "--conversation	$conv" "$FAKE_LOGS/argv.log" | tail -n 1)
   if [ -z "$convline" ]; then
     cleanup_job "$id"
-    rec T37 FAIL "retried argv carries no '--conversation <recovered id>' (argv log tail: $(tail -n 3 "$FAKE_HOME/argv.log"))"
+    rec T37 FAIL "retried argv carries no '--conversation <recovered id>' (argv log tail: $(tail -n 3 "$FAKE_LOGS/argv.log"))"
     return
   fi
   cleanup_job "$id"
@@ -2455,9 +2459,9 @@ t_t41() {
 # db created while that prompt was running embeds the marker)
 convmap_id_for() {
   local marker="$1" i line id
-  [ -f "$FAKE_HOME/convmap.log" ] || return 0
+  [ -f "$FAKE_LOGS/convmap.log" ] || return 0
   for i in $(seq 1 60); do
-    line=$(grep -F -- "$marker" "$FAKE_HOME/convmap.log" 2>/dev/null | head -n 1)
+    line=$(grep -F -- "$marker" "$FAKE_LOGS/convmap.log" 2>/dev/null | head -n 1)
     [ -n "$line" ] && break
     sleep 0.5
   done
@@ -2558,21 +2562,21 @@ t_t42() {
     return
   fi
   wait_state "$a_id" terminal 60 >/dev/null
-  stdin_line=$(grep -F -- "t42 resume turn" "$FAKE_HOME/stdin.log" 2>/dev/null | tail -n 1)
+  stdin_line=$(grep -F -- "t42 resume turn" "$FAKE_LOGS/stdin.log" 2>/dev/null | tail -n 1)
   if [ -z "$stdin_line" ]; then
     cleanup_job "$a_id"; cleanup_job "$b_id"
-    rec T42 FAIL "the resume prompt never reached antigravity over stdin (stdin log tail: $(tail -n 3 "$FAKE_HOME/stdin.log" 2>/dev/null))"
+    rec T42 FAIL "the resume prompt never reached antigravity over stdin (stdin log tail: $(tail -n 3 "$FAKE_LOGS/stdin.log" 2>/dev/null))"
     return
   fi
-  if grep -F -- "t42 resume turn" "$FAKE_HOME/argv.log" 2>/dev/null | grep -q .; then
+  if grep -F -- "t42 resume turn" "$FAKE_LOGS/argv.log" 2>/dev/null | grep -q .; then
     cleanup_job "$a_id"; cleanup_job "$b_id"
-    rec T42 FAIL "the resume prompt leaked onto antigravity's argv: $(grep -F -- "t42 resume turn" "$FAKE_HOME/argv.log")"
+    rec T42 FAIL "the resume prompt leaked onto antigravity's argv: $(grep -F -- "t42 resume turn" "$FAKE_LOGS/argv.log")"
     return
   fi
-  argv=$(grep -F -- "--conversation	$a_conv" "$FAKE_HOME/argv.log" 2>/dev/null | tail -n 1)
+  argv=$(grep -F -- "--conversation	$a_conv" "$FAKE_LOGS/argv.log" 2>/dev/null | tail -n 1)
   if [ -z "$argv" ]; then
     cleanup_job "$a_id"; cleanup_job "$b_id"
-    rec T42 FAIL "resume argv carries no --conversation <recovered id '$a_conv'> (argv log tail: $(tail -n 3 "$FAKE_HOME/argv.log"))"
+    rec T42 FAIL "resume argv carries no --conversation <recovered id '$a_conv'> (argv log tail: $(tail -n 3 "$FAKE_LOGS/argv.log"))"
     return
   fi
   cleanup_job "$a_id"
@@ -2632,21 +2636,21 @@ t_t43() {
     *) cleanup_job "$id"; rec T43 FAIL "retry --prompt did not launch (rc $rc): $r1"; return ;;
   esac
   wait_state "$id" terminal 60 >/dev/null
-  stdin_line=$(grep -F -- "t43 resume turn" "$FAKE_HOME/stdin.log" 2>/dev/null | tail -n 1)
+  stdin_line=$(grep -F -- "t43 resume turn" "$FAKE_LOGS/stdin.log" 2>/dev/null | tail -n 1)
   if [ -z "$stdin_line" ]; then
     cleanup_job "$id"
-    rec T43 FAIL "the resume prompt never reached antigravity over stdin (stdin log tail: $(tail -n 3 "$FAKE_HOME/stdin.log" 2>/dev/null))"
+    rec T43 FAIL "the resume prompt never reached antigravity over stdin (stdin log tail: $(tail -n 3 "$FAKE_LOGS/stdin.log" 2>/dev/null))"
     return
   fi
-  if grep -F -- "t43 resume turn" "$FAKE_HOME/argv.log" 2>/dev/null | grep -q .; then
+  if grep -F -- "t43 resume turn" "$FAKE_LOGS/argv.log" 2>/dev/null | grep -q .; then
     cleanup_job "$id"
-    rec T43 FAIL "the resume prompt leaked onto antigravity's argv: $(grep -F -- "t43 resume turn" "$FAKE_HOME/argv.log")"
+    rec T43 FAIL "the resume prompt leaked onto antigravity's argv: $(grep -F -- "t43 resume turn" "$FAKE_LOGS/argv.log")"
     return
   fi
-  argv=$(grep -F -- "--conversation	$conv" "$FAKE_HOME/argv.log" 2>/dev/null | tail -n 1)
+  argv=$(grep -F -- "--conversation	$conv" "$FAKE_LOGS/argv.log" 2>/dev/null | tail -n 1)
   if [ -z "$argv" ]; then
     cleanup_job "$id"
-    rec T43 FAIL "resume argv carries no --conversation <recovered id '$conv'> (argv log tail: $(tail -n 3 "$FAKE_HOME/argv.log"))"
+    rec T43 FAIL "resume argv carries no --conversation <recovered id '$conv'> (argv log tail: $(tail -n 3 "$FAKE_LOGS/argv.log"))"
     return
   fi
   # ...and the row still reports the same id afterwards.
@@ -2770,10 +2774,10 @@ t_t44() {
       AGENT_RUN_HINDSIGHT_ENABLED=true \
       AGENT_RUN_HINDSIGHT_AUTO_RECALL=true \
       AGENT_RUN_HINDSIGHT_AUTO_RETAIN=true \
-      FAKE_ARGV_LOG="$FAKE_HOME/argv.log" \
-      FAKE_CONVMAP_LOG="$FAKE_HOME/convmap.log" \
-      KUBEADP_ARGV_LOG="$FAKE_HOME/argv.log" \
-      KUBEADP_CONVMAP_LOG="$FAKE_HOME/convmap.log" \
+      FAKE_ARGV_LOG="$FAKE_LOGS/argv.log" \
+      FAKE_CONVMAP_LOG="$FAKE_LOGS/convmap.log" \
+      KUBEADP_ARGV_LOG="$FAKE_LOGS/argv.log" \
+      KUBEADP_CONVMAP_LOG="$FAKE_LOGS/convmap.log" \
       KUBEADP_ROLE=worker \
        "$KUBEADP_AGENT" >"$TMPROOT/server-hindsight-on.log" 2>&1
   ) &
@@ -4014,10 +4018,10 @@ PY
       AGENT_RUN_HINDSIGHT_AUTO_RECALL=true \
       AGENT_RUN_HINDSIGHT_AUTO_RETAIN=false \
       AGENT_RUN_HINDSIGHT_URL="http://127.0.0.1:$hindsight_port" \
-      FAKE_ARGV_LOG="$FAKE_HOME/argv.log" \
-      FAKE_CONVMAP_LOG="$FAKE_HOME/convmap.log" \
-      KUBEADP_ARGV_LOG="$FAKE_HOME/argv.log" \
-      KUBEADP_CONVMAP_LOG="$FAKE_HOME/convmap.log" \
+      FAKE_ARGV_LOG="$FAKE_LOGS/argv.log" \
+      FAKE_CONVMAP_LOG="$FAKE_LOGS/convmap.log" \
+      KUBEADP_ARGV_LOG="$FAKE_LOGS/argv.log" \
+      KUBEADP_CONVMAP_LOG="$FAKE_LOGS/convmap.log" \
       KUBEADP_ROLE=worker \
       "$KUBEADP_AGENT" >"$TMPROOT/server-t162-hindsight.log" 2>&1
   ) &
@@ -4472,7 +4476,7 @@ t_t176() {
 # per invocation), and the result reports the resumed turn's text.
 t_t177() {
   local id conv out res argvf rc count newlines
-  argvf="$FAKE_HOME/argv.log"
+  argvf="$FAKE_LOGS/argv.log"
   # Take a snapshot of the claude invocation count before this test so the
   # assertions below only look at THIS test's invocations (the log is shared
   # with antigravity jobs and earlier claude tests).
@@ -5327,7 +5331,7 @@ t_t182() {
 
   local line
   wt="$WORKSPACE/.agent-jobs/proj/$id"
-  argvf="$FAKE_HOME/argv.log.job-$id"
+  argvf="$FAKE_LOGS/argv.log.job-$id"
   if [ ! -f "$argvf" ]; then
     cleanup_job "$id"
     rec T182 FAIL "fake-claude argv log missing ($argvf not created)"
@@ -5386,7 +5390,7 @@ t_t182() {
     return
   }
   wt2="$WORKSPACE/.agent-jobs/proj/$id2"
-  argvf2="$FAKE_HOME/argv.log.job-$id2"
+  argvf2="$FAKE_LOGS/argv.log.job-$id2"
   if [ ! -f "$argvf2" ]; then
     cleanup_job "$id"; cleanup_job "$id2"
     rec T182 FAIL "fake-claude argv log missing ($argvf2 not created)"
@@ -5752,10 +5756,10 @@ EOF
       AGENT_RUN_HINDSIGHT_ENABLED=false \
       KUBEADP_INSTRUCTIONS_FILE="$ini_dir/global.md" \
       KUBEADP_INSTRUCTIONS_SESSIONS_DIR="$TMPROOT/instr-sessions" \
-      FAKE_ARGV_LOG="$FAKE_HOME/argv.log" \
-      FAKE_CONVMAP_LOG="$FAKE_HOME/convmap.log" \
-      KUBEADP_ARGV_LOG="$FAKE_HOME/argv.log" \
-      KUBEADP_CONVMAP_LOG="$FAKE_HOME/convmap.log" \
+      FAKE_ARGV_LOG="$FAKE_LOGS/argv.log" \
+      FAKE_CONVMAP_LOG="$FAKE_LOGS/convmap.log" \
+      KUBEADP_ARGV_LOG="$FAKE_LOGS/argv.log" \
+      KUBEADP_CONVMAP_LOG="$FAKE_LOGS/convmap.log" \
       KUBEADP_ROLE=worker \
        "$KUBEADP_AGENT" >"$TMPROOT/server-instr.log" 2>&1
   ) &
@@ -5854,10 +5858,10 @@ EOF
       AGENT_RUN_HINDSIGHT_ENABLED=false \
       KUBEADP_INSTRUCTIONS_FILE="$ini_dir/global.md" \
       KUBEADP_INSTRUCTIONS_SESSIONS_DIR="$TMPROOT/instr-sessions" \
-      FAKE_ARGV_LOG="$FAKE_HOME/argv.log" \
-      FAKE_CONVMAP_LOG="$FAKE_HOME/convmap.log" \
-      KUBEADP_ARGV_LOG="$FAKE_HOME/argv.log" \
-      KUBEADP_CONVMAP_LOG="$FAKE_HOME/convmap.log" \
+      FAKE_ARGV_LOG="$FAKE_LOGS/argv.log" \
+      FAKE_CONVMAP_LOG="$FAKE_LOGS/convmap.log" \
+      KUBEADP_ARGV_LOG="$FAKE_LOGS/argv.log" \
+      KUBEADP_CONVMAP_LOG="$FAKE_LOGS/convmap.log" \
       KUBEADP_ROLE=worker \
        "$KUBEADP_AGENT" >"$TMPROOT/server-instr-claude.log" 2>&1
   ) &
@@ -5949,10 +5953,10 @@ EOF
       AGENT_RUN_HINDSIGHT_ENABLED=false \
       KUBEADP_INSTRUCTIONS_FILE="$ini_dir/global.md" \
       KUBEADP_INSTRUCTIONS_SESSIONS_DIR="$TMPROOT/instr-sessions" \
-      FAKE_ARGV_LOG="$FAKE_HOME/argv.log" \
-      FAKE_CONVMAP_LOG="$FAKE_HOME/convmap.log" \
-      KUBEADP_ARGV_LOG="$FAKE_HOME/argv.log" \
-      KUBEADP_CONVMAP_LOG="$FAKE_HOME/convmap.log" \
+      FAKE_ARGV_LOG="$FAKE_LOGS/argv.log" \
+      FAKE_CONVMAP_LOG="$FAKE_LOGS/convmap.log" \
+      KUBEADP_ARGV_LOG="$FAKE_LOGS/argv.log" \
+      KUBEADP_CONVMAP_LOG="$FAKE_LOGS/convmap.log" \
       KUBEADP_ROLE=worker \
        "$KUBEADP_AGENT" >"$TMPROOT/server-instr-unreadable.log" 2>&1
   ) &

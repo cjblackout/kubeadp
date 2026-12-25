@@ -1478,7 +1478,8 @@ _rh_ensure_agent() {
   local vol_extra=""
   case "$eng" in
     claude-code)
-      vol_extra="    extraVolumes:
+      vol_extra="
+    extraVolumes:
     - name: rh-standins
       configMap:
         name: ${RH_STANDINS_CM}
@@ -1490,7 +1491,8 @@ _rh_ensure_agent() {
       readOnly: true"
       ;;
     antigravity)
-      vol_extra="    extraVolumes:
+      vol_extra="
+    extraVolumes:
     - name: rh-standins
       configMap:
         name: ${RH_STANDINS_CM}
@@ -1526,14 +1528,13 @@ spec:
     workspace:
       size: 1Gi
   podSpec:
-${vol_extra}
     resources:
       requests:
         cpu: ${STRESS_POD_CPU_REQUEST}
         memory: ${STRESS_POD_MEMORY_REQUEST}
       limits:
         cpu: ${STRESS_POD_CPU_LIMIT}
-        memory: ${STRESS_POD_MEMORY_LIMIT}
+        memory: ${STRESS_POD_MEMORY_LIMIT}${vol_extra}
     extraEnv:
     - name: OPENAI_API_KEY
       value: "mock-key"

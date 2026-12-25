@@ -75,6 +75,9 @@ jobs:
       # The sandbox test applies the real mount plan in a user namespace.
       - name: Allow user namespaces
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      # The image has this folder for the credentials of a run.
+      - name: Folder for the credentials of a run
+        run: sudo install -d -m 1777 /etc/kubeadp-run
       - name: Run CLI black-box suite
         env:
           BIN_DIR: ${{ github.workspace }}/src/kubeadp-agent/target/release
