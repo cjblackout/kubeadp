@@ -1244,7 +1244,15 @@ fn run_session_iteration(
             },
         );
         for line in &lines {
-            log_event(&session.name, line);
+            match line.strip_prefix("ERROR: ") {
+                Some(error) => log_error(
+                    &session.name,
+                    "degraded",
+                    error,
+                    "the session starts with incomplete settings",
+                ),
+                None => log_event(&session.name, line),
+            }
         }
     }
 
@@ -1296,7 +1304,7 @@ fn run_session_iteration(
             &session.workdir,
         ) {
             let msg = format!("failed to prepare the Antigravity state of the session: {e:#}");
-            log_event(&session.name, &msg);
+            log_error(&session.name, "retry", &msg, "the session cannot start");
             handle_spawn_error(&ctx, swb, crash_tracker, restart_count, msg);
             return false;
         }
@@ -1359,7 +1367,7 @@ fn run_session_iteration(
     };
 
     if let Err(e) = ensure_session_workdir(&session.workdir) {
-        log_event(&session.name, &e);
+        log_error(&session.name, "retry", &e, "the session cannot start");
         handle_spawn_error(
             &ctx,
             swb,
@@ -1495,7 +1503,7 @@ fn run_session_iteration(
                 Ok(s) => s,
                 Err(e) => {
                     let msg = format!("failed to read session contexts: {e}");
-                    log_event(&session.name, &msg);
+                    log_error(&session.name, "retry", &msg, "the session cannot start");
                     handle_spawn_error(&ctx, swb, crash_tracker, restart_count, msg);
                     return false;
                 }
@@ -1504,7 +1512,7 @@ fn run_session_iteration(
                 Ok(c) => c,
                 Err(e) => {
                     let msg = format!("failed to parse session contexts: {e}");
-                    log_event(&session.name, &msg);
+                    log_error(&session.name, "retry", &msg, "the session cannot start");
                     handle_spawn_error(&ctx, swb, crash_tracker, restart_count, msg);
                     return false;
                 }
@@ -1518,7 +1526,7 @@ fn run_session_iteration(
                     &sess_data_dir,
                 ) {
                     let msg = format!("failed to write session contexts: {e}");
-                    log_event(&session.name, &msg);
+                    log_error(&session.name, "retry", &msg, "the session cannot start");
                     handle_spawn_error(&ctx, swb, crash_tracker, restart_count, msg);
                     return false;
                 }
@@ -1527,7 +1535,7 @@ fn run_session_iteration(
         Ok(_) => {}
         Err(e) => {
             let msg = format!("failed to resolve in-memory session contexts dir: {e}");
-            log_event(&session.name, &msg);
+            log_error(&session.name, "retry", &msg, "the session cannot start");
             handle_spawn_error(&ctx, swb, crash_tracker, restart_count, msg);
             return false;
         }
@@ -1555,7 +1563,7 @@ fn run_session_iteration(
             Ok(dir) => Some(dir),
             Err(e) => {
                 let msg = format!("failed to prepare the home of the session: {e}");
-                log_event(&session.name, &msg);
+                log_error(&session.name, "retry", &msg, "the session cannot start");
                 handle_spawn_error(&ctx, swb, crash_tracker, restart_count, msg);
                 return false;
             }
@@ -1619,7 +1627,7 @@ fn run_session_iteration(
                 }
                 Err(e) => {
                     let msg = format!("failed to materialize run settings: {e}");
-                    log_event(&session.name, &msg);
+                    log_error(&session.name, "retry", &msg, "the session cannot start");
                     handle_spawn_error(&ctx, swb, crash_tracker, restart_count, msg);
                     return false;
                 }
