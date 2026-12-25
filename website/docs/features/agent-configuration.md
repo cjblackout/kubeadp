@@ -471,6 +471,6 @@ Rules of thumb:
 
 `spec.hosts` says what an Agent hosts (default: both):
 - `jobs`: the Agent executes Jobs.
-- `sessions`: the Agent hosts `AgentSession`s, optional A2A (`spec.orchestrator.a2a`), preview ports (`spec.orchestrator.preview`), instruction mounts (`spec.orchestrator.instructions`) and supervisor options (`spec.orchestrator.supervisor`). Persistent storage for an orchestrator Agent is configured with the Agent-level `spec.persistence`. See [Agent roles](agent-roles.md).
+- `sessions`: the Agent hosts `AgentSession`s, optional A2A (`spec.sessions.a2a`), preview ports (`spec.sessions.preview`), instruction mounts (`spec.sessions.instructions`) and supervisor options (`spec.sessions.supervisor`). Persistent storage is configured with the Agent-level `spec.persistence`. See [Agent roles](agent-roles.md).
 
 Git contexts on all Agents are synced by `kubeadp-agent repo-sync` (configured via `/etc/kubeadp-agent/repo-sync.toml` from `<agent>-repo-sync` ConfigMap): an init container (`--once`) prepares the repositories and a `repo-sync` sidecar keeps them updated.

@@ -117,7 +117,7 @@ spec:
         requests: {cpu: 100m, memory: 1Gi}
 ```
 
-A change of the defaults or of a template reaches every Agent that uses it; worker Agents with running Jobs wait for their end (see the `UpdatePending` condition).
+A change of the defaults or of a template reaches every Agent that uses it; Agents with running Jobs wait for their end (see the `UpdatePending` condition).
 
 ## Fields Only an Agent Has
 

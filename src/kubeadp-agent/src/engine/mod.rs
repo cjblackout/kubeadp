@@ -519,7 +519,7 @@ pub trait Engine: Send + Sync {
             now,
         )
         .map(|s| vec![s])
-        .map_err(|e| EngineError::Internal(e.to_string()))
+        .map_err(|e| EngineError::Internal(format!("{e:#}")))
     }
 
     // ---- engine identity and normalization -------------------------------

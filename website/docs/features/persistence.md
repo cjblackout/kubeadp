@@ -194,7 +194,7 @@ spec:
 
 ### Updates Wait for Running Jobs
 
-A changed image, resource setting, configuration or credential replaces the Agent's pod. While jobs run on a worker Agent the controller holds that update back, so they are not interrupted:
+A changed image, resource setting, configuration or credential replaces the Agent's pod. While jobs run on an Agent the controller holds that update back, so they are not interrupted (even when the Agent also hosts sessions):
 
 - The Agent shows the condition `UpdatePending` (reason `JobsRunning`), and new Jobs stay `Queued` with reason `UpdatePending` so that the wait ends.
 - The update goes ahead when the last job has finished, or after `spec.updatePolicy.maxWait` (default `60m`; `0s` never waits). Jobs still running then are interrupted and continue in the new pod.
@@ -206,7 +206,7 @@ spec:
     maxWait: "30m"
 ```
 
-Orchestrator Agents, suspend and resume, and pods that are not running never wait.
+Suspend and resume, and pods that are not running, never wait.
 
 ### Standby (Automatic Suspend/Resume)
 

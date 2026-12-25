@@ -63,4 +63,4 @@ The server exposes read endpoints for Projects, their repositories, and reposito
 
 - `GET /api/v1/namespaces/{namespace}/projects` — lists Projects in the namespace (`name`, `displayName`, `description`, `repos`, `agents`, `valid`).
 - `GET /api/v1/namespaces/{namespace}/projects/{name}` — returns a single Project (`404` when missing).
-- `GET /api/v1/namespaces/{namespace}/projects/{name}/repos/{repo}/branches` — lists branches (`branches`, `default`) by querying a Ready worker Agent attached to the Project (`409` `no_ready_agent` when none is available).
+- `GET /api/v1/namespaces/{namespace}/projects/{name}/repos/{repo}/branches` — lists branches (`branches`, `default`) by querying a Ready Agent hosting jobs attached to the Project (`409` `no_ready_agent` when none is available).

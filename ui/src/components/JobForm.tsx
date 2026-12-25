@@ -301,7 +301,7 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
                 !namespace
                   ? 'Select a namespace first...'
                   : availableAgents.length === 0
-                    ? 'No worker agents in this namespace'
+                    ? 'No agents hosting jobs in this namespace'
                     : 'Select an agent...'
               }
             />

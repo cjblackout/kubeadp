@@ -794,6 +794,7 @@ fn modify_memory_status(state_root: &Path, f: impl FnOnce(&mut MemoryStatus)) {
             tracing::warn!(
                 component = "hindsight",
                 error = %e,
+                action = "ignored",
                 "the memory status was not updated"
             );
             return;

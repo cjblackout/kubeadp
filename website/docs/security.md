@@ -26,7 +26,7 @@ Every REST API route is protected by a default-deny authorization table (`RouteA
 | Manage cronjobs | `kubeadp.io` `cronjobs` | create, update, delete, patch | CronJob management |
 | Manage agents | `kubeadp.io` `agents` | create, update, patch, delete | Agent management, suspend/resume, heartbeat |
 | Manage templates | `kubeadp.io` `agenttemplates` | create, update, delete | AgentTemplate management |
-| Manage sessions | `kubeadp.io` `agentsessions` | create, update, delete, patch | Orchestrator AgentSession management |
+| Manage sessions | `kubeadp.io` `agentsessions` | create, update, delete, patch | Interactive AgentSession management |
 | Cluster config | `kubeadp.io` `kubeadpconfigs` | get, list, watch, update | Cluster config page |
 | Inspect jobs | `kubeadp.io` `jobs/logs`, `jobs/session`, `jobs/export`, `jobs/diff`, `jobs/files`, `jobs/events`, `jobs/todo`, `jobs/permissions` | get | Job detail tabs, export |
 | Job actions | `kubeadp.io` `jobs/stop`, `jobs/retry`, `jobs/kill`, `jobs/commit`, `jobs/discard`, `jobs/clean`, `jobs/review`, `jobs/message`, `jobs/interrupt`, `jobs/pause`, `jobs/resume`, `jobs/compact`, `jobs/fork`, `jobs/revert`, `jobs/unrevert` | update | Job action bar |

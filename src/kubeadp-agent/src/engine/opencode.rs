@@ -429,7 +429,7 @@ impl Engine for OpenCodeEngine {
 
     async fn job_status(&self, run: &Run) -> Result<RunStatus, EngineError> {
         let meta = JobMetadata::load(&self.config.state_root, &run.id)
-            .map_err(|e| EngineError::Internal(e.to_string()))?;
+            .map_err(|e| EngineError::Internal(format!("{e:#}")))?;
         Ok(RunStatus::from(compute_status(
             &meta,
             &self.config.state_root,
@@ -448,7 +448,7 @@ impl Engine for OpenCodeEngine {
         match run.kind {
             RunKind::Job => {
                 let meta = JobMetadata::load(&self.config.state_root, &run.id)
-                    .map_err(|e| EngineError::Internal(e.to_string()))?;
+                    .map_err(|e| EngineError::Internal(format!("{e:#}")))?;
                 Ok(compute_status(&meta, &self.config.state_root) != JobStatus::Running)
             }
             RunKind::Session => {
@@ -476,7 +476,7 @@ impl Engine for OpenCodeEngine {
         match run.kind {
             RunKind::Job => {
                 let meta = JobMetadata::load(&self.config.state_root, &run.id)
-                    .map_err(|e| EngineError::Internal(e.to_string()))?;
+                    .map_err(|e| EngineError::Internal(format!("{e:#}")))?;
                 if compute_status(&meta, &self.config.state_root) == JobStatus::Running {
                     return Err(EngineError::unsupported(self.id(), "a2a.inject.idle_turn"));
                 }
@@ -746,7 +746,7 @@ impl Engine for OpenCodeEngine {
 
     async fn events(&self, run: &Run, after: u64) -> Result<Vec<EngineEvent>, EngineError> {
         self.events_of(run, after)
-            .map_err(|e| EngineError::Internal(e.to_string()))
+            .map_err(|e| EngineError::Internal(format!("{e:#}")))
     }
 
     fn extract_todos(&self, log: &str) -> Vec<crate::engine::run::TodoItem> {
@@ -1142,7 +1142,7 @@ impl Engine for OpenCodeEngine {
             ));
         }
         write_opencode_api_key(&opencode_auth_json_path(&config.home), provider, api_key)
-            .map_err(|e| EngineError::Internal(e.to_string()))
+            .map_err(|e| EngineError::Internal(format!("{e:#}")))
     }
 
     fn auth_delete_credentials(
@@ -1157,7 +1157,7 @@ impl Engine for OpenCodeEngine {
             ));
         }
         let _ = delete_opencode_provider(&opencode_auth_json_path(&config.home), provider)
-            .map_err(|e| EngineError::Internal(e.to_string()))?;
+            .map_err(|e| EngineError::Internal(format!("{e:#}")))?;
         Ok(())
     }
 
@@ -1216,7 +1216,7 @@ impl Engine for OpenCodeEngine {
         }
         if config.quota.probe_opencode {
             crate::core::quota::providers::opencode::refresh_opencode(config, account_key)
-                .map_err(|e| EngineError::Internal(e.to_string()))
+                .map_err(|e| EngineError::Internal(format!("{e:#}")))
         } else {
             crate::core::quota::providers::ledger::snapshot_from_ledger(
                 conn,
@@ -1226,7 +1226,7 @@ impl Engine for OpenCodeEngine {
                 now,
             )
             .map(|s| vec![s])
-            .map_err(|e| EngineError::Internal(e.to_string()))
+            .map_err(|e| EngineError::Internal(format!("{e:#}")))
         }
     }
 

@@ -794,7 +794,7 @@ export const mockAgents: Agent[] = [
     name: 'orchestrator-agent',
     namespace: 'default',
     hosts: ['sessions'],
-    profile: 'Orchestrator agent that runs managed sessions with a live terminal cockpit',
+    profile: 'Agent that hosts managed sessions with a live terminal cockpit',
     templateRef: { name: 'standard-base' },
     workspaceDir: '/workspace',
     contextsCount: 1,

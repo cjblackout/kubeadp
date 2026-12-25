@@ -5,7 +5,7 @@ kubeadp brings Agentic AI capabilities into the Kubernetes ecosystem. Here's an 
 ## Core
 
 - **[Live Agents](live-agents.md)** - Persistent, always-running AI agents as Kubernetes services
-- **[Agent Roles and Sessions](agent-roles.md)** - Worker and orchestrator Agents, interactive `AgentSession`s
+- **[Agent Roles and Sessions](agent-roles.md)** - Agents hosting jobs, sessions, or both, and interactive `AgentSession`s
 - **[Session Terminal](session-terminal.md)** - Attach to a live supervised session in the browser or CLI
 - **[Teams](teams.md)** - Team resources for groups of Agents: membership status, A2A policy, and the Teams page
 - **[Job Actions](job-actions.md)** - A Job is one worker job: binding, attach, declarative actions, status

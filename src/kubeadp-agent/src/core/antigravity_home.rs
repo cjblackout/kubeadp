@@ -308,6 +308,7 @@ pub fn hand_out_sign_in_to_sessions(base_home: &Path, state_root: &Path) {
                 component = "antigravity-home",
                 session = %name,
                 error = %format!("{e:#}"),
+                action = "retry",
                 "the new sign-in did not reach the session; it gets it at its next start"
             );
         }

@@ -1157,7 +1157,7 @@ impl Engine for ClaudeCodeEngine {
             ));
         }
         write_claude_api_key(&config.home, api_key)
-            .map_err(|e| EngineError::Internal(e.to_string()))
+            .map_err(|e| EngineError::Internal(format!("{e:#}")))
     }
 
     fn auth_delete_credentials(
@@ -1223,7 +1223,7 @@ impl Engine for ClaudeCodeEngine {
         // provider/method selectors exist for `claude auth login`, so the
         // request body's fields are ignored here.
         let (pty_master, pty_slave) =
-            open_auth_pty().map_err(|e| EngineError::Internal(e.to_string()))?;
+            open_auth_pty().map_err(|e| EngineError::Internal(format!("{e:#}")))?;
         let home = &config.home;
 
         let mut cmd = crate::core::program::engine_program(&program, home, &[])
@@ -1510,7 +1510,7 @@ impl Engine for ClaudeCodeEngine {
         }
         crate::core::quota::providers::claude::refresh_claude(config, account_key)
             .map(|s| vec![s])
-            .map_err(|e| EngineError::Internal(e.to_string()))
+            .map_err(|e| EngineError::Internal(format!("{e:#}")))
     }
 
     fn parse_log_line(&self, line: &str, job_id: &str) -> Vec<crate::engine::logs::LogEntry> {

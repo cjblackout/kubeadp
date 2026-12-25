@@ -74,7 +74,7 @@ Paste the token into the sign-in screen. The UI provides:
 - **Jobs** — List and filter Jobs across namespaces; each Job shows its worker job (id, state, engine, result), its action history, logs, diff, files and todo list, and the actions your permissions allow (retry, kill, message, commit, ...)
 - **Job Create** — Submit new Jobs to Agents, or attach a Job to an existing worker job
 - **Cron Jobs** — Jobs on a schedule and their execution history
-- **Agents and AgentTemplates** — Configure Agents (worker or orchestrator), see the worker's live state, models, quota, terminal and share link; orchestrator Agents also list their interactive sessions on the same page, each with a live terminal; the worker tab also drives the engine's own login flow (OAuth, device code or terminal, depending on the engine)
+- **Agents and AgentTemplates** — Configure Agents (`spec.hosts`: `jobs`, `sessions`, or both), see live state, models, quota, and login flow; Agents hosting sessions also list their interactive sessions on the same page, each with a live terminal
 - **Config** — Cluster-wide settings
 - **Teams and ServiceAccounts** — Namespace team views computed from the agents' peer groups, Team resources, and service account management
 

@@ -780,7 +780,8 @@ async fn delete_session(
             tracing::warn!(
                 component = "sessions",
                 session = %name,
-                error = %e,
+                error = %format!("{e:#}"),
+                action = "ignored",
                 "the Antigravity state of the deleted session was not removed"
             );
         }

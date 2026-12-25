@@ -32,7 +32,6 @@ spec:
       enabled: true
       port: 8002
       labels: {a2a.example.com/agent: "true"}   # peer discovery label on the Service
-    webTerminal: {enabled: true, port: 8443}    # ttyd, opt-in
     preview: {portStart: 18080, portEnd: 18099} # extra Service <agent>-preview
     instructions:
       global: {name: orchestrator-instructions, key: global.md}
@@ -43,18 +42,18 @@ spec:
       # legacySessionPrefix: old-prefix   # keep pre-scheme session ids/prefixes for old workspaces
 ```
 
-The controller manages the pieces of the orchestrator and keeps them in step with the spec:
+The controller manages the pieces of an Agent that hosts sessions and keeps them in step with the spec:
 
 - the Deployment (daemon, repo-sync sidecar for the Git contexts),
 - the supervisor configuration (a generated ConfigMap, hash-annotated so the pod rolls when it changes),
-- the Service (A2A port, optional ttyd port), the preview Service, and the persistent volumes,
+- the Service (A2A port), the preview Service, and the persistent volumes,
 - the instruction files mounted read-only at `/etc/kubeadp-agent/instructions`.
 
 `status.orchestrator` reports the A2A URL, the preview Service name, the configuration hash, the number of sessions and the number of synced repositories.
 
 ## AgentSession
 
-An `AgentSession` declares one session on an orchestrator Agent:
+An `AgentSession` declares one session on an Agent that hosts `sessions`:
 
 ```yaml
 apiVersion: kubeadp.io/v1alpha1
@@ -73,9 +72,9 @@ spec:
 
 The controller mirrors the session's live state from the supervisor's sessions API (`phase`, `pid`, `uptimeSecs`, `restartCount`, `lastExitReason`, health) into the status. When the orchestrator daemon advertises the `sessions.apply` feature (`Agent.status.worker.features`), the controller applies session configuration live via `PUT /api/v1/sessions/{name}` and deletes it via `DELETE /api/v1/sessions/{name}` without rolling the orchestrator pod (except for changes to `spec.repo` or `spec.instructions`, which require pod resources/mounts). The `Applied` condition reports `Applied`, `AppliedPendingRestart` (during migration from file-defined sessions), `RequiresPodRoll`, or `ApplyFailed`. On older daemons without `sessions.apply`, the controller renders every AgentSession into the orchestrator's supervisor ConfigMap (the pod rolls when it changes). `spec.suspended: true` stops the session without restarting the pod; the supervisor's crash handling (`maxCrashes`, `crashWindowSecs`, `failedCooldownSecs`, `hangTimeoutSecs`) is tunable per session.
 
-A session always runs with the **engine of the Agent it references** — there is no per-session engine override. The Agent's `spec.engine` is the single source of truth (it must match `spec.worker.defaultEngine` when both are set); the session status reports the engine the supervisor actually uses in `status.engine` and whether it is ready in `status.engineReady`.
+A session always runs with the **engine of the Agent it references** — there is no per-session engine override. The Agent's `spec.engine` is the single source of truth; the session status reports the engine the supervisor actually uses in `status.engine` and whether it is ready in `status.engineReady`.
 
-A session on a `worker` Agent is refused (condition `AgentReady=False`, reason `NotOrchestrator`).
+A session on an Agent that does not host `sessions` is refused (condition `AgentReady=False`, reason `DoesNotHostSessions`, message `Agent <name> does not host sessions`).
 
 ### Session names
 
@@ -93,13 +92,13 @@ crash or an orchestrator restart until it is started again.
 
 ### Legacy session prefix
 
-A workspace that stored its transcripts and state under a pre-scheme prefix can keep its old session id and remote prefix after an upgrade: set `orchestrator.supervisor.legacySessionPrefix` on the orchestrator Agent to the prefix the workspace used. New workspaces always use the current derivation, so only set this on Agents whose sessions were created before the current scheme. The field is unset by default and has no effect on new sessions.
+A workspace that stored its transcripts and state under a pre-scheme prefix can keep its old session id and remote prefix after an upgrade: set `sessions.supervisor.legacySessionPrefix` on the Agent to the prefix the workspace used. New workspaces always use the current derivation, so only set this on Agents whose sessions were created before the current scheme. The field is unset by default and has no effect on new sessions.
 
-## Orchestrator and workers: `teamRef`
+## Sharing a team: `teamRef`
 
-By default every Agent has its own API token and jobset root key (Secret `<agent>-kubeadp`), so no other Agent can call it: an orchestrator session that starts a job on a worker gets `401`. Agent-to-agent messaging is separate: who may message whom is decided by the kubeadp server, not by shared credentials ([A2A messaging](#a2a-messaging)).
+By default every Agent has its own API token (Secret `<agent>-kubeadp`), so no other Agent can call it. Agent-to-agent messaging is separate: who may message whom is decided by the kubeadp server, not by shared credentials ([A2A messaging](#a2a-messaging)).
 
-Put the Agents that should work together into one **peer group**:
+Put the Agents that should work together into one **team**:
 
 ```yaml
 spec:
@@ -108,8 +107,9 @@ spec:
     name: team
 ---
 spec:
+  hosts: [jobs]         # on an Agent hosting jobs
   teamRef:
-    name: team        # on each worker Agent of the team
+    name: team
 ```
 
 Every Agent has its own API token Secret `<name>-kubeadp` (key `api-token`), created once and read only by the controller, the server and that Agent; rotate it by deleting the Secret. There is no shared team Secret. A2A between members of a team authenticates through the kubeadp server as the central authority using those per-Agent tokens.
@@ -198,7 +198,7 @@ Opening a session's section on the Agent page shows a **terminal cockpit** that 
 - **Status line.** The orchestrator pushes `{type: state}` frames (status, pid, restart count, last exit reason, uptime) that render as a status line above the terminal, for example `restarting (3) · last exit: exit status 1`.
 - **Reconnects.** On a dropped connection the cockpit reconnects with exponential backoff (1s to 30s) while the session exists. A not-running or deleted session shows an explanatory empty state with a fallback to the ring log.
 - **Tabs.** The cockpit also hosts the ring **Log** (manual refresh), the **Message** form, and a **Config** view rendering the session spec, `status.configHash`, and conditions.
-- **One section open at a time.** Expanding one session collapses the others, which disconnects their terminals; only the open section has a live terminal attached. Orchestrator Agents hide the worker pod-shell terminal tab (workers keep it).
+- **One section open at a time.** Expanding one session collapses the others, which disconnects their terminals; only the open section has a live terminal attached. Agents that host `jobs` show the **Jobs** tab; Agents that host `sessions` show the **Sessions** tab; Agents hosting both show both.
 
 From the command line, `kubeadp-cli session attach <session-name> [-n ns] [--server URL]` attaches the same terminal over WebSocket using the kubeconfig bearer token (Ctrl-] detaches).
 
