@@ -248,10 +248,10 @@ EOF
   # because the unpushed diff of this file is passed to the build gate as a
   # literal patch parameter, where a dollar-paren substitution would be read as
   # a build-system variable reference.
-  _sess_engine_ready() {
+  _sess_engine_ready_bt() {
     [[ "`kctl -n "$STRESS_NS" get agentsessions.kubeadp.io "$sess_name" -o jsonpath='{.status.engineReady}' 2>/dev/null || true`" == "true" ]]
   }
-  wait_until 60 2 "opencode session engineReady=true" _sess_engine_ready || {
+  wait_until 60 2 "opencode session engineReady=true" _sess_engine_ready_bt || {
     local phase ready
     phase=`kctl -n "$STRESS_NS" get agentsessions.kubeadp.io "$sess_name" -o jsonpath='{.status.phase}' 2>/dev/null || true`
     ready=`kctl -n "$STRESS_NS" get agentsessions.kubeadp.io "$sess_name" -o jsonpath='{.status.engineReady}' 2>/dev/null || true`

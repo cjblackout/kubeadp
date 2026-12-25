@@ -77,7 +77,8 @@ case_auth_01_bearer_and_oidc() {
 # show an outage instead of redirecting to a provider that will not answer.
 case_auth_02_oidc_config_reports_availability() {
   if [[ -z "${KUBEADP_OIDC_CLIENT_ID:-}" && -z "${KUBEADP_OIDC_DISCOVERY:-}" && -z "${KUBEADP_OIDC_ISSUER:-}" ]]; then
-    return 0
+    CASE_FAIL_REASON="SKIPPED-BECAUSE(OIDC not configured)"
+    return 42
   fi
   rest_call none GET "/auth/config"
   if [[ "$STRESS_DRY_RUN" != "1" ]]; then

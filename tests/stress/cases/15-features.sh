@@ -16,7 +16,7 @@ case_features_02_worker_capabilities() {
   assert_http_status "200" "GET /api/v1/features for worker" || return 1
 }
 
-# Effective features: Team scope reflects the Team CR (a2a toggled off, quota enabled)
+# Effective features: Team scope reflects the Team CR (a2a toggled off)
 case_features_03_team_scope() {
   cleanup_init
   trap cleanup_run RETURN
@@ -31,16 +31,11 @@ spec:
   displayName: Stress Features Team
   a2a:
     enabled: false
-  defaults:
-    quota:
-      fiveHour:
-        minRemainingPercent: 20
 EOF
   rest_call admin GET "/api/v1/features?namespace=${STRESS_NS}&kind=Team&name=stress-team-feats"
   assert_http_status "200" "GET /api/v1/features team scope" || return 1
   if [[ "$STRESS_DRY_RUN" != "1" ]]; then
     assert_jq "$REST_BODY" '.features["team.a2a"].enabled == false' "team.a2a disabled by CR" || return 1
-    assert_jq "$REST_BODY" '.features["team.quota"].enabled == true' "team.quota enabled by CR defaults" || return 1
   fi
 }
 

@@ -8,7 +8,6 @@
 package stresscheck
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -29,13 +28,6 @@ type Report struct {
 // Add records a finding.
 func (r *Report) Add(file, kind, msg string) {
 	r.Items = append(r.Items, Finding{File: file, Kind: kind, Msg: msg})
-}
-
-// Print writes every finding to stdout, one per line, prefixed by file.
-func (r *Report) Print() {
-	for _, f := range r.Items {
-		fmt.Printf("%s [%s] %s\n", f.File, f.Kind, f.Msg)
-	}
 }
 
 // ByKind returns the findings of a given kind.

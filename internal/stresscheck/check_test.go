@@ -3,10 +3,20 @@
 package stresscheck
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
 )
+
+// Print writes the findings to stdout. It lives in this test file rather than
+// in the package proper because the product logging guard forbids direct
+// stdout printing from non-test files.
+func (r *Report) Print() {
+	for _, f := range r.Items {
+		fmt.Printf("%s: [%s] %s\n", f.File, f.Kind, f.Msg)
+	}
+}
 
 // writeScratch creates a minimal stress-suite layout under dir and returns its
 // path. harness/pkg provides a helper/run/cleanup file set, cases holds case
@@ -23,7 +33,7 @@ func writeScratch(t *testing.T, cases map[string]string) string {
 			t.Fatalf("write: %v", err)
 		}
 	}
-	mk("tests/stress/lib/common.sh", "helper_yes() { return 0; }\n")
+	mk("tests/stress/lib/common.sh", "helper_yes() { return 0; }\npoll_until() { return 0; }\nassert_http_status() { return 0; }\nassert_http_in() { return 0; }\n")
 	mk("tests/stress/run.sh", "run_one_case() { return 0; }\n")
 	mk("tests/lib/all.sh", "cleanup_run() { return 0; }\n")
 	for name, content := range cases {
@@ -189,7 +199,7 @@ func writeScratchProd(t *testing.T, cases map[string]string, product string) str
 }
 
 func TestCheckConditions_Good(t *testing.T) {
-	product := "\nconst Ready = \"Ready\"\nconst SomeKey = `kubeadp.io/test-key`\n"
+	product := "\nconst Ready = \"Ready\"\nconst SomeKey = \"kubeadp.io/test-key\"\n"
 	root := writeScratchProd(t, map[string]string{
 		"01-c.sh": "# x\ncase_cond_01() {\n  assert_condition_live agent stress-worker ns Ready True\n  kubectl annotate agents.kubeadp.io a kubeadp.io/test-key=v\n}\n",
 	}, product)
@@ -203,7 +213,7 @@ func TestCheckConditions_Good(t *testing.T) {
 }
 
 func TestCheckConditions_Bad(t *testing.T) {
-	product := "\nconst SomeKey = `kubeadp.io/test-key`\n"
+	product := "\nconst SomeKey = \"kubeadp.io/test-key\"\n"
 	root := writeScratchProd(t, map[string]string{
 		"01-c.sh": "# x\ncase_cond_01() {\n  assert_condition_live agent stress-worker ns NotARealType True\n  kubectl annotate agents.kubeadp.io a kubeadp.io/not-a-real-key=v\n}\n",
 	}, product)
@@ -263,6 +273,17 @@ func TestCheckSilentSkips_Bad(t *testing.T) {
 	}
 	if n := len(rep.ByKind("silent-skip")); n == 0 {
 		t.Fatalf("expected a silent-skip finding, got %v", rep.Items)
+	}
+}
+
+func TestCheckSilentSkips_NoAssert(t *testing.T) {
+	root := writeScratch(t, map[string]string{"01-s.sh": "# a\ncase_noassert_01() {\n  :\n}\n"})
+	rep, err := CheckSilentSkips(root)
+	if err != nil {
+		t.Fatalf("CheckSilentSkips: %v", err)
+	}
+	if n := len(rep.ByKind("silent-skip")); n == 0 {
+		t.Fatalf("expected a silent-skip finding for a case that asserts nothing, got %v", rep.Items)
 	}
 }
 
@@ -348,9 +369,48 @@ func TestCheckCRDFields_Bad(t *testing.T) {
 	}
 }
 
-// TestCheckCRDFields_Repo runs the field check over the real suite; only
-// genuine field violations fail, documents that cannot be parsed are reported
-// but do not fail the suite.
+// TestCheckCRDFields_MultiDoc proves that a heredoc holding several documents
+// separated by "---" is split and each document is checked on its own.
+func TestCheckCRDFields_MultiDoc(t *testing.T) {
+	root := writeScratchCRD(t, map[string]string{"01-c.sh": "# x\ncase_crd_01() {\n  kctl apply -f - <<'EOF'\napiVersion: kubeadp.io/v1alpha1\nkind: Example\nmetadata:\n  name: example-1\nspec:\n  displayName: demo\n---\napiVersion: kubeadp.io/v1alpha1\nkind: Example\nmetadata:\n  name: example-2\nspec:\n  doesNotExist: true\nEOF\n}\n"})
+	rep, err := CheckCRDFields(root)
+	if err != nil {
+		t.Fatalf("CheckCRDFields: %v", err)
+	}
+	if n := len(rep.ByKind("crd-field")); n != 1 {
+		t.Fatalf("expected one crd-field finding from the second document, got %v", rep.Items)
+	}
+}
+
+// TestCheckCRDFields_Patch proves that a merge patch (-p/--patch) is checked
+// against the resource type named after the patch subcommand.
+func TestCheckCRDFields_Patch(t *testing.T) {
+	root := writeScratchCRD(t, map[string]string{"01-c.sh": "# x\ncase_crd_01() {\n  kctl patch examples stress-x --type merge -p '{\"spec\":{\"doesNotExist\":true}}'\n}\n"})
+	rep, err := CheckCRDFields(root)
+	if err != nil {
+		t.Fatalf("CheckCRDFields: %v", err)
+	}
+	if n := len(rep.ByKind("crd-field")); n != 1 {
+		t.Fatalf("expected one crd-field finding from the patch, got %v", rep.Items)
+	}
+}
+
+// TestCheckCRDFields_JSONPatch proves that a JSON patch (a list with op/path)
+// has its path pointers checked.
+func TestCheckCRDFields_JSONPatch(t *testing.T) {
+	root := writeScratchCRD(t, map[string]string{"01-c.sh": "# x\ncase_crd_01() {\n  kctl patch examples stress-x --type json -p '[{\"op\":\"replace\",\"path\":\"/spec/displayName\",\"value\":\"a\"},{\"op\":\"add\",\"path\":\"/spec/nope\",\"value\":1}]'\n}\n"})
+	rep, err := CheckCRDFields(root)
+	if err != nil {
+		t.Fatalf("CheckCRDFields: %v", err)
+	}
+	if n := len(rep.ByKind("crd-field")); n != 1 {
+		t.Fatalf("expected one crd-field finding from the JSON patch path, got %v", rep.Items)
+	}
+}
+
+// TestCheckCRDFields_Repo runs the field check over the real suite; genuine
+// field violations fail, and the share of documents passed over without field
+// checking may not grow above the documented baseline (the allow-list).
 func TestCheckCRDFields_Repo(t *testing.T) {
 	root := RepoRoot()
 	if root == "" {
@@ -360,10 +420,18 @@ func TestCheckCRDFields_Repo(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CheckCRDFields: %v", err)
 	}
+	t.Logf("crd counts: docs=%d patches=%d jsonpaths=%d passedOver=%d baseline=%d",
+		CRDCounts.docs, CRDCounts.patches, CRDCounts.jsonpaths, CRDCounts.passedOver, crdPassedOverBaseline)
 	for _, f := range rep.Items {
-		if f.Kind == "crd-field" {
+		switch f.Kind {
+		case "crd-field":
 			rep.Print()
 			t.Fatalf("crd-field check found %d problems in the real suite", len(rep.Items))
+		case "yaml-parse":
+			t.Logf("yaml-parse note: %s", f.Msg)
 		}
+	}
+	if CRDCounts.passedOver > crdPassedOverBaseline {
+		t.Fatalf("documents passed over without field checking (%d) exceed the baseline (%d); repair or add to the allow-list", CRDCounts.passedOver, crdPassedOverBaseline)
 	}
 }

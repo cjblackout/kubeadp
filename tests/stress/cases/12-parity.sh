@@ -5,7 +5,8 @@
 case_parity_01_opencode_endpoints() {
   local routes_file="${REPO_ROOT}/src/kubeadp-agent/docs/routes.json"
   if [[ ! -f "$routes_file" ]]; then
-    return 0
+    CASE_FAIL_REASON="SKIPPED-BECAUSE(routes.json not present)"
+    return 42
   fi
   local endpoints=("models" "remote-control/status")
   local ep

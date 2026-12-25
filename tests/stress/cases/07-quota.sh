@@ -350,9 +350,9 @@ case_quota_06_provider_unreadable() {
     return 1
   }
   local label
-  label="`kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-job-qwarn6 -o jsonpath='{.metadata.labels.kubeadp\.io/quota-unreadable}' 2>/dev/null || true`"
-  assert_ne "" "$label" "the unreadable hold is labelled" || return 1
-  cover_surface kubeadp_io_key "kubeadp.io/quota-unreadable"
+  label="`kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-job-qwarn6 -o jsonpath='{.metadata.labels.kubeadp\.io/quota-warning}' 2>/dev/null || true`"
+  assert_eq "quota-unreadable" "$label" "the unreadable hold is labelled quota-unreadable" || return 1
+  cover_surface kubeadp_io_key "kubeadp.io/quota-warning"
 
   # --- Strict + override annotation: not started while unreadable ---
   local out rc=0

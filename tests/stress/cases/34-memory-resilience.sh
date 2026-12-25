@@ -203,12 +203,12 @@ EOF
   kctl -n "$STRESS_NS" delete agentsessions.kubeadp.io "$sess" --wait=true >/dev/null 2>&1 || true
 
   # The interrupted turn must be retained exactly once.
-  _memres_turn_saved() {
+  _memres_turn_saved_once() {
     local n
     n="$(_memres_doc_count_for_marker "$proj" "$marker")"
     [[ "$n" -ge 1 ]]
   }
-  poll_until 90 2 "interrupted turn delivered to bank ${proj} after session delete" _memres_turn_saved || return 1
+  poll_until 90 2 "interrupted turn delivered to bank ${proj} after session delete" _memres_turn_saved_once || return 1
 
   local count
   count="$(_memres_doc_count_for_marker "$proj" "$marker")"

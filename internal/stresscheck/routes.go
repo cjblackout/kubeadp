@@ -31,6 +31,16 @@ var exemptRoutes = map[string]bool{
 	"/api/v1/a2a/deliver":     true,
 }
 
+// intentionalNegatives are literal /api/v1 paths that a case deliberately
+// uses as an unlisted-route negative test: the case asserts the endpoint is
+// refused (default-deny or a removed endpoint) because it is NOT in the authz
+// table. They are not checker findings, so we do not flag them.
+var intentionalNegatives = map[string]bool{
+	"/api/v1/nonexistent-unlisted-route":        true,
+	"/api/v1/namespaces/x/serviceaccounts":      true,
+	"/api/v1/namespaces/x/agents/x/worker/logs": true,
+}
+
 // patternToRegex converts a chi route pattern to an anchored regex, treating
 // {placeholder} segments as a wildcard path element.
 func patternToRegex(p string) *regexp.Regexp {
@@ -90,7 +100,11 @@ func routeCandidate(rawText string) string {
 	if strings.Contains(s, "..") {
 		return ""
 	}
-	if strings.Contains(s, "/worker/api/v1/") {
+	if strings.Contains(s, "/worker/") {
+		// The whole worker-proxy passthrough family (…/worker/info,
+		// …/worker/logs, …/worker/{endpoint}, …/worker/api/v1/…) forwards to
+		// the worker's own routes.json surface rather than to a single authz
+		// table route, so these paths are never checked against the table.
 		return ""
 	}
 	return normalizeRESTCandidate(s)
@@ -99,7 +113,7 @@ func routeCandidate(rawText string) string {
 // wordText returns the literal source text of a word, stripped of surrounding
 // quotes, using the raw file bytes at the word's position.
 func wordText(raw []byte, w *syntax.Word) string {
-	lo, hi := w.Pos().Offset(), w.End().Offset()
+	lo, hi := int(w.Pos().Offset()), int(w.End().Offset())
 	if lo < 0 || hi > len(raw) || lo >= hi {
 		return ""
 	}
@@ -135,6 +149,9 @@ func CheckRoutes(root string) (*Report, error) {
 			}
 			seen[cand] = true
 			if exemptRoutes[cand] {
+				return true
+			}
+			if intentionalNegatives[cand] {
 				return true
 			}
 			matched := false

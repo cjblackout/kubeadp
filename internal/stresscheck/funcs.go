@@ -10,6 +10,7 @@
 package stresscheck
 
 import (
+	"bytes"
 	"fmt"
 	"path/filepath"
 	"regexp"
@@ -31,7 +32,7 @@ func parseBash(path string) (*syntax.File, []byte, error) {
 		return nil, nil, err
 	}
 	p := syntax.NewParser(syntax.Variant(syntax.LangBash))
-	f, err := p.Parse(strings.NewReader(raw), path)
+	f, err := p.Parse(bytes.NewReader(raw), path)
 	if err != nil {
 		return nil, raw, err
 	}
