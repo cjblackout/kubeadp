@@ -2,36 +2,18 @@
 
 //! Orchestrator session Hindsight wiring:
 //! - Startup queue flush after crash/restart
-//! - Per-turn recall (deduplicated) + queued retain
+//! - Per-turn user-text recording (deduplicated) + queued retain
 //! - Compaction, revert, fork, and session-end drain
 
 use anyhow::Result;
 use chrono::Utc;
 use std::path::Path;
-use std::time::Duration;
 
-use crate::core::hindsight::{
-    execute_recall_with_timeout, parse_recall_items, resolve_turn_sync_enabled,
-};
+use crate::core::hindsight::resolve_turn_sync_enabled;
 use crate::core::hindsight_queue::{
     record_memory_bank, DrainReport, HindsightRetainQueue, HttpRetainExecutor,
 };
 use crate::core::hindsight_session::{HindsightSessionState, HttpDocumentDeleter, RevertReport};
-
-/// Default timeout for interactive session recall hooks so a slow or hanging
-/// memory server never stalls a turn.
-pub const DEFAULT_HOOK_RECALL_TIMEOUT: Duration = Duration::from_secs(3);
-
-/// Effective recall timeout for interactive hooks. Respects
-/// `AGENT_RUN_HINDSIGHT_RECALL_TIMEOUT_MS` (clamped to 100..=30000 ms) so
-/// tests can verify timeout handling quickly.
-pub fn hook_recall_timeout() -> Duration {
-    std::env::var("AGENT_RUN_HINDSIGHT_RECALL_TIMEOUT_MS")
-        .ok()
-        .and_then(|v| v.trim().parse::<u64>().ok())
-        .map(|ms| Duration::from_millis(ms.clamp(100, 30_000)))
-        .unwrap_or(DEFAULT_HOOK_RECALL_TIMEOUT)
-}
 
 /// Flushes any unsent retain items left in `<state_root>/hindsight/retain_queue.json`
 /// after a crash or restart.
@@ -53,44 +35,18 @@ pub fn flush_retain_queue_on_startup(
     queue.drain_with_limit(&exec, Utc::now())
 }
 
-/// Handles a user turn in a long-running session:
+/// Records a user turn in a long-running session:
 /// - Honours `resolve_turn_sync_enabled`
-/// - Recalls only new memories (deduplicated per session)
-/// - Advances turn cursor and enqueues the turn for retain
+/// - Records the real user text into the open segment, deduplicated per turn
+///   via `turn_key` (repeated pre-model-call hooks record a turn only once)
+/// - Advances the turn cursor
+///
+/// Sessions never recall Hindsight memory by themselves; this only records
+/// the real user text so the end-of-turn save can pair it with the assistant
+/// answer. Messages from other agents are not user text and are never recorded
+/// as such by the caller.
 #[allow(clippy::too_many_arguments)]
-pub fn on_session_turn(
-    state_root: &Path,
-    session_id: &str,
-    bank: &str,
-    hindsight_enabled: bool,
-    agent_turn_sync: Option<bool>,
-    session_turn_sync: Option<bool>,
-    query: &str,
-    tag: Option<&str>,
-    url: Option<&str>,
-    api_key: Option<&str>,
-) -> Result<Option<String>> {
-    on_session_turn_once(
-        state_root,
-        session_id,
-        bank,
-        hindsight_enabled,
-        agent_turn_sync,
-        session_turn_sync,
-        None,
-        query,
-        tag,
-        url,
-        api_key,
-    )
-}
-
-/// Shared recall entry point for interactive session hooks across all engines.
-/// When `turn_key` is `Some(k)` and matches the session's `last_user_turn_key`,
-/// recall is skipped so repeated pre-model-call hooks within a single turn
-/// recall only once. Recall failures and timeouts are logged and never block.
-#[allow(clippy::too_many_arguments)]
-pub fn on_session_turn_once(
+pub fn on_session_turn_start(
     state_root: &Path,
     session_id: &str,
     bank: &str,
@@ -99,52 +55,27 @@ pub fn on_session_turn_once(
     session_turn_sync: Option<bool>,
     turn_key: Option<&str>,
     query: &str,
-    tag: Option<&str>,
-    url: Option<&str>,
-    api_key: Option<&str>,
-) -> Result<Option<String>> {
+) -> Result<()> {
     if !resolve_turn_sync_enabled(hindsight_enabled, agent_turn_sync, session_turn_sync) {
-        return Ok(None);
+        return Ok(());
     }
 
     let mut sess = HindsightSessionState::load(state_root, session_id, bank)?;
     if let Some(key) = turn_key {
         if sess.last_user_turn_key.as_deref() == Some(key) {
-            return Ok(None);
+            return Ok(());
         }
         sess.last_user_turn_key = Some(key.to_string());
     }
-    let recalled_block = match execute_recall_with_timeout(
-        bank,
-        query,
-        tag,
-        url,
-        api_key,
-        None,
-        None,
-        hook_recall_timeout(),
-    ) {
-        Ok(json_output) => {
-            let items = parse_recall_items(&json_output);
-            sess.format_new_recall_block(&items)
-        }
-        Err(err) => {
-            tracing::warn!(
-                component = "hindsight",
-                session = %session_id,
-                bank = %bank,
-                error = %err,
-                "session recall failed or timed out (continuing)"
-            );
-            None
-        }
-    };
-    // Record the real user text into the open segment so the end-of-turn save
-    // can pair it with the assistant answer. (Messages from other agents are
-    // not user text and are never recorded as such by the caller.)
+    // A previous turn that was interrupted (the user stopped it before an
+    // answer, so no end hook fired) is saved now as a turn of its own, before
+    // the new turn is recorded. The flush is a no-op when the open segment
+    // holds no uncompleted user turn, so a normally-completed turn is not
+    // duplicated and this stays exactly-once across start / end / suspension.
+    let _ = sess.flush_unsaved_open_turn(state_root)?;
     sess.record_turn_text(query, "", state_root)?;
     sess.advance_turn(state_root)?;
-    Ok(recalled_block)
+    Ok(())
 }
 
 /// End-of-turn memory record. Appends the final assistant text to the open
@@ -300,12 +231,17 @@ pub fn on_session_fork(
     parent.fork_to(state_root, child_session_id)
 }
 
-/// Drains any remaining queued retain items at session end.
+/// Finishes a session: saves any still-open interrupted turn as a turn of its
+/// own (exactly once) and then drains any remaining queued retain items.
 pub fn on_session_end(
     state_root: &Path,
+    session_id: &str,
+    bank: &str,
     url: Option<&str>,
     api_key: Option<&str>,
 ) -> Result<DrainReport> {
+    let mut sess = HindsightSessionState::load(state_root, session_id, bank)?;
+    let _ = sess.flush_unsaved_open_turn(state_root)?;
     flush_retain_queue_on_startup(state_root, url, api_key)
 }
 
@@ -316,22 +252,15 @@ mod tests {
     use tempfile::TempDir;
 
     #[test]
-    fn test_orchestrate_hindsight_lifecycle_over_http() {
+    fn test_orchestrate_hindsight_records_and_saves_without_recall() {
         let dir = TempDir::new().unwrap();
         let state_root = dir.path().join("state");
 
         let (mock, url) = HindsightMock::start();
-        // Retain rule first; recall rule (a longer prefix) later wins for the
-        // recall path because the mock matches rules from the newest backward.
         mock.add_rule(
             "POST",
             "/v1/default/banks/bank-a/memories",
             MockResponse::with(202, r#"{"operation_id":"op-1"}"#),
-        );
-        mock.add_rule(
-            "POST",
-            "/v1/default/banks/bank-a/memories/recall",
-            MockResponse::with(200, r#"{"results":[{"id":"m1","text":"Remembered fact"}]}"#),
         );
         mock.add_rule(
             "DELETE",
@@ -339,24 +268,36 @@ mod tests {
             MockResponse::with(200, "{}"),
         );
 
-        // Disabled when resolve_turn_sync_enabled is false.
-        let off = on_session_turn(
+        // Disabled when resolve_turn_sync_enabled is false: no record, no save.
+        on_session_turn_start(
             &state_root,
             "s1",
             "bank-a",
             true,
             Some(false),
             None,
-            "q",
             None,
-            Some(&url),
-            Some("test-key"),
+            "q",
         )
         .unwrap();
-        assert!(off.is_none());
+        assert!(mock.recorded().is_empty());
 
-        // Turn end 1: records the real assistant text and enqueues+drains the
-        // open segment (document id s1:1).
+        // Turn 1: sessions never recall; on_session_turn_start only records
+        // the real user text.
+        on_session_turn_start(
+            &state_root,
+            "s1",
+            "bank-a",
+            true,
+            Some(true),
+            None,
+            Some("t1"),
+            "real user question",
+        )
+        .unwrap();
+
+        // Turn end 1: the assistant answer completes the open segment and it is
+        // enqueued and drained as document s1:1.
         on_session_turn_end(
             &state_root,
             "s1",
@@ -370,84 +311,278 @@ mod tests {
         )
         .unwrap();
 
-        // Turn 1: recalls m1 and enqueues+drains retain.
-        let t1 = on_session_turn(
-            &state_root,
-            "s1",
-            "bank-a",
-            true,
-            Some(true),
-            None,
-            "q",
-            None,
-            Some(&url),
-            Some("test-key"),
-        )
-        .unwrap();
-        assert!(t1.unwrap().contains("Remembered fact"));
-
-        // Turn 2: m1 is already injected, so None is returned.
-        let t2 = on_session_turn(
-            &state_root,
-            "s1",
-            "bank-a",
-            true,
-            Some(true),
-            None,
-            "q",
-            None,
-            Some(&url),
-            Some("test-key"),
-        )
-        .unwrap();
-        assert!(t2.is_none());
-
-        // Compaction clears injected IDs, so turn 3 recalls m1 again.
+        // Compaction and fork still operate on the recorded segment state.
         on_session_compaction(&state_root, "s1", "bank-a").unwrap();
-        let t3 = on_session_turn(
-            &state_root,
-            "s1",
-            "bank-a",
-            true,
-            Some(true),
-            None,
-            "q",
-            None,
-            Some(&url),
-            Some("test-key"),
-        )
-        .unwrap();
-        assert!(t3.unwrap().contains("Remembered fact"));
-
-        // Fork at turn 3.
         let child = on_session_fork(&state_root, "s1", "s1-fork", "bank-a").unwrap();
-        assert_eq!(child.current_turn, 3);
+        assert_eq!(child.current_turn, 1);
 
-        // Revert s1 to turn 2 (two DELETE requests).
-        let rev = on_session_revert(&state_root, "s1", "bank-a", 2, Some(&url), Some("test-key"))
+        // Revert s1 to turn 0 removes the enqueued document(s).
+        let rev = on_session_revert(&state_root, "s1", "bank-a", 0, Some(&url), Some("test-key"))
             .unwrap();
-        assert_eq!(rev.deleted_documents, 2);
+        assert!(
+            rev.deleted_documents >= 1,
+            "revert must remove the saved segment"
+        );
 
-        // Session end drain.
-        let end = on_session_end(&state_root, Some(&url), Some("test-key")).unwrap();
+        // Session end drain (the over-suspend/end close already saved the open
+        // segment, so the flush here is a no-op).
+        let end =
+            on_session_end(&state_root, "s1", "bank-a", Some(&url), Some("test-key")).unwrap();
         assert_eq!(end.remaining, 0);
 
-        // The mock received recalls and retains with the expected document ids.
+        // The mock must never receive a recall request, and the recorded segment
+        // must be saved exactly once with both the user text and assistant text.
         let reqs = mock.recorded();
         assert!(
-            reqs.iter()
-                .filter(|r| r.path.ends_with("/memories/recall"))
-                .count()
-                >= 3
+            !reqs.iter().any(|r| r.path.ends_with("/memories/recall")),
+            "sessions must never recall: {reqs:?}"
         );
-        assert!(reqs
+        let retains: Vec<_> = reqs
             .iter()
             .filter(|r| r.method == "POST" && r.path.ends_with("/memories"))
-            .any(|r| r.body.contains("s1:1")));
-        // The real assistant text reached the retain body (segment doc).
-        assert!(reqs
+            .collect();
+        assert!(
+            retains.iter().any(|r| r.body.contains("s1:1")),
+            "the recorded segment must be saved as s1:1"
+        );
+        assert!(retains
             .iter()
-            .filter(|r| r.method == "POST" && r.path.ends_with("/memories"))
+            .any(|r| r.body.contains("real user question")));
+        assert!(retains
+            .iter()
             .any(|r| r.body.contains("assistant answer one")));
+    }
+
+    #[test]
+    fn interrupted_turn_saved_at_next_turn_start() {
+        let dir = TempDir::new().unwrap();
+        let state_root = dir.path().join("state");
+        let (mock, url) = HindsightMock::start();
+        mock.add_rule(
+            "POST",
+            "/v1/default/banks/bank-a/memories",
+            MockResponse::with(202, r#"{"operation_id":"op-1"}"#),
+        );
+
+        // An interrupted first turn: only its user text is recorded, no end hook.
+        on_session_turn_start(
+            &state_root,
+            "s1",
+            "bank-a",
+            true,
+            Some(true),
+            None,
+            Some("t1"),
+            "interrupted user text",
+        )
+        .unwrap();
+        assert_eq!(
+            mock.recorded().len(),
+            0,
+            "recording alone must not retain yet"
+        );
+
+        // The next turn flushes the interrupted turn as a turn of its own.
+        on_session_turn_start(
+            &state_root,
+            "s1",
+            "bank-a",
+            true,
+            Some(true),
+            None,
+            Some("t2"),
+            "fresh new question",
+        )
+        .unwrap();
+
+        // Drain the on-disk queue so the enqueued document is observable.
+        flush_retain_queue_on_startup(&state_root, Some(&url), Some("test-key")).unwrap();
+        let retains: Vec<_> = mock
+            .recorded()
+            .into_iter()
+            .filter(|r| r.method == "POST" && r.path.ends_with("/memories"))
+            .collect();
+        assert_eq!(
+            retains.len(),
+            1,
+            "interrupted turn must be saved exactly once, got {retains:?}"
+        );
+        assert!(
+            retains[0].body.contains("interrupted user text"),
+            "{retains:?}"
+        );
+        assert!(
+            !retains[0].body.contains("fresh new question"),
+            "the new turn must stay in the open segment, not be merged into the flush: {retains:?}"
+        );
+
+        // The fresh segment now holds the new turn only.
+        let sess = HindsightSessionState::load(&state_root, "s1", "bank-a").unwrap();
+        assert!(sess.segment_content.contains("fresh new question"));
+        assert!(!sess.segment_content.contains("interrupted user text"));
+    }
+
+    #[test]
+    fn completed_turn_not_force_flushed_at_next_turn_start() {
+        let dir = TempDir::new().unwrap();
+        let state_root = dir.path().join("state");
+        let (mock, url) = HindsightMock::start();
+        mock.add_rule(
+            "POST",
+            "/v1/default/banks/bank-a/memories",
+            MockResponse::with(202, r#"{"operation_id":"op-1"}"#),
+        );
+
+        // A turn that completes normally (record + save at end) must NOT be
+        // split into its own document by the next turn start.
+        on_session_turn_start(
+            &state_root,
+            "s1",
+            "bank-a",
+            true,
+            Some(true),
+            None,
+            Some("t1"),
+            "normal question",
+        )
+        .unwrap();
+        on_session_turn_end(
+            &state_root,
+            "s1",
+            "bank-a",
+            true,
+            Some(true),
+            None,
+            "normal answer",
+            Some(&url),
+            Some("test-key"),
+        )
+        .unwrap();
+        mock.clear();
+
+        on_session_turn_start(
+            &state_root,
+            "s1",
+            "bank-a",
+            true,
+            Some(true),
+            None,
+            Some("t2"),
+            "next question",
+        )
+        .unwrap();
+        flush_retain_queue_on_startup(&state_root, Some(&url), Some("test-key")).unwrap();
+
+        let retains: Vec<_> = mock
+            .recorded()
+            .into_iter()
+            .filter(|r| r.method == "POST" && r.path.ends_with("/memories"))
+            .collect();
+        // The next turn start must not force-flush the already-completed turn;
+        // the open segment keeps its text together with the new question.
+        assert_eq!(
+            retains.len(),
+            0,
+            "no premature save for a completed turn: {retains:?}"
+        );
+        let sess = HindsightSessionState::load(&state_root, "s1", "bank-a").unwrap();
+        assert!(sess.segment_content.contains("normal question"));
+        assert!(sess.segment_content.contains("normal answer"));
+        assert!(sess.segment_content.contains("next question"));
+    }
+
+    #[test]
+    fn interrupted_turn_saved_at_suspension() {
+        let dir = TempDir::new().unwrap();
+        let state_root = dir.path().join("state");
+        let (mock, url) = HindsightMock::start();
+        mock.add_rule(
+            "POST",
+            "/v1/default/banks/bank-a/memories",
+            MockResponse::with(202, r#"{"operation_id":"op-1"}"#),
+        );
+
+        on_session_turn_start(
+            &state_root,
+            "s1",
+            "bank-a",
+            true,
+            Some(true),
+            None,
+            Some("t1"),
+            "text mid turn before suspension",
+        )
+        .unwrap();
+        assert_eq!(mock.recorded().len(), 0);
+
+        // Suspension closes the session memory: the still-open interrupted
+        // turn is enqueued as a turn of its own.
+        on_session_compaction(&state_root, "s1", "bank-a").unwrap();
+        flush_retain_queue_on_startup(&state_root, Some(&url), Some("test-key")).unwrap();
+        let retains: Vec<_> = mock
+            .recorded()
+            .into_iter()
+            .filter(|r| r.method == "POST" && r.path.ends_with("/memories"))
+            .collect();
+        assert_eq!(
+            retains.len(),
+            1,
+            "suspension must save the open turn exactly once, got {retains:?}"
+        );
+        assert!(retains[0].body.contains("text mid turn before suspension"));
+
+        // The segment is closed and empty afterwards, so a second suspension
+        // saves nothing new (exactly once).
+        on_session_compaction(&state_root, "s1", "bank-a").unwrap();
+        let sess = HindsightSessionState::load(&state_root, "s1", "bank-a").unwrap();
+        assert!(sess.segment_content.trim().is_empty());
+        flush_retain_queue_on_startup(&state_root, Some(&url), Some("test-key")).unwrap();
+        assert_eq!(
+            mock.recorded()
+                .into_iter()
+                .filter(|r| r.method == "POST" && r.path.ends_with("/memories"))
+                .count(),
+            1,
+            "the interrupted turn must not be saved twice"
+        );
+    }
+
+    #[test]
+    fn interrupted_turn_saved_at_session_end() {
+        let dir = TempDir::new().unwrap();
+        let state_root = dir.path().join("state");
+        let (mock, url) = HindsightMock::start();
+        mock.add_rule(
+            "POST",
+            "/v1/default/banks/bank-a/memories",
+            MockResponse::with(202, r#"{"operation_id":"op-1"}"#),
+        );
+
+        on_session_turn_start(
+            &state_root,
+            "s1",
+            "bank-a",
+            true,
+            Some(true),
+            None,
+            Some("t1"),
+            "last words before end",
+        )
+        .unwrap();
+        assert_eq!(mock.recorded().len(), 0);
+
+        // End of session saves the still-open interrupted turn (and drains).
+        on_session_end(&state_root, "s1", "bank-a", Some(&url), Some("test-key")).unwrap();
+        let retains: Vec<_> = mock
+            .recorded()
+            .into_iter()
+            .filter(|r| r.method == "POST" && r.path.ends_with("/memories"))
+            .collect();
+        assert_eq!(
+            retains.len(),
+            1,
+            "session end must save the open turn exactly once, got {retains:?}"
+        );
+        assert!(retains[0].body.contains("last words before end"));
     }
 }

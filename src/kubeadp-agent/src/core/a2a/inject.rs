@@ -368,17 +368,8 @@ pub fn run_a2a_hook(args: &[String]) -> i32 {
     // OpenCode plugin memory hooks do not touch the A2A inbox and also run on
     // serve-backed sessions where `a2a_synthetic_enabled()` is true.
     if event == "turn-start" {
-        return match crate::core::a2a::hindsight_hook::handle_opencode_turn_start(
-            std::io::stdin().lock(),
-        ) {
-            Some(recalled) => {
-                let mut out = std::io::stdout();
-                let _ = writeln!(out, "{recalled}");
-                let _ = out.flush();
-                0
-            }
-            None => print_antigravity_empty(),
-        };
+        crate::core::a2a::hindsight_hook::handle_opencode_turn_start(std::io::stdin().lock());
+        return print_antigravity_empty();
     }
     if event == "turn-end" {
         crate::core::a2a::hindsight_hook::handle_opencode_turn_end(std::io::stdin().lock());
@@ -393,12 +384,7 @@ pub fn run_a2a_hook(args: &[String]) -> i32 {
         return 1;
     }
     if event == "UserPromptSubmit" {
-        if let Some(payload) =
-            crate::core::a2a::hindsight_hook::handle_user_prompt_submit(std::io::stdin().lock())
-        {
-            println!("{payload}");
-            return 0;
-        }
+        crate::core::a2a::hindsight_hook::handle_user_prompt_submit(std::io::stdin().lock());
     }
     if event == "Stop" {
         crate::core::a2a::hindsight_hook::handle_stop(std::io::stdin().lock());
@@ -406,11 +392,14 @@ pub fn run_a2a_hook(args: &[String]) -> i32 {
     if event == "stop" {
         crate::core::a2a::hindsight_hook::handle_antigravity_stop(std::io::stdin().lock());
     }
-    let recalled_pre_invocation = if event == "pre-invocation" {
-        crate::core::a2a::hindsight_hook::handle_antigravity_pre_invocation(std::io::stdin().lock())
-    } else {
-        None
-    };
+    if event == "pre-invocation" {
+        crate::core::a2a::hindsight_hook::handle_antigravity_pre_invocation(
+            std::io::stdin().lock(),
+        );
+    }
+    // The pre-invocation hook no longer recalls or injects any memory; it only
+    // records the turn. Whatever A2A transform happens below (if any) is the
+    // only text this hook may print.
     // A serve-backed opencode session delivers A2A messages as synthetic
     // messages over the `serve` API (the escalation ladder), not through the
     // plugin's `transform` channel: the hook must not drain the session's inbox
@@ -441,21 +430,18 @@ pub fn run_a2a_hook(args: &[String]) -> i32 {
         None => (Vec::new(), None),
     };
     let framed = join_framed(&messages);
-    let combined = match (recalled_pre_invocation, framed.is_empty()) {
-        (Some(recalled), true) => recalled,
-        (Some(recalled), false) => format!("{recalled}\n\n{framed}"),
-        (None, true) => {
-            if let Some(e) = claim_err {
-                eprintln!("kubeadp-agent (a2a-hook): {e}");
-                return 1;
-            }
-            return if is_antigravity_event(event) {
-                print_antigravity_empty()
-            } else {
-                0
-            };
+    let combined = if framed.is_empty() {
+        if let Some(e) = claim_err {
+            eprintln!("kubeadp-agent (a2a-hook): {e}");
+            return 1;
         }
-        (None, false) => framed,
+        return if is_antigravity_event(event) {
+            print_antigravity_empty()
+        } else {
+            0
+        };
+    } else {
+        framed
     };
     let output = hook_stdout_payload(event, &combined, &messages);
     match output {

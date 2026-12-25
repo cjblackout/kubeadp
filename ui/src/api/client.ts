@@ -1186,7 +1186,6 @@ export interface AgentSessionRawSpec {
     enabled?: boolean;
     bank?: string;
     tag?: string;
-    autoRecall?: boolean;
     autoRetain?: boolean;
     turnSync?: boolean;
   };

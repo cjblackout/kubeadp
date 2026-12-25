@@ -3313,11 +3313,6 @@ func (in *SessionHindsight) DeepCopyInto(out *SessionHindsight) {
 		*out = new(bool)
 		**out = **in
 	}
-	if in.AutoRecall != nil {
-		in, out := &in.AutoRecall, &out.AutoRecall
-		*out = new(bool)
-		**out = **in
-	}
 	if in.AutoRetain != nil {
 		in, out := &in.AutoRetain, &out.AutoRetain
 		*out = new(bool)

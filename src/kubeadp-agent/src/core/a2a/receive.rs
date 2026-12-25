@@ -592,12 +592,12 @@ impl SocketInbox {
     }
 
     /// Sends a `memory_turn_start` request to the host supervisor over the
-    /// delivery socket. Returns the recalled context block, if any.
+    /// delivery socket. It records the user text; sessions never recall.
     pub fn memory_turn_start(
         &self,
         turn_key: Option<&str>,
         user_text: &str,
-    ) -> Result<Option<String>, InboxApiError> {
+    ) -> Result<(), InboxApiError> {
         let mut req = crate::core::a2a::local_api::LocalRequest::new(
             crate::core::a2a::local_api::METH_MEMORY_TURN_START,
         );
@@ -612,7 +612,7 @@ impl SocketInbox {
                 reason
             }));
         }
-        Ok(resp.recalled)
+        Ok(())
     }
 
     /// Sends a `memory_turn_end` request to the host supervisor over the

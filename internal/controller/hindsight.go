@@ -76,8 +76,10 @@ type SessionHindsightResolved struct {
 
 // resolveSessionHindsightTurnSync computes whether per-turn Hindsight sync is
 // enabled for a session using strict precedence:
-// AgentSession.spec.hindsight > Project.spec.hindsight > merged worker config > default off.
-// An explicit enabled=false at any winning level disables turn sync.
+// AgentSession.spec.hindsight > Project.spec.hindsight > merged worker config > default.
+// An explicit enabled=false at any winning level disables turn sync. When turn
+// sync is not set explicitly it defaults ON as soon as memory (enabled) is
+// switched on; an explicit turnSync=false or enabled=false turns it off.
 func resolveSessionHindsightTurnSync(
 	sessionHindsight *kubeadpv1alpha1.SessionHindsight,
 	projectHindsight *kubeadpv1alpha1.ProjectHindsight,
@@ -115,7 +117,10 @@ func resolveSessionHindsightTurnSync(
 	if turnSync != nil {
 		return *turnSync
 	}
-	return false
+	// Default ON: once memory is switched on, the session saves at the end of
+	// every turn by itself; only an explicit turnSync=false or enabled=false
+	// turns that off.
+	return enabled != nil && *enabled
 }
 
 // ResolveSessionHindsight resolves the effective Hindsight bank and turnSync

@@ -184,6 +184,16 @@ Existing `Team` objects that still carry the removed fields keep working: the st
   - `--hindsight-bank` CLI flag, `[worker] hindsight_bank` config key, and `AGENT_RUN_HINDSIGHT_BANK` as a global worker fallback
   Existing objects keep working after the CRD update: removed fields are silently dropped by the schema. Move any custom bank name to `Project.spec.hindsight.bank`. Every `AgentSession` needs `spec.project` set so its memory bank can be resolved.
 
+## Breaking Change: Sessions No Longer Recall Memory
+
+Sessions no longer recall Hindsight memory for themselves; at the end of every turn they save the real user text with the final assistant answer. This is on by default once the Project has memory enabled.
+
+- `AgentSession.spec.hindsight.autoRecall` is removed (silently dropped, no longer does anything).
+- Turn saving off with `AgentSession.spec.hindsight.turnSync: false` (or the Project/worker `turnSync`).
+- Jobs are unchanged: they still recall at the start and on retry, and save at the end.
+
+No migration is needed beyond the CRD update. Remove `autoRecall` from console- or API-created `AgentSession` manifests so strict clients such as `kubectl apply` do not refuse the unknown field.
+
 ## Breaking Change: The Registry Resource Is Removed
 
 In `2026.12.2`, the `Registry` resource (`registries.kubeadp.io`, the catalog of images, skills and plugins) has been removed. After the update, delete the CRD definition:
