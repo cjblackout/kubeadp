@@ -47,9 +47,28 @@ export const SEL_ATTRIBUTES: ReadonlyArray<{ kind: SelAttrKind; label: string; c
 
 export const KIND_VALUES = ['agent', 'session', 'job'] as const;
 
+export const HOST_ROLE_VALUES = [
+  { value: 'jobs', label: 'Jobs' },
+  { value: 'sessions', label: 'Sessions' },
+] as const;
+
+export function roleDisplayLabel(value: string): string {
+  switch (value) {
+    case 'jobs':
+    case 'worker':
+      return 'Jobs';
+    case 'sessions':
+    case 'orchestrator':
+      return 'Sessions';
+    default:
+      return value;
+  }
+}
+
 export function chipText(attr: SelAttribute): string {
   const chip = SEL_ATTRIBUTES.find((a) => a.kind === attr.kind)?.chip ?? attr.kind;
-  return `${chip}: ${attr.value}`;
+  const val = attr.kind === 'role' ? roleDisplayLabel(attr.value) : attr.value;
+  return `${chip}: ${val}`;
 }
 
 /** A principal selector as ordered attribute rows. */

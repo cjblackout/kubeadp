@@ -98,10 +98,10 @@ function AttributeRow({
           size="sm"
           aria-label={`${side}: role ${index + 1}`}
           options={[
-            { value: 'worker', label: 'worker' },
-            { value: 'orchestrator', label: 'orchestrator' },
+            { value: 'jobs', label: 'Jobs' },
+            { value: 'sessions', label: 'Sessions' },
           ]}
-          value={value.value}
+          value={value.value === 'worker' ? 'jobs' : value.value === 'orchestrator' ? 'sessions' : value.value}
           onChange={(v) => onValue(index, v)}
           placeholder="Choose a role"
           className="flex-1 min-w-[140px]"

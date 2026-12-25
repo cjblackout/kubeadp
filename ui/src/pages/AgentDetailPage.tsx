@@ -410,6 +410,16 @@ function AgentDetailPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // If a link targets a tab this Agent does not host (jobs or sessions), fall back to overview.
+  useEffect(() => {
+    if (!agent) return;
+    if (activeTab === 'jobs' && !agentHostsJobs(agent)) {
+      setActiveTab('overview');
+    } else if (activeTab === 'sessions' && !agentHostsSessions(agent)) {
+      setActiveTab('overview');
+    }
+  }, [agent, activeTab]);
+
   if (isLoading) {
     return <DetailSkeleton />;
   }
@@ -428,7 +438,6 @@ function AgentDetailPage() {
     );
   }
 
-  const isOrchestrator = agentHostsSessions(agent);
   const terminalReady = !!(agent.serverStatus && agent.serverStatus.ready);
   const updatePending = (agent.conditions ?? []).find(
     (c) => c.type === 'UpdatePending' && c.status === 'True'
@@ -567,8 +576,8 @@ function AgentDetailPage() {
         <div className="tabbar">
           <nav className="tabbar-nav" aria-label="Tabs">
             {TABS.filter((tab) => {
-            if (tab.id === 'jobs' && isOrchestrator) return false;
-            if (tab.id === 'sessions' && !isOrchestrator) return false;
+            if (tab.id === 'jobs' && !agentHostsJobs(agent)) return false;
+            if (tab.id === 'sessions' && !agentHostsSessions(agent)) return false;
             return true;
           }).map((tab) => {
               const isActive = activeTab === tab.id;
@@ -709,7 +718,7 @@ function AgentDetailPage() {
                   )}
                   {agent.worker && Object.keys(agent.worker).length > 0 && (
                     <div className="col-span-2">
-                      <dt className="text-xs text-stone-400">Worker Settings</dt>
+                      <dt className="text-xs text-stone-400">Job Settings</dt>
                       <dd className="mt-1 text-xs text-stone-700 font-mono bg-stone-50 px-3 py-2 rounded-lg border border-stone-100 whitespace-pre-wrap">
                         {JSON.stringify(agent.worker, null, 2)}
                       </dd>
@@ -723,17 +732,17 @@ function AgentDetailPage() {
             )}
 
             {/* Job Management */}
-            {((!isOrchestrator && (agent.maxConcurrentJobs || agent.quota)) || agent.quotaStatus || agent.standby) && (
+            {((agentHostsJobs(agent) && (agent.maxConcurrentJobs || agent.quota)) || agent.quotaStatus || agent.standby) && (
               <div>
-                <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-4">{isOrchestrator ? 'Limits' : 'Job Limits'}</h3>
+                <h3 className="text-xs font-display font-semibold text-stone-500 tracking-wider mb-4">{agentHostsJobs(agent) ? 'Job Limits' : 'Limits'}</h3>
                 <div className="grid grid-cols-2 gap-x-6 gap-y-4">
-                  {!isOrchestrator && agent.maxConcurrentJobs && (
+                  {agentHostsJobs(agent) && agent.maxConcurrentJobs && (
                     <div>
                       <dt className="text-xs text-stone-400">Max Concurrent Jobs</dt>
                       <dd className="mt-1 text-sm text-stone-700 font-mono">{agent.maxConcurrentJobs}</dd>
                     </div>
                   )}
-                  {!isOrchestrator && agent.quota && (
+                  {agentHostsJobs(agent) && agent.quota && (
                     <div>
                       <dt className="text-xs text-stone-400">Quota</dt>
                       <dd className="mt-1 text-sm text-stone-700">
@@ -768,12 +777,12 @@ function AgentDetailPage() {
             {/* Worker Daemon Status */}
             {agent.workerStatus && (
               <div>
-                <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-4">
-                  Worker Live State
+                <h3 className="text-xs font-display font-semibold text-stone-500 tracking-wider mb-4">
+                  Daemon Live State
                 </h3>
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                   <div className="bg-stone-50 p-3 rounded-lg border border-stone-100">
-                    <dt className="text-[11px] text-stone-400">Worker Version</dt>
+                    <dt className="text-[11px] text-stone-400">Daemon Version</dt>
                     <dd className="mt-1 text-xs font-mono font-semibold text-stone-800">
                       {agent.workerStatus.version || '-'}
                     </dd>
@@ -788,7 +797,7 @@ function AgentDetailPage() {
                       )}
                     </dd>
                   </div>
-                  {!isOrchestrator && (
+                  {agentHostsJobs(agent) && (
                     <div className="bg-stone-50 p-3 rounded-lg border border-stone-100">
                       <dt className="text-[11px] text-stone-400">Job Capacity</dt>
                       <dd className="mt-1 text-xs font-mono text-stone-800">

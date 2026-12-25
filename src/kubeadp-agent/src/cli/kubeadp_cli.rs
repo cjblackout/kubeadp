@@ -286,7 +286,7 @@ pub enum SessionCommand {
     },
 }
 
-/// Arguments to create a session on an orchestrator agent.
+/// Arguments to create a session on an agent that hosts sessions.
 #[derive(Debug, Args)]
 pub struct SessionApplyArgs {
     /// Object name of the session; optional when --display-name is given, the
@@ -652,7 +652,7 @@ impl KubeadpCli {
                     SessionCommand::Apply(args) => {
                         let agent_name = self.agent.as_deref().ok_or_else(|| {
                             anyhow::anyhow!(
-                                "--agent <NAME> is required to create a session (the orchestrator agent it runs on)"
+                                "--agent <NAME> is required to create a session (the agent that hosts it)"
                             )
                         })?;
                         let mut body = serde_json::json!({

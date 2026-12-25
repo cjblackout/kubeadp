@@ -525,7 +525,7 @@ class Cluster:
                 agent["spec"][key] = merged
             else:
                 agent["spec"][key] = value
-        if spec.get("role") == "orchestrator":
+        if "sessions" in (spec.get("hosts") or ["jobs", "sessions"]):
             pod_spec = agent["spec"].setdefault("podSpec", {})
             extra_env = list(pod_spec.get("extraEnv") or [])
             if not any(e.get("name") == "PATH" for e in extra_env):
