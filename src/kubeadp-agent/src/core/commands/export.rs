@@ -309,6 +309,10 @@ pub fn run(config: &Config, args: &ExportArgs) -> Result<ExportData> {
     } else {
         match args.message.as_deref() {
             Some(message) => {
+                // The commit command runs in the job sandbox, which does not
+                // see the worker's GIT_CONFIG_* identity. Resolve it here and
+                // hand only the resulting values to the sandboxed commit.
+                let identity = crate::core::git::resolve_commit_identity(&config.state_root)?;
                 let prompt_source = if !meta.resolved_prompt.trim().is_empty() {
                     &meta.resolved_prompt
                 } else {
@@ -328,6 +332,7 @@ pub fn run(config: &Config, args: &ExportArgs) -> Result<ExportData> {
                     &args.only,
                     &args.exclude,
                     Some(&policy),
+                    Some(&identity),
                 )?;
                 // Report the captured file count only when a commit was made.
                 if did {

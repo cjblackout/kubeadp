@@ -715,7 +715,7 @@ pub fn warn_if_symlink_workdir(session_name: &str, workdir: &Path) {
                 error = "workdir is a symlink",
                 action = "degraded",
                 hint = "point workdir at the canonical path to keep conversation history across retargets",
-                "workdir is a symlink"
+                "workdir is a symlink (a symlink target changes could detach the session from its conversation history)"
             );
         }
     }

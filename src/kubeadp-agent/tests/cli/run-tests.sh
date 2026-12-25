@@ -35,14 +35,16 @@ PASSED=0
 SKIPPED=0
 
 # Black-box cases that need a real sandbox (user namespaces) run only on
-# GitHub; the workflow sets KUBEADP_RUN_SANDBOX_CASES=1 there so the skip list
+# GitHub; the workflow sets SUITE_RUN_SANDBOX=1 there so the skip list
 # stays empty. On hydra the shared default list applies so those cases are
 # skipped. Treat an unset or empty variable as 'hydra' so a set-but-empty
 # environment cannot accidentally run the sandbox cases. See run_test().
-if [ -z "${KUBEADP_SKIP_SANDBOX:-}" ] && [ "${KUBEADP_RUN_SANDBOX_CASES:-0}" != "1" ]; then
+# These are named SUITE_* (not KUBEADP_*) so the sanitise loop below, which
+# unsets every KUBEADP_* variable, cannot wipe them.
+if [ -z "${SUITE_SKIP_CASES:-}" ] && [ "${SUITE_RUN_SANDBOX:-0}" != "1" ]; then
   # shellcheck disable=SC1091
   . "$SCRIPT_DIR/../blackbox-sandbox.sh"
-  KUBEADP_SKIP_SANDBOX="$BLACKBOX_SANDBOX_DEFAULT"
+  SUITE_SKIP_CASES="$BLACKBOX_SANDBOX_DEFAULT"
 fi
 
 die() {
@@ -358,8 +360,8 @@ run_test() {
       *) return 0 ;;
     esac
   fi
-  if [ -n "${KUBEADP_SKIP_SANDBOX:-}" ]; then
-    case " $KUBEADP_SKIP_SANDBOX " in
+  if [ -n "${SUITE_SKIP_CASES:-}" ]; then
+    case " $SUITE_SKIP_CASES " in
       *" $id "*) echo "--- $id: $fn (skipped: needs a real sandbox)"; SKIPPED=$((SKIPPED + 1)); return 0 ;;
       *) ;;
     esac
@@ -379,21 +381,39 @@ t_t01() {
     return
   fi
   if [ "$CLI_BIN" = "kubeadp-cli" ]; then
-    # kubeadp-cli: one help invocation per (group, verb).
-    local subs=( init start status log tail diff list clean kill retry repair gc wait result review commit discard export interrupt pause message fork compact revert todo )
-    for sub in "${subs[@]}"; do
-      case "$sub" in
-        init|repair|gc) group=worker ;;
-        *) group=job ;;
-      esac
-      out=$("$BIN_DIR/kubeadp-cli" "$group" "$sub" --help 2>&1)
+    # kubeadp-cli: verify --help exits 0 for every command in the present
+    # cluster-plane tree (each top-level command and its subcommands).
+    local -A top_subs=()
+    top_subs[get]=""
+    top_subs[describe]=""
+    top_subs[list]=""
+    top_subs[config]="context view"
+    top_subs[auth]="login status token whoami logout"
+    top_subs[agent]="suspend resume quota quota-refresh info models projects gc init repair auth auth-cancel remote-control attach"
+    top_subs[cronjob]="trigger suspend resume"
+    top_subs[session]="ls get apply delete start stop restart logs message attach share unshare"
+    top_subs[team]="ls describe"
+    top_subs[template]="get describe"
+    top_subs[a2a]="directory policies audit"
+    top_subs[job]="start list get logs watch wait diff result files cat export commit discard clean review message retry interrupt pause fork compact revert todo"
+    local top sub
+    for top in "${!top_subs[@]}"; do
+      out=$("$BIN_DIR/kubeadp-cli" "$top" --help 2>&1)
       rc=$?
       if [ $rc -ne 0 ]; then
-        rec T01 FAIL "help $group $sub exited $rc: $out"
+        rec T01 FAIL "help $top exited $rc: $out"
         return
       fi
+      for sub in ${top_subs[$top]}; do
+        out=$("$BIN_DIR/kubeadp-cli" "$top" "$sub" --help 2>&1)
+        rc=$?
+        if [ $rc -ne 0 ]; then
+          rec T01 FAIL "help $top $sub exited $rc: $out"
+          return
+        fi
+      done
     done
-    rec T01 PASS "version works; help exit 0 for all ${#subs[@]} subcommands"
+    rec T01 PASS "version works; help exit 0 for every present top-level and subcommand"
     return
   fi
   local subs=( init start status log tail diff list clean kill retry repair gc wait result review commit discard export auth cancel interrupt pause message fork compact revert todo )
@@ -1503,7 +1523,8 @@ t_t21() {
   fi
   local before after out rc list_before bigid
   before=$(find "$WORKSPACE/.agent-jobs/proj" -maxdepth 1 -mindepth 1 2>/dev/null | wc -l)
-  list_before=$(ar list 2>/dev/null)
+  # Only the ids: age and activity of the listed jobs move on by themselves.
+  list_before=$(ar list 2>/dev/null | awk '{print $1}')
   out=$(ar start proj "@$big" 2>&1)
   rc=$?
   if [ $rc -eq 0 ]; then
@@ -1521,7 +1542,7 @@ t_t21() {
     rec T21 FAIL "a worktree dir was left behind by the refused start ($before -> $after)"
     return
   fi
-  out=$(ar list 2>/dev/null)
+  out=$(ar list 2>/dev/null | awk '{print $1}')
   if [ "$out" != "$list_before" ]; then
     rec T21 FAIL "refused start changed the job list (new row?): $out"
     return
@@ -2149,7 +2170,7 @@ t_t36() {
   # argv log line for the retry is prompt-free but resumes the conversation.
   local argv wt argvf stdinf stdin_line i
   wt="$WORKSPACE/.agent-jobs/proj/$id"
-  argvf="$wt/.fake-argv"
+  argvf="$FAKE_HOME/argv.log.job-$id"
   stdinf="$FAKE_HOME/stdin.log"
   for i in $(seq 1 20); do
     [ -s "$stdinf" ] && break
@@ -5301,7 +5322,7 @@ t_t182() {
 
   local line
   wt="$WORKSPACE/.agent-jobs/proj/$id"
-  argvf="$wt/.fake-argv"
+  argvf="$FAKE_HOME/argv.log.job-$id"
   if [ ! -f "$argvf" ]; then
     cleanup_job "$id"
     rec T182 FAIL "fake-claude argv log missing ($argvf not created)"
@@ -5360,7 +5381,7 @@ t_t182() {
     return
   }
   wt2="$WORKSPACE/.agent-jobs/proj/$id2"
-  argvf2="$wt2/.fake-argv"
+  argvf2="$FAKE_HOME/argv.log.job-$id2"
   if [ ! -f "$argvf2" ]; then
     cleanup_job "$id"; cleanup_job "$id2"
     rec T182 FAIL "fake-claude argv log missing ($argvf2 not created)"

@@ -83,7 +83,7 @@ jobs:
           # T197) run here. In the gate container (root, no user namespaces)
           # this marker is unset and run-tests.sh falls back to the default
           # skip list.
-          KUBEADP_RUN_SANDBOX_CASES: "1"
+          SUITE_RUN_SANDBOX: "1"
         run: |
           ln -sf fake-claude-code.sh src/kubeadp-agent/tests/cli/fake-claude.sh
           # One job and the real sandbox first: without them every other test waits for its timeout.

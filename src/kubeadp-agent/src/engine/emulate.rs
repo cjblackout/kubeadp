@@ -1979,7 +1979,8 @@ mod tests {
 
         // Commit the fork's carried changes on its own branch.
         assert!(
-            crate::core::git::commit_uncommitted_changes(&fwt, &new_id, "carry", None).unwrap(),
+            crate::core::git::commit_uncommitted_changes(&fwt, &new_id, "carry", None, None)
+                .unwrap(),
             "the fork's uncommitted work must be committable"
         );
         let rev = |args: &[&str]| -> String {

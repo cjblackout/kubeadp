@@ -87,6 +87,12 @@ pub fn run(config: &Config, args: &CommitArgs) -> Result<CommandOutput> {
     // file; fail-closed when it is missing).
     let policy = crate::core::git::job_policy_path(&config.state_root, &meta.job_id);
 
+    // The commit command runs in the job sandbox, which does not see the
+    // worker's GIT_CONFIG_* identity. Resolve the author and committer from
+    // the worker environment here (git var GIT_AUTHOR_IDENT / GIT_COMMITTER_IDENT)
+    // and hand only the resulting values to the sandboxed commit.
+    let identity = crate::core::git::resolve_commit_identity(&config.state_root)?;
+
     // Fast path: nothing to commit.
     let status_out = crate::core::reaper::output_tracked(&mut {
         let mut c = crate::core::git::worktree_git_command(Some(&policy), &meta.worktree_path)?;
@@ -144,9 +150,16 @@ pub fn run(config: &Config, args: &CommitArgs) -> Result<CommandOutput> {
             &args.only,
             &args.exclude,
             Some(&policy),
+            Some(&identity),
         )?
     } else {
-        commit_uncommitted_changes(&meta.worktree_path, &meta.job_id, &message, Some(&policy))?
+        commit_uncommitted_changes(
+            &meta.worktree_path,
+            &meta.job_id,
+            &message,
+            Some(&policy),
+            Some(&identity),
+        )?
     };
 
     let output = if committed {
@@ -296,6 +309,17 @@ mod tests {
             "KUBEADP_SANDBOX_LAUNCHER",
             crate::core::git::test_support::agent_binary_for_tests(),
         );
+        // The worker supplies the commit identity through its own environment;
+        // resolve_commit_identity reads it via `git var` in the state dir.
+        // Serialize against the other env-mutating identity test (git.rs).
+        let _g = crate::core::git::GIT_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        std::env::set_var("GIT_CONFIG_COUNT", "2");
+        std::env::set_var("GIT_CONFIG_KEY_0", "user.name");
+        std::env::set_var("GIT_CONFIG_VALUE_0", "Test");
+        std::env::set_var("GIT_CONFIG_KEY_1", "user.email");
+        std::env::set_var("GIT_CONFIG_VALUE_1", "test@test.com");
 
         // Commit succeeds as the server's own process user.
         let args = CommitArgs {
@@ -319,6 +343,15 @@ mod tests {
 
         // Second run hits the "already clean" fast path and still succeeds.
         run(&config, &args).unwrap();
+        for var in [
+            "GIT_CONFIG_COUNT",
+            "GIT_CONFIG_KEY_0",
+            "GIT_CONFIG_VALUE_0",
+            "GIT_CONFIG_KEY_1",
+            "GIT_CONFIG_VALUE_1",
+        ] {
+            std::env::remove_var(var);
+        }
     }
 
     /// Saves a job record (worktree `wt`, prompt as given, PID `pid`) and

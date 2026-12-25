@@ -236,7 +236,7 @@ def raw_to_stdout(url, method="GET"):
         sys.stderr.write("Error: %s\n" % body_error_message(raw, url))
         sys.exit(1)
     write_stdout(raw)
-    note = headers.get("X-Agent-Run-Diff-Worktree-Note")
+    note = headers.get("Agent-Run-Diff-Note")
     if note:
         sys.stderr.write(note + "\n")
         sys.stderr.flush()
@@ -846,7 +846,7 @@ def validate_start(rest):
                 "--ref": "git_ref",
                 "--from-worktree": "from_worktree",
                 "--from-patch": "from_patch_content",
-            }.get(arg, arg[2:])
+            }.get(arg, arg[2:].replace("-", "_"))
             opts[key] = val
         elif arg == "--sandbox":
             opts["sandbox"] = True
@@ -1047,16 +1047,20 @@ def run(verb, rest):
         exit_output(output, ctx.json_mode)
 
     elif verb == "clean":
-        job_id = rest[0]
+        job_id = None
         force = False
         purge_log = False
-        for arg in rest[1:]:
+        for arg in rest:
             if arg == "--force":
                 force = True
             elif arg == "--purge-log":
                 purge_log = True
+            elif job_id is None and not arg.startswith("-"):
+                job_id = arg
             else:
                 usage_error("unexpected argument '%s' found" % arg)
+        if job_id is None:
+            usage_error("clean requires a <JOB_ID>")
         path = "/jobs/%s/clean?force=%s&purge_log=%s" % (
             urlencode(job_id),
             "true" if force else "false",
