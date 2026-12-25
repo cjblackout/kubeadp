@@ -219,15 +219,21 @@ fn compact_answer(
     serde_json::Value::Object(obj)
 }
 
-/// `POST /api/v1/runs/{id}/compact` -- compact a run's context (native or
-/// emulated summarise-then-restart).
+/// `POST /api/v1/runs/{id}/compact` -- compact a run's context (engine-native
+/// compaction; every engine compacts natively). The request carries no
+/// instructions, so the compact gets the agent's live compaction instructions.
 pub async fn compact_run(
     Extension(registry): Extension<Arc<EngineRegistry>>,
     Extension(runs): Extension<Arc<RunRegistry>>,
     ApiPath(run_id): ApiPath<String>,
 ) -> Response {
     let result = match resolve_run_control(&registry, &runs, &run_id, "compact") {
-        Ok((run, engine)) => engine.compact(&run, None).await,
+        Ok((run, engine)) => {
+            let instructions = crate::core::config::live_compaction()
+                .current()
+                .instructions;
+            engine.compact(&run, instructions.as_deref()).await
+        }
         Err(err) => Err(err),
     };
     match result {
@@ -473,20 +479,20 @@ pub async fn message_job(
     }
 }
 
-/// `POST /api/v1/jobs/{id}/compact` -- compact a job's context (emulated
-/// summarise-then-restart).
+/// `POST /api/v1/jobs/{id}/compact` -- compact a job's context (engine-native
+/// compaction; every engine compacts natively). The request carries no
+/// instructions, so the compact gets the agent's live compaction instructions.
 pub async fn compact_job(
     State(config): State<AppState>,
     Extension(registry): Extension<Arc<EngineRegistry>>,
     ApiPath(job_id): ApiPath<String>,
 ) -> Response {
-    let result = engine_run_blocking(
-        &config,
-        &registry,
-        &job_id,
-        "compact",
-        |engine, run| async move { engine.compact(&run, None).await },
-    )
+    let result = engine_run_blocking(&config, &registry, &job_id, "compact", |engine, run| {
+        let instructions = crate::core::config::live_compaction()
+            .current()
+            .instructions;
+        async move { engine.compact(&run, instructions.as_deref()).await }
+    })
     .await;
     match result {
         Ok(outcome) => {

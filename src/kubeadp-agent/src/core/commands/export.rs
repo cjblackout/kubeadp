@@ -284,11 +284,15 @@ pub fn run(config: &Config, args: &ExportArgs) -> Result<ExportData> {
     let base = meta.base_ref.clone();
     let range = format!("{base}..HEAD");
 
+    // Git in the job's worktree runs in the job's sandbox (its own policy
+    // file; fail-closed when it is missing).
+    let policy = crate::core::git::job_policy_path(&config.state_root, &meta.job_id);
+
     // (b) uncommitted changes in the selection. `None` message means "no
     // commit was requested" -> refuse (never silently drop uncommitted work);
     // `Some(m)` commits via the shared selection path, deriving a default
     // summary when `m` is empty.
-    let uncommitted = worktree_status(&wt, &args.only, &args.exclude)?;
+    let uncommitted = worktree_status(&wt, &args.only, &args.exclude, Some(&policy))?;
     let committed_files = if uncommitted.is_empty() {
         0
     } else {
@@ -306,7 +310,14 @@ pub fn run(config: &Config, args: &ExportArgs) -> Result<ExportData> {
                 };
                 // Reuse the commit-with-selection code path (the same one the
                 // `commit` command uses); it also formats the message.
-                let did = commit_selected(&wt, &args.job_id, &message, &args.only, &args.exclude)?;
+                let did = commit_selected(
+                    &wt,
+                    &args.job_id,
+                    &message,
+                    &args.only,
+                    &args.exclude,
+                    Some(&policy),
+                )?;
                 // Report the captured file count only when a commit was made.
                 if did {
                     uncommitted.len() as u64
@@ -828,6 +839,7 @@ mod tests {
             started_at: None,
             hindsight_query: None,
             hindsight_turn_sync: None,
+            compact_before_retry: None,
             sandbox_info: None,
             engine: None,
             finished_at: None,
@@ -836,6 +848,30 @@ mod tests {
             continuation_count: 0,
         };
         meta.save(&state_root).unwrap();
+
+        // The job's sandbox policy (written at job start): the export's git
+        // commands run in the job's sandbox, with the worktree as the job's
+        // writable path.
+        let log_dir = crate::core::job::JobMetadata::log_dir(&state_root);
+        std::fs::create_dir_all(&log_dir).unwrap();
+        let policy = crate::sandbox::SandboxPolicy::for_job(
+            &meta.job_id,
+            &meta.worktree_path,
+            None,
+            None,
+            Some(vec![]),
+        );
+        crate::sandbox::SandboxPolicy::write_policy_file(
+            &policy,
+            &crate::core::git::job_policy_path(&state_root, &meta.job_id),
+        )
+        .unwrap();
+        // The export's git runs through the job sandbox: the harness is not
+        // the agent binary, so point the launcher at the built one.
+        std::env::set_var(
+            "KUBEADP_SANDBOX_LAUNCHER",
+            crate::core::git::test_support::agent_binary_for_tests(),
+        );
 
         let out = run(
             &Config {

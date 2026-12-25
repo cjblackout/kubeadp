@@ -2,7 +2,7 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Set by the first [`Config::load_with_env`] call in this process so the
 /// job-status startup scan runs once (at daemon/CLI entry), never on the
@@ -181,6 +181,8 @@ pub struct ConfigFile {
     pub a2a_echo: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub quota: Option<QuotaConfigFile>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub compaction: Option<CompactionConfigFile>,
 }
 
 /// `[quota]` section in `config.toml`.
@@ -216,6 +218,211 @@ pub struct QuotaConfigFile {
     pub opencode_tap: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub probe_opencode: Option<bool>,
+}
+
+/// `[compaction]` section in `config.toml`. Every field is optional so an
+/// unset field leaves the engine's built-in default in place.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+pub struct CompactionConfigFile {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auto: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub threshold_tokens: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub keep_tokens: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub instructions: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub before_retry: Option<bool>,
+}
+
+/// Fully resolved conversation compaction settings (`[compaction]` /
+/// `KUBEADP_COMPACTION_*`). A scoped absent optional means the engine uses
+/// its own built-in default for that value.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct CompactionConfig {
+    /// Compact the conversation automatically when the context approaches the
+    /// threshold. Built-in default: `true`.
+    pub auto: bool,
+    /// Context size in tokens at which automatic compaction happens.
+    pub threshold_tokens: Option<u64>,
+    /// Size in tokens of the newest part of the conversation that stays word
+    /// for word after a compaction.
+    pub keep_tokens: Option<u64>,
+    /// Model that writes the compaction summary.
+    pub model: Option<String>,
+    /// Free text describing what the compaction summary must keep.
+    pub instructions: Option<String>,
+    /// Whether a job is compacted before it is retried. Built-in default:
+    /// `true`; a retry whose compaction fails does not start.
+    pub before_retry: bool,
+}
+
+impl Default for CompactionConfig {
+    fn default() -> Self {
+        Self {
+            auto: true,
+            threshold_tokens: None,
+            keep_tokens: None,
+            model: None,
+            instructions: None,
+            before_retry: true,
+        }
+    }
+}
+
+/// Path where the operator mounts the hot-reloaded compaction configuration
+/// (directory mount without SubPath, so kubelet updates it without restarting
+/// the Pod). Compaction lives in its own ConfigMap -- never in the subPath
+/// mounted `config.toml`, which a running Pod would not re-read.
+pub const COMPACTION_CONFIG_PATH: &str = "/etc/kubeadp-agent/compaction/compaction.toml";
+
+/// The compaction configuration file in use: `KUBEADP_COMPACTION_FILE` for a
+/// worker that runs without the operator, else [`COMPACTION_CONFIG_PATH`].
+pub fn compaction_config_path() -> PathBuf {
+    std::env::var_os("KUBEADP_COMPACTION_FILE")
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(COMPACTION_CONFIG_PATH))
+}
+
+/// The standalone compaction file on disk: a single `[compaction]` table (the
+/// same section the worker config renders), so the values land under the
+/// `compaction` key when parsed as TOML.
+#[derive(Debug, Clone, serde::Deserialize)]
+struct CompactionFile {
+    compaction: Option<CompactionConfigFile>,
+}
+
+/// Live, hot-reloaded conversation compaction settings.
+///
+/// Reads [`compaction_config_path`] fresh on every call, so an operator update
+/// takes effect without a Pod restart. A missing file means the operator
+/// removed the settings, so the built-in defaults (plus any environment
+/// override) apply again -- never the stale values of the removed file. A file
+/// that exists but cannot be read or parsed keeps the last good values and is
+/// reported as a rate-limited failure episode, closed on recovery.
+pub struct LiveCompaction {
+    last_good: std::sync::Mutex<CompactionConfig>,
+    seeded: AtomicBool,
+}
+
+/// The one process-wide live-compaction reader: the worker and the
+/// orchestrator share the process, and every decision that depends on the
+/// live values must see the same state.
+static LIVE_COMPACTION: std::sync::OnceLock<LiveCompaction> = std::sync::OnceLock::new();
+
+/// Returns the process-wide live-compaction reader.
+pub fn live_compaction() -> &'static LiveCompaction {
+    LIVE_COMPACTION.get_or_init(LiveCompaction::unseeded)
+}
+
+impl LiveCompaction {
+    /// Creates a reader whose state starts at `initial` and which is already
+    /// seeded (used by tests; the process-wide instance starts unseeded).
+    pub fn new(initial: CompactionConfig) -> Self {
+        Self {
+            last_good: std::sync::Mutex::new(initial),
+            seeded: AtomicBool::new(true),
+        }
+    }
+
+    /// The instance state before the configuration has loaded: the built-in
+    /// defaults, until [`Self::seed_once`] registers the loaded values.
+    fn unseeded() -> Self {
+        Self {
+            last_good: std::sync::Mutex::new(CompactionConfig::default()),
+            seeded: AtomicBool::new(false),
+        }
+    }
+
+    /// Registers the values resolved at configuration load (the compaction
+    /// file plus environment at startup). The first registration wins; a
+    /// later config reload does not reset the live state, which the
+    /// hot-reloaded file governs.
+    pub fn seed_once(&self, initial: &CompactionConfig) {
+        if self
+            .seeded
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+        {
+            let mut slot = self.last_good.lock().unwrap_or_else(|e| e.into_inner());
+            *slot = initial.clone();
+        }
+    }
+
+    /// Returns the current compaction configuration, refreshing it from disk.
+    /// A missing file is the normal "no settings" state: the built-in
+    /// defaults (plus any environment override) apply. A file that exists but
+    /// cannot be read or parsed keeps the last good values and is reported
+    /// once per state change (the failure episode is rate-limited and closed
+    /// on recovery).
+    pub fn current(&self) -> CompactionConfig {
+        const KEY: &str = "compaction:live-file";
+        let path = compaction_config_path();
+        let path_str = path.to_string_lossy().into_owned();
+        let env = std::env::vars().collect::<HashMap<String, String>>();
+        let raw = match std::fs::read_to_string(&path) {
+            Ok(raw) => raw,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                let resolved = resolve_compaction_policy(None, &env);
+                crate::logging::succeeded(KEY);
+                let mut slot = self.last_good.lock().unwrap_or_else(|e| e.into_inner());
+                *slot = resolved.clone();
+                return resolved;
+            }
+            Err(e) => {
+                crate::logging::fail_event(
+                    tracing::Level::WARN,
+                    KEY,
+                    &crate::logging::FailureContext {
+                        component: "compaction",
+                        msg: "the compaction file is unreadable; keeping the last good values",
+                        object_kind: Some("file"),
+                        object_name: Some(&path_str),
+                        ..Default::default()
+                    },
+                    "kept last good values",
+                    &e.to_string(),
+                );
+                return self
+                    .last_good
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone();
+            }
+        };
+        let parsed: CompactionFile = match toml::from_str(&raw) {
+            Ok(parsed) => parsed,
+            Err(e) => {
+                crate::logging::fail_event(
+                    tracing::Level::WARN,
+                    KEY,
+                    &crate::logging::FailureContext {
+                        component: "compaction",
+                        msg: "the compaction file is invalid; keeping the last good values",
+                        object_kind: Some("file"),
+                        object_name: Some(&path_str),
+                        ..Default::default()
+                    },
+                    "kept last good values",
+                    &e.to_string(),
+                );
+                return self
+                    .last_good
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone();
+            }
+        };
+        let resolved = resolve_compaction_policy(parsed.compaction.as_ref(), &env);
+        crate::logging::succeeded(KEY);
+        let mut slot = self.last_good.lock().unwrap_or_else(|e| e.into_inner());
+        *slot = resolved.clone();
+        resolved
+    }
 }
 
 /// Fully resolved, layered runtime configuration for the agent-run engine.
@@ -348,6 +555,9 @@ pub struct Config {
     /// Quota policy and enforcement settings (`[quota]` / `KUBEADP_QUOTA_*`).
     #[serde(default)]
     pub quota: crate::core::quota::QuotaPolicyConfig,
+    /// Conversation compaction settings (`[compaction]` / `KUBEADP_COMPACTION_*`).
+    #[serde(default)]
+    pub compaction: CompactionConfig,
     /// Per-process boot UUID, stable within a process and distinct across restarts.
     #[serde(skip, default = "generate_boot_id")]
     pub boot_id: String,
@@ -407,6 +617,7 @@ impl Default for Config {
             a2a_inbox_ttl_secs: DEFAULT_A2A_INBOX_TTL_SECS,
             a2a_echo: DEFAULT_A2A_ECHO,
             quota: crate::core::quota::QuotaPolicyConfig::default(),
+            compaction: CompactionConfig::default(),
             boot_id: generate_boot_id(),
         }
     }
@@ -1152,6 +1363,7 @@ impl Config {
             a2a_inbox_ttl_secs,
             a2a_echo,
             quota: resolve_quota_policy(file_cfg.quota.as_ref(), env_vars),
+            compaction: resolve_compaction_policy(file_cfg.compaction.as_ref(), env_vars),
             boot_id: generate_boot_id(),
         })
     }
@@ -1311,6 +1523,107 @@ fn resolve_quota_policy(
         }
     }
     p
+}
+
+fn resolve_compaction_policy(
+    file: Option<&CompactionConfigFile>,
+    env_vars: &HashMap<String, String>,
+) -> CompactionConfig {
+    let mut c = CompactionConfig::default();
+    if let Some(f) = file {
+        if let Some(v) = f.auto {
+            c.auto = v;
+        }
+        if let Some(v) = f.threshold_tokens {
+            c.threshold_tokens = Some(v);
+        }
+        if let Some(v) = f.keep_tokens {
+            c.keep_tokens = Some(v);
+        }
+        if let Some(v) = f.model.as_ref().map(|s| s.trim()).filter(|s| !s.is_empty()) {
+            c.model = Some(v.to_string());
+        }
+        if let Some(v) = f
+            .instructions
+            .as_ref()
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+        {
+            c.instructions = Some(v.to_string());
+        }
+        if let Some(v) = f.before_retry {
+            c.before_retry = v;
+        }
+    }
+
+    if let Some(raw) = env_vars.get("KUBEADP_COMPACTION_AUTO") {
+        match parse_bool_env("KUBEADP_COMPACTION_AUTO", raw) {
+            Ok(v) => c.auto = v,
+            Err(e) => {
+                tracing::warn!(component = "config", error = %e, action = "ignored", "ignoring invalid flag")
+            }
+        }
+    }
+    if let Some(v) = number_env(env_vars, "KUBEADP_COMPACTION_THRESHOLD_TOKENS") {
+        c.threshold_tokens = Some(v);
+    }
+    if let Some(v) = number_env(env_vars, "KUBEADP_COMPACTION_KEEP_TOKENS") {
+        c.keep_tokens = Some(v);
+    }
+    if let Some(v) = env_vars
+        .get("KUBEADP_COMPACTION_MODEL")
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+    {
+        c.model = Some(v.to_string());
+    }
+    if let Some(v) = env_vars
+        .get("KUBEADP_COMPACTION_INSTRUCTIONS")
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+    {
+        c.instructions = Some(v.to_string());
+    }
+    if let Some(raw) = env_vars.get("KUBEADP_COMPACTION_BEFORE_RETRY") {
+        match parse_bool_env("KUBEADP_COMPACTION_BEFORE_RETRY", raw) {
+            Ok(v) => c.before_retry = v,
+            Err(e) => {
+                tracing::warn!(component = "config", error = %e, action = "ignored", "ignoring invalid flag")
+            }
+        }
+    }
+    c
+}
+
+/// Decides whether a job is compacted before it is retried.
+///
+/// Precedence: an explicit `compact` flag on the retry action, then the
+/// job's own `compact_before_retry`, then the agent's live default
+/// (`before_retry` of the hot-reloaded compaction values, `true` by
+/// default). Pass [`Config::compaction_live`] for the agent default so the
+/// decision always uses the live values.
+pub fn decide_compact_before_retry(
+    retry_compact: Option<bool>,
+    job_compact_before_retry: Option<bool>,
+    compaction: &CompactionConfig,
+) -> bool {
+    retry_compact
+        .or(job_compact_before_retry)
+        .unwrap_or(compaction.before_retry)
+}
+
+impl Config {
+    /// Returns the live compaction settings from the process-wide
+    /// [`LiveCompaction`], re-reading the hot-reloaded compaction file on
+    /// every call so an operator update applies without a Pod restart. The
+    /// values resolved at load are registered once on the first call; a
+    /// deleted file falls back to the built-in defaults and an unreadable or
+    /// invalid file to the last good values (reported as a failure episode).
+    pub fn compaction_live(&self) -> CompactionConfig {
+        let live = live_compaction();
+        live.seed_once(&self.compaction);
+        live.current()
+    }
 }
 
 /// Atomically writes content to a target file via a temporary file and rename.
@@ -1635,6 +1948,133 @@ hindsight_profile = "file-profile"
         assert!(serialized.contains("gc_max_age_days = 7"));
         assert!(!serialized.contains("antigravity_path"));
         assert!(!serialized.contains("hindsight_bank"));
+    }
+
+    #[test]
+    fn test_compaction_resolution_from_file_and_env() {
+        // Built-in defaults when nothing is configured.
+        let cfg = Config::load_with_env(&HashMap::new()).expect("load defaults");
+        assert!(cfg.compaction.auto);
+        assert!(cfg.compaction.before_retry);
+        assert_eq!(cfg.compaction.threshold_tokens, None);
+        assert_eq!(cfg.compaction.model, None);
+
+        // File values apply where set.
+        let file = CompactionConfigFile {
+            auto: Some(false),
+            threshold_tokens: Some(8000),
+            keep_tokens: Some(2000),
+            model: Some("claude-sonnet".to_string()),
+            instructions: Some("keep decisions".to_string()),
+            before_retry: Some(false),
+        };
+        let c = resolve_compaction_policy(Some(&file), &HashMap::new());
+        assert!(!c.auto);
+        assert!(!c.before_retry);
+        assert_eq!(c.threshold_tokens, Some(8000));
+        assert_eq!(c.keep_tokens, Some(2000));
+        assert_eq!(c.model.as_deref(), Some("claude-sonnet"));
+        assert_eq!(c.instructions.as_deref(), Some("keep decisions"));
+
+        // Environment wins over the file.
+        let env = env_with(&[
+            ("KUBEADP_COMPACTION_AUTO", "true"),
+            ("KUBEADP_COMPACTION_BEFORE_RETRY", "true"),
+            ("KUBEADP_COMPACTION_THRESHOLD_TOKENS", "12000"),
+        ]);
+        let c = resolve_compaction_policy(Some(&file), &env);
+        assert!(c.auto);
+        assert!(c.before_retry);
+        assert_eq!(c.threshold_tokens, Some(12000));
+        assert_eq!(c.keep_tokens, Some(2000));
+
+        // An invalid boolean env is ignored with a warning, keeping the file value.
+        let env = env_with(&[("KUBEADP_COMPACTION_AUTO", "maybe")]);
+        let c = resolve_compaction_policy(Some(&file), &env);
+        assert!(!c.auto);
+    }
+
+    #[test]
+    fn test_decide_compact_before_retry_table() {
+        let cfg = CompactionConfig {
+            before_retry: true,
+            ..Default::default()
+        };
+        // The explicit retry flag wins over everything.
+        assert!(decide_compact_before_retry(Some(true), Some(false), &cfg));
+        assert!(!decide_compact_before_retry(Some(false), Some(true), &cfg));
+        // The job's own preference applies when the retry flag is unset.
+        assert!(decide_compact_before_retry(None, Some(true), &cfg));
+        assert!(!decide_compact_before_retry(None, Some(false), &cfg));
+        // Both unset falls back to the agent's live default.
+        assert!(decide_compact_before_retry(None, None, &cfg));
+
+        let cfg_off = CompactionConfig {
+            before_retry: false,
+            ..Default::default()
+        };
+        assert!(!decide_compact_before_retry(None, None, &cfg_off));
+    }
+
+    #[test]
+    fn test_compaction_live_read_fresh_and_keeps_last_good() {
+        let temp_dir = tempdir().unwrap();
+        let path = temp_dir.path().join("compaction.toml");
+
+        // Point the live reader at the temp file via the env override.
+        let prev = std::env::var_os("KUBEADP_COMPACTION_FILE");
+        unsafe { std::env::set_var("KUBEADP_COMPACTION_FILE", &path) };
+
+        let live = LiveCompaction::new(CompactionConfig::default());
+
+        // No file yet: the built-in defaults apply -- never stale values.
+        let c = live.current();
+        assert!(c.auto);
+        assert!(c.before_retry);
+        assert_eq!(c.threshold_tokens, None);
+
+        // A written file is picked up fresh (no restart needed).
+        std::fs::write(
+            &path,
+            "[compaction]\nauto = true\nthreshold_tokens = 20000\nkeep_tokens = 4000\nbefore_retry = false\n",
+        )
+        .unwrap();
+        let c = live.current();
+        assert!(c.auto);
+        assert_eq!(c.threshold_tokens, Some(20000));
+        assert_eq!(c.keep_tokens, Some(4000));
+        assert!(!c.before_retry);
+
+        // An updated file is reflected on the next call.
+        std::fs::write(
+            &path,
+            "[compaction]\nauto = false\nthreshold_tokens = 30000\n",
+        )
+        .unwrap();
+        let c = live.current();
+        assert!(!c.auto);
+        assert_eq!(c.threshold_tokens, Some(30000));
+
+        // An invalid file keeps the last good values.
+        std::fs::write(&path, "not valid toml [[[").unwrap();
+        let c = live.current();
+        assert!(!c.auto);
+        assert_eq!(c.threshold_tokens, Some(30000));
+
+        // An unreadable file also keeps the last good values. Simulate an
+        // unreadable target by pointing at a directory.
+        let dir_path = temp_dir.path().join("adir");
+        std::fs::create_dir_all(&dir_path).unwrap();
+        unsafe { std::env::set_var("KUBEADP_COMPACTION_FILE", &dir_path) };
+        let c = live.current();
+        assert!(!c.auto);
+        assert_eq!(c.threshold_tokens, Some(30000));
+
+        // Restore the env var.
+        match prev {
+            Some(v) => unsafe { std::env::set_var("KUBEADP_COMPACTION_FILE", v) },
+            None => unsafe { std::env::remove_var("KUBEADP_COMPACTION_FILE") },
+        }
     }
 
     #[test]

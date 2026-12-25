@@ -308,6 +308,9 @@ def _cel_patch(kind, path, message):
         return [setp("spec.quota", {"maxJobStarts": 5})], message
     if message == "spec.quota requires either the (maxJobStarts, windowSeconds) pair or a provider":
         return [setp("spec.quota", {})], message
+    if message == "keepTokens must be smaller than thresholdTokens":
+        base = "spec.agentDefaults.compaction" if "agentDefaults" in path else "spec.compaction"
+        return [setp(base, {"keepTokens": 2000, "thresholdTokens": 1000})], message
     if message == "git source is required":
         return [setp("spec.skills", [{"name": "gen-skill"}])], message
     if message == "exactly one of value or secretKeyRef must be specified":

@@ -34,6 +34,7 @@ export interface JobOptions {
   stallPolicyMaxRetries: string;
   stallPolicyBackoff: string;
   stallPolicyBackoffMax: string;
+  compactBeforeRetry: '' | 'true' | 'false';
 }
 
 export const emptyJobOptions: JobOptions = {
@@ -61,6 +62,7 @@ export const emptyJobOptions: JobOptions = {
   stallPolicyMaxRetries: '',
   stallPolicyBackoff: '',
   stallPolicyBackoffMax: '',
+  compactBeforeRetry: '',
 };
 
 /** Seeds the form state from a stored job spec (for editing). */
@@ -97,6 +99,7 @@ export function jobOptionsFromSpec(spec: Record<string, unknown> | undefined): J
     stallPolicyMaxRetries: num(sp.maxRetries),
     stallPolicyBackoff: sp.backoff ?? '',
     stallPolicyBackoffMax: sp.backoffMax ?? '',
+    compactBeforeRetry: tri((s.compaction as any)?.beforeRetry),
   };
 }
 
@@ -118,6 +121,7 @@ export function jobOptionsToRequest(o: JobOptions) {
     fromWorktree?: string;
     maxRuntime?: string;
     stallPolicy?: { enabled?: boolean; threshold?: string; maxRetries?: number; backoff?: string; backoffMax?: string };
+    compaction?: { beforeRetry?: boolean };
   } = {};
   if (o.project) req.project = o.project;
   if (o.repository) req.repository = o.repository;
@@ -164,6 +168,9 @@ export function jobOptionsToRequest(o: JobOptions) {
       backoff: o.stallPolicyBackoff.trim() || undefined,
       backoffMax: o.stallPolicyBackoffMax.trim() || undefined,
     };
+  }
+  if (o.compactBeforeRetry) {
+    req.compaction = { beforeRetry: o.compactBeforeRetry === 'true' };
   }
   return req;
 }
@@ -251,13 +258,14 @@ export default function JobOptionsForm({ value, onChange, namespace = 'default',
     </div>
   );
 
-  const triDefault: Record<'sandbox' | 'hindsight' | 'hindsightTurnSync' | 'stallPolicyEnabled', 'On' | 'Off'> = {
+  const triDefault: Record<'sandbox' | 'hindsight' | 'hindsightTurnSync' | 'stallPolicyEnabled' | 'compactBeforeRetry', 'On' | 'Off'> = {
     sandbox: 'Off',
     hindsight: 'Off',
     hindsightTurnSync: 'Off',
     stallPolicyEnabled: 'On',
+    compactBeforeRetry: 'On',
   };
-  const tri = (key: 'sandbox' | 'hindsight' | 'hindsightTurnSync' | 'stallPolicyEnabled', label: string) => (
+  const tri = (key: 'sandbox' | 'hindsight' | 'hindsightTurnSync' | 'stallPolicyEnabled' | 'compactBeforeRetry', label: string) => (
     <TriSelect
       id={`job-${key}`}
       value={value[key]}
@@ -278,8 +286,9 @@ export default function JobOptionsForm({ value, onChange, namespace = 'default',
         onRepositoryChange={handleRepoChange}
       />
       <CollapsibleSection
+        id="job-sub-source"
+        level="subsection"
         title="Source"
-        description="Branch and seed patch"
       >
         <div>
           <label className={labelClass} htmlFor="job-gitRef">Branch</label>
@@ -349,8 +358,9 @@ export default function JobOptionsForm({ value, onChange, namespace = 'default',
       </CollapsibleSection>
 
       <CollapsibleSection
+        id="job-sub-model"
+        level="subsection"
         title="Model and Execution"
-        description="Model override, effort, sandbox, and plan mode"
       >
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           {text('model', 'Model Override', 'e.g. claude-3-5-sonnet, gemini-2.0-flash')}
@@ -367,8 +377,9 @@ export default function JobOptionsForm({ value, onChange, namespace = 'default',
       </CollapsibleSection>
 
       <CollapsibleSection
+        id="job-sub-advanced"
+        level="subsection"
         title="Advanced"
-        description="Additional directories, proxy, Hindsight memory, and stall policy"
       >
         <div className="space-y-4">
           <div>
@@ -393,8 +404,9 @@ export default function JobOptionsForm({ value, onChange, namespace = 'default',
       </CollapsibleSection>
 
       <CollapsibleSection
+        id="job-sub-stall"
+        level="subsection"
         title="Stall Policy"
-        description="Retry a stalled job after it makes no progress for the threshold"
       >
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           {tri('stallPolicyEnabled', 'Stall Detection')}
@@ -402,6 +414,19 @@ export default function JobOptionsForm({ value, onChange, namespace = 'default',
           {text('stallPolicyMaxRetries', 'Max Retries', 'e.g. 2 (default)')}
           {text('stallPolicyBackoff', 'Backoff', 'e.g. 1m (default)')}
           {text('stallPolicyBackoffMax', 'Backoff Max', 'e.g. 10m (default)')}
+        </div>
+      </CollapsibleSection>
+
+      <CollapsibleSection
+        id="job-sub-compaction"
+        level="subsection"
+        title="Compaction"
+      >
+        <div>
+          {tri('compactBeforeRetry', 'Compact Before Retry')}
+          <p className="mt-1 text-xs text-stone-500">
+            By default the agent compacts the conversation before it is restarted. Turn it off for this job to retry without compacting.
+          </p>
         </div>
       </CollapsibleSection>
     </div>

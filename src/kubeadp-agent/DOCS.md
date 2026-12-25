@@ -104,7 +104,7 @@ Endpoints are classified as `native`, `emulated`, or `unsupported`:
 | `interrupt` | Yes | Yes | Emulated | Emulated | Emulated | Halts active execution turn (emulated for all three after S2) |
 | `pause` | Yes | Yes | Emulated | Emulated | Emulated | Freezes/unfreezes execution state (per-run flag + queue) |
 | `fork` | Yes | Yes | Emulated | Emulated | Emulated | Copies worktree context to new run |
-| `compact` | Yes | Yes | Emulated | Emulated | Native | Summarize history and restart |
+| `compact` | Yes | Yes | Native | Native | Native | Summarize context and restart |
 | `revert` | Yes | Yes | Emulated | Emulated | Emulated | Restores worktree to checkpoint |
 | `todo` | Yes | Yes | Emulated | Emulated | Emulated | Returns structured task todo list |
 | `workspace.*` | Yes | Yes | Native | Native | Native | File inspection, diff, cat |
@@ -131,7 +131,7 @@ Endpoints are classified as `native`, `emulated`, or `unsupported`:
 
 - **`interrupt`**: When an engine lacks native mid-turn cancellation, execution is terminated via process group signaling (SIGTERM escalated to SIGKILL). The underlying Git worktree checkpoint is preserved for continuation.
 - **`pause`**: Tracks pause state per run. Messages received while paused accumulate in the state database and are delivered on continuation.
-- **`compact`**: Extracts worktree diffs and interaction history into a continuation prompt, records a summary in `.engine-compact.json`, and launches a fresh run retaining the conversation identifier.
+- **`compact`**: Each engine compacts natively. A job compaction resumes the run as a retry turn that issues the engine's own compaction command (`/compact` for claude and antigravity; the served `/compact` for opencode) with any instructions appended; a session compaction delivers `/compact` into the live session and confirms it by a new compaction boundary or checkpoint line behind the transcript cursor. A job that is still running, or a session mid-turn, is refused; a run with no conversation answers "nothing to compact". There is no emulated git-summary fallback.
 - **`fork`**: Allocates an independent run identifier and seeds its worktree from the source. A fork of a **job** (`POST /api/v1/jobs/{id}/fork`) creates a **real git worktree** for the fork on a new branch `agent-run/<id>` at the source worktree's HEAD and carries the source's uncommitted state over (modified, staged, deleted and untracked files), and writes a finished idle **job record** for it — `forked_from` = the source job id, no conversation, no parallel slot — so it is readable (diff, files, commit, review, log) via `GET /api/v1/jobs/{id}`; a retry with a prompt starts a fresh conversation whose first prompt is the source's compact summary followed by the new prompt, and `clean` removes the fork's worktree, branch and record. A source whose worktree is not a git worktree cannot be forked as a job (a clear error). The `/runs` fork stays a plain directory copy and a run only.
 - **`revert`**: Restores the worktree to the most recent turn checkpoint (`refs/engine-checkpoints/<run-id>`). Supplying an empty commit (`{"commit": ""}`) performs an *unrevert*, restoring discarded changes.
 - **`queue`**: Manages FIFO message queuing in the state database for engines without streaming input channels.
@@ -493,7 +493,7 @@ Job statuses: `running`, `done`, `failed`, `self-terminated`, `killed`, `incompl
 - `GET /api/v1/capabilities`: Returns capability tables across all registered engines.
 - `POST /api/v1/runs/{run_id}/interrupt`: Interrupts execution of an active run.
 - `POST /api/v1/runs/{run_id}/pause`: Pauses (`{"paused": true}`) or resumes (`{"paused": false}`) a run.
-- `POST /api/v1/runs/{run_id}/compact`: Compresses execution context into a summary continuation prompt.
+- `POST /api/v1/runs/{run_id}/compact`: Issues the engine's native compaction (a `/compact` retry turn for a job, `/compact` into the live session for a session).
 - `POST /api/v1/runs/{run_id}/fork`: Clones an existing run into a new run instance.
 - `POST /api/v1/runs/{run_id}/revert`: Reverts worktree state to checkpoint commit (`{"commit": "..."}`).
 - `GET /api/v1/runs/{run_id}/todo`: Returns structured todo list extracted from execution events.

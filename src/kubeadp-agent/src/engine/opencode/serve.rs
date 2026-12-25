@@ -464,7 +464,7 @@ pub fn compact_job_serve(
     // The guard guarantees the process group is killed and reaped and the
     // sandbox policy file removed on every path, including a panic while
     // waiting for or performing the compaction.
-    let _guard = ServeProcessGuard { child, policy_path };
+    let _guard = ServeProcessGuard::new(child, policy_path);
 
     let shutdown = AtomicBool::new(false);
     let ready = wait_ready(
@@ -481,9 +481,20 @@ pub fn compact_job_serve(
 /// process group is killed and reaped and the sandbox policy file removed when
 /// it drops, no matter how the compaction returns (success, failure, timeout,
 /// or a panic unwinding).
-struct ServeProcessGuard {
-    child: std::process::Child,
+///
+/// Shared with the claude engine: a claude compaction child is started the
+/// same way (as its own process-group leader through the job sandbox) and must
+/// be torn down and reaped on every path too.
+pub(crate) struct ServeProcessGuard {
+    pub(crate) child: std::process::Child,
     policy_path: std::path::PathBuf,
+}
+
+impl ServeProcessGuard {
+    /// Wraps a freshly-spawned compaction child and its sandbox policy file.
+    pub(crate) fn new(child: std::process::Child, policy_path: std::path::PathBuf) -> Self {
+        Self { child, policy_path }
+    }
 }
 
 impl Drop for ServeProcessGuard {
@@ -1915,6 +1926,7 @@ mod tests {
             started_at: None,
             hindsight_query: None,
             hindsight_turn_sync: None,
+            compact_before_retry: None,
             sandbox_info: None,
             engine: None,
             finished_at: None,
@@ -2050,7 +2062,7 @@ mod tests {
         let child = cmd.spawn().expect("the stand-in serve must spawn");
         // Drop the guard as compact_job_serve does at the end of every path
         // (and as it does on panic via unwinding): the whole group must die.
-        let guard = ServeProcessGuard { child, policy_path };
+        let guard = ServeProcessGuard::new(child, policy_path);
         drop(guard);
 
         let deadline = std::time::Instant::now() + Duration::from_secs(5);

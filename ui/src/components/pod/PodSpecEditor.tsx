@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { InvalidYamlContext, type InvalidYaml } from './invalidYaml';
 import CollapsibleSection from '../CollapsibleSection';
 import ResourcesSection from './ResourcesSection';
@@ -68,9 +68,6 @@ export default function PodSpecEditor({
     summarizeSystemContainers(value),
   ].filter(Boolean);
 
-  const [advancedOpen, setAdvancedOpen] = useState(false);
-  const [advancedShown, setAdvancedShown] = useState(false);
-
   const patch = (partial: Partial<AgentPodSpec>) => {
     const next: AgentPodSpec = { ...spec, ...partial };
     for (const key of Object.keys(partial)) {
@@ -88,9 +85,8 @@ export default function PodSpecEditor({
     <div className="space-y-3" data-testid="pod-spec-editor">
       <CollapsibleSection
         id="pod-section-resources"
+        level="subsection"
         title="Resources"
-        description="CPU, memory, and extended resource requests and limits."
-        defaultOpen={false}
         badge={<SummaryBadge text={summarizeResources(value)} />}
       >
         <ResourcesSection
@@ -103,9 +99,8 @@ export default function PodSpecEditor({
 
       <CollapsibleSection
         id="pod-section-env"
+        level="subsection"
         title="Environment Variables"
-        description="Values, Secret keys, Config Map keys, and pod field references injected into all containers."
-        defaultOpen={false}
         badge={<SummaryBadge text={summarizeEnvVars(spec.extraEnv)} />}
       >
         <EnvVarsSection
@@ -119,9 +114,8 @@ export default function PodSpecEditor({
 
       <CollapsibleSection
         id="pod-section-volumes"
+        level="subsection"
         title="Volumes and Mounts"
-        description="Additional volumes and container mount paths for the agent pod."
-        defaultOpen={false}
         badge={<SummaryBadge text={summarizeVolumes(value)} />}
       >
         <VolumesSection
@@ -137,9 +131,8 @@ export default function PodSpecEditor({
 
       <CollapsibleSection
         id="pod-section-scheduling"
+        level="subsection"
         title="Scheduling"
-        description="Runtime class, node selector, tolerations, and affinity rules."
-        defaultOpen={false}
         badge={<SummaryBadge text={summarizeScheduling(value)} />}
       >
         <SchedulingSection
@@ -153,103 +146,79 @@ export default function PodSpecEditor({
         />
       </CollapsibleSection>
 
-      <div className="pt-1">
-        <button
-          type="button"
-          aria-expanded={advancedOpen}
-          onClick={() => {
-            setAdvancedShown(true);
-            setAdvancedOpen((o) => !o);
-          }}
-          className="flex items-center gap-2 text-xs font-display font-medium text-stone-600 hover:text-stone-900 transition-colors py-1"
-        >
-          <svg
-            className={`w-3.5 h-3.5 transition-transform ${advancedOpen ? 'rotate-90' : ''}`}
-            viewBox="0 0 20 20"
-            fill="currentColor"
-            aria-hidden="true"
-          >
-            <path
-              fillRule="evenodd"
-              d="M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z"
-              clipRule="evenodd"
-            />
-          </svg>
-          <span>Advanced Pod Settings</span>
-          {advancedSummaryParts.length > 0 && (
+      <CollapsibleSection
+        id="pod-section-advanced"
+        level="subsection"
+        title="Advanced Pod Settings"
+        badge={
+          advancedSummaryParts.length > 0 ? (
             <SummaryBadge text={advancedSummaryParts.join(' · ')} />
-          )}
-        </button>
+          ) : undefined
+        }
+      >
+        <div className="space-y-3">
+          <CollapsibleSection
+            id="pod-section-security"
+            level="subsection"
+            title="Security"
+            badge={<SummaryBadge text={summarizeSecurity(value)} />}
+          >
+            <SecuritySection
+              podSecurityContext={spec.podSecurityContext}
+              securityContext={spec.securityContext}
+              onPodSecurityContextChange={(podSecurityContext) => patch({ podSecurityContext })}
+              onSecurityContextChange={(securityContext) => patch({ securityContext })}
+              schemaKind={schemaKind}
+              disabled={disabled}
+            />
+          </CollapsibleSection>
 
-        {advancedShown && (
-          <div hidden={!advancedOpen} className="mt-3 space-y-3 pl-2 border-l-2 border-stone-200">
-            <CollapsibleSection
-              id="pod-section-security"
-              title="Security"
-              description="Pod and container security contexts, capabilities, and seccomp profiles."
-              defaultOpen={false}
-              badge={<SummaryBadge text={summarizeSecurity(value)} />}
-            >
-              <SecuritySection
-                podSecurityContext={spec.podSecurityContext}
-                securityContext={spec.securityContext}
-                onPodSecurityContextChange={(podSecurityContext) => patch({ podSecurityContext })}
-                onSecurityContextChange={(securityContext) => patch({ securityContext })}
-                schemaKind={schemaKind}
-                disabled={disabled}
-              />
-            </CollapsibleSection>
+          <CollapsibleSection
+            id="pod-section-lifecycle"
+            level="subsection"
+            title="Lifecycle"
+            badge={<SummaryBadge text={summarizeLifecycle(value)} />}
+          >
+            <LifecycleSection
+              value={spec.lifecycle}
+              onChange={(lifecycle) => patch({ lifecycle })}
+              schemaKind={schemaKind}
+              disabled={disabled}
+            />
+          </CollapsibleSection>
 
-            <CollapsibleSection
-              id="pod-section-lifecycle"
-              title="Lifecycle"
-              description="Post start and pre stop container lifecycle hooks."
-              defaultOpen={false}
-              badge={<SummaryBadge text={summarizeLifecycle(value)} />}
-            >
-              <LifecycleSection
-                value={spec.lifecycle}
-                onChange={(lifecycle) => patch({ lifecycle })}
-                schemaKind={schemaKind}
-                disabled={disabled}
-              />
-            </CollapsibleSection>
+          <CollapsibleSection
+            id="pod-section-labels"
+            level="subsection"
+            title="Labels and Annotations"
+            badge={<SummaryBadge text={summarizeLabelsAnnotations(value)} />}
+          >
+            <LabelsAnnotationsSection
+              labels={spec.labels}
+              annotations={spec.annotations}
+              onLabelsChange={(labels) => patch({ labels })}
+              onAnnotationsChange={(annotations) => patch({ annotations })}
+              disabled={disabled}
+            />
+          </CollapsibleSection>
 
-            <CollapsibleSection
-              id="pod-section-labels"
-              title="Labels and Annotations"
-              description="Additional metadata labels and annotations placed on the pod template."
-              defaultOpen={false}
-              badge={<SummaryBadge text={summarizeLabelsAnnotations(value)} />}
-            >
-              <LabelsAnnotationsSection
-                labels={spec.labels}
-                annotations={spec.annotations}
-                onLabelsChange={(labels) => patch({ labels })}
-                onAnnotationsChange={(annotations) => patch({ annotations })}
-                disabled={disabled}
-              />
-            </CollapsibleSection>
-
-            <CollapsibleSection
-              id="pod-section-system-containers"
-              title="System Containers"
-              description="Per-container environment and volume mount overrides for init and sidecar containers."
-              defaultOpen={false}
-              badge={<SummaryBadge text={summarizeSystemContainers(value)} />}
-            >
-              <SystemContainersSection
-                value={spec.systemContainers}
-                onChange={(systemContainers) => patch({ systemContainers })}
-                declaredVolumeNames={declaredVolumeNames}
-                namespace={namespace}
-                schemaKind={schemaKind}
-                disabled={disabled}
-              />
-            </CollapsibleSection>
-          </div>
-        )}
-      </div>
+          <CollapsibleSection
+            id="pod-section-system-containers"
+            level="subsection"
+            title="System Containers"
+            badge={<SummaryBadge text={summarizeSystemContainers(value)} />}
+          >
+            <SystemContainersSection
+              value={spec.systemContainers}
+              onChange={(systemContainers) => patch({ systemContainers })}
+              declaredVolumeNames={declaredVolumeNames}
+              namespace={namespace}
+              schemaKind={schemaKind}
+              disabled={disabled}
+            />
+          </CollapsibleSection>
+        </div>
+      </CollapsibleSection>
     </div>
     </InvalidYamlContext.Provider>
   );

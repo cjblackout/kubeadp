@@ -111,6 +111,53 @@ spec:
                       rule: has(self.configMapRef) || has(self.secretRef)
                     - message: only one of configMapRef or secretRef can be specified
                       rule: '!(has(self.configMapRef) && has(self.secretRef))'
+                  compaction:
+                    description: |-
+                      Compaction is the cluster-wide default compaction settings for every Agent that
+                      sets neither spec.compaction nor a template compaction; per-field, the Agent wins
+                      over the template over these defaults.
+                    properties:
+                      auto:
+                        description: |-
+                          Auto enables automatic compaction of the conversation before the context is
+                          full. Built-in default: true.
+                        type: boolean
+                      beforeRetry:
+                        description: |-
+                          BeforeRetry compacts the conversation before a Job of the Agent is continued
+                          with a retry. An unset value is inherited; the built-in default is true.
+                        type: boolean
+                      instructions:
+                        description: |-
+                          Instructions is free text that describes what the compaction summary must keep.
+                          Maximum 4096.
+                        maxLength: 4096
+                        type: string
+                      keepTokens:
+                        description: |-
+                          KeepTokens is the size in tokens of the newest part of the conversation that
+                          stays word for word after a compaction. Minimum 0; when both are set it must be
+                          smaller than thresholdTokens.
+                        format: int64
+                        minimum: 0
+                        type: integer
+                      model:
+                        description: Model is the model that writes the compaction
+                          summary. Maximum 256.
+                        maxLength: 256
+                        type: string
+                      thresholdTokens:
+                        description: |-
+                          ThresholdTokens is the context size in tokens at which automatic compaction
+                          happens. Minimum 1000.
+                        format: int64
+                        minimum: 1000
+                        type: integer
+                    type: object
+                    x-kubernetes-validations:
+                    - message: keepTokens must be smaller than thresholdTokens
+                      rule: self.keepTokens == null || self.thresholdTokens == null
+                        || self.keepTokens < self.thresholdTokens
                   engine:
                     allOf:
                     - enum:

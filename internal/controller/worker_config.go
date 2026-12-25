@@ -4,6 +4,7 @@ package controller
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"fmt"
 	"sort"
 	"strconv"
@@ -36,11 +37,19 @@ func hasDotDotElement(p string) bool {
 	return false
 }
 
-// RenderedWorkerConfig contains the generated TOML bytes and environment variables.
+// RenderedWorkerConfig contains the generated worker-config bytes and environment variables.
 type RenderedWorkerConfig struct {
+	// ConfigTOML is the worker config.toml. It deliberately does NOT include a
+	// [compaction] section: compaction lives in its own hot-reloaded ConfigMap
+	// (CompactionTOML) so a changed value reaches a running Pod without a restart.
 	ConfigTOML []byte
-	EnvVars    []corev1.EnvVar
-	Errors     []WorkerConfigError
+	// CompactionTOML is the [compaction] section, rendered separately so the
+	// operator can serve it from the directory-mounted, hot-reloaded compaction
+	// ConfigMap (never the subPath-mounted config.toml, which a running Pod cannot
+	// see change and which the agent program reads only once at start).
+	CompactionTOML []byte
+	EnvVars        []corev1.EnvVar
+	Errors         []WorkerConfigError
 }
 
 // RenderWorkerConfig takes an Agent, optional AgentTemplate, and optional KubeadpConfig,
@@ -293,7 +302,51 @@ func RenderWorkerConfig(
 	quotaKeys, quotaErrs := renderQuotaTOML(effectiveProvider)
 	errors = append(errors, quotaErrs...)
 
-	// Render TOML with deterministic key order
+	// Compaction. Rendered as a [compaction] TOML section the agent program can
+	// apply on all its engines. It is returned separately (CompactionTOML) and
+	// served from its own directory-mounted ConfigMap, hot-reloaded like
+	// project-banks, NOT from the subPath-mounted config.toml (which a running Pod
+	// cannot see change and which the agent program reads only once at start).
+	// Because compaction never lands in config.toml, the worker-config-hash never
+	// includes it and a compaction change never rolls the Pod.
+	var agentCompaction, tmplCompaction, defaultsCompaction *kubeadpv1alpha1.CompactionConfig
+	if agent != nil {
+		agentCompaction = agent.Spec.Compaction
+	}
+	if tmpl != nil {
+		tmplCompaction = tmpl.Spec.Compaction
+	}
+	if clusterCfg != nil && clusterCfg.Spec.AgentDefaults != nil {
+		defaultsCompaction = clusterCfg.Spec.AgentDefaults.Compaction
+	}
+	compaction := mergeCompaction(agentCompaction, tmplCompaction, defaultsCompaction)
+
+	compactionKeys := make(map[string]string)
+	if compaction != nil {
+		if compaction.Auto != nil {
+			compactionKeys["auto"] = strconv.FormatBool(*compaction.Auto)
+		}
+		if compaction.ThresholdTokens != nil {
+			compactionKeys["threshold_tokens"] = strconv.FormatInt(*compaction.ThresholdTokens, 10)
+		}
+		if compaction.KeepTokens != nil {
+			compactionKeys["keep_tokens"] = strconv.FormatInt(*compaction.KeepTokens, 10)
+		}
+		if compaction.Model != "" {
+			compactionKeys["model"] = quoteTOML(compaction.Model)
+		}
+		if compaction.Instructions != "" {
+			compactionKeys["instructions"] = quoteTOML(compaction.Instructions)
+		}
+		if compaction.BeforeRetry != nil {
+			compactionKeys["before_retry"] = strconv.FormatBool(*compaction.BeforeRetry)
+		}
+	}
+
+	// Render the main config.toml (common, quota, engine_terms, worker) with
+	// deterministic key order. Compaction is rendered into a separate buffer:
+	// it is served from the directory-mounted, hot-reloaded compaction ConfigMap,
+	// not from the subPath-mounted config.toml.
 	var buf bytes.Buffer
 	if len(commonKeys) > 0 {
 		buf.WriteString("[common]\n")
@@ -319,6 +372,20 @@ func RenderWorkerConfig(
 			buf.WriteString(fmt.Sprintf("%s = %s\n", k, quotaKeys[k]))
 		}
 		buf.WriteString("\n")
+	}
+
+	var compactionBuf bytes.Buffer
+	if len(compactionKeys) > 0 {
+		compactionBuf.WriteString("[compaction]\n")
+		var sortedKeys []string
+		for k := range compactionKeys {
+			sortedKeys = append(sortedKeys, k)
+		}
+		sort.Strings(sortedKeys)
+		for _, k := range sortedKeys {
+			compactionBuf.WriteString(fmt.Sprintf("%s = %s\n", k, compactionKeys[k]))
+		}
+		compactionBuf.WriteString("\n")
 	}
 
 	// Engine terms (only emitted when set on Agent or template, Agent wins).
@@ -349,9 +416,10 @@ func RenderWorkerConfig(
 	}
 
 	return RenderedWorkerConfig{
-		ConfigTOML: buf.Bytes(),
-		EnvVars:    envVars,
-		Errors:     errors,
+		ConfigTOML:     buf.Bytes(),
+		CompactionTOML: compactionBuf.Bytes(),
+		EnvVars:        envVars,
+		Errors:         errors,
 	}
 }
 
@@ -583,4 +651,116 @@ func MergeWorkerConfigs(
 	}
 
 	return merged
+}
+
+// mergeCompaction merges the compaction configuration of the Agent, its template
+// and the cluster agent defaults, field by field (Agent wins, then template, then
+// defaults). It returns nil when none of the three set any compaction field.
+func mergeCompaction(agent, tmpl, defaults *kubeadpv1alpha1.CompactionConfig) *kubeadpv1alpha1.CompactionConfig {
+	var merged *kubeadpv1alpha1.CompactionConfig
+	all := []*kubeadpv1alpha1.CompactionConfig{defaults, tmpl, agent}
+	for _, c := range all {
+		if c == nil {
+			continue
+		}
+		if merged == nil {
+			merged = &kubeadpv1alpha1.CompactionConfig{}
+		}
+		if c.Auto != nil {
+			merged.Auto = c.Auto
+		}
+		if c.ThresholdTokens != nil {
+			merged.ThresholdTokens = c.ThresholdTokens
+		}
+		if c.KeepTokens != nil {
+			merged.KeepTokens = c.KeepTokens
+		}
+		if c.Model != "" {
+			merged.Model = c.Model
+		}
+		if c.Instructions != "" {
+			merged.Instructions = c.Instructions
+		}
+		if c.BeforeRetry != nil {
+			merged.BeforeRetry = c.BeforeRetry
+		}
+	}
+	return merged
+}
+
+// compactionFieldLabels maps compaction fields to user-facing labels used in
+// the CompactionPartlySupported condition message.
+var compactionFieldLabels = map[string]string{
+	"thresholdTokens": "threshold tokens",
+	"keepTokens":      "keep tokens",
+	"model":           "compaction model",
+	"instructions":    "compaction instructions",
+}
+
+// compactionUnsupportedFields reports which compaction fields the given engine
+// does not support, among the fields actually set in the merged compaction
+// config. The matrix must agree with the "Engine Support" table in
+// website/docs/features/compaction.md (the single source of truth, checked by
+// TestCompactionSupportTableMatchesDocs): OpenCode applies auto (its
+// compaction.auto), keepTokens (compaction.keep.tokens) and model
+// (agents.compaction.model); Claude Code applies auto (automatic compaction off
+// with manual compaction kept) and thresholdTokens (its auto-compact window);
+// Antigravity applies thresholdTokens (its auto-compact override).
+// instructions reach the Claude Code and Antigravity compactions through the
+// restarted-run continuation prompt. beforeRetry is an operator-level
+// behaviour and is supported on every engine (it is not checked here).
+func compactionUnsupportedFields(engine string, c *kubeadpv1alpha1.CompactionConfig) []string {
+	if c == nil {
+		return nil
+	}
+	// Field -> does the engine honor this field's values.
+	var supported map[string]bool
+	switch engine {
+	case "opencode":
+		supported = map[string]bool{
+			"auto":       true,
+			"keepTokens": true,
+			"model":      true,
+		}
+	case "claude-code":
+		supported = map[string]bool{
+			"auto":            true,
+			"thresholdTokens": true,
+			"instructions":    true,
+		}
+	case "antigravity":
+		supported = map[string]bool{
+			"thresholdTokens": true,
+			"instructions":    true,
+		}
+	default:
+		supported = map[string]bool{"instructions": true}
+	}
+	var out []string
+	for field, set := range map[string]bool{
+		"auto":            c.Auto != nil,
+		"thresholdTokens": c.ThresholdTokens != nil,
+		"keepTokens":      c.KeepTokens != nil,
+		"model":           c.Model != "",
+		"instructions":    c.Instructions != "",
+	} {
+		if set && !supported[field] {
+			if label := compactionFieldLabels[field]; label != "" {
+				out = append(out, label)
+			} else {
+				out = append(out, field)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// part of this config.toml at all (it lives in its own hot-reloaded ConfigMap),
+// so every compaction change leaves the Pod-template hash untouched and a new
+// value reaches a running Pod without a restart; every other worker value is
+// read at start and must roll the Pod to take effect.
+func workerConfigHashForPod(configTOML []byte) string {
+	sum := sha256.Sum256(configTOML)
+	return fmt.Sprintf("%x", sum)
 }

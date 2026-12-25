@@ -16,7 +16,8 @@
 //!
 //! ## Sections and keys
 //!
-//! The file has three sections -- `[common]`, `[orchestrator]`, `[worker]`.
+//! The file has several sections -- `[common]`, `[orchestrator]`, `[worker]`,
+//! `[quota]` and `[compaction]`.
 //! Every key maps 1:1 to an environment variable the code ALREADY reads.
 //! Keys are lower-case; a key in the wrong section, an unknown key, a
 //! duplicate key or a non-scalar value is a hard error naming `section.key`.
@@ -79,6 +80,31 @@
 //!   a2a_mcp_enabled         -> AGENT_RUN_A2A_MCP_ENABLED
 //!   a2a_echo                -> AGENT_RUN_A2A_ECHO
 //!   hindsight_api_key       -> (rejected: secret, set AGENT_RUN_HINDSIGHT_API_KEY from a Secret)
+//!
+//! [quota]
+//!   mode                    -> KUBEADP_QUOTA_MODE
+//!   five_hour_min_remaining_percent -> KUBEADP_QUOTA_FIVE_HOUR_MIN_REMAINING_PERCENT
+//!   weekly_min_remaining_percent -> KUBEADP_QUOTA_WEEKLY_MIN_REMAINING_PERCENT
+//!   weekly_pacing           -> KUBEADP_QUOTA_WEEKLY_PACING
+//!   five_hour_reserve_percent -> KUBEADP_QUOTA_FIVE_HOUR_RESERVE_PERCENT
+//!   weekly_reserve_percent  -> KUBEADP_QUOTA_WEEKLY_RESERVE_PERCENT
+//!   five_hour_tokens        -> KUBEADP_QUOTA_FIVE_HOUR_TOKENS
+//!   five_hour_cost_usd      -> KUBEADP_QUOTA_FIVE_HOUR_COST_USD
+//!   weekly_tokens           -> KUBEADP_QUOTA_WEEKLY_TOKENS
+//!   weekly_cost_usd         -> KUBEADP_QUOTA_WEEKLY_COST_USD
+//!   account_key             -> KUBEADP_QUOTA_ACCOUNT_KEY
+//!   min_refresh_interval_secs -> KUBEADP_QUOTA_MIN_REFRESH_INTERVAL_SECS
+//!   stale_after_secs        -> KUBEADP_QUOTA_STALE_AFTER_SECS
+//!   opencode_tap            -> KUBEADP_QUOTA_OPENCODE_TAP
+//!   probe_opencode          -> KUBEADP_QUOTA_PROBE_OPENCODE
+//!
+//! [compaction]
+//!   auto                    -> KUBEADP_COMPACTION_AUTO
+//!   threshold_tokens        -> KUBEADP_COMPACTION_THRESHOLD_TOKENS
+//!   keep_tokens             -> KUBEADP_COMPACTION_KEEP_TOKENS
+//!   model                   -> KUBEADP_COMPACTION_MODEL
+//!   instructions            -> KUBEADP_COMPACTION_INSTRUCTIONS
+//!   before_retry            -> KUBEADP_COMPACTION_BEFORE_RETRY
 //! ```
 //!
 //! ## Engine selection defaults (E1)
@@ -373,15 +399,25 @@ fn var_for_section_key(section: &str, key: &str) -> Option<String> {
         ("quota", "opencode_tap") => Some("KUBEADP_QUOTA_OPENCODE_TAP".to_string()),
         ("quota", "probe_opencode") => Some("KUBEADP_QUOTA_PROBE_OPENCODE".to_string()),
 
+        // --- [compaction]: conversation compaction policy (both roles) ---
+        ("compaction", "auto") => Some("KUBEADP_COMPACTION_AUTO".to_string()),
+        ("compaction", "threshold_tokens") => {
+            Some("KUBEADP_COMPACTION_THRESHOLD_TOKENS".to_string())
+        }
+        ("compaction", "keep_tokens") => Some("KUBEADP_COMPACTION_KEEP_TOKENS".to_string()),
+        ("compaction", "model") => Some("KUBEADP_COMPACTION_MODEL".to_string()),
+        ("compaction", "instructions") => Some("KUBEADP_COMPACTION_INSTRUCTIONS".to_string()),
+        ("compaction", "before_retry") => Some("KUBEADP_COMPACTION_BEFORE_RETRY".to_string()),
+
         _ => None,
     }
 }
 
 /// Applies the parsed TOML configuration map for the given role.
 ///
-/// - `orchestrator`: `[common]`, `[orchestrator]`, `[quota]`, plus only the
-///   `hindsight_*` keys of `[worker]`.
-/// - `worker`: `[common]`, `[worker]`, `[quota]`.
+/// - `orchestrator`: `[common]`, `[orchestrator]`, `[quota]`, `[compaction]`,
+///   plus only the `hindsight_*` keys of `[worker]`.
+/// - `worker`: `[common]`, `[worker]`, `[quota]`, `[compaction]`.
 /// - any other role: `[common]`.
 ///
 /// The environment always wins.
@@ -395,10 +431,10 @@ pub fn apply_to_env_for_role(map: &HashMap<String, String>, role: &str) -> usize
             };
             match role {
                 "orchestrator" => {
-                    matches!(section, "common" | "orchestrator" | "quota")
+                    matches!(section, "common" | "orchestrator" | "quota" | "compaction")
                         || (section == "worker" && key.starts_with("hindsight_"))
                 }
-                "worker" => matches!(section, "common" | "worker" | "quota"),
+                "worker" => matches!(section, "common" | "worker" | "quota" | "compaction"),
                 _ => section == "common",
             }
         })
@@ -422,7 +458,7 @@ pub fn apply_to_env_for_role(map: &HashMap<String, String>, role: &str) -> usize
 /// The canonical TOML `section` for a mapped variable (the inverse of
 /// [`var_for_section_key`]). Returns `None` for variables without a TOML key.
 fn section_and_key_for_var(var: &str) -> Option<(&'static str, String)> {
-    const SECTIONS: &[&str] = &["common", "orchestrator", "worker", "quota"];
+    const SECTIONS: &[&str] = &["common", "orchestrator", "worker", "quota", "compaction"];
     for &section in SECTIONS {
         for key in section_keys(section) {
             if var_for_section_key(section, key) == Some(var.to_string()) {
@@ -513,6 +549,14 @@ fn section_keys(section: &str) -> Vec<&'static str> {
             "stale_after_secs",
             "opencode_tap",
             "probe_opencode",
+        ],
+        "compaction" => vec![
+            "auto",
+            "threshold_tokens",
+            "keep_tokens",
+            "model",
+            "instructions",
+            "before_retry",
         ],
         _ => Vec::new(),
     }
@@ -1058,6 +1102,49 @@ a2a_echo = false
             vars.get("AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE")
                 .map(|s| s.as_str()),
             Some("antigravity")
+        );
+    }
+
+    #[test]
+    fn test_compaction_keys_map_to_env_for_both_roles() {
+        let toml = "[compaction]\n\
+            auto = true\n\
+            threshold_tokens = 8000\n\
+            keep_tokens = 2000\n\
+            model = \"claude-sonnet\"\n\
+            instructions = \"keep decisions\"\n\
+            before_retry = true\n";
+        let vars = parse(toml);
+        assert_eq!(
+            vars.get("KUBEADP_COMPACTION_AUTO").map(|s| s.as_str()),
+            Some("true")
+        );
+        assert_eq!(
+            vars.get("KUBEADP_COMPACTION_THRESHOLD_TOKENS")
+                .map(|s| s.as_str()),
+            Some("8000")
+        );
+        assert_eq!(
+            vars.get("KUBEADP_COMPACTION_KEEP_TOKENS")
+                .map(|s| s.as_str()),
+            Some("2000")
+        );
+        assert_eq!(
+            vars.get("KUBEADP_COMPACTION_MODEL").map(|s| s.as_str()),
+            Some("claude-sonnet")
+        );
+        assert_eq!(
+            vars.get("KUBEADP_COMPACTION_BEFORE_RETRY")
+                .map(|s| s.as_str()),
+            Some("true")
+        );
+
+        // The [compaction] section is recognised by both roles (not rejected as
+        // an unknown key), and its keys are part of the canonical section list.
+        assert!(section_keys("compaction").contains(&"before_retry"));
+        assert_eq!(
+            section_and_key_for_var("KUBEADP_COMPACTION_AUTO"),
+            Some(("compaction", "auto".to_string()))
         );
     }
 

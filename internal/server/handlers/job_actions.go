@@ -361,6 +361,7 @@ func (h *JobActionHandler) Retry(w http.ResponseWriter, r *http.Request) {
 		Model          string `json:"model"`
 		Hindsight      string `json:"hindsight"`
 		HindsightQuery string `json:"hindsight_query"`
+		Compact        *bool  `json:"compact"`
 	}
 	if !decodeOptionalJSON(w, r, &req) {
 		return
@@ -372,6 +373,7 @@ func (h *JobActionHandler) Retry(w http.ResponseWriter, r *http.Request) {
 		Model:          req.Model,
 		Hindsight:      req.Hindsight,
 		HindsightQuery: req.HindsightQuery,
+		Compact:        req.Compact,
 	}, "retried")
 }
 

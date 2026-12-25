@@ -211,6 +211,11 @@ func buildStartRequest(job *kubeadpv1alpha1.Job, cfg agentConfig, repository str
 		req.HindsightBank = job.Status.HindsightBank
 	}
 
+	// The Job may override the Agent's compaction.beforeRetry for this Job alone.
+	if job.Spec.Compaction != nil && job.Spec.Compaction.BeforeRetry != nil {
+		req.CompactBeforeRetry = job.Spec.Compaction.BeforeRetry
+	}
+
 	return req
 }
 

@@ -41,6 +41,13 @@ pub enum TranscriptEntry {
         /// The JSON input of a `tool_use` part; `None` for other parts.
         tool_input: Option<serde_json::Value>,
     },
+    /// A compaction boundary (`system` `subtype:"compact_boundary"`): the
+    /// program compacted the conversation. Carries the token counts it
+    /// reported (both spellings read; `None` when absent).
+    Compaction {
+        tokens_before: Option<u64>,
+        tokens_after: Option<u64>,
+    },
 }
 
 /// Parses one jsonl line into [`TranscriptEntry`] values or tolerates it.
@@ -56,6 +63,22 @@ pub fn parse_transcript_line(line: &str) -> Result<Vec<TranscriptEntry>, String>
     let Some(ty) = value.get("type").and_then(|v| v.as_str()) else {
         return Ok(Vec::new());
     };
+    // A compaction boundary system line records a past compaction in the
+    // transcript. Surface it as an entry so a session can detect an earlier
+    // compaction (and the token counts it reported).
+    if ty == "system" {
+        if value.get("subtype").and_then(|v| v.as_str()) == Some("compact_boundary") {
+            let before = compact_token(&value, "compact_metadata", "pre_tokens")
+                .or_else(|| compact_token(&value, "compactMetadata", "preTokens"));
+            let after = compact_token(&value, "compact_metadata", "post_tokens")
+                .or_else(|| compact_token(&value, "compactMetadata", "postTokens"));
+            return Ok(vec![TranscriptEntry::Compaction {
+                tokens_before: before,
+                tokens_after: after,
+            }]);
+        }
+        return Ok(Vec::new());
+    }
     if ty != "user" && ty != "assistant" {
         return Ok(Vec::new());
     }
@@ -162,6 +185,13 @@ fn message_role(role: &str) -> Option<Role> {
 /// entries. A malformed last line is skipped (claude may still be appending
 /// it; the next read parses it once the line is complete) and a malformed
 /// line in the middle is skipped with a warning. The returned events carry no
+/// Reads a numeric token count from a nested object in a compaction line,
+/// e.g. `compactMetadata.preTokens` (camel) or `compact_metadata.pre_tokens`
+/// (snake). Returns `None` when the object or key is absent or not numeric.
+fn compact_token(value: &serde_json::Value, obj: &str, key: &str) -> Option<u64> {
+    value.get(obj)?.get(key)?.as_u64()
+}
+
 /// cursor semantics themselves; the caller assigns those (see
 /// [`crate::engine::claude_code`]).
 pub fn parse_transcript(content: &str) -> Result<Vec<EngineEvent>, String> {
@@ -175,6 +205,13 @@ pub fn parse_transcript(content: &str) -> Result<Vec<EngineEvent>, String> {
             Ok(entries) => {
                 for entry in entries {
                     match entry {
+                        TranscriptEntry::Compaction {
+                            tokens_before,
+                            tokens_after,
+                        } => events.push(EngineEvent::Compaction {
+                            tokens_before,
+                            tokens_after,
+                        }),
                         TranscriptEntry::Message {
                             text,
                             tool_input,
@@ -270,6 +307,7 @@ mod tests {
                 assert_eq!(text, "hello");
                 assert!(tool_input.is_none());
             }
+            _ => unreachable!("unexpected transcript entry in test"),
         }
     }
 
@@ -288,6 +326,7 @@ mod tests {
                 assert_eq!(text, "I will list files.");
                 assert!(tool_input.is_none());
             }
+            _ => unreachable!("unexpected transcript entry in test"),
         }
         match &entries[1] {
             TranscriptEntry::Message {
@@ -301,6 +340,7 @@ mod tests {
                 let input = tool_input.as_ref().expect("a tool call keeps its input");
                 assert!(input.to_string().contains("README.md"));
             }
+            _ => unreachable!("unexpected transcript entry in test"),
         }
     }
 
@@ -319,6 +359,7 @@ mod tests {
                 assert_eq!(text, "# proj\n");
                 assert!(tool_input.is_none());
             }
+            _ => unreachable!("unexpected transcript entry in test"),
         }
     }
 
@@ -465,5 +506,42 @@ mod tests {
             path,
             PathBuf::from("/home/agent/.claude/projects/-workspace-proj/sess-1.jsonl")
         );
+    }
+
+    /// A past compaction shows up in a session transcript as a `system`
+    /// `compact_boundary` line; parsing it yields a single
+    /// [`EngineEvent::Compaction`] with both token spellings honoured.
+    #[test]
+    fn parse_transcript_surfaces_past_compaction() {
+        let content = r#"{"type":"system","subtype":"compact_boundary","compactMetadata":{"preTokens":900,"postTokens":40}}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"after"}]}}
+"#;
+        let events = parse_transcript(content).unwrap();
+        assert!(matches!(
+            events.as_slice(),
+            [
+                EngineEvent::Compaction {
+                    tokens_before: Some(900),
+                    tokens_after: Some(40),
+                },
+                EngineEvent::MessageDelta { .. },
+            ]
+        ));
+    }
+
+    /// When a compaction reports no token counts, the event carries empty
+    /// counts rather than failing to parse.
+    #[test]
+    fn parse_transcript_compaction_without_tokens_is_empty_counts() {
+        let content = r#"{"type":"system","subtype":"compact_boundary"}
+"#;
+        let events = parse_transcript(content).unwrap();
+        assert!(matches!(
+            events.as_slice(),
+            [EngineEvent::Compaction {
+                tokens_before: None,
+                tokens_after: None,
+            }]
+        ));
     }
 }

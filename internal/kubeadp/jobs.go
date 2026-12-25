@@ -113,6 +113,11 @@ type StartRequest struct {
 	MaxRuntime       string `json:"max_runtime,omitempty"`
 	Engine           string `json:"engine,omitempty"`
 
+	// CompactBeforeRetry, when set, overrides the compaction rule of the Agent
+	// for this Job: it compacts the conversation before the Job is continued
+	// with a retry. Nil means the Job does not override (follow the Agent).
+	CompactBeforeRetry *bool `json:"compact_before_retry,omitempty"`
+
 	HindsightTurnSync *bool        `json:"hindsight_turn_sync,omitempty"`
 	Contexts          *JobContexts `json:"contexts,omitempty"`
 	// Access carries the run's own Kubernetes API token when the Job CR has
@@ -686,6 +691,10 @@ type RetryOptions struct {
 	Hindsight string
 	// HindsightQuery is a hindsight search query for the retry.
 	HindsightQuery string
+	// Compact compacts the conversation before the retry is started. A false
+	// value starts the retry without compaction. Nil uses the compaction rules
+	// of the Job and Agent.
+	Compact *bool
 	// Credentials carries the per-run credentials for this retry attempt.
 	// A non-nil empty payload clears the daemon's expected-credentials marker.
 	Credentials *RunCredsPayload
@@ -708,6 +717,9 @@ func (c *Client) RetryWithOptions(ctx context.Context, jobID string, prompt stri
 	}
 	if opts.HindsightQuery != "" {
 		body["hindsight_query"] = opts.HindsightQuery
+	}
+	if opts.Compact != nil {
+		body["compact"] = *opts.Compact
 	}
 	if opts.Credentials != nil {
 		body["credentials"] = opts.Credentials

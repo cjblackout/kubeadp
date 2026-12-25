@@ -8,12 +8,14 @@ import api, {
   WorkerA2AInput,
   WorkerStallPolicyInput,
   ValueOrSecretRefInput,
+  CompactionInput,
 } from '../api/client';
 import { useToast } from '../contexts/ToastContext';
 import FormShell, { FormSectionConfig } from './FormShell';
 import Select from './Select';
 import ListEditor from './ListEditor';
 import TriSelect from './TriSelect';
+import { CompactionSection } from './CompactionSection';
 import { PodSpecEditor } from './pod';
 import type { AgentPodSpec } from './pod';
 import type { InvalidYaml } from './pod/invalidYaml';
@@ -140,6 +142,7 @@ export default function ConfigForm({ initial, onSuccess, onCancel }: ConfigFormP
   const [agentPullSecrets, setAgentPullSecrets] = useState<string[]>(
     ((ad.imagePullSecrets ?? []) as { name?: string }[]).map((s) => s.name ?? ''),
   );
+  const [agentCompaction, setAgentCompaction] = useState<CompactionInput>(ad.compaction ?? {});
   const [invalidYaml, setInvalidYaml] = useState<InvalidYaml>({});
 
   // Worker defaults - scalars
@@ -266,6 +269,7 @@ export default function ConfigForm({ initial, onSuccess, onCancel }: ConfigFormP
       podSpec: agentPod,
       caBundle: caBundleObj,
       imagePullSecrets: agentPullSecretsFiltered.length ? agentPullSecretsFiltered : undefined,
+      compaction: filled({ ...ad.compaction, ...agentCompaction }),
     });
     setObj(spec, 'agentDefaults', agentDefaultsObj);
 
@@ -494,6 +498,11 @@ export default function ConfigForm({ initial, onSuccess, onCancel }: ConfigFormP
           <Field label="Image Pull Secrets" help="Secrets added to every Agent for pulling images.">
             <ListEditor variant="simple" values={agentPullSecrets} onChange={setAgentPullSecrets} placeholder="secret-name" addLabel="Add Secret" emptyText="None added." />
           </Field>
+          <CompactionSection
+            value={agentCompaction}
+            showInherited={false}
+            onChange={setAgentCompaction}
+          />
           <div>
             <span className={labelClass}>Pod Configuration</span>
             <p className={helpClass}>Scheduling, resources, security and extra volumes for every Agent.</p>

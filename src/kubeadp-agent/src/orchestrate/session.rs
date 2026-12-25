@@ -768,6 +768,11 @@ impl crate::core::a2a::local_api::LocalMemorySink for SessionMemorySink {
         }
         Ok(())
     }
+
+    fn compaction(&self) -> Result<(), String> {
+        self.session_compaction();
+        Ok(())
+    }
 }
 
 /// The activity of the engine's current turn, as the session observes it. A
@@ -951,9 +956,10 @@ impl SessionMemorySink {
     /// id and clears the injected-memory IDs. Calls [`crate::orchestrate::hindsight::on_session_compaction`].
     ///
     /// This is the single call the native session-compaction path needs. It is
-    /// currently only reachable from the compaction code (job 3f1b8ee7), which
-    /// is not yet landed, so the method is temporarily unreachable in this tree.
-    #[allow(dead_code)]
+    /// invoked through [`LocalMemorySink::compaction`] whenever the run reports a
+    /// session compaction over the delivery socket, whether the compaction was
+    /// user-initiated or program-initiated (an `EngineEvent::Compaction` in the
+    /// session's stream), for every engine.
     pub fn session_compaction(&self) {
         if !self.turn_sync_enabled {
             return;

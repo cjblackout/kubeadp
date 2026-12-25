@@ -678,6 +678,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "session_state remote_control column",
         apply: session_remote_control_v17,
     },
+    Migration {
+        version: 18,
+        name: "jobs compact_before_retry column",
+        apply: jobs_compact_before_retry_v18,
+    },
 ];
 
 /// One usage row per (job, retry attempt) so that concurrent recorders of the
@@ -706,6 +711,23 @@ fn jobs_continuation_count_v13(conn: &Connection) -> Result<()> {
     }
     conn.execute_batch("ALTER TABLE jobs ADD COLUMN continuation_count INTEGER NOT NULL DEFAULT 0;")
         .context("Failed to add jobs.continuation_count column")
+}
+
+/// Whether the job was started with compaction before a retry (nullable 0/1
+/// INTEGER, NULL = unset/not stored). Deliberately its own migration and not
+/// part of the migration-1 column list: a live database whose `user_version`
+/// is already at or above 1 never re-runs the migration-1 column upgrades, so
+/// the column has to arrive as a later, dedicated migration for existing
+/// databases to pick it up.
+fn jobs_compact_before_retry_v18(conn: &Connection) -> Result<()> {
+    if job_columns(conn)?
+        .iter()
+        .any(|c| c == "compact_before_retry")
+    {
+        return Ok(());
+    }
+    conn.execute_batch("ALTER TABLE jobs ADD COLUMN compact_before_retry INTEGER;")
+        .context("Failed to add jobs.compact_before_retry column")
 }
 
 fn job_columns(conn: &Connection) -> Result<Vec<String>> {
@@ -872,6 +894,61 @@ mod tests {
                 .unwrap();
             assert!(exists, "table {table} must exist after migrate");
         }
+    }
+
+    #[test]
+    fn migrate_upgrades_a_v16_database_adds_compact_before_retry() -> Result<()> {
+        let conn = Connection::open_in_memory().unwrap();
+        // Build a database exactly at version 16, as a live deployment that
+        // migrated before the compaction column existed would have. It must
+        // NOT carry compact_before_retry yet.
+        for m in MIGRATIONS.iter().filter(|m| m.version <= 16) {
+            (m.apply)(&conn).unwrap();
+            conn.pragma_update(None, "user_version", m.version).unwrap();
+        }
+        assert_eq!(
+            conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            16
+        );
+        assert!(
+            !job_columns(&conn)?
+                .iter()
+                .any(|c| c == "compact_before_retry"),
+            "a version 16 database must not have the column yet"
+        );
+
+        // An existing job row survives the upgrade.
+        conn.execute(
+            "INSERT INTO jobs (job_id, project, prompt, resolved_prompt, sandbox, mode, add_dirs, created_at, worktree_path, branch, base_ref, retry_count)
+             VALUES ('v16job', 'p', 'pr', 'pr', 0, 'plan', '[]', 0, '/wt', 'b', 'main', 0)",
+            [],
+        )
+        .unwrap();
+
+        let version = migrate(&conn).unwrap();
+        assert_eq!(version, current_version());
+
+        assert!(
+            job_columns(&conn)?
+                .iter()
+                .any(|c| c == "compact_before_retry"),
+            "the upgrade must add the compact_before_retry column"
+        );
+        // The column is NULL (unset) for the pre-existing row.
+        let val: Option<i64> = conn
+            .query_row(
+                "SELECT compact_before_retry FROM jobs WHERE job_id = 'v16job'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(val, None);
+
+        // Idempotent: a second migrate is a no-op and keeps the column.
+        let again = migrate(&conn).unwrap();
+        assert_eq!(again, current_version());
+        Ok(())
     }
 
     #[test]

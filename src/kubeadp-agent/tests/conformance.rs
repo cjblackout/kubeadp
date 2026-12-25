@@ -81,7 +81,11 @@ fn production_registry_with_config(config: Arc<Config>) -> EngineRegistry {
     let mut registry =
         kubeadp_agent::engine::AntigravityEngine::build_registry(Arc::clone(&config));
     registry.register(Arc::new(
-        kubeadp_agent::engine::claude_code::ClaudeCodeEngine::new(PathBuf::from("claude"), None),
+        kubeadp_agent::engine::claude_code::ClaudeCodeEngine::new(
+            config.claude_code_path.clone(),
+            None,
+        )
+        .with_config(Arc::clone(&config)),
     ));
     registry.register(Arc::new(
         kubeadp_agent::engine::opencode::OpenCodeEngine::new(Arc::clone(&config)),
@@ -479,6 +483,52 @@ esac
     kubeadp_agent::core::spawn::write_executable_script(bin, &script).unwrap();
 }
 
+/// The process-wide fake `kubeadp-agent` launcher for worker-side git. In a
+/// test harness `current_exe` is the test binary, which does not implement
+/// the `sandbox-exec` subcommand, so the hermetic apps point
+/// `KUBEADP_SANDBOX_LAUNCHER` at this script instead. It honours the launcher
+/// contract -- `sandbox-exec --policy P -- CMD`, fail-closed 125 when the
+/// policy file is missing, 126 with no command -- and then plain-execs the
+/// command. Like the fake engines (which launch unwrapped through the
+/// passthrough seam), the git here runs without isolation; isolation itself
+/// is covered by the sandbox suite and the planted-filter unit test, while
+/// the wrapping, the policy-file contract and the git hardening flags are
+/// still exercised.
+fn fake_sandbox_launcher_path() -> PathBuf {
+    use std::sync::Once;
+    static INIT: Once = Once::new();
+    let path = std::env::temp_dir().join(format!(
+        "kubeadp-conformance-fake-launcher-{}",
+        std::process::id()
+    ));
+    INIT.call_once(|| {
+        let _ = std::fs::remove_file(&path);
+        kubeadp_agent::core::spawn::write_executable_script(
+            &path,
+            r#"#!/bin/sh
+[ "${1:-}" = "sandbox-exec" ] || { echo "fake launcher: not sandbox-exec" >&2; exit 125; }
+shift
+policy=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --policy) policy="${2:-}"; shift 2 ;;
+    --) shift; break ;;
+    *) shift ;;
+  esac
+done
+if [ -z "$policy" ] || [ ! -r "$policy" ]; then
+  echo "fake launcher: policy file missing or unreadable" >&2
+  exit 125
+fi
+[ "$#" -gt 0 ] || { echo "fake launcher: no command" >&2; exit 126; }
+exec "$@"
+"#,
+        )
+        .unwrap();
+    });
+    path
+}
+
 /// A config with temp state/workspace roots and the fake harness binaries.
 /// The `state_root` must have its state store initialised, and the workspace
 /// root holds `<project>` + `.agent-repos`.
@@ -506,8 +556,12 @@ fn hermetic_config(root: TempDir, engine_name: &str) -> HermeticConfig {
         ..Default::default()
     };
     // The passthrough seam (default on under test-hooks) is explicitly kept
-    // on so the fake binaries launch unwrapped.
+    // on so the fake binaries launch unwrapped. Worker-side git in a job
+    // worktree is wrapped by the launcher the same way; point it at the fake
+    // launcher, which validates the policy file and plain-execs the git
+    // command (same seam, see fake_sandbox_launcher_path).
     testhook::set_sandbox_passthrough(true);
+    std::env::set_var("KUBEADP_SANDBOX_LAUNCHER", fake_sandbox_launcher_path());
     HermeticConfig {
         _root: root,
         state_root,
@@ -522,7 +576,11 @@ fn hermetic_app(cfg: &HermeticConfig) -> Router {
     let mut registry =
         kubeadp_agent::engine::AntigravityEngine::build_registry(Arc::new(cfg.config.clone()));
     registry.register(Arc::new(
-        kubeadp_agent::engine::claude_code::ClaudeCodeEngine::new(PathBuf::from("claude"), None),
+        kubeadp_agent::engine::claude_code::ClaudeCodeEngine::new(
+            cfg.config.claude_code_path.clone(),
+            None,
+        )
+        .with_config(Arc::new(cfg.config.clone())),
     ));
     registry.register(Arc::new(
         kubeadp_agent::engine::opencode::OpenCodeEngine::new(Arc::new(cfg.config.clone())),
@@ -583,9 +641,9 @@ async fn wait_status_done(app: &Router, job_id: &str, timeout: Duration) -> bool
 /// exercised by `job_control_surface_answers_usable_bodies` below.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn run_control_capabilities_dispatch() {
-    // A temp state root keeps the emulated compact's job-resolve step (and
-    // every other job-facing retry path) hermetic: it resolves against the
-    // fake run's state root, never the process HOME.
+    // A temp state root keeps the (native) compact path and every other
+    // job-facing retry path hermetic: they resolve against the fake run's
+    // state root, never the process HOME.
     let state_root_dir = TempDir::new().unwrap();
     let config = Arc::new(Config {
         state_root: state_root_dir.path().to_path_buf(),
@@ -649,10 +707,15 @@ async fn run_control_capabilities_dispatch() {
                             "engine {engine} interrupt must be a typed 404 (no real job row)"
                         );
                         assert_eq!(value["code"], "not_found", "engine {engine} interrupt");
-                    } else if key == "compact" && engine == "opencode" {
-                        // OpenCode's native compact of a fabricated job (no row)
-                        // answers a typed 404: a missing job is an error, not
-                        // "nothing to compact".
+                    } else if key == "compact"
+                        && (engine == "opencode"
+                            || engine == "claude-code"
+                            || engine == "antigravity")
+                    {
+                        // A NATIVE compact of a fabricated job (no row) answers
+                        // a typed 404: a missing job is an error, not "nothing
+                        // to compact". claude (native since this change) and
+                        // opencode both go through this branch.
                         assert_eq!(
                             status,
                             StatusCode::NOT_FOUND,
@@ -1244,6 +1307,7 @@ async fn dead_pid_job_returns_computed_self_terminated_in_get_and_list() {
         started_at: Some(chrono::Utc::now() - chrono::Duration::minutes(10)),
         hindsight_query: None,
         hindsight_turn_sync: None,
+        compact_before_retry: None,
         sandbox_info: None,
         engine: None,
         finished_at: None,
@@ -1298,10 +1362,9 @@ async fn dead_pid_job_returns_computed_self_terminated_in_get_and_list() {
 /// - `pause` (POST) -> 2xx `{data: {paused: ...}}` (per-run flag);
 /// - `message` (POST) -> 2xx `{data: {queued: true}}` (`a2a.send_message` is
 ///   emulated for both engines: no live PTY, so the message is queued);
-/// - `compact` (POST) -> 2xx `{data: {compacted: true}}` (the summary is
-///   written; the restart through `retry` is deferred because the fake
-///   harness captured no conversation id -- the emulation records the deferral
-///   note and still answers the usable body);
+/// - `compact` (POST) -> antigravity 2xx / claude & opencode 500 (see body):
+///   all three engines compact natively; the hermetic fakes answer per-engine
+///   as asserted in the body below;
 /// - `fork` (POST) -> 2xx `{data: {run_id}}` (a fresh run seeded from the
 ///   job's worktree is registered);
 /// - `revert` (POST, empty commit) -> 2xx `{data: {reverted: false}}` (no
@@ -1417,14 +1480,17 @@ async fn job_control_surface_answers_usable_bodies() {
         sm("message", s, &v);
         assert_eq!(v["data"]["queued"], true, "{engine_name}: {v}");
 
-        // compact: an ended opencode job is compacted by serving its
+        // compact an ended job. opencode is compacted by serving its
         // conversation (start `opencode serve`, compact, always stop the
-        // server). This black-box environment has no runnable `opencode serve`
+        // server); this black-box environment has no runnable `opencode serve`
         // binary, so the server cannot become ready and the compaction answers
         // the documented item-1 "server does not start" error (500 `internal`,
-        // never 501). The success path is covered by the serve module's unit
-        // tests against a canned server. antigravity and claude are still
-        // emulated -> 2xx compacted:true.
+        // never 501), with the success path covered by the serve module's unit
+        // tests against a canned server. claude is native too: the hermetic
+        // fake claude never emits a `compact_boundary`, so the compaction
+        // answers the honest "did not compact" internal error (500, never 501).
+        // antigravity is native as well; its hermetic fake confirms a
+        // compaction, so it -> 2xx compacted:true.
         let (s, v) = body_json(
             app.clone()
                 .oneshot(post_json(&format!("/api/v1/jobs/{job_id}/compact"), ""))
@@ -1440,6 +1506,15 @@ async fn job_control_surface_answers_usable_bodies() {
                         .as_str()
                         .is_some_and(|m| m.contains("opencode compaction failed")),
                 "opencode compact must answer the documented serve-start error: {s}: {v}"
+            );
+        } else if engine_name == "claude-code" {
+            assert!(
+                s == StatusCode::INTERNAL_SERVER_ERROR
+                    && v["code"] == "internal"
+                    && v["error"]
+                        .as_str()
+                        .is_some_and(|m| m.contains("did not compact")),
+                "claude compact must answer the honest native fail error: {s}: {v}"
             );
         } else {
             sm("compact", s, &v);
@@ -1556,7 +1631,7 @@ async fn capabilities_match_documented_tables() {
         ("interrupt", "emulated"),
         ("pause", "emulated"),
         ("fork", "emulated"),
-        ("compact", "emulated"),
+        ("compact", "native"),
         ("revert", "emulated"),
         ("todo", "emulated"),
         ("workspace.*", "native"),
@@ -1580,7 +1655,7 @@ async fn capabilities_match_documented_tables() {
         ("interrupt", "emulated"),
         ("pause", "emulated"),
         ("fork", "emulated"),
-        ("compact", "emulated"),
+        ("compact", "native"),
         ("revert", "emulated"),
         ("todo", "emulated"),
         ("workspace.*", "native"),
@@ -2010,7 +2085,8 @@ async fn engine_native_endpoints_run_only_the_target_engine_binary() {
             kubeadp_agent::engine::claude_code::ClaudeCodeEngine::new(
                 config.claude_code_path.clone(),
                 None,
-            ),
+            )
+            .with_config(Arc::clone(&config)),
         ));
         registry.register(Arc::new(
             kubeadp_agent::engine::opencode::OpenCodeEngine::new(Arc::clone(&config)),
@@ -2503,12 +2579,12 @@ const WORKER_ROUTE_CASES: &[(&str, &str, &str, &str)] = &[
         "/api/v1/sessions/sess56/log",
         "tests/orchestrate/run-tests.sh",
     ),
-    ("POST", "/api/v1/auth", "/auth\"", "tests/cli/worker-cli.sh"),
+    ("POST", "/api/v1/auth", "/auth\"", "tests/cli/worker_cli.py"),
     (
         "POST",
         "/api/v1/auth/cancel",
         "/auth/cancel",
-        "tests/cli/worker-cli.sh",
+        "tests/cli/worker_cli.py",
     ),
     (
         "POST",
@@ -2551,7 +2627,7 @@ const WORKER_ROUTE_CASES: &[(&str, &str, &str, &str)] = &[
         "POST",
         "/api/v1/jobs/repair",
         "/jobs/repair",
-        "tests/cli/worker-cli.sh",
+        "tests/cli/worker_cli.py",
     ),
     (
         "POST",

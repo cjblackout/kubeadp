@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from '../../test/utils';
@@ -54,6 +54,10 @@ function StoredWrapper() {
 }
 
 describe('JobOptionsForm', () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
   it('disables the project picker until an agent is selected', async () => {
     const user = userEvent.setup();
     renderWithProviders(<Wrapper />);
@@ -121,5 +125,33 @@ describe('Job round-trip (stored spec -> form -> patch)', () => {
     };
     const built = { ...STORED_JOB_SPEC, ...jobOptionsToRequest(opts) };
     expect(specPatch(STORED_JOB_SPEC, built)).toEqual({ model: 'gemini-2.0-flash' });
+  });
+});
+
+describe('Job compaction (compact before retry)', () => {
+  it('round-trips an explicit On and Off to the request payload', () => {
+    let req = jobOptionsToRequest({ ...emptyJobOptions, compactBeforeRetry: 'true' });
+    expect((req as { compaction?: { beforeRetry?: boolean } }).compaction).toEqual({
+      beforeRetry: true,
+    });
+    req = jobOptionsToRequest({ ...emptyJobOptions, compactBeforeRetry: 'false' });
+    expect((req as { compaction?: { beforeRetry?: boolean } }).compaction).toEqual({
+      beforeRetry: false,
+    });
+  });
+
+  it('omits compaction when left inherited (Inherited)', () => {
+    const req = jobOptionsToRequest({ ...emptyJobOptions, compactBeforeRetry: '' });
+    expect((req as { compaction?: { beforeRetry?: boolean } }).compaction).toBeUndefined();
+  });
+
+  it('reads the stored beforeRetry value back into the tri-state', () => {
+    expect(jobOptionsFromSpec({ compaction: { beforeRetry: true } }).compactBeforeRetry).toBe(
+      'true',
+    );
+    expect(jobOptionsFromSpec({ compaction: { beforeRetry: false } }).compactBeforeRetry).toBe(
+      'false',
+    );
+    expect(jobOptionsFromSpec({}).compactBeforeRetry).toBe('');
   });
 });
