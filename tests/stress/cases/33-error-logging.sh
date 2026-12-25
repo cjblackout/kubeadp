@@ -89,9 +89,11 @@ case_errorlogging_03_quota_unreachable_is_degraded() {
   trap cleanup_run RETURN
   cleanup_k8s jobs.kubeadp.io stress-log-quota-job "$STRESS_NS"
   cleanup_k8s agents.kubeadp.io stress-log-quota "$STRESS_NS"
-  _q_agent_url stress-log-quota Audit "http://127.0.0.1:1/v1"
+  _q_standins || return 1
+  cleanup_k8s configmap stress-quota-standins "$STRESS_NS"
+  _q_standin_agent stress-log-quota Audit dead || return 1
   require_agent_ready "stress-log-quota" || return 1
-  _q_job stress-log-quota-job stress-log-quota "say hello"
+  _q_job stress-log-quota-job stress-log-quota "say hello" "" sonnet
   wait_job_phase stress-log-quota-job Completed 240 || return 1
 
   local line
@@ -180,10 +182,12 @@ case_errorlogging_06_wrong_provider_key_is_degraded() {
   trap cleanup_run RETURN
   cleanup_k8s jobs.kubeadp.io stress-log-key-job "$STRESS_NS"
   cleanup_k8s agents.kubeadp.io stress-log-key "$STRESS_NS"
-  # A live but wrong provider endpoint: the quota read is refused by the peer.
-  _q_agent_url stress-log-key Audit "http://127.0.0.1:1/v1"
+  # The program names the refused key instead of the usage windows.
+  _q_standins || return 1
+  cleanup_k8s configmap stress-quota-standins "$STRESS_NS"
+  _q_standin_agent stress-log-key Audit refused || return 1
   require_agent_ready "stress-log-key" || return 1
-  _q_job stress-log-key-job stress-log-key "error logging: wrong provider key"
+  _q_job stress-log-key-job stress-log-key "error logging: wrong provider key" "" sonnet
   wait_job_phase stress-log-key-job Completed 240 || return 1
 
   local line
