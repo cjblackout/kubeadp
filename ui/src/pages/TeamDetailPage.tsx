@@ -101,8 +101,6 @@ function TeamDetailPage() {
   }
 
   const sessionHosts = team.members.filter((m) => m.hosts?.includes('sessions'));
-  const jobHosts = team.members.filter((m) => m.hosts?.includes('jobs'));
-  void jobHosts;
   const effectiveSpec = team.spec;
 
   return (
@@ -275,7 +273,7 @@ function TeamDetailPage() {
                             Name
                           </th>
                           <th className="px-5 py-3 text-left text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider">
-                            Role
+                            Hosts
                           </th>
                           <th className="px-5 py-3 text-left text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider">
                             Status

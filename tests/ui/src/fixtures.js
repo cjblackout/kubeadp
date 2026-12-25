@@ -10,8 +10,8 @@
 
 // Reading one agent or template also returns its stored spec.
 function withSpec(item) {
-  const { role, engine, profile, workspaceDir, teamRef, projects, worker } = item;
-  return { ...item, spec: { role, engine, profile, workspaceDir, teamRef, projects, worker, ...item.spec } };
+  const { hosts, engine, profile, workspaceDir, teamRef, projects, worker } = item;
+  return { ...item, spec: { hosts, engine, profile, workspaceDir, teamRef, projects, worker, ...item.spec } };
 }
 
 // Provider quota (QuotaV2) snapshot whose windows have already been reset.
@@ -45,7 +45,7 @@ function createFixtures() {
     {
       name: 'worker-opencode',
       namespace: 'kubeadp-stress',
-      role: 'worker',
+      hosts: ['jobs'],
       engine: 'opencode',
       profile: 'general',
       workspaceDir: '/workspace',
@@ -79,7 +79,7 @@ function createFixtures() {
     {
       name: 'worker-claude',
       namespace: 'kubeadp-stress',
-      role: 'worker',
+      hosts: ['jobs'],
       engine: 'claude-code',
       profile: 'general',
       workspaceDir: '/workspace',
@@ -106,7 +106,7 @@ function createFixtures() {
     {
       name: 'orch-antigravity',
       namespace: 'kubeadp-stress',
-      role: 'orchestrator',
+      hosts: ['sessions'],
       engine: 'antigravity',
       teamRef: { name: 'core-team' },
       profile: 'orchestrator',
@@ -140,7 +140,7 @@ function createFixtures() {
     {
       name: 'stress-worker-opencode',
       namespace: 'kubeadp-stress',
-      role: 'worker',
+      hosts: ['jobs'],
       engine: 'opencode',
       profile: 'general',
       workspaceDir: '/workspace',
@@ -167,7 +167,7 @@ function createFixtures() {
     {
       name: 'stress-worker-claude-code',
       namespace: 'kubeadp-stress',
-      role: 'worker',
+      hosts: ['jobs'],
       engine: 'claude-code',
       profile: 'general',
       workspaceDir: '/workspace',
@@ -194,7 +194,7 @@ function createFixtures() {
     {
       name: 'stress-worker-antigravity',
       namespace: 'kubeadp-stress',
-      role: 'worker',
+      hosts: ['jobs'],
       engine: 'antigravity',
       profile: 'general',
       workspaceDir: '/workspace',
@@ -282,7 +282,7 @@ function createFixtures() {
     {
       name: 'tpl-default',
       namespace: 'default',
-      role: 'worker',
+      hosts: ['jobs'],
       engine: 'opencode',
       workspaceDir: '/workspace',
       maxConcurrentJobs: 2,
@@ -377,7 +377,7 @@ function createFixtures() {
       members: [
         {
           name: 'orch-antigravity',
-          role: 'orchestrator',
+          hosts: ['sessions'],
           ready: true,
           suspended: false,
           activeJobs: 1,
@@ -385,8 +385,8 @@ function createFixtures() {
             { name: 'session-orch-01', phase: 'Running', engine: 'antigravity', restarts: 0, jobs: [{ name: 'job-running-01', state: 'running' }] },
           ],
         },
-        { name: 'worker-opencode', role: 'worker', ready: true, suspended: false, activeJobs: 1 },
-        { name: 'worker-claude', role: 'worker', ready: true, suspended: false, activeJobs: 0 },
+        { name: 'worker-opencode', hosts: ['jobs'], ready: true, suspended: false, activeJobs: 1 },
+        { name: 'worker-claude', hosts: ['jobs'], ready: true, suspended: false, activeJobs: 0 },
       ],
       jobs: { running: 1, queued: 0 },
     },
