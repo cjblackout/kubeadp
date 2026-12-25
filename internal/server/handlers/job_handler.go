@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -79,11 +80,10 @@ func (h *JobHandler) ResolveMeshRun(ctx context.Context, token string) (*a2a.Pri
 	if h.a2aStore == nil || h.clientset == nil {
 		return nil, 0, nil
 	}
-	bundle, _, _, err := h.a2aStore.Snapshot(ctx, h.a2aReader, time.Now())
-	if err != nil {
-		return nil, 0, err
-	}
-	return resolveMeshRun(ctx, h.defaultClient, h.clientset, bundle, token)
+	return resolveMeshRun(ctx, h.defaultClient, h.clientset, func(ctx context.Context) (*a2a.PolicyBundle, error) {
+		bundle, _, _, err := h.a2aStore.Snapshot(ctx, h.a2aReader, time.Now())
+		return bundle, err
+	}, token)
 }
 
 func (h *JobHandler) getClient(ctx context.Context) client.Client {
@@ -189,6 +189,14 @@ func (h *JobHandler) Create(w http.ResponseWriter, r *http.Request) {
 	namespace := chi.URLParam(r, "namespace")
 	ctx := r.Context()
 	k8sClient := h.getClient(ctx)
+	readClient := k8sClient
+	if run, isRun := meshRunFromContext(ctx); isRun {
+		if namespace != run.Namespace {
+			writeJSONError(w, http.StatusForbidden, "Forbidden: a run can only start jobs in its own namespace")
+			return
+		}
+		readClient = h.defaultClient
+	}
 
 	var req types.CreateJobRequest
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20) // 1 MiB limit
@@ -236,7 +244,7 @@ func (h *JobHandler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var agent kubeadpv1alpha1.Agent
-	if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: req.AgentRef.Name}, &agent); err != nil {
+	if err := readClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: req.AgentRef.Name}, &agent); err != nil {
 		if !apierrors.IsNotFound(err) {
 			writeK8sError(w, "Failed to get agent", err)
 			return
@@ -267,7 +275,7 @@ func (h *JobHandler) Create(w http.ResponseWriter, r *http.Request) {
 	// A Job runs in a Project attached to its Agent. Without one the create is
 	// refused (the controller would otherwise fail the Job on submission); a
 	// repository must belong to that Project.
-	if !resolveRequestedProject(ctx, k8sClient, w, &agent, namespace, req.Project, req.Repository) {
+	if !resolveRequestedProject(ctx, readClient, w, &agent, namespace, req.Project, req.Repository) {
 		return
 	}
 
@@ -298,6 +306,9 @@ func (h *JobHandler) Create(w http.ResponseWriter, r *http.Request) {
 	// token, not by a user's Kubernetes RBAC. The starter is recorded in the
 	// origin labels and is never taken from the request body.
 	if run, ok := meshRunFromContext(ctx); ok {
+		if !checkRunJobOptions(ctx, readClient, w, run, &req) {
+			return
+		}
 		if !h.authorizeRunJobStart(ctx, w, run, namespace, req.AgentRef.Name) {
 			return
 		}
@@ -765,6 +776,98 @@ func applyJobOptions(spec *kubeadpv1alpha1.JobSpec, o types.JobStartOptions) err
 		spec.FromPatch = fp
 	}
 	return nil
+}
+
+// checkRunJobOptions refuses options that would let an untrusted run leave its
+// sandbox or read resources outside what its own starter was allowed.
+//
+// Fields a run may set freely: name, displayName, description, agentRef,
+// timeout, project, repository, gitRef, model, effort, plan, printTimeout,
+// hindsight, maxRuntime, stallPolicy, contexts, inline fromPatch.text, access
+// (checked by Kubernetes access-policy under the impersonated run account), and
+// annotations (origin labels are overwritten; quota-override is checked by
+// Kubernetes admission policy under the impersonated run account).
+//
+// Restricted fields (refused with 403 unless the starter had the same):
+//   - sandbox: false
+//   - addDirs
+//   - fromWorktree
+//   - proxy
+//   - fromPatch.configMapKeyRef
+func checkRunJobOptions(ctx context.Context, readClient client.Client, w http.ResponseWriter, run *a2a.Principal, req *types.CreateJobRequest) bool {
+	wantsSandboxOff := req.Sandbox != nil && !*req.Sandbox
+	wantsAddDirs := len(req.AddDirs) > 0
+	wantsWorktree := req.FromWorktree != ""
+	wantsProxy := req.Proxy != ""
+	wantsPatchCM := req.FromPatch != nil && req.FromPatch.ConfigMapKeyRef != nil
+
+	if !wantsSandboxOff && !wantsAddDirs && !wantsWorktree && !wantsProxy && !wantsPatchCM {
+		return true
+	}
+
+	var starterJob *kubeadpv1alpha1.Job
+	var starterSession *kubeadpv1alpha1.AgentSession
+	switch run.Kind {
+	case a2a.PrincipalKindJob:
+		var j kubeadpv1alpha1.Job
+		if err := readClient.Get(ctx, client.ObjectKey{Namespace: run.Namespace, Name: run.Name}, &j); err != nil {
+			writeJSONError(w, http.StatusForbidden, "Forbidden: cannot verify starter job options")
+			return false
+		}
+		starterJob = &j
+	case a2a.PrincipalKindSession:
+		var s kubeadpv1alpha1.AgentSession
+		if err := readClient.Get(ctx, client.ObjectKey{Namespace: run.Namespace, Name: run.Name}, &s); err != nil {
+			writeJSONError(w, http.StatusForbidden, "Forbidden: cannot verify starter session options")
+			return false
+		}
+		starterSession = &s
+	}
+
+	if wantsSandboxOff {
+		allowed := (starterJob != nil && starterJob.Spec.Sandbox != nil && !*starterJob.Spec.Sandbox) ||
+			(starterSession != nil && starterSession.Spec.Sandbox != nil && !*starterSession.Spec.Sandbox)
+		if !allowed {
+			writeJSONError(w, http.StatusForbidden, "Forbidden: a run cannot disable the sandbox")
+			return false
+		}
+	}
+	if wantsAddDirs {
+		if starterJob == nil {
+			writeJSONError(w, http.StatusForbidden, "Forbidden: a run cannot set addDirs")
+			return false
+		}
+		for _, dir := range req.AddDirs {
+			if !slices.Contains(starterJob.Spec.AddDirs, dir) {
+				writeJSONError(w, http.StatusForbidden, "Forbidden: a run cannot add directories outside its own allowed addDirs")
+				return false
+			}
+		}
+	}
+	if wantsWorktree {
+		if starterJob == nil || starterJob.Spec.FromWorktree != req.FromWorktree {
+			writeJSONError(w, http.StatusForbidden, "Forbidden: a run cannot start a job from another worktree")
+			return false
+		}
+	}
+	if wantsProxy {
+		if starterJob == nil || starterJob.Spec.Proxy != req.Proxy {
+			writeJSONError(w, http.StatusForbidden, "Forbidden: a run cannot override proxy")
+			return false
+		}
+	}
+	if wantsPatchCM {
+		same := starterJob != nil &&
+			starterJob.Spec.FromPatch != nil &&
+			starterJob.Spec.FromPatch.ConfigMapKeyRef != nil &&
+			starterJob.Spec.FromPatch.ConfigMapKeyRef.Name == req.FromPatch.ConfigMapKeyRef.Name &&
+			starterJob.Spec.FromPatch.ConfigMapKeyRef.Key == req.FromPatch.ConfigMapKeyRef.Key
+		if !same {
+			writeJSONError(w, http.StatusForbidden, "Forbidden: a run cannot reference a ConfigMap patch its starter did not have")
+			return false
+		}
+	}
+	return true
 }
 
 // authorizeRunJobStart checks that a run may start a job on the named Agent:

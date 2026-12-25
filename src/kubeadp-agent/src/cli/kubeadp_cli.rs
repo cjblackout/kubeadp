@@ -820,12 +820,7 @@ impl KubeadpCli {
                 command: QuotaCommand::Refresh { agent },
             } => {
                 if let Some(remote_url) = self.global_opts.remote.as_deref() {
-                    let tok = self
-                        .token
-                        .clone()
-                        .or_else(|| std::env::var("AGENT_RUN_API_TOKEN").ok())
-                        .or_else(|| std::env::var("KUBEADP_API_TOKEN").ok());
-                    let client = ClusterClient::new(remote_url, tok, None)?;
+                    let client = ClusterClient::new(remote_url, self.token.clone(), None)?;
                     let v = client.post_json("/api/v1/quota/refresh", None)?;
                     println!("{}", serde_json::to_string_pretty(&v)?);
                     return Ok(());
@@ -1095,8 +1090,9 @@ fn dispatch_worker_via_operator(
             }
             JobCommand::Start(args) => {
                 let cwd = std::env::current_dir()?;
-                let body = crate::cli::client::start_body(&args, &cwd)?;
-                let v = client.post_json(&format!("{}/jobs", base), Some(&body))?;
+                let body = operator_start_job_body(agent, &args, &cwd)?;
+                let v =
+                    client.post_json(&format!("/api/v1/namespaces/{}/jobs", ns), Some(&body))?;
                 println!("{}", serde_json::to_string_pretty(&v)?);
             }
             _ => {
@@ -1108,6 +1104,64 @@ fn dispatch_worker_via_operator(
         _ => unreachable!(),
     }
     Ok(())
+}
+
+/// Converts CLI `StartArgs` (resolved against `caller_cwd`) into the operator
+/// server's `CreateJobRequest` JSON for `POST /api/v1/namespaces/{ns}/jobs`.
+/// Reuses `client::start_body` for `@file` prompt and `--from-patch` file
+/// resolution so both paths share identical local input handling.
+fn operator_start_job_body(
+    agent: &str,
+    args: &crate::core::args::StartArgs,
+    caller_cwd: &std::path::Path,
+) -> anyhow::Result<serde_json::Value> {
+    let worker = crate::cli::client::start_body(args, caller_cwd)?;
+    let mut out = serde_json::json!({
+        "agentRef": { "name": agent },
+        "project": worker.get("project").cloned().unwrap_or_default(),
+        "description": worker.get("prompt").cloned().unwrap_or_default(),
+    });
+    let dst = out.as_object_mut().expect("object literal");
+    if let Some(true) = worker.get("sandbox").and_then(|v| v.as_bool()) {
+        dst.insert("sandbox".to_string(), serde_json::json!(true));
+    }
+    if let Some(true) = worker.get("plan").and_then(|v| v.as_bool()) {
+        dst.insert("plan".to_string(), serde_json::json!(true));
+    }
+    for (src_key, dst_key) in [
+        ("git_ref", "gitRef"),
+        ("model", "model"),
+        ("effort", "effort"),
+        ("add_dirs", "addDirs"),
+        ("print_timeout", "printTimeout"),
+        ("max_runtime", "maxRuntime"),
+        ("proxy", "proxy"),
+        ("from_worktree", "fromWorktree"),
+    ] {
+        if let Some(v) = worker.get(src_key) {
+            dst.insert(dst_key.to_string(), v.clone());
+        }
+    }
+    if let Some(patch_text) = worker.get("from_patch_content") {
+        dst.insert(
+            "fromPatch".to_string(),
+            serde_json::json!({ "text": patch_text }),
+        );
+    }
+    let mut hs = serde_json::Map::new();
+    if let Some(v) = worker.get("hindsight").and_then(|v| v.as_str()) {
+        hs.insert("enabled".to_string(), serde_json::json!(v == "on"));
+    }
+    if let Some(v) = worker.get("hindsight_query") {
+        hs.insert("query".to_string(), v.clone());
+    }
+    if let Some(v) = worker.get("hindsight_turn_sync") {
+        hs.insert("turnSync".to_string(), v.clone());
+    }
+    if !hs.is_empty() {
+        dst.insert("hindsight".to_string(), serde_json::Value::Object(hs));
+    }
+    Ok(out)
 }
 
 /// Emit static shell completion scripts (no external completion-generator
@@ -1786,5 +1840,41 @@ mod a2a_cli_tests {
                 command: A2aCommand::Audit { limit: 50, .. }
             }
         ));
+    }
+
+    #[test]
+    fn operator_start_job_body_maps_to_create_job_request() {
+        let parsed = KubeadpCli::try_parse_from([
+            "kubeadp-cli",
+            "--agent",
+            "worker-a",
+            "job",
+            "start",
+            "my-proj",
+            "do the task",
+            "--ref",
+            "main",
+            "--plan",
+            "--model",
+            "m1",
+        ])
+        .unwrap();
+        let TopCommand::Job { command } = parsed.command else {
+            panic!("expected Job command");
+        };
+        let JobCommand::Start(args) = *command else {
+            panic!("expected JobCommand::Start");
+        };
+        let body = operator_start_job_body("worker-a", &args, std::path::Path::new(".")).unwrap();
+        assert_eq!(body["agentRef"]["name"], "worker-a");
+        assert_eq!(body["project"], "my-proj");
+        assert_eq!(body["description"], "do the task");
+        assert_eq!(body["gitRef"], "main");
+        assert_eq!(body["plan"], true);
+        assert_eq!(body["model"], "m1");
+        assert!(
+            body.get("sandbox").is_none(),
+            "unset --sandbox must not send sandbox: false"
+        );
     }
 }

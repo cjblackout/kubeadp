@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	authv1 "k8s.io/api/authentication/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -120,13 +121,21 @@ func sessionRunPrincipal() *a2a.Principal {
 	}
 }
 
-func doRunCreate(t *testing.T, h *JobHandler, principal *a2a.Principal, body string) *httptest.ResponseRecorder {
+func doRunCreateInNamespace(t *testing.T, h *JobHandler, namespace string, principal *a2a.Principal, body string) *httptest.ResponseRecorder {
 	t.Helper()
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/namespaces/ns/jobs/", strings.NewReader(body))
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/namespaces/"+namespace+"/jobs/", strings.NewReader(body))
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("namespace", namespace)
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
 	req = req.WithContext(WithMeshRun(req.Context(), principal))
 	rr := httptest.NewRecorder()
 	h.Create(rr, req)
 	return rr
+}
+
+func doRunCreate(t *testing.T, h *JobHandler, principal *a2a.Principal, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	return doRunCreateInNamespace(t, h, "ns", principal, body)
 }
 
 func createdJobs(t *testing.T, cr client.Client) []kubeadpv1alpha1.Job {
@@ -247,11 +256,10 @@ func TestResolveMeshRun_ReturnsSessionPrincipal(t *testing.T) {
 	})
 
 	store := a2a.NewBundleStore()
-	bundle, _, _, err := store.Snapshot(context.Background(), cr, time.Now())
-	if err != nil {
-		t.Fatalf("snapshot: %v", err)
-	}
-	p, status, err := resolveMeshRun(context.Background(), cr, cs, bundle, "mesh-token")
+	p, status, err := resolveMeshRun(context.Background(), cr, cs, func(ctx context.Context) (*a2a.PolicyBundle, error) {
+		bundle, _, _, err := store.Snapshot(ctx, cr, time.Now())
+		return bundle, err
+	}, "mesh-token")
 	if err != nil {
 		t.Fatalf("resolveMeshRun: %v", err)
 	}
@@ -260,5 +268,71 @@ func TestResolveMeshRun_ReturnsSessionPrincipal(t *testing.T) {
 	}
 	if p == nil || p.Kind != a2a.PrincipalKindSession || p.Name != "sess" || p.Agent != "orch" {
 		t.Fatalf("principal = %+v, want session sess on orch", p)
+	}
+}
+
+func TestResolveMeshRun_BrokenPolicyStoreAllowsUserToken(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
+	cr := ctrlfake.NewClientBuilder().WithScheme(scheme).Build()
+
+	cs := fake.NewSimpleClientset()
+	cs.PrependReactor("create", "tokenreviews", func(action kubetesting.Action) (bool, runtime.Object, error) {
+		tr := action.(kubetesting.CreateAction).GetObject().(*authv1.TokenReview).DeepCopy()
+		// A regular user token fails the mesh-audience TokenReview.
+		tr.Status = authv1.TokenReviewStatus{Authenticated: false}
+		return true, tr, nil
+	})
+
+	snapshotCalled := false
+	p, status, err := resolveMeshRun(context.Background(), cr, cs, func(ctx context.Context) (*a2a.PolicyBundle, error) {
+		snapshotCalled = true
+		return nil, context.DeadlineExceeded
+	}, "user-token")
+	if err != nil {
+		t.Fatalf("resolveMeshRun returned error for user token with broken policy store: %v", err)
+	}
+	if status != 0 || p != nil {
+		t.Fatalf("got (%+v, %d), want (nil, 0)", p, status)
+	}
+	if snapshotCalled {
+		t.Fatal("policy snapshot must not be loaded for a non-mesh token")
+	}
+}
+
+func TestCreate_BySession_OtherNamespaceDenied(t *testing.T) {
+	h, cr := newRunStartFixture(t, true, true)
+	rr := doRunCreateInNamespace(t, h, "other-ns", sessionRunPrincipal(), `{"description":"d","project":"default","agentRef":{"name":"worker"}}`)
+	if rr.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403; body = %s", rr.Code, rr.Body.String())
+	}
+	if n := len(createdJobs(t, cr)); n != 0 {
+		t.Fatalf("created %d jobs, want 0", n)
+	}
+}
+
+func TestCreate_BySession_RestrictedOptionsDenied(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+	}{
+		{"sandbox off", `{"description":"d","project":"default","agentRef":{"name":"worker"},"sandbox":false}`},
+		{"addDirs", `{"description":"d","project":"default","agentRef":{"name":"worker"},"addDirs":["/etc"]}`},
+		{"fromWorktree", `{"description":"d","project":"default","agentRef":{"name":"worker"},"fromWorktree":"other-wt"}`},
+		{"proxy", `{"description":"d","project":"default","agentRef":{"name":"worker"},"proxy":"http://proxy.example.org:8080"}`},
+		{"fromPatch configMapKeyRef", `{"description":"d","project":"default","agentRef":{"name":"worker"},"fromPatch":{"configMapKeyRef":{"name":"secret-cm","key":"p"}}}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h, cr := newRunStartFixture(t, true, true)
+			rr := doRunCreate(t, h, sessionRunPrincipal(), tc.body)
+			if rr.Code != http.StatusForbidden {
+				t.Fatalf("status = %d, want 403; body = %s", rr.Code, rr.Body.String())
+			}
+			if n := len(createdJobs(t, cr)); n != 0 {
+				t.Fatalf("created %d jobs, want 0", n)
+			}
+		})
 	}
 }

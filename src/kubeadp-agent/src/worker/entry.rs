@@ -530,33 +530,30 @@ pub async fn run() -> Result<()> {
 
     let mut server_tasks = Vec::new();
     for listener in listeners {
-        server_tasks.push(tokio::spawn({
-            let app = app.clone();
-            async move {
-                axum::serve(listener, app)
-                    .with_graceful_shutdown(async {
-                        #[cfg(unix)]
-                        {
-                            use tokio::signal::unix::{signal, SignalKind};
-                            let mut sigterm = signal(SignalKind::terminate())
-                                .expect("failed to register SIGTERM handler");
-                            tokio::select! {
-                                _ = sigterm.recv() => {}
-                                _ = tokio::signal::ctrl_c() => {}
-                            }
+        let app = app.clone();
+        server_tasks.push(async move {
+            axum::serve(listener, app)
+                .with_graceful_shutdown(async {
+                    #[cfg(unix)]
+                    {
+                        use tokio::signal::unix::{signal, SignalKind};
+                        let mut sigterm = signal(SignalKind::terminate())
+                            .expect("failed to register SIGTERM handler");
+                        tokio::select! {
+                            _ = sigterm.recv() => {}
+                            _ = tokio::signal::ctrl_c() => {}
                         }
-                        #[cfg(not(unix))]
-                        {
-                            let _ = tokio::signal::ctrl_c().await;
-                        }
-                    })
-                    .await
-            }
-        }));
+                    }
+                    #[cfg(not(unix))]
+                    {
+                        let _ = tokio::signal::ctrl_c().await;
+                    }
+                })
+                .await
+                .context("worker HTTP server error")
+        });
     }
-    for task in server_tasks {
-        task.await.context("worker server task panicked")??;
-    }
+    crate::server::bind::run_join_set(server_tasks).await?;
 
     if let Some(handle) = supervisor_handle {
         handle.abort();

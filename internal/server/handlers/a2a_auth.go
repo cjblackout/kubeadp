@@ -189,8 +189,8 @@ func meshRunFromContext(ctx context.Context) (*a2a.Principal, bool) {
 //     written);
 //   - (nil, 0, nil) — not a usable mesh credential; the caller falls through;
 //   - (nil-or-principal, 0, err) — a Kubernetes API failure.
-func resolveMeshRun(ctx context.Context, k8sClient client.Client, clientset kubernetes.Interface, bundle *a2a.PolicyBundle, token string) (*a2a.Principal, int, error) {
-	if token == "" || bundle == nil {
+func resolveMeshRun(ctx context.Context, k8sClient client.Client, clientset kubernetes.Interface, loadBundle func(context.Context) (*a2a.PolicyBundle, error), token string) (*a2a.Principal, int, error) {
+	if token == "" || loadBundle == nil {
 		return nil, 0, nil
 	}
 
@@ -234,6 +234,17 @@ func resolveMeshRun(ctx context.Context, k8sClient client.Client, clientset kube
 	}
 	if podUID != "" && string(pod.UID) != podUID {
 		return forbidden()
+	}
+
+	// Load the compiled policy bundle only after the token is confirmed to be a
+	// valid pod-bound kubeadp-mesh credential, so a broken policy store does not
+	// block regular user requests.
+	bundle, err := loadBundle(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+	if bundle == nil {
+		return nil, 0, nil
 	}
 
 	// The subject -> principal mapping is authoritative for which runs exist.

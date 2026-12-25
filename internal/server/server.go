@@ -467,6 +467,19 @@ func (s *Server) setupRoutes() *chi.Mux {
 	a2aPolicyHandler := handlers.NewA2APolicyHandler(a2aListReader, s.k8sClient, s.clientset, authConfig, a2aStore)
 	r.Get("/api/v1/a2a/v1/policy", a2aPolicyHandler.GetPolicy)
 
+	// Single concurrency limiter shared by the /api/v1 group and the
+	// self-authenticating job-create route so both count into the same limit.
+	var apiThrottle func(http.Handler) http.Handler
+	if s.opts.APIRateLimit > 0 {
+		apiThrottle = chimiddleware.Throttle(s.opts.APIRateLimit)
+	}
+	withAPIThrottle := func(h http.HandlerFunc) http.Handler {
+		if apiThrottle != nil {
+			return apiThrottle(h)
+		}
+		return h
+	}
+
 	// Job creation is self-authenticating like the A2A routes: a run (a session
 	// or a job) starts a job through the operator by presenting its own
 	// kubeadp-mesh ServiceAccount token, which the regular /api/v1 user-auth
@@ -474,19 +487,20 @@ func (s *Server) setupRoutes() *chi.Mux {
 	// policy and, for a run, the run's own create-jobs right; for a user, the
 	// regular RBAC chain) and records the starter in the origin labels. Mounted
 	// at the top level, this route wins over the /api/v1 subrouter the same way
-	// the other self-authenticating A2A routes do.
+	// the other self-authenticating A2A routes do, while sharing apiThrottle.
 	jobHandler := handlers.NewJobHandlerWithClusterDomain(s.k8sClient, s.clusterDomain)
 	jobHandler.WithMesh(s.clientset, a2aStore, a2aListReader)
 	// Registered with and without a trailing slash: the historical route served
 	// both forms (the jobs were POSTed to /jobs by the CLI and the console).
-	r.Post("/api/v1/namespaces/{namespace}/jobs/", s.runAwareJobCreate(jobHandler, authConfig))
-	r.Post("/api/v1/namespaces/{namespace}/jobs", s.runAwareJobCreate(jobHandler, authConfig))
+	createHandler := withAPIThrottle(s.runAwareJobCreate(jobHandler, authConfig))
+	r.Method(http.MethodPost, "/api/v1/namespaces/{namespace}/jobs/", createHandler)
+	r.Method(http.MethodPost, "/api/v1/namespaces/{namespace}/jobs", createHandler)
 
 	// API routes
 	r.Route("/api/v1", func(r chi.Router) {
 		// Add rate limiting if configured
-		if s.opts.APIRateLimit > 0 {
-			r.Use(chimiddleware.Throttle(s.opts.APIRateLimit))
+		if apiThrottle != nil {
+			r.Use(apiThrottle)
 		}
 
 		// Add authentication middleware for API routes
@@ -824,6 +838,42 @@ func writeHealthJSON(w http.ResponseWriter, status int, data servertypes.HealthR
 // shareRequestsPerMinute limits the requests of one client to the share routes.
 const shareRequestsPerMinute = 60
 
+// buildImpersonatedClients creates a controller-runtime client and clientset
+// that impersonate the given identity, sharing the server's REST mapper so API
+// resource discovery runs once instead of on every request.
+func (s *Server) buildImpersonatedClients(userName, uid string, groups []string) (client.Client, kubernetes.Interface, error) {
+	impersonatedConfig := rest.CopyConfig(s.restConfig)
+	impersonatedConfig.Impersonate = rest.ImpersonationConfig{
+		UserName: userName,
+		UID:      uid,
+		Groups:   groups,
+	}
+
+	s.restMapperOnce.Do(func() {
+		httpClient, cerr := rest.HTTPClientFor(s.restConfig)
+		if cerr != nil {
+			s.restMapperErr = cerr
+			return
+		}
+		s.restMapper, s.restMapperErr = apiutil.NewDynamicRESTMapper(s.restConfig, httpClient)
+	})
+	if s.restMapperErr != nil {
+		return nil, nil, fmt.Errorf("create REST mapper: %w", s.restMapperErr)
+	}
+
+	impersonatedClient, err := client.New(impersonatedConfig, client.Options{Scheme: scheme, Mapper: s.restMapper})
+	if err != nil {
+		return nil, nil, fmt.Errorf("create impersonated client: %w", err)
+	}
+
+	impersonatedClientset, err := kubernetes.NewForConfig(impersonatedConfig)
+	if err != nil {
+		return nil, nil, fmt.Errorf("create impersonated clientset: %w", err)
+	}
+
+	return impersonatedClient, impersonatedClientset, nil
+}
+
 // impersonationMiddleware creates an impersonated client based on user info
 func (s *Server) impersonationMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -837,45 +887,9 @@ func (s *Server) impersonationMiddleware(next http.Handler) http.Handler {
 			return
 		}
 
-		// Create impersonated config
-		impersonatedConfig := rest.CopyConfig(s.restConfig)
-		impersonatedConfig.Impersonate = rest.ImpersonationConfig{
-			UserName: userInfo.Username,
-			UID:      userInfo.UID,
-			Groups:   userInfo.Groups,
-		}
-
-		// The REST mapper is created once and shared by every impersonated
-		// client. Building a controller-runtime client with an empty mapper
-		// would trigger a fresh discovery round-trip on that client's first
-		// typed call, so a new client per request would rediscover the API
-		// resource table over and over. Sharing one mapper avoids that.
-		s.restMapperOnce.Do(func() {
-			httpClient, cerr := rest.HTTPClientFor(s.restConfig)
-			if cerr != nil {
-				s.restMapperErr = cerr
-				return
-			}
-			s.restMapper, s.restMapperErr = apiutil.NewDynamicRESTMapper(s.restConfig, httpClient)
-		})
-		if s.restMapperErr != nil {
-			log.Error(s.restMapperErr, "Failed to create REST mapper", "user", userInfo.Username)
-			http.Error(w, "Failed to create client", http.StatusInternalServerError)
-			return
-		}
-
-		// Create impersonated client
-		impersonatedClient, err := client.New(impersonatedConfig, client.Options{Scheme: scheme, Mapper: s.restMapper})
+		impersonatedClient, impersonatedClientset, err := s.buildImpersonatedClients(userInfo.Username, userInfo.UID, userInfo.Groups)
 		if err != nil {
 			log.Error(err, "Failed to create impersonated client", "user", userInfo.Username)
-			http.Error(w, "Failed to create client", http.StatusInternalServerError)
-			return
-		}
-
-		// Create impersonated clientset for operations that need kubernetes.Interface (e.g., pod logs)
-		impersonatedClientset, err := kubernetes.NewForConfig(impersonatedConfig)
-		if err != nil {
-			log.Error(err, "Failed to create impersonated clientset", "user", userInfo.Username)
 			http.Error(w, "Failed to create client", http.StatusInternalServerError)
 			return
 		}
@@ -891,14 +905,17 @@ func (s *Server) impersonationMiddleware(next http.Handler) http.Handler {
 // a regular user. For a run it authenticates the mesh token and hands the
 // resolved principal to the handler, which checks the A2A jobs:start policy and
 // the run's own create-jobs right and records the starter in the origin labels;
-// for a user it keeps the regular authentication, impersonation and RBAC chain.
+// the Job is created by impersonating the run's ServiceAccount so Kubernetes
+// RBAC and admission policies (access-policy, quota-override) see the run. For
+// a user it keeps the regular authentication, impersonation and RBAC chain.
 func (s *Server) runAwareJobCreate(jobHandler *handlers.JobHandler, authConfig authmiddleware.AuthConfig) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		token := handlers.ExtractBearerToken(r.Header.Get("Authorization"))
 		if token != "" {
 			run, status, err := jobHandler.ResolveMeshRun(r.Context(), token)
 			if err != nil {
-				http.Error(w, fmt.Sprintf("Failed to authenticate mesh token: %v", err), http.StatusInternalServerError)
+				log.Error(err, "Failed to authenticate mesh token")
+				http.Error(w, "Failed to authenticate mesh token", http.StatusInternalServerError)
 				return
 			}
 			if status == http.StatusForbidden {
@@ -906,9 +923,24 @@ func (s *Server) runAwareJobCreate(jobHandler *handlers.JobHandler, authConfig a
 				return
 			}
 			if run != nil {
+				if ns := chi.URLParam(r, "namespace"); ns != run.Namespace {
+					http.Error(w, "Forbidden: a run can only start jobs in its own namespace", http.StatusForbidden)
+					return
+				}
+				groups := []string{
+					"system:serviceaccounts",
+					"system:serviceaccounts:" + run.Namespace,
+					"system:authenticated",
+				}
+				impersonatedClient, impersonatedClientset, err := s.buildImpersonatedClients(run.Subject(), "", groups)
+				if err != nil {
+					log.Error(err, "Failed to create impersonated client for run", "user", run.Subject())
+					http.Error(w, "Failed to create client", http.StatusInternalServerError)
+					return
+				}
 				ctx := r.Context()
-				ctx = context.WithValue(ctx, handlers.ClientContextKey{}, s.k8sClient)
-				ctx = context.WithValue(ctx, handlers.ClientsetContextKey{}, s.clientset)
+				ctx = context.WithValue(ctx, handlers.ClientContextKey{}, impersonatedClient)
+				ctx = context.WithValue(ctx, handlers.ClientsetContextKey{}, impersonatedClientset)
 				ctx = handlers.WithMeshRun(ctx, run)
 				jobHandler.Create(w, r.WithContext(ctx))
 				return

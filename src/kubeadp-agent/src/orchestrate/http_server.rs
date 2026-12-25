@@ -380,7 +380,7 @@ async fn run_server_with_state(
     for listener in listeners {
         let app = app.clone();
         let shutdown = shutdown.clone();
-        server_tasks.push(tokio::spawn(async move {
+        server_tasks.push(async move {
             axum::serve(
                 listener,
                 app.into_make_service_with_connect_info::<SocketAddr>(),
@@ -392,22 +392,9 @@ async fn run_server_with_state(
             })
             .await
             .context("sessions HTTP server error")
-        }));
+        });
     }
-    let mut res: Result<()> = Ok(());
-    for task in server_tasks {
-        match task.await {
-            Ok(Ok(())) => {}
-            Ok(Err(err)) => {
-                res = Err(err);
-                break;
-            }
-            Err(err) => {
-                res = Err(anyhow::anyhow!("sessions HTTP server task panicked: {err}"));
-                break;
-            }
-        }
-    }
+    let res: Result<()> = crate::server::bind::run_join_set(server_tasks).await;
 
     if let Some(handle) = rc_supervisor_handle {
         handle.abort();
