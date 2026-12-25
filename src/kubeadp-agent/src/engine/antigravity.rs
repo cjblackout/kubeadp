@@ -281,7 +281,7 @@ fn map_auth_err(err: anyhow::Error) -> EngineError {
     if let Some(typed) = err.downcast_ref::<crate::core::error::AgentRunError>() {
         return EngineError::AgentRun(typed.clone());
     }
-    EngineError::Internal(err.to_string())
+    EngineError::Internal(format!("{err:#}"))
 }
 
 /// Maps the antigravity job taxonomy to the engine [`RunStatus`]. Total over
@@ -880,7 +880,7 @@ impl Engine for AntigravityEngine {
 
     async fn job_status(&self, run: &Run) -> Result<RunStatus, EngineError> {
         let meta = JobMetadata::load(&self.config.state_root, &run.id)
-            .map_err(|e| EngineError::Internal(e.to_string()))?;
+            .map_err(|e| EngineError::Internal(format!("{e:#}")))?;
         Ok(self.classify(&meta).into())
     }
 
@@ -890,7 +890,7 @@ impl Engine for AntigravityEngine {
         // carry the framed message (§7.14). Mirrors the worker sink's
         // `idle_turn_available`.
         let meta = JobMetadata::load(&self.config.state_root, &run.id)
-            .map_err(|e| EngineError::Internal(e.to_string()))?;
+            .map_err(|e| EngineError::Internal(format!("{e:#}")))?;
         if compute_status(&meta, &self.config.state_root) != JobStatus::Running {
             return Ok(true);
         }
@@ -908,7 +908,7 @@ impl Engine for AntigravityEngine {
         // kills.
         let wake = crate::core::a2a_live::WAKE_LINE;
         let meta = JobMetadata::load(&self.config.state_root, &run.id)
-            .map_err(|e| EngineError::Internal(e.to_string()))?;
+            .map_err(|e| EngineError::Internal(format!("{e:#}")))?;
         if compute_status(&meta, &self.config.state_root) == JobStatus::Running {
             if !self.config.a2a_live_stdin {
                 return Err(EngineError::unsupported(self.id(), "a2a.inject.idle_turn"));
@@ -1199,7 +1199,7 @@ impl Engine for AntigravityEngine {
 
     async fn events(&self, run: &Run, after: u64) -> Result<Vec<EngineEvent>, EngineError> {
         self.events_of(run, after)
-            .map_err(|e| EngineError::Internal(e.to_string()))
+            .map_err(|e| EngineError::Internal(format!("{e:#}")))
     }
 
     fn list_models(
@@ -1207,7 +1207,7 @@ impl Engine for AntigravityEngine {
         config: &crate::core::config::Config,
     ) -> Result<Vec<(String, String)>, EngineError> {
         crate::core::commands::models::list_antigravity_models(config)
-            .map_err(|e| EngineError::Internal(e.to_string()))
+            .map_err(|e| EngineError::Internal(format!("{e:#}")))
     }
 
     fn supports_auth(&self) -> bool {
@@ -1359,7 +1359,7 @@ impl Engine for AntigravityEngine {
         }
         let home = &config.home;
         write_antigravity_api_key(home, api_key)
-            .map_err(|e| EngineError::Internal(e.to_string()))?;
+            .map_err(|e| EngineError::Internal(format!("{e:#}")))?;
         crate::core::commands::models::invalidate_antigravity_models_cache();
         Ok(())
     }
@@ -1411,7 +1411,7 @@ impl Engine for AntigravityEngine {
             return Ok(vec![snap]);
         }
         crate::core::quota::providers::antigravity::refresh_antigravity(config, account_key)
-            .map_err(|e| EngineError::Internal(e.to_string()))
+            .map_err(|e| EngineError::Internal(format!("{e:#}")))
     }
 
     fn parse_log_line(&self, line: &str, job_id: &str) -> Vec<crate::engine::logs::LogEntry> {

@@ -697,9 +697,9 @@ impl EmulatingEngine {
                     match revert::preserved_work_sha(run) {
                         Ok(Some(_)) => revert::unrevert(run)
                             .map(|_| ())
-                            .map_err(|e| EngineError::Internal(e.to_string())),
+                            .map_err(|e| EngineError::Internal(format!("{e:#}"))),
                         Ok(None) => Ok(()),
-                        Err(e) => Err(EngineError::Internal(e.to_string())),
+                        Err(e) => Err(EngineError::Internal(format!("{e:#}"))),
                     }
                 } else {
                     revert::revert(run).map(|_| ()).map_err(|e| {

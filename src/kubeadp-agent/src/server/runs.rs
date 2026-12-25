@@ -85,7 +85,7 @@ fn resolve_run_control(
 ) -> Result<(Run, Arc<EmulatingEngine>), EngineError> {
     let run = runs
         .get(run_id)
-        .map_err(|e| EngineError::Internal(e.to_string()))?
+        .map_err(|e| EngineError::Internal(format!("{e:#}")))?
         .ok_or_else(|| EngineError::NotFound {
             run: run_id.to_string(),
         })?;
@@ -327,7 +327,7 @@ pub async fn permissions_run(
 ) -> Response {
     let run = match runs
         .get(&run_id)
-        .map_err(|e| EngineError::Internal(e.to_string()))
+        .map_err(|e| EngineError::Internal(format!("{e:#}")))
     {
         Ok(Some(r)) => r,
         Ok(None) => {

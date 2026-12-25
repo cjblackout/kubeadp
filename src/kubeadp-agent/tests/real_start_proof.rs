@@ -1296,7 +1296,7 @@ fn agent_with_jobs_and_sessions_continues_both_after_a_restart() {
         &format!(
             r#"#!/bin/sh
 [ "$1" = "run" ] || exit 0
-echo start >> "{starts}"
+echo $$ >> "{starts}"
 [ -f "{hold}" ] && exec sleep 300
 echo '{{"type":"text","part":{{"text":"ok"}}}}'
 echo '{{"type":"step_finish","part":{{"reason":"stop"}}}}'
@@ -1374,6 +1374,16 @@ exit 0
         std::thread::sleep(Duration::from_millis(100));
     }
 
+    // A pod takes all its processes with it.
+    let pid: libc::pid_t = fs::read_to_string(&starts)
+        .unwrap()
+        .trim()
+        .parse()
+        .expect("one start of the job");
+    // SAFETY: the pid is the job process this test started.
+    unsafe {
+        libc::kill(pid, libc::SIGKILL);
+    }
     fs::remove_file(&hold).unwrap();
     let before = started();
     let port2 = free_port();

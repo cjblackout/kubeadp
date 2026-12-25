@@ -2062,7 +2062,10 @@ async fn engine_native_endpoints_run_only_the_target_engine_binary() {
         init_fixture_repo(&project_dir);
         let state_root = root.path().join(format!("state-{engine_name}"));
         ensure_state_store(&state_root).unwrap();
+        let home = root.path().join("home");
+        std::fs::create_dir_all(&home).unwrap();
         let config = Arc::new(Config {
+            home,
             workspace_root: workspace_root.clone(),
             repos_root: workspace_root.join(".agent-repos"),
             state_root: state_root.clone(),

@@ -420,7 +420,13 @@ pub fn sandboxed(
         if let Some(ref g) = settings.grants {
             let mut sg = crate::orchestrate::config::SessionGrants::from_payload(g);
             for warn in sg.sanitize(&meta.job_id) {
-                tracing::warn!(component = "runner", job = %meta.job_id, "{warn}");
+                tracing::warn!(
+                    component = "runner",
+                    job = %meta.job_id,
+                    error = %warn,
+                    action = "ignored",
+                    "an access setting of the job is not used"
+                );
             }
             for p in sg.ro_paths {
                 if !base_policy.ro.contains(&p) {
