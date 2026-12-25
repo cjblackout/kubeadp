@@ -95,15 +95,6 @@ impl PeerThrottle {
     }
 }
 
-/// Endpoints on the local agent HTTP surface that a run (session or job) may
-/// call with its own run token. Everything else (all `/api/v1/*` operator
-/// routes and `/metrics`) returns `403 Forbidden` to a run token.
-pub const RUN_ALLOWED_PATHS: &[&str] = &[
-    "/a2a-inbox/peek",
-    "/a2a-inbox/claim",
-    "/a2a-inbox/mark-injected",
-];
-
 /// The optional operator-token digest (and throttling state) that gates the
 /// `/api/v1` route group.
 ///
@@ -112,7 +103,6 @@ pub const RUN_ALLOWED_PATHS: &[&str] = &[
 #[derive(Clone, Default)]
 pub struct AuthState {
     digest: Option<[u8; 32]>,
-    run_digests: Arc<Vec<[u8; 32]>>,
     throttle: Option<Arc<Mutex<PeerThrottle>>>,
 }
 
@@ -122,7 +112,6 @@ impl AuthState {
     pub fn none() -> Self {
         Self {
             digest: None,
-            run_digests: Arc::new(Vec::new()),
             throttle: None,
         }
     }
@@ -137,22 +126,8 @@ impl AuthState {
         }
         Self {
             digest: Some(super::token::sha256(token.as_bytes())),
-            run_digests: Arc::new(Vec::new()),
             throttle: Some(Arc::new(Mutex::new(PeerThrottle::new()))),
         }
-    }
-
-    /// Registers a run (session or job) token digest so that presenting it on
-    /// an operator endpoint outside [`RUN_ALLOWED_PATHS`] answers `403
-    /// Forbidden` instead of `401 Unauthorized`.
-    pub fn with_run_token(mut self, token: &str) -> Self {
-        let token = token.trim();
-        if !token.is_empty() {
-            let mut next = (*self.run_digests).clone();
-            next.push(super::token::sha256(token.as_bytes()));
-            self.run_digests = Arc::new(next);
-        }
-        self
     }
 
     /// Builds the auth state from the operator-token configuration resolved
@@ -276,7 +251,6 @@ pub fn audit_cross_job_read(
 #[derive(Clone)]
 pub struct BearerAuthLayer {
     digest: Option<[u8; 32]>,
-    run_digests: Arc<Vec<[u8; 32]>>,
     throttle: Option<Arc<Mutex<PeerThrottle>>>,
 }
 
@@ -284,7 +258,6 @@ impl BearerAuthLayer {
     pub fn new(state: &AuthState) -> Self {
         Self {
             digest: state.digest,
-            run_digests: state.run_digests.clone(),
             throttle: state.throttle.clone(),
         }
     }
@@ -297,7 +270,6 @@ impl<S> Layer<S> for BearerAuthLayer {
         BearerAuth {
             inner,
             digest: self.digest,
-            run_digests: self.run_digests.clone(),
             throttle: self.throttle.clone(),
         }
     }
@@ -308,7 +280,6 @@ impl<S> Layer<S> for BearerAuthLayer {
 pub struct BearerAuth<S> {
     inner: S,
     digest: Option<[u8; 32]>,
-    run_digests: Arc<Vec<[u8; 32]>>,
     throttle: Option<Arc<Mutex<PeerThrottle>>>,
 }
 
@@ -386,24 +357,6 @@ where
             return Box::pin(async move { inner.call(request).await });
         }
 
-        if !presented.is_empty()
-            && self
-                .run_digests
-                .iter()
-                .any(|d| constant_time_digest_eq(presented.as_bytes(), d))
-        {
-            if RUN_ALLOWED_PATHS.contains(&request.uri().path()) {
-                let mut inner = self.inner.clone();
-                return Box::pin(async move { inner.call(request).await });
-            }
-            let response = problem_json(
-                StatusCode::FORBIDDEN,
-                "forbidden: run token cannot access this endpoint",
-                "run_token_forbidden",
-            );
-            return Box::pin(async move { Ok(response) });
-        }
-
         if let Some(throttle) = &throttle {
             throttle
                 .lock()
@@ -477,79 +430,6 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(resp.status(), want, "{label}");
-        }
-    }
-
-    #[tokio::test]
-    async fn run_token_route_scope_table() {
-        let agent_tok = "agent-a-own-token";
-        let run_tok = "session-run-token";
-        let ok = || async { Json(json!({ "ok": true })) };
-
-        let routes: &[(&str, bool)] = &[
-            // Allowed run-local A2A inbox/hook routes
-            ("/a2a-inbox/peek", true),
-            ("/a2a-inbox/claim", true),
-            ("/a2a-inbox/mark-injected", true),
-            // Operator-only routes: 403 for a run token, 401 without a token
-            ("/api/v1/jobs", false),
-            ("/api/v1/jobs/j1", false),
-            ("/api/v1/jobs/j1/kill", false),
-            ("/api/v1/jobs/j1/retry", false),
-            ("/api/v1/jobs/j1/pause", false),
-            ("/api/v1/jobs/j1/message", false),
-            ("/api/v1/jobs/j1/access-token", false),
-            ("/api/v1/sessions", false),
-            ("/api/v1/sessions/s1/start", false),
-            ("/api/v1/sessions/s1/stop", false),
-            ("/api/v1/sessions/s1/message", false),
-            ("/api/v1/a2a/deliver", false),
-            ("/api/v1/info", false),
-            ("/api/v1/quota", false),
-            ("/api/v1/gc", false),
-            ("/api/v1/init", false),
-            ("/metrics", false),
-        ];
-
-        for &(path, run_allowed) in routes {
-            let state = AuthState::token(agent_tok.to_string()).with_run_token(run_tok);
-            let make_app = || {
-                axum::Router::new()
-                    .route(path, axum::routing::any(ok))
-                    .layer(BearerAuthLayer::new(&state))
-            };
-
-            // No token -> 401
-            let no_tok = Request::builder().uri(path).body(Body::empty()).unwrap();
-            let resp = make_app().oneshot(no_tok).await.unwrap();
-            assert_eq!(
-                resp.status(),
-                StatusCode::UNAUTHORIZED,
-                "no token on {path} must be 401"
-            );
-
-            // Run token -> 200 on allowed endpoints, 403 everywhere else
-            let resp = make_app()
-                .oneshot(authed_request(path, run_tok))
-                .await
-                .unwrap();
-            let want = if run_allowed {
-                StatusCode::OK
-            } else {
-                StatusCode::FORBIDDEN
-            };
-            assert_eq!(resp.status(), want, "run token on {path}");
-
-            // Agent's own operator token -> 200
-            let resp = make_app()
-                .oneshot(authed_request(path, agent_tok))
-                .await
-                .unwrap();
-            assert_eq!(
-                resp.status(),
-                StatusCode::OK,
-                "agent token on {path} must be 200"
-            );
         }
     }
 }

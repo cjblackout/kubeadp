@@ -989,7 +989,9 @@ EOF
   local tok_a url_b code_ab
   tok_a="$(kctl -n "$STRESS_NS" get secret stress-orch-kubeadp -o jsonpath='{.data.api-token}' 2>/dev/null | base64 -d)"
   url_b="$(kctl -n "$STRESS_NS" get agents.kubeadp.io stress-worker -o jsonpath='{.status.url}' 2>/dev/null)"
-  if [[ -n "$tok_a" && -n "$url_b" ]]; then
+  if [[ -z "$tok_a" || -z "$url_b" ]]; then
+    fail_case "token of agent A and URL of agent B" "missing" "stress-orch-kubeadp or status.url of stress-worker"; return 1
+  else
     code_ab="$(kctl -n "$STRESS_NS" exec deploy/stress-orch-server -c kubeadp-agent -- sh -c '
       curl -s -o /dev/null -w "%{http_code}" -H "Authorization: Bearer $1" "$2/api/v1/jobs"
     ' sh "$tok_a" "$url_b" 2>/dev/null || true)"
@@ -997,13 +999,14 @@ EOF
   fi
 
   # Session run token cannot list or kill jobs via 127.0.0.1.
-  local list_code kill_code
+  local list_code kill_code port
+  port="$(kctl -n "$STRESS_NS" get agents.kubeadp.io stress-orch -o jsonpath='{.status.url}' 2>/dev/null | sed -E 's#.*:([0-9]+)/?$#\1#')"
   list_code="$(kctl -n "$STRESS_NS" exec deploy/stress-orch-server -c kubeadp-agent -- sh -c '
-    curl -s -o /dev/null -w "%{http_code}" -H "Authorization: Bearer $(cat "$1/token")" "http://127.0.0.1:4096/api/v1/jobs"
-  ' sh "/run/kubeadp-agent/sessions/${sess}" 2>/dev/null || true)"
+    curl -s -o /dev/null -w "%{http_code}" -H "Authorization: Bearer $(cat "$1/token")" "http://127.0.0.1:$2/api/v1/jobs"
+  ' sh "/run/kubeadp-agent/sessions/${sess}" "$port" 2>/dev/null || true)"
   kill_code="$(kctl -n "$STRESS_NS" exec deploy/stress-orch-server -c kubeadp-agent -- sh -c '
-    curl -s -o /dev/null -w "%{http_code}" -X POST -H "Authorization: Bearer $(cat "$1/token")" "http://127.0.0.1:4096/api/v1/jobs/any/kill"
-  ' sh "/run/kubeadp-agent/sessions/${sess}" 2>/dev/null || true)"
+    curl -s -o /dev/null -w "%{http_code}" -X POST -H "Authorization: Bearer $(cat "$1/token")" "http://127.0.0.1:$2/api/v1/jobs/any/kill"
+  ' sh "/run/kubeadp-agent/sessions/${sess}" "$port" 2>/dev/null || true)"
   case "$list_code" in
     401|403) ;;
     *) fail_case "session cannot list jobs on 127.0.0.1" "HTTP ${list_code}" "want 401 or 403"; return 1 ;;

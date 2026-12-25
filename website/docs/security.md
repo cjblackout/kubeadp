@@ -466,7 +466,7 @@ The controller creates one Secret per Agent, `<agent>-kubeadp`, owned by the Age
 | Controller / kubeadp server | Agent `/api/v1/*` and `/api/v1/a2a/deliver` | That Agent's own `<agent>-kubeadp` `api-token` | All operator routes on that Agent only (`401` for any other Agent's token or a `kubeadp-server`/`kubeadp-mesh` JWT) |
 | Run (session or job) | kubeadp server `POST /api/v1/namespaces/{ns}/jobs` | Run's pod-bound `kubeadp-mesh` ServiceAccount token | Create jobs in its own namespace, impersonating the run SA (`jobs:start` policy + `create` on `jobs`; restricted options/contexts checked against starter or ConfigMap SAR) |
 | Run (session or job) | kubeadp server `/api/v1/a2a/v1/{directory,messages,read,audit}` | Agent's pod-bound `kubeadp-mesh` token | A2A mesh routes authorized by `A2APolicy` |
-| Run (session or job) | Own Agent HTTP listener (`127.0.0.1`) | Run token | Only `/a2a-inbox/{peek,claim,mark-injected}` (and Unix delivery socket for MCP/hooks); everything else returns `403` (`401` without a token) |
+| Run (session or job) | Own Agent HTTP listener (`127.0.0.1`) | None | No route: a run token is not accepted (`401`). Hooks and MCP tools of a run use the Unix delivery socket |
 | User / `kubeadp-cli` | kubeadp server `/api/v1/*` | Kubernetes bearer token or OIDC session cookie + CSRF header | Routes authorized by `SubjectAccessReview` (`RouteAuthzTable`) |
 | Probes | Agent `/healthz`, `/readyz` | None | Liveness and readiness only |
 
