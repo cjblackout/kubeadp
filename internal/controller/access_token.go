@@ -502,74 +502,16 @@ func (r *AgentSessionReconciler) sessionApplyBody(
 		}
 		body.AccessToken = spec
 	}
-	projectCreds, err := loadProjectCredentials(ctx, r.Client, session.Namespace, session.Spec.Project)
-	if err != nil {
-		return body, err
+	run := sessionRunCredsRun(session)
+	res := buildRunPayload(ctx, r.Client, run, agent, false)
+	session.Status.Credentials = res.Statuses
+	if res.Err != nil {
+		run.setCondition(metav1.ConditionFalse, res.Reason, res.Err.Error())
+		return body, res.Err
 	}
-	refs := mergeRunCredentials(projectCreds, session.Spec.Credentials, kubeadpv1alpha1.RunCredentialOriginSession)
-	if len(refs) > 0 {
-		run := sessionRunCredsRun(session)
-		if !AgentHasFeature(agent, runCredsFeature) {
-			msg := "The agent does not support per-run credentials yet; update its image"
-			run.setCondition(metav1.ConditionFalse, runCredsReasonUnsupported, msg)
-			return body, errors.New(msg)
-		}
-		if session.Spec.Sandbox != nil && !*session.Spec.Sandbox && hasMountPathCreds(refs) {
-			msg := "This sandbox mode does not support mountPath credentials"
-			run.setCondition(metav1.ConditionFalse, runCredsReasonMountUnsupp, msg)
-			return body, errors.New(msg)
-		}
-		payload, statuses, hash, reason, resolveErr := resolveRunCredentials(ctx, r.Client, session.Namespace, refs)
-		session.Status.Credentials = statuses
-		if resolveErr != nil {
-			run.setCondition(metav1.ConditionFalse, reason, resolveErr.Error())
-			return body, resolveErr
-		}
-		body.Credentials = &payload
-		body.credsHash = hash
-	}
-	if session.Spec.Project != "" {
-		var proj kubeadpv1alpha1.Project
-		if err := r.Get(ctx, types.NamespacedName{Namespace: session.Namespace, Name: session.Spec.Project}, &proj); err != nil {
-			reason := "ProjectReadError"
-			if apierrors.IsNotFound(err) {
-				reason = "ProjectNotFound"
-			}
-			sessionRunCredsRun(session).setCondition(metav1.ConditionFalse, reason,
-				fmt.Sprintf("Cannot read Project %q: %v", session.Spec.Project, err))
-			return body, fmt.Errorf("cannot read Project %q: %w", session.Spec.Project, err)
-		}
-		resolved := resolveRunSettings(RunSettingsInput{
-			RunOrigin:           kubeadpv1alpha1.RunSettingOriginSession,
-			ProjectGrants:       proj.Spec.Grants,
-			RunGrants:           session.Spec.Grants,
-			ProjectCredentials:  proj.Spec.Credentials,
-			RunCredentials:      session.Spec.Credentials,
-			AgentContexts:       agent.Spec.Contexts,
-			ProjectContexts:     projectContexts(&proj),
-			RunContexts:         session.Spec.Contexts,
-			AgentSkills:         agent.Spec.Skills,
-			ProjectSkills:       projectSkills(&proj),
-			RunSkills:           session.Spec.Skills,
-			AgentMCPServers:     agent.Spec.MCPServers,
-			ProjectMCPServers:   proj.Spec.MCPServers,
-			RunMCPServers:       session.Spec.MCPServers,
-			ProjectInstructions: proj.Spec.Instructions,
-			RunInstructions:     session.Spec.Instructions,
-		})
-		payload := body.Credentials
-		if payload == nil {
-			payload = &kubeadp.RunCredsPayload{Items: []kubeadp.RunCredEntry{}}
-		}
-		if reason, err := populateRunSettingsPayload(ctx, r.Client, session.Namespace, resolved, payload); err != nil {
-			sessionRunCredsRun(session).setCondition(metav1.ConditionFalse, reason, err.Error())
-			return body, err
-		}
-		if !payload.IsEmpty() {
-			body.Credentials = payload
-		}
-		// Hold effectiveStatus until the daemon confirms the live apply.
-		body.effectiveStatus = resolved.Status
-	}
+	body.Credentials = res.Payload
+	body.credsHash = res.Hash
+	// Hold effectiveStatus until the daemon confirms the live apply.
+	body.effectiveStatus = res.EffectiveStatus
 	return body, nil
 }

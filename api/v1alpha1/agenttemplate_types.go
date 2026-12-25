@@ -66,29 +66,10 @@ type AgentTemplateSpec struct {
 	// +kubebuilder:validation:MinLength=1
 	WorkspaceDir string `json:"workspaceDir,omitempty"`
 
-	// Contexts provides default contexts for all jobs using Agents derived from this template.
-	// +optional
-	Contexts []ContextItem `json:"contexts,omitempty"`
-
-	// Skills defines external skill sources for Agents derived from this template.
-	// Skills are SKILL.md files in Git repositories.
-	// +optional
-	Skills []SkillSource `json:"skills,omitempty"`
-
 	// Plugins declares OpenCode plugins to load for Agents derived from this template.
 	// The controller merges these into the OpenCode configuration's plugin array.
 	// +optional
 	Plugins []PluginSpec `json:"plugins,omitempty"`
-
-	// MCPServers declares Model Context Protocol servers for Agents derived
-	// from this template. Installed into the shared /plugins volume and wired
-	// into every engine's MCP configuration; combined with the Agent's own
-	// mcpServers (the Agent's entry wins on the same name).
-	// +optional
-	// +listType=map
-	// +listMapKey=name
-	// +kubebuilder:validation:MaxItems=16
-	MCPServers []MCPServerSpec `json:"mcpServers,omitempty"`
 
 	// Config provides OpenCode configuration as an inline object.
 	// Mutually exclusive with configRef.

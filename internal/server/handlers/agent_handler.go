@@ -268,7 +268,7 @@ func agentToResponse(agent *kubeadpv1alpha1.Agent) types.AgentResponse {
 		Projects:         agent.Spec.Projects,
 		KubeadpImage:     agent.Spec.KubeadpImage,
 		WorkspaceDir:     agent.Spec.WorkspaceDir,
-		ContextsCount:    len(agent.Spec.Contexts),
+		ContextsCount:    0,
 		CredentialsCount: len(agent.Spec.Credentials),
 		CreatedAt:        agent.CreationTimestamp.Time,
 		Labels:           agent.Labels,
@@ -322,12 +322,12 @@ func agentToResponse(agent *kubeadpv1alpha1.Agent) types.AgentResponse {
 	resp.ServerStatus = serverStatus
 
 	resp.Credentials = credentialsToInfo(agent.Spec.Credentials)
-	resp.Contexts = contextsToItems(agent.Spec.Contexts)
-	resp.SkillsCount = len(agent.Spec.Skills)
-	resp.Skills = skillsToInfo(agent.Spec.Skills)
+	resp.Contexts = nil
+	resp.SkillsCount = 0
+	resp.Skills = nil
 	resp.PluginsCount = len(agent.Spec.Plugins)
 	resp.Plugins = pluginsToInfo(agent.Spec.Plugins)
-	resp.MCPServers = agent.Spec.MCPServers
+	resp.MCPServers = nil
 	resp.Config = rawExtensionToMap(agent.Spec.Config)
 	if agent.Spec.Engine != nil && *agent.Spec.Engine != "" {
 		resp.Engine = agent.Spec.Engine

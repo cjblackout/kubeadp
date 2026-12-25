@@ -79,13 +79,6 @@ var _ = Describe("AgentTemplate E2E Tests", Label(LabelAgentTemplate), func() {
 				Spec: kubeadpv1alpha1.AgentTemplateSpec{
 					KubeadpImage: kubeadpImage,
 					WorkspaceDir: "/workspace",
-					Contexts: []kubeadpv1alpha1.ContextItem{
-						{
-							Name: "template-context",
-							Type: kubeadpv1alpha1.ContextTypeText,
-							Text: "Context from template",
-						},
-					},
 				},
 			}
 			Expect(k8sClient.Create(ctx, tmpl)).Should(Succeed())

@@ -45,13 +45,10 @@ func TestResolveRunSettingsTable(t *testing.T) {
 				RunCredentials: []kubeadpv1alpha1.Credential{
 					{Name: "shared", SecretRef: kubeadpv1alpha1.SecretReference{Name: "sj"}},
 				},
-				AgentContexts:   []kubeadpv1alpha1.ContextItem{{Name: "ctx-a"}, {Name: "ctx-shared"}},
 				ProjectContexts: []kubeadpv1alpha1.ContextItem{{Name: "ctx-shared"}, {Name: "ctx-p"}},
 				RunContexts:     []kubeadpv1alpha1.ContextItem{{Name: "ctx-shared"}},
-				AgentSkills:     []kubeadpv1alpha1.SkillSource{{Name: "sk-a"}},
-				ProjectSkills:   []kubeadpv1alpha1.SkillSource{{Name: "sk-p"}},
+				ProjectSkills:   []kubeadpv1alpha1.SkillSource{{Name: "sk-a"}, {Name: "sk-p"}},
 				RunSkills:       []kubeadpv1alpha1.SkillSource{{Name: "sk-a"}, {Name: "sk-j"}},
-				AgentMCPServers: []kubeadpv1alpha1.MCPServerSpec{{Name: "mcp-a"}},
 				ProjectMCPServers: []kubeadpv1alpha1.MCPServerSpec{
 					{Name: "mcp-a"}, {Name: "mcp-p"},
 				},
@@ -66,7 +63,6 @@ func TestResolveRunSettingsTable(t *testing.T) {
 				{Name: "proj-only", Origin: kubeadpv1alpha1.RunSettingOriginProject},
 			},
 			wantContexts: []kubeadpv1alpha1.RunSettingEntry{
-				{Name: "ctx-a", Origin: kubeadpv1alpha1.RunSettingOriginAgent},
 				{Name: "ctx-shared", Origin: kubeadpv1alpha1.RunSettingOriginJob},
 				{Name: "ctx-p", Origin: kubeadpv1alpha1.RunSettingOriginProject},
 			},

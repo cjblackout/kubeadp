@@ -27,7 +27,6 @@ pub const MAX_CREDS_BODY_BYTES: usize = 8 * 1024 * 1024;
 const CREDS_SUBDIR: &str = "creds";
 const ENV_SUBDIR: &str = "env";
 const FILES_SUBDIR: &str = "files";
-const CONTEXT_FILES_SUBDIR: &str = "context-files";
 const MANIFEST_FILE: &str = "manifest.json";
 const SETTINGS_FILE: &str = "settings.json";
 const DEFAULT_FILE_MODE: u32 = 0o600;
@@ -139,31 +138,6 @@ pub struct RunGitSource {
     pub names: Vec<String>,
 }
 
-#[derive(Clone, Default, Deserialize)]
-pub struct RunFileEntry {
-    pub name: String,
-    #[serde(default)]
-    pub mount_path: String,
-    #[serde(default)]
-    pub content_b64: Option<String>,
-    #[serde(default)]
-    pub file_mode: Option<u32>,
-    #[serde(default)]
-    pub git: Option<RunGitSource>,
-}
-
-impl std::fmt::Debug for RunFileEntry {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("RunFileEntry")
-            .field("name", &self.name)
-            .field("mount_path", &self.mount_path)
-            .field("has_content", &self.content_b64.is_some())
-            .field("file_mode", &self.file_mode)
-            .field("has_git", &self.git.is_some())
-            .finish()
-    }
-}
-
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunSkillEntry {
     pub name: String,
@@ -205,8 +179,6 @@ pub struct RunCredsPayload {
     #[serde(default)]
     pub grants: Option<RunGrantsPayload>,
     #[serde(default)]
-    pub files: Vec<RunFileEntry>,
-    #[serde(default)]
     pub skills: Vec<RunSkillEntry>,
     #[serde(default)]
     pub mcp_servers: Vec<RunMCPServerEntry>,
@@ -219,7 +191,6 @@ impl std::fmt::Debug for RunCredsPayload {
         f.debug_struct("RunCredsPayload")
             .field("items", &self.items)
             .field("has_grants", &self.grants.is_some())
-            .field("files", &self.files)
             .field("skills_count", &self.skills.len())
             .field("mcp_servers_count", &self.mcp_servers.len())
             .field("instructions_count", &self.instructions.len())
@@ -234,26 +205,11 @@ pub struct StoredRunSettings {
     #[serde(default)]
     pub grants: Option<RunGrantsPayload>,
     #[serde(default)]
-    pub files: Vec<StoredRunFile>,
-    #[serde(default)]
     pub skills: Vec<RunSkillEntry>,
     #[serde(default)]
     pub mcp_servers: Vec<RunMCPServerEntry>,
     #[serde(default)]
     pub instructions: Vec<RunInstructionEntry>,
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct StoredRunFile {
-    pub name: String,
-    #[serde(default)]
-    pub mount_path: String,
-    #[serde(default)]
-    pub stored_path: Option<String>,
-    #[serde(default)]
-    pub file_mode: Option<u32>,
-    #[serde(default)]
-    pub git: Option<RunGitSource>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -592,44 +548,10 @@ fn install_into_dir(base_dir: &Path, payload: &RunCredsPayload) -> io::Result<()
     let json = serde_json::to_string(&manifest).unwrap_or_else(|_| "{}".to_string());
     write_file_atomic(&creds_dir, MANIFEST_FILE, &json)?;
 
-    // Persist non-secret run settings (grants, context files, skills, mcp servers,
-    // instructions) in the same per-run tmpfs directory.
-    let ctx_dir = creds_dir.join(CONTEXT_FILES_SUBDIR);
-    let _ = fs::remove_dir_all(&ctx_dir);
-    let mut stored_files = Vec::with_capacity(payload.files.len());
-    if !payload.files.is_empty() {
-        ensure_dir(&ctx_dir)?;
-    }
-    for (idx, f) in payload.files.iter().enumerate() {
-        let mut stored_path = None;
-        if let Some(ref b64) = f.content_b64 {
-            let raw = decode_base64(b64)?;
-            let safe_name: String = f
-                .name
-                .chars()
-                .map(|c| {
-                    if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' {
-                        c
-                    } else {
-                        '_'
-                    }
-                })
-                .collect();
-            let file_name = format!("{idx:03}-{safe_name}");
-            let mode = owner_only_mode(f.file_mode.or(Some(0o600)));
-            write_bytes_atomic_mode(&ctx_dir, &file_name, &raw, mode)?;
-            stored_path = Some(ctx_dir.join(&file_name).to_string_lossy().into_owned());
-        }
-        stored_files.push(StoredRunFile {
-            name: f.name.clone(),
-            mount_path: f.mount_path.clone(),
-            stored_path,
-            file_mode: f.file_mode,
-            git: f.git.clone(),
-        });
-    }
+    // Persist non-secret run settings (grants, skills, mcp servers,
+    // instructions) in the same per-run tmpfs directory. Context files use the
+    // existing JobContexts path (`core/contexts.rs`).
     let has_settings = payload.grants.is_some()
-        || !stored_files.is_empty()
         || !payload.skills.is_empty()
         || !payload.mcp_servers.is_empty()
         || !payload.instructions.is_empty();
@@ -637,7 +559,6 @@ fn install_into_dir(base_dir: &Path, payload: &RunCredsPayload) -> io::Result<()
     if has_settings {
         let settings = StoredRunSettings {
             grants: payload.grants.clone(),
-            files: stored_files,
             skills: payload.skills.clone(),
             mcp_servers: payload.mcp_servers.clone(),
             instructions: payload.instructions.clone(),
@@ -663,7 +584,6 @@ fn load_settings_from_dir(base_dir: &Path) -> Option<StoredRunSettings> {
 /// Returns true if the payload contains any non-credential run settings.
 pub fn payload_has_settings(payload: &RunCredsPayload) -> bool {
     payload.grants.is_some()
-        || !payload.files.is_empty()
         || !payload.skills.is_empty()
         || !payload.mcp_servers.is_empty()
         || !payload.instructions.is_empty()
@@ -723,6 +643,17 @@ fn has_creds_in_dir(base_dir: &Path) -> bool {
 }
 
 fn remove_creds_in_dir(base_dir: &Path) {
+    let run_agy_home = base_dir
+        .join(CREDS_SUBDIR)
+        .join(crate::core::run_settings::RUN_SETTINGS_SUBDIR)
+        .join("agy-home");
+    if run_agy_home.is_dir() {
+        let base_home = std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("/home/agent"));
+        let _ =
+            crate::core::antigravity_home::sync_back_antigravity_home(&base_home, &run_agy_home);
+    }
     let _ = fs::remove_dir_all(base_dir.join(CREDS_SUBDIR));
 }
 

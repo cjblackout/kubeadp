@@ -1150,7 +1150,7 @@ fn run_session_iteration(
         crate::engine::ResumeMode::Start
     };
 
-    let launch_plan = match eng.session_command(&session_for_cmd, resume_mode) {
+    let mut launch_plan = match eng.session_command(&session_for_cmd, resume_mode) {
         Ok(p) => p,
         Err(e) => {
             log_event(
@@ -1283,6 +1283,82 @@ fn run_session_iteration(
         }
     }
 
+    // Apply session contexts on first start of the workspace (without commit,
+    // excluded in info/exclude, completion marker kept in state_root).
+    let sess_data_dir = state_root.join("session-data").join(&session.name);
+    let sess_ctx_file = sess_data_dir.join("contexts.json");
+    if sess_ctx_file.is_file() {
+        if let Ok(raw) = std::fs::read_to_string(&sess_ctx_file) {
+            if let Ok(ctxs) = serde_json::from_str::<crate::core::contexts::JobContexts>(&raw) {
+                if !ctxs.is_empty() {
+                    let scratch = sess_data_dir.join("ctx-scratch");
+                    if let Err(e) = crate::core::contexts::write_without_commit(
+                        &session.workdir,
+                        &ctxs,
+                        &scratch,
+                        &sess_data_dir,
+                    ) {
+                        let msg = format!("failed to write session contexts: {e}");
+                        log_event(&session.name, &msg);
+                        handle_spawn_error(&ctx, swb, crash_tracker, restart_count, msg);
+                        return false;
+                    }
+                }
+            }
+        }
+    }
+
+    // Materialize per-run settings ONCE into the in-memory `creds_dir/settings/`.
+    // If materialization fails, record the error in session status and refuse
+    // to start the session without its settings.
+    let sess_cred_env_once = crate::core::run_creds::load_session_env(&session.name);
+    let mut run_settings_env: Vec<(String, String)> = Vec::new();
+    let mut run_settings_rw_dirs: Vec<PathBuf> = Vec::new();
+    let mut run_settings_ro_paths: Vec<PathBuf> = Vec::new();
+    if let Some(settings) = crate::core::run_creds::load_session_settings(&session.name) {
+        if let Some(cdir) = crate::core::run_creds::session_creds_dir(&session.name) {
+            let base_home = std::env::var_os("HOME")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("/home/agent"));
+            let existing_oc = launch_plan
+                .env
+                .iter()
+                .find(|(k, _)| k == "OPENCODE_CONFIG_CONTENT")
+                .map(|(_, v)| v.clone())
+                .or_else(|| std::env::var("OPENCODE_CONFIG_CONTENT").ok());
+            match crate::core::run_settings::materialize_run_settings(
+                engine.as_str(),
+                &cdir,
+                &base_home,
+                &settings,
+                &sess_cred_env_once,
+                existing_oc.as_deref(),
+            ) {
+                Ok(materialized) => {
+                    if !materialized.args.is_empty() {
+                        crate::core::run_settings::merge_claude_cli_args(
+                            &mut launch_plan.args,
+                            &materialized.args,
+                        );
+                    }
+                    if materialized.ro_paths.is_empty() {
+                        run_settings_ro_paths.push(materialized.settings_dir);
+                    } else {
+                        run_settings_ro_paths = materialized.ro_paths;
+                    }
+                    run_settings_rw_dirs = materialized.rw_dirs;
+                    run_settings_env = materialized.env;
+                }
+                Err(e) => {
+                    let msg = format!("failed to materialize run settings: {e}");
+                    log_event(&session.name, &msg);
+                    handle_spawn_error(&ctx, swb, crash_tracker, restart_count, msg);
+                    return false;
+                }
+            }
+        }
+    }
+
     if wrap_in_sandbox {
         let mut grants_cfg =
             session
@@ -1400,34 +1476,19 @@ fn run_session_iteration(
                     bp.env_allow.push(k.clone());
                 }
             }
-            if let Some(settings) = crate::core::run_creds::load_session_settings(&session.name) {
-                let run_home = state_root
-                    .join("session-data")
-                    .join(&session.name)
-                    .join("home");
-                match crate::core::run_settings::materialize_run_settings(
-                    engine.as_str(),
-                    &run_home,
-                    &session.workdir,
-                    &settings,
-                    &sess_cred_env,
-                ) {
-                    Ok(materialized) => {
-                        if !bp.rw.contains(&run_home) {
-                            bp.rw.push(run_home);
-                        }
-                        for (k, _) in &materialized.env {
-                            if !bp.env_allow.contains(k) {
-                                bp.env_allow.push(k.clone());
-                            }
-                        }
-                    }
-                    Err(e) => {
-                        log_event(
-                            &session.name,
-                            &format!("failed to materialize run settings: {e}"),
-                        );
-                    }
+            for p in &run_settings_rw_dirs {
+                if !bp.rw.contains(p) {
+                    bp.rw.push(p.clone());
+                }
+            }
+            for p in &run_settings_ro_paths {
+                if !bp.ro.contains(p) {
+                    bp.ro.push(p.clone());
+                }
+            }
+            for (k, _) in &run_settings_env {
+                if !bp.env_allow.contains(k) {
+                    bp.env_allow.push(k.clone());
                 }
             }
             bp
@@ -1524,26 +1585,11 @@ fn run_session_iteration(
             );
         }
     }
-    for (k, v) in crate::core::run_creds::load_session_env(&session.name) {
+    for (k, v) in sess_cred_env_once {
         cmd.env(k, v);
     }
-    if let Some(settings) = crate::core::run_creds::load_session_settings(&session.name) {
-        let sess_cred_env = crate::core::run_creds::load_session_env(&session.name);
-        let run_home = state_root
-            .join("session-data")
-            .join(&session.name)
-            .join("home");
-        if let Ok(materialized) = crate::core::run_settings::materialize_run_settings(
-            engine.as_str(),
-            &run_home,
-            &session.workdir,
-            &settings,
-            &sess_cred_env,
-        ) {
-            for (k, v) in materialized.env {
-                cmd.env(k, v);
-            }
-        }
+    for (k, v) in run_settings_env {
+        cmd.env(k, v);
     }
 
     // phase 1 (a2a builds): name the session's durable A2A inbox for

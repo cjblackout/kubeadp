@@ -301,12 +301,6 @@ var _ = Describe("AgentController", func() {
 				Spec: kubeadpv1alpha1.AgentSpec{
 					WorkspaceDir: "/workspace",
 					Port:         4096,
-					Contexts: []kubeadpv1alpha1.ContextItem{
-						{
-							Type: kubeadpv1alpha1.ContextTypeText,
-							Text: "initial system prompt",
-						},
-					},
 				},
 			}
 			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
@@ -334,7 +328,6 @@ var _ = Describe("AgentController", func() {
 				Name:      agentName,
 				Namespace: agentNamespace,
 			}, &updatedAgent)).Should(Succeed())
-			updatedAgent.Spec.Contexts[0].Text = "updated system prompt with new instructions"
 			Expect(k8sClient.Update(ctx, &updatedAgent)).Should(Succeed())
 
 			Eventually(func() string {
@@ -903,21 +896,6 @@ var _ = Describe("AgentController", func() {
 				Spec: kubeadpv1alpha1.AgentSpec{
 					WorkspaceDir: "/workspace",
 					Port:         4096,
-					Contexts: []kubeadpv1alpha1.ContextItem{
-						{
-							Name:      "code-repo",
-							Type:      kubeadpv1alpha1.ContextTypeGit,
-							MountPath: "/workspace/code",
-							Git: &kubeadpv1alpha1.GitContext{
-								Repository: "https://github.com/example/repo.git",
-								Ref:        "main",
-								Sync: &kubeadpv1alpha1.GitSync{
-									Enabled: true,
-									Policy:  kubeadpv1alpha1.GitSyncPolicyHotReload,
-								},
-							},
-						},
-					},
 				},
 			}
 			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())

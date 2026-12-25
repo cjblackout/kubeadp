@@ -8,12 +8,12 @@ use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Context, Result};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::core::error::AgentRunError;
 use crate::core::git::{hardened_git, worktree_head_sha};
 
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct JobContexts {
     #[serde(default)]
     pub files: Vec<ContextFile>,
@@ -23,7 +23,7 @@ pub struct JobContexts {
     pub urls: Vec<ContextUrl>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ContextFile {
     /// Path below the worktree.
     pub path: String,
@@ -33,7 +33,7 @@ pub struct ContextFile {
     pub mode: Option<u32>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ContextRepository {
     /// Path below the worktree.
     pub path: String,
@@ -50,7 +50,7 @@ pub struct ContextRepository {
     pub authenticate: bool,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ContextUrl {
     /// Path below the worktree.
     pub path: String,
@@ -317,9 +317,9 @@ fn set_mode(target: &Path, mode: Option<u32>) -> Result<()> {
     Ok(())
 }
 
-/// Writes the contexts and commits them; `scratch` is a directory of this job
-/// that is removed afterwards. Returns the commit the job starts from.
-pub fn write(worktree: &Path, contexts: &JobContexts, scratch: &Path) -> Result<String> {
+/// Writes all context entries safely into `worktree` (refusing paths that
+/// traverse symlinks outside `worktree`) and returns their relative paths.
+fn write_entries(worktree: &Path, contexts: &JobContexts, scratch: &Path) -> Result<Vec<PathBuf>> {
     let mut paths = Vec::new();
     for file in &contexts.files {
         let target = target(worktree, &file.path)?;
@@ -338,6 +338,78 @@ pub fn write(worktree: &Path, contexts: &JobContexts, scratch: &Path) -> Result<
         set_mode(&target, url.mode)?;
         paths.push(relative(&url.path)?);
     }
+    Ok(paths)
+}
+
+/// Resolves the repository's `info/exclude` path using `hardened_git`, working
+/// for both regular clones (`.git` directory) and linked worktrees (`.git` file).
+fn git_info_exclude_path(worktree: &Path) -> Result<PathBuf> {
+    let out = crate::core::reaper::output_tracked(hardened_git().arg("-C").arg(worktree).args([
+        "rev-parse",
+        "--git-path",
+        "info/exclude",
+    ]))
+    .context("Failed to execute git rev-parse --git-path info/exclude")?;
+    if !out.status.success() {
+        anyhow::bail!("{}", String::from_utf8_lossy(&out.stderr).trim());
+    }
+    let raw = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    let p = PathBuf::from(raw);
+    if p.is_absolute() {
+        Ok(p)
+    } else {
+        Ok(worktree.join(p))
+    }
+}
+
+/// Writes the contexts for a session WITHOUT creating a commit, appends the
+/// written paths to the repository's `info/exclude` (resolved via
+/// `git rev-parse --git-path info/exclude`), and never follows symlinks outside
+/// `worktree`. The completion marker lives in `marker_dir` (the daemon's state
+/// directory, never inside `.git` where the session could delete it).
+pub fn write_without_commit(
+    worktree: &Path,
+    contexts: &JobContexts,
+    scratch: &Path,
+    marker_dir: &Path,
+) -> Result<Vec<PathBuf>> {
+    let marker = marker_dir.join("contexts-applied");
+    if marker.exists() {
+        return Ok(Vec::new());
+    }
+    let paths = write_entries(worktree, contexts, scratch)?;
+    if paths.is_empty() {
+        return Ok(paths);
+    }
+    let exclude_path = git_info_exclude_path(worktree)?;
+    if let Some(parent) = exclude_path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let mut existing = std::fs::read_to_string(&exclude_path).unwrap_or_default();
+    let mut changed = false;
+    for p in &paths {
+        let line = p.to_string_lossy();
+        if !existing.lines().any(|l| l.trim() == line.as_ref()) {
+            if !existing.is_empty() && !existing.ends_with('\n') {
+                existing.push('\n');
+            }
+            existing.push_str(&line);
+            existing.push('\n');
+            changed = true;
+        }
+    }
+    if changed {
+        std::fs::write(&exclude_path, existing)?;
+    }
+    std::fs::create_dir_all(marker_dir)?;
+    let _ = std::fs::write(&marker, b"");
+    Ok(paths)
+}
+
+/// Writes the contexts and commits them; `scratch` is a directory of this job
+/// that is removed afterwards. Returns the commit the job starts from.
+pub fn write(worktree: &Path, contexts: &JobContexts, scratch: &Path) -> Result<String> {
+    let paths = write_entries(worktree, contexts, scratch)?;
 
     let identity = [
         "-c",
@@ -493,5 +565,72 @@ mod tests {
             let written = write(worktree.path(), &file(path), Path::new("/nonexistent"));
             assert!(written.is_err(), "{path}");
         }
+    }
+
+    #[test]
+    fn write_without_commit_works_for_clone_and_linked_worktree() {
+        let base = repo();
+        let before_head = worktree_head_sha(base.path()).unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let marker_clone = tempfile::tempdir().unwrap();
+
+        // 1. Regular clone: no commit, path added to .git/info/exclude, marker in state dir.
+        let written = write_without_commit(
+            base.path(),
+            &file("notes/clone.md"),
+            &scratch.path().join("s1"),
+            marker_clone.path(),
+        )
+        .unwrap();
+        assert_eq!(written, vec![PathBuf::from("notes/clone.md")]);
+        assert_eq!(worktree_head_sha(base.path()).unwrap(), before_head);
+        assert!(marker_clone.path().join("contexts-applied").exists());
+        let excl = std::fs::read_to_string(base.path().join(".git/info/exclude")).unwrap();
+        assert!(excl.contains("notes/clone.md"), "exclude={excl}");
+
+        // Second call sees state-dir marker and does nothing.
+        let again = write_without_commit(
+            base.path(),
+            &file("notes/second.md"),
+            &scratch.path().join("s2"),
+            marker_clone.path(),
+        )
+        .unwrap();
+        assert!(again.is_empty());
+        assert!(!base.path().join("notes/second.md").exists());
+
+        // 2. Linked git worktree: `.git` is a file, not a directory.
+        let wt_parent = tempfile::tempdir().unwrap();
+        let wt_path = wt_parent.path().join("linked-wt");
+        git(
+            base.path(),
+            &[],
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "wt-branch",
+                wt_path.to_str().unwrap(),
+            ],
+        )
+        .unwrap();
+        assert!(wt_path.join(".git").is_file());
+        let wt_head = worktree_head_sha(&wt_path).unwrap();
+        let marker_wt = tempfile::tempdir().unwrap();
+        let wt_written = write_without_commit(
+            &wt_path,
+            &file("notes/wt.md"),
+            &scratch.path().join("s3"),
+            marker_wt.path(),
+        )
+        .unwrap();
+        assert_eq!(wt_written, vec![PathBuf::from("notes/wt.md")]);
+        assert_eq!(worktree_head_sha(&wt_path).unwrap(), wt_head);
+        assert!(wt_path.join("notes/wt.md").exists());
+        let wt_excl = git_info_exclude_path(&wt_path).unwrap();
+        assert!(std::fs::read_to_string(&wt_excl)
+            .unwrap()
+            .contains("notes/wt.md"));
     }
 }

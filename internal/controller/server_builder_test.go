@@ -2363,15 +2363,6 @@ func TestBuildServerDeployment_Orchestrator(t *testing.T) {
 		Spec: kubeadpv1alpha1.AgentSpec{
 			Hosts:        []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostSessions},
 			WorkspaceDir: "/workspace",
-			Contexts: []kubeadpv1alpha1.ContextItem{
-				{
-					Type:      kubeadpv1alpha1.ContextTypeGit,
-					MountPath: "repo",
-					Git: &kubeadpv1alpha1.GitContext{
-						Repository: "https://github.com/example/repo.git",
-					},
-				},
-			},
 		},
 	}
 
@@ -2435,15 +2426,6 @@ func TestBuildServerDeployment_NoGitSyncOrGitInit(t *testing.T) {
 			Spec: kubeadpv1alpha1.AgentSpec{
 				Hosts:        hosts,
 				WorkspaceDir: "/workspace",
-				Contexts: []kubeadpv1alpha1.ContextItem{
-					{
-						Type:      kubeadpv1alpha1.ContextTypeGit,
-						MountPath: "repo",
-						Git: &kubeadpv1alpha1.GitContext{
-							Repository: "https://github.com/example/repo.git",
-						},
-					},
-				},
 			},
 		}
 		gm := []gitMount{{contextName: "repo", repository: "https://github.com/example/repo.git", mountPath: "/workspace/repo"}}

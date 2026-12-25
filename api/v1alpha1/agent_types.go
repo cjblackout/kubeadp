@@ -339,27 +339,6 @@ type AgentSpec struct {
 	// +kubebuilder:validation:Pattern=`^/.*`
 	WorkspaceDir string `json:"workspaceDir,omitempty"`
 
-	// Contexts provides default contexts for all jobs using this Agent.
-	// A Job can add its own contexts.
-	//
-	// Use this for organization-wide defaults like coding standards, security policies,
-	// or common tool configurations that should apply to all jobs.
-	// +optional
-	Contexts []ContextItem `json:"contexts,omitempty"`
-
-	// Skills defines external skill sources for the Agent.
-	// Skills are SKILL.md files organized as one-folder-per-skill in Git repositories.
-	// The controller clones skill repositories and auto-injects skills.paths into
-	// the OpenCode configuration so skills are discovered automatically.
-	//
-	// Skills are semantically different from Contexts:
-	//   - Contexts provide knowledge ("what the agent knows")
-	//   - Skills provide capabilities ("what the agent can do")
-	//
-	// When templateRef is set, Agent skills replace template skills (same as contexts).
-	// +optional
-	Skills []SkillSource `json:"skills,omitempty"`
-
 	// Plugins declares OpenCode plugins to load for this Agent.
 	// The controller merges these into the OpenCode configuration's plugin array.
 	// Plugin credentials should be provided via spec.credentials (as env vars).
@@ -378,27 +357,6 @@ type AgentSpec struct {
 	//         endpoint: "http://otel-collector:4318"
 	// +optional
 	Plugins []PluginSpec `json:"plugins,omitempty"`
-
-	// MCPServers declares Model Context Protocol servers for this Agent.
-	// Each server is installed from the npm registry into the shared /plugins
-	// volume (same mechanism as plugins) and wired into every engine's MCP
-	// configuration, so one declaration serves all engines. Prefer a shared
-	// HTTP MCP server when one is available.
-	//
-	// When templateRef is set, Agent mcpServers combine with template
-	// mcpServers (the Agent's entry wins on the same name, same merge
-	// strategy as plugins).
-	//
-	// Example:
-	//   mcpServers:
-	//     - name: "filesystem"
-	//       package: "@modelcontextprotocol/server-filesystem"
-	//       args: ["/workspace"]
-	// +optional
-	// +listType=map
-	// +listMapKey=name
-	// +kubebuilder:validation:MaxItems=16
-	MCPServers []MCPServerSpec `json:"mcpServers,omitempty"`
 
 	// Config provides OpenCode configuration as an inline object.
 	// This configuration is written to /tools/opencode.json and the OPENCODE_CONFIG

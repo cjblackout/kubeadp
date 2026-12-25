@@ -6,15 +6,12 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"crypto/tls"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"maps"
-	"net/http"
 	"path"
 	"regexp"
 	"sort"
@@ -38,9 +35,13 @@ import (
 const (
 	// runCredsFeature is the daemon capability that accepts per-run credentials.
 	runCredsFeature = "run.credentials"
+	// runSettingsFeature is the daemon capability that applies per-run settings
+	// (grants, skills, mcpServers, instructions).
+	runSettingsFeature = "run.settings"
 
 	runCredsReasonDelivered       = "Delivered"
 	runCredsReasonUnsupported     = "Unsupported"
+	runSettingsReasonUnsupported  = "SettingsUnsupported"
 	runCredsReasonSecretNotFound  = "SecretNotFound"
 	runCredsReasonKeyMissing      = "SecretKeyMissing"
 	runCredsReasonInvalid         = "InvalidCredential"
@@ -423,28 +424,42 @@ func loadProjectCredentials(ctx context.Context, c client.Reader, namespace, pro
 }
 
 type runCredsRun struct {
-	obj        client.Object
-	agentName  string
-	project    string
-	specCreds  []kubeadpv1alpha1.Credential
-	sandbox    *bool
-	origin     kubeadpv1alpha1.RunCredentialOrigin
-	status     *[]kubeadpv1alpha1.RunCredentialStatus
-	conditions *[]metav1.Condition
-	put        func(context.Context, *kubeadp.Client, kubeadp.RunCredsPayload) error
-	remove     func(context.Context, *kubeadp.Client) error
+	obj             client.Object
+	agentName       string
+	project         string
+	specCreds       []kubeadpv1alpha1.Credential
+	specGrants      *kubeadpv1alpha1.SessionGrants
+	specContexts    []kubeadpv1alpha1.ContextItem
+	specSkills      []kubeadpv1alpha1.SkillSource
+	specMCPServers  []kubeadpv1alpha1.MCPServerSpec
+	specInstr       *corev1.ConfigMapKeySelector
+	sandbox         *bool
+	origin          kubeadpv1alpha1.RunCredentialOrigin
+	settingOrigin   kubeadpv1alpha1.RunSettingOrigin
+	status          *[]kubeadpv1alpha1.RunCredentialStatus
+	effectiveStatus **kubeadpv1alpha1.RunEffectiveSettings
+	conditions      *[]metav1.Condition
+	put             func(context.Context, *kubeadp.Client, kubeadp.RunCredsPayload) error
+	remove          func(context.Context, *kubeadp.Client) error
 }
 
 func jobRunCredsRun(job *kubeadpv1alpha1.Job) runCredsRun {
 	return runCredsRun{
-		obj:        job,
-		agentName:  jobAgentName(job),
-		project:    job.Spec.Project,
-		specCreds:  job.Spec.Credentials,
-		sandbox:    job.Spec.Sandbox,
-		origin:     kubeadpv1alpha1.RunCredentialOriginJob,
-		status:     &job.Status.Credentials,
-		conditions: &job.Status.Conditions,
+		obj:             job,
+		agentName:       jobAgentName(job),
+		project:         job.Spec.Project,
+		specCreds:       job.Spec.Credentials,
+		specGrants:      job.Spec.Grants,
+		specContexts:    job.Spec.Contexts,
+		specSkills:      job.Spec.Skills,
+		specMCPServers:  job.Spec.MCPServers,
+		specInstr:       job.Spec.Instructions,
+		sandbox:         job.Spec.Sandbox,
+		origin:          kubeadpv1alpha1.RunCredentialOriginJob,
+		settingOrigin:   kubeadpv1alpha1.RunSettingOriginJob,
+		status:          &job.Status.Credentials,
+		effectiveStatus: &job.Status.Effective,
+		conditions:      &job.Status.Conditions,
 		put: func(ctx context.Context, w *kubeadp.Client, p kubeadp.RunCredsPayload) error {
 			return w.PutJobRunCreds(ctx, job.Status.JobID, p)
 		},
@@ -459,14 +474,21 @@ func jobRunCredsRun(job *kubeadpv1alpha1.Job) runCredsRun {
 
 func sessionRunCredsRun(session *kubeadpv1alpha1.AgentSession) runCredsRun {
 	return runCredsRun{
-		obj:        session,
-		agentName:  session.Spec.AgentRef.Name,
-		project:    session.Spec.Project,
-		specCreds:  session.Spec.Credentials,
-		sandbox:    session.Spec.Sandbox,
-		origin:     kubeadpv1alpha1.RunCredentialOriginSession,
-		status:     &session.Status.Credentials,
-		conditions: &session.Status.Conditions,
+		obj:             session,
+		agentName:       session.Spec.AgentRef.Name,
+		project:         session.Spec.Project,
+		specCreds:       session.Spec.Credentials,
+		specGrants:      session.Spec.Grants,
+		specContexts:    session.Spec.Contexts,
+		specSkills:      session.Spec.Skills,
+		specMCPServers:  session.Spec.MCPServers,
+		specInstr:       session.Spec.Instructions,
+		sandbox:         session.Spec.Sandbox,
+		origin:          kubeadpv1alpha1.RunCredentialOriginSession,
+		settingOrigin:   kubeadpv1alpha1.RunSettingOriginSession,
+		status:          &session.Status.Credentials,
+		effectiveStatus: &session.Status.Effective,
+		conditions:      &session.Status.Conditions,
 		put: func(ctx context.Context, w *kubeadp.Client, p kubeadp.RunCredsPayload) error {
 			return w.PutSessionRunCreds(ctx, session.Name, p)
 		},
@@ -573,6 +595,151 @@ func clearRunCredsKeepOnFailure(ctx context.Context, c client.Client, run runCre
 	return removed
 }
 
+// runPayloadResult is returned by buildRunPayload, the single builder used by
+// job start, job retry, reconcileRunCreds (restart re-delivery), and session apply.
+type runPayloadResult struct {
+	Payload         *kubeadp.RunCredsPayload
+	Statuses        []kubeadpv1alpha1.RunCredentialStatus
+	Hash            string // SHA-256 over credential metadata AND all run settings
+	EffectiveStatus *kubeadpv1alpha1.RunEffectiveSettings
+	Reason          string
+	Err             error
+}
+
+// runPayloadHash combines the non-secret credential metadata fingerprint with a
+// canonical JSON hash of the non-secret run settings so changing any grant,
+// ConfigMap, skill, MCP server, or instruction triggers re-delivery.
+func runPayloadHash(credsHash string, payload *kubeadp.RunCredsPayload) string {
+	h := sha256.New()
+	h.Write([]byte(credsHash))
+	h.Write([]byte{0})
+	if payload != nil {
+		settingsOnly := struct {
+			Grants       *kubeadp.RunGrantsPayload     `json:"grants,omitempty"`
+			Skills       []kubeadp.RunSkillEntry       `json:"skills,omitempty"`
+			MCPServers   []kubeadp.RunMCPServerEntry   `json:"mcp_servers,omitempty"`
+			Instructions []kubeadp.RunInstructionEntry `json:"instructions,omitempty"`
+		}{
+			Grants:       payload.Grants,
+			Skills:       payload.Skills,
+			MCPServers:   payload.MCPServers,
+			Instructions: payload.Instructions,
+		}
+		b, _ := json.Marshal(settingsOnly)
+		h.Write(b)
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// buildRunPayload is the single function that resolves credentials and run
+// settings into one RunCredsPayload and computes the full-payload hash.
+func buildRunPayload(
+	ctx context.Context,
+	c client.Reader,
+	run runCredsRun,
+	agent *kubeadpv1alpha1.Agent,
+	allowEmptyClear bool,
+) runPayloadResult {
+	var res runPayloadResult
+	var proj *kubeadpv1alpha1.Project
+	if run.project != "" {
+		var p kubeadpv1alpha1.Project
+		if err := c.Get(ctx, types.NamespacedName{Namespace: run.obj.GetNamespace(), Name: run.project}, &p); err != nil {
+			res.Reason = "ProjectReadError"
+			if apierrors.IsNotFound(err) {
+				res.Reason = "ProjectNotFound"
+			}
+			res.Err = fmt.Errorf("cannot read Project %q: %w", run.project, err)
+			return res
+		}
+		proj = &p
+	}
+
+	var projCreds []kubeadpv1alpha1.Credential
+	var projGrants *kubeadpv1alpha1.SessionGrants
+	var projContexts []kubeadpv1alpha1.ContextItem
+	var projSkills []kubeadpv1alpha1.SkillSource
+	var projMCP []kubeadpv1alpha1.MCPServerSpec
+	var projInstr *corev1.ConfigMapKeySelector
+	if proj != nil {
+		projCreds = proj.Spec.Credentials
+		projGrants = proj.Spec.Grants
+		projContexts = projectContexts(proj)
+		projSkills = projectSkills(proj)
+		projMCP = proj.Spec.MCPServers
+		projInstr = proj.Spec.Instructions
+	}
+
+	refs := mergeRunCredentials(projCreds, run.specCreds, run.origin)
+	resolved := resolveRunSettings(RunSettingsInput{
+		RunOrigin:           run.settingOrigin,
+		ProjectGrants:       projGrants,
+		RunGrants:           run.specGrants,
+		ProjectCredentials:  projCreds,
+		RunCredentials:      run.specCreds,
+		ProjectContexts:     projContexts,
+		RunContexts:         run.specContexts,
+		ProjectSkills:       projSkills,
+		RunSkills:           run.specSkills,
+		ProjectMCPServers:   projMCP,
+		RunMCPServers:       run.specMCPServers,
+		ProjectInstructions: projInstr,
+		RunInstructions:     run.specInstr,
+	})
+	res.EffectiveStatus = resolved.Status
+
+	payload := kubeadp.RunCredsPayload{Items: []kubeadp.RunCredEntry{}}
+	credsHash := ""
+	if len(refs) > 0 {
+		if agent == nil || agent.Status.Worker == nil || !AgentHasFeature(agent, runCredsFeature) {
+			res.Reason = runCredsReasonUnsupported
+			res.Err = errors.New("the agent does not support per-run credentials yet; update its image")
+			return res
+		}
+		if run.sandbox != nil && !*run.sandbox && hasMountPathCreds(refs) {
+			res.Reason = runCredsReasonMountUnsupp
+			res.Err = errors.New("this sandbox mode does not support mountPath credentials")
+			return res
+		}
+		var resolveErr error
+		payload, res.Statuses, credsHash, res.Reason, resolveErr = resolveRunCredentials(ctx, c, run.obj.GetNamespace(), refs)
+		if resolveErr != nil {
+			res.Err = resolveErr
+			return res
+		}
+	}
+
+	if reason, err := populateRunSettingsPayload(ctx, c, run.obj.GetNamespace(), resolved, &payload); err != nil {
+		res.Reason = reason
+		res.Err = err
+		return res
+	}
+
+	// Refuse starting on an older agent that does not advertise run.settings
+	// when grants, skills, mcpServers, or instructions are present, so they are
+	// never silently ignored.
+	hasRunSettings := payload.Grants != nil ||
+		len(payload.Skills) > 0 ||
+		len(payload.MCPServers) > 0 ||
+		len(payload.Instructions) > 0
+	if hasRunSettings && (agent == nil || agent.Status.Worker == nil || !AgentHasFeature(agent, runSettingsFeature)) {
+		res.Reason = runSettingsReasonUnsupported
+		res.Err = errors.New("the agent does not support per-run settings (grants, skills, mcpServers, instructions) yet; update its image")
+		return res
+	}
+
+	if payload.IsEmpty() {
+		if allowEmptyClear && (run.delivered() || (run.status != nil && len(*run.status) > 0)) {
+			empty := kubeadp.RunCredsPayload{Items: []kubeadp.RunCredEntry{}}
+			res.Payload = &empty
+		}
+		return res
+	}
+	res.Payload = &payload
+	res.Hash = runPayloadHash(credsHash, &payload)
+	return res
+}
+
 func reconcileRunCreds(
 	ctx context.Context,
 	c client.Client,
@@ -581,12 +748,23 @@ func reconcileRunCreds(
 	worker *kubeadp.Client,
 	saveStatus func() error,
 ) error {
-	projectCreds, err := loadProjectCredentials(ctx, c, run.obj.GetNamespace(), run.project)
-	if err != nil {
-		return err
+	if agent == nil || agent.Status.Worker == nil {
+		return nil
 	}
-	refs := mergeRunCredentials(projectCreds, run.specCreds, run.origin)
-	if len(refs) == 0 {
+	res := buildRunPayload(ctx, c, run, agent, false)
+	if run.status != nil {
+		*run.status = res.Statuses
+	}
+	if res.Err != nil {
+		if res.Reason == "ProjectNotFound" || res.Reason == "ProjectReadError" {
+			run.setCondition(metav1.ConditionFalse, res.Reason, res.Err.Error())
+			_ = saveStatus()
+			return res.Err
+		}
+		run.setCondition(metav1.ConditionFalse, res.Reason, res.Err.Error())
+		return saveStatus()
+	}
+	if res.Payload == nil {
 		if !run.delivered() {
 			return nil
 		}
@@ -597,186 +775,73 @@ func reconcileRunCreds(
 		run.setCondition(metav1.ConditionFalse, runCredsReasonRevoked, "All per-run credentials were removed")
 		return saveStatus()
 	}
-
-	if agent == nil || agent.Status.Worker == nil {
-		return nil
-	}
-	if !AgentHasFeature(agent, runCredsFeature) {
-		run.setCondition(metav1.ConditionFalse, runCredsReasonUnsupported,
-			"The agent does not support per-run credentials yet; update its image")
-		return saveStatus()
-	}
-	if run.sandbox != nil && !*run.sandbox && hasMountPathCreds(refs) {
-		run.setCondition(metav1.ConditionFalse, runCredsReasonMountUnsupp,
-			"This sandbox mode does not support mountPath credentials")
-		return saveStatus()
-	}
-
-	payload, statuses, hash, reason, resolveErr := resolveRunCredentials(ctx, c, run.obj.GetNamespace(), refs)
-	*run.status = statuses
-	if resolveErr != nil {
-		run.setCondition(metav1.ConditionFalse, reason, resolveErr.Error())
-		return saveStatus()
-	}
 	if worker == nil || meta.IsStatusConditionFalse(agent.Status.Conditions, kubeadpv1alpha1.ConditionTypeWorkerReachable) {
 		return nil
 	}
 
 	bootID := agentBootID(agent)
 	ann := run.obj.GetAnnotations()
-	if ann[runCredsHashAnnotation] == hash && (bootID == "" || ann[runCredsBootIDAnnotation] == bootID) {
+	if ann[runCredsHashAnnotation] == res.Hash && (bootID == "" || ann[runCredsBootIDAnnotation] == bootID) {
 		return nil
 	}
 
 	callCtx, cancel := context.WithTimeout(ctx, runCredsCallTimeout)
 	defer cancel()
-	if err := run.put(callCtx, worker, payload); err != nil {
+	if err := run.put(callCtx, worker, *res.Payload); err != nil {
 		run.setCondition(metav1.ConditionFalse, runCredsReasonDeliveryFailed,
 			"Delivering per-run credentials to the agent failed; retrying")
 		return saveStatus()
+	}
+	if run.effectiveStatus != nil && res.EffectiveStatus != nil {
+		*run.effectiveStatus = res.EffectiveStatus
 	}
 	run.setCondition(metav1.ConditionTrue, runCredsReasonDelivered, "Per-run credentials were delivered")
 	if err := saveStatus(); err != nil {
 		return err
 	}
-	if err := run.record(ctx, c, hash, bootID); err != nil && !apierrors.IsNotFound(err) && !apierrors.IsConflict(err) {
+	if err := run.record(ctx, c, res.Hash, bootID); err != nil && !apierrors.IsNotFound(err) && !apierrors.IsConflict(err) {
 		return err
 	}
 	return nil
 }
 
-// resolveJobStartCreds resolves per-run credentials before a Job starts.
-// If any credential cannot be resolved, it sets status and condition and
-// returns an error so the Job stays Pending and retries until the Secret appears.
+// resolveJobStartCreds resolves per-run credentials and settings before a Job starts.
 func (r *JobReconciler) resolveJobStartCreds(
 	ctx context.Context,
 	job *kubeadpv1alpha1.Job,
 	agent *kubeadpv1alpha1.Agent,
-) (*kubeadp.RunCredsPayload, string, error) {
-	projectCreds, err := loadProjectCredentials(ctx, r.Client, job.Namespace, job.Spec.Project)
-	if err != nil {
-		return nil, "", err
-	}
-	refs := mergeRunCredentials(projectCreds, job.Spec.Credentials, kubeadpv1alpha1.RunCredentialOriginJob)
-	if len(refs) == 0 {
-		return nil, "", nil
-	}
+) (*kubeadp.RunCredsPayload, string, *kubeadpv1alpha1.RunEffectiveSettings, error) {
 	run := jobRunCredsRun(job)
-	if !AgentHasFeature(agent, runCredsFeature) {
-		run.setCondition(metav1.ConditionFalse, runCredsReasonUnsupported,
-			"The agent does not support per-run credentials yet; update its image")
-		return nil, "", errors.New("agent does not support per-run credentials")
+	res := buildRunPayload(ctx, r.Client, run, agent, false)
+	job.Status.Credentials = res.Statuses
+	if res.Err != nil {
+		run.setCondition(metav1.ConditionFalse, res.Reason, res.Err.Error())
+		return nil, "", nil, res.Err
 	}
-	if job.Spec.Sandbox != nil && !*job.Spec.Sandbox && hasMountPathCreds(refs) {
-		run.setCondition(metav1.ConditionFalse, runCredsReasonMountUnsupp,
-			"This sandbox mode does not support mountPath credentials")
-		return nil, "", errors.New("sandbox disabled: mountPath credentials require a sandbox")
-	}
-	payload, statuses, hash, reason, resolveErr := resolveRunCredentials(ctx, r.Client, job.Namespace, refs)
-	job.Status.Credentials = statuses
-	if resolveErr != nil {
-		run.setCondition(metav1.ConditionFalse, reason, resolveErr.Error())
-		return nil, "", resolveErr
-	}
-	return &payload, hash, nil
+	return res.Payload, res.Hash, res.EffectiveStatus, nil
 }
 
-// resolveJobRetryCreds resolves per-run credentials to embed directly inside
-// RetryRequest.credentials (never a separate PUT before retry, since finished
-// jobs reject PUT .../credentials with 409). When the job no longer has any
-// credentials, it returns a non-nil empty payload so the daemon clears its
-// expected-credentials marker.
+// resolveJobRetryCreds resolves per-run credentials AND run settings to embed
+// directly inside RetryRequest.credentials so retry never wipes settings.json.
 func (r *JobReconciler) resolveJobRetryCreds(
 	ctx context.Context,
 	job *kubeadpv1alpha1.Job,
 	agent *kubeadpv1alpha1.Agent,
 ) (*kubeadp.RunCredsPayload, string, error) {
-	projectCreds, err := loadProjectCredentials(ctx, r.Client, job.Namespace, job.Spec.Project)
-	if err != nil {
-		return nil, "", err
-	}
-	refs := mergeRunCredentials(projectCreds, job.Spec.Credentials, kubeadpv1alpha1.RunCredentialOriginJob)
-	if len(refs) == 0 {
-		// Explicit empty list tells the daemon to drop the expected marker.
-		if jobRunCredsRun(job).delivered() || len(job.Status.Credentials) > 0 {
-			empty := kubeadp.RunCredsPayload{Items: []kubeadp.RunCredEntry{}}
-			return &empty, "", nil
-		}
-		return nil, "", nil
-	}
 	run := jobRunCredsRun(job)
-	if !AgentHasFeature(agent, runCredsFeature) {
-		msg := "The agent does not support per-run credentials yet; update its image"
-		run.setCondition(metav1.ConditionFalse, runCredsReasonUnsupported, msg)
-		return nil, "", errors.New(msg)
+	res := buildRunPayload(ctx, r.Client, run, agent, true)
+	job.Status.Credentials = res.Statuses
+	if res.Err != nil {
+		run.setCondition(metav1.ConditionFalse, res.Reason, res.Err.Error())
+		return nil, "", res.Err
 	}
-	if job.Spec.Sandbox != nil && !*job.Spec.Sandbox && hasMountPathCreds(refs) {
-		msg := "This sandbox mode does not support mountPath credentials"
-		run.setCondition(metav1.ConditionFalse, runCredsReasonMountUnsupp, msg)
-		return nil, "", errors.New(msg)
-	}
-	payload, statuses, hash, reason, resolveErr := resolveRunCredentials(ctx, r.Client, job.Namespace, refs)
-	job.Status.Credentials = statuses
-	if resolveErr != nil {
-		run.setCondition(metav1.ConditionFalse, reason, resolveErr.Error())
-		return nil, "", resolveErr
-	}
-	return &payload, hash, nil
+	return res.Payload, res.Hash, nil
 }
 
-// fetchURLContextBytes fetches a URL context in the operator with timeout and size bound.
-func fetchURLContextBytes(ctx context.Context, c client.Reader, namespace string, u *kubeadpv1alpha1.URLContext) ([]byte, error) {
-	if u == nil || u.Source == "" {
-		return nil, errors.New("url context has no source")
-	}
-	timeout := 30 * time.Second
-	if u.Timeout != nil && *u.Timeout > 0 {
-		timeout = time.Duration(*u.Timeout) * time.Second
-	}
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	if u.InsecureSkipTLSVerify {
-		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // user explicitly requested insecureSkipTLSVerify
-	}
-	hc := &http.Client{Timeout: timeout, Transport: transport}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.Source, nil)
-	if err != nil {
-		return nil, err
-	}
-	for k, v := range u.Headers {
-		req.Header.Set(k, v)
-	}
-	if u.SecretRef != nil && u.SecretRef.Name != "" {
-		var secret corev1.Secret
-		if err := c.Get(ctx, types.NamespacedName{Namespace: namespace, Name: u.SecretRef.Name}, &secret); err != nil {
-			return nil, fmt.Errorf("url secret %q: %w", u.SecretRef.Name, err)
-		}
-		if tok := strings.TrimSpace(string(secret.Data["token"])); tok != "" {
-			req.Header.Set("Authorization", "Bearer "+tok)
-		} else if user, ok := secret.Data["username"]; ok {
-			req.SetBasicAuth(string(user), string(secret.Data["password"]))
-		}
-	}
-	resp, err := hc.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close() //nolint:errcheck
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("url %q returned HTTP %d", u.Source, resp.StatusCode)
-	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, kubeadp.MaxRunCredsPayloadBytes+1))
-	if err != nil {
-		return nil, err
-	}
-	if len(data) > kubeadp.MaxRunCredsPayloadBytes {
-		return nil, fmt.Errorf("url %q content exceeds limit of %d bytes", u.Source, kubeadp.MaxRunCredsPayloadBytes)
-	}
-	return data, nil
-}
-
-// populateRunSettingsPayload resolves all run settings (grants, contexts/files,
-// skills, mcpServers, instructions) into the unified RunCredsPayload and enforces
-// MaxRunCredsPayloadBytes. Reuses context_processor.go and skill_processor.go.
+// populateRunSettingsPayload resolves non-context run settings (grants,
+// skills, mcpServers, instructions) into the unified RunCredsPayload and
+// enforces MaxRunCredsPayloadBytes. Contexts (including URL contexts) go through
+// the existing JobContexts path (`internal/controller/job_contexts.go`).
 func populateRunSettingsPayload(
 	ctx context.Context,
 	c client.Reader,
@@ -792,87 +857,20 @@ func populateRunSettingsPayload(
 		}
 	}
 
-	// Contexts / files: reuse resolveContextItemFromReader; operator reads
-	// ConfigMaps, texts, and URLs and sends content. Git sources go by metadata.
-	for i := range resolved.Contexts {
-		item := resolved.Contexts[i]
-		name := defaultString(item.Name, fmt.Sprintf("context-%d", i+1))
-		if item.Type == kubeadpv1alpha1.ContextTypeURL && item.URL != nil {
-			raw, err := fetchURLContextBytes(ctx, c, namespace, item.URL)
-			if err != nil {
-				return runCredsReasonSettingsInvalid, fmt.Errorf("context %q: %w", name, err)
-			}
-			enc := base64.StdEncoding.EncodeToString(raw)
-			var mode int32
-			if item.FileMode != nil {
-				mode = *item.FileMode
-			}
-			payload.Files = append(payload.Files, kubeadp.RunFileEntry{
-				Name:       name,
-				MountPath:  item.MountPath,
-				ContentB64: &enc,
-				FileMode:   mode,
-			})
-			continue
-		}
-		rc, dm, gm, err := resolveContextItemFromReader(c, ctx, &item, namespace, "")
-		if err != nil {
-			return runCredsReasonSettingsInvalid, fmt.Errorf("context %q: %w", name, err)
-		}
-		switch {
-		case dm != nil:
-			var cm corev1.ConfigMap
-			if err := c.Get(ctx, types.NamespacedName{Namespace: namespace, Name: dm.configMapName}, &cm); err != nil {
-				if dm.optional && apierrors.IsNotFound(err) {
-					continue
-				}
-				return runCredsReasonSettingsInvalid, fmt.Errorf("context %q: %w", name, err)
-			}
-			keys := make([]string, 0, len(cm.Data))
-			for k := range cm.Data {
-				keys = append(keys, k)
-			}
-			sort.Strings(keys)
-			for _, k := range keys {
-				enc := base64.StdEncoding.EncodeToString([]byte(cm.Data[k]))
-				payload.Files = append(payload.Files, kubeadp.RunFileEntry{
-					Name:       name + "-" + k,
-					MountPath:  path.Join(dm.dirPath, k),
-					ContentB64: &enc,
-				})
-			}
-		case gm != nil:
-			payload.Files = append(payload.Files, kubeadp.RunFileEntry{
-				Name:      name,
-				MountPath: item.MountPath,
-				Git: &kubeadp.RunGitSource{
-					Repository:        gm.repository,
-					Ref:               gm.ref,
-					Path:              gm.repoPath,
-					Depth:             int32(gm.depth),
-					RecurseSubmodules: gm.recurseSubmodules,
-				},
-			})
-		case rc != nil:
-			enc := base64.StdEncoding.EncodeToString([]byte(rc.content))
-			var mode int32
-			if item.FileMode != nil {
-				mode = *item.FileMode
-			}
-			payload.Files = append(payload.Files, kubeadp.RunFileEntry{
-				Name:       name,
-				MountPath:  item.MountPath,
-				ContentB64: &enc,
-				FileMode:   mode,
-			})
-		}
-	}
-
 	// Skills: reuse processSkills so git metadata matches Agent skills exactly.
+	// Validate skill names and entries in `names` cannot leave their directory.
 	if len(resolved.Skills) > 0 {
 		skillGMs, _ := processSkills(resolved.Skills)
 		for i, gm := range skillGMs {
 			skillName := resolved.Skills[i].Name
+			if err := validateRunCredentialName(skillName); err != nil {
+				return runCredsReasonSettingsInvalid, fmt.Errorf("skill name %q: %w", skillName, err)
+			}
+			for _, n := range gm.names {
+				if err := validateRunCredentialName(n); err != nil {
+					return runCredsReasonSettingsInvalid, fmt.Errorf("skill %q entry %q: %w", skillName, n, err)
+				}
+			}
 			payload.Skills = append(payload.Skills, kubeadp.RunSkillEntry{
 				Name: skillName,
 				Git: &kubeadp.RunGitSource{

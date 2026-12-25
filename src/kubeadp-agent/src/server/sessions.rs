@@ -396,7 +396,7 @@ async fn apply_session(
     ApiPath(name): ApiPath<String>,
     Extension(state): Extension<Arc<SessionsApiState>>,
     headers: HeaderMap,
-    body: Bytes,
+    mut body: Bytes,
 ) -> Response {
     let caller = caller_key(&headers);
     if let Err(retry_after) = state
@@ -462,6 +462,26 @@ async fn apply_session(
                         StatusCode::BAD_REQUEST,
                         "invalid_body",
                         format!("invalid credentials payload: {}", e),
+                    );
+                }
+            }
+        }
+    }
+    let mut contexts_payload: Option<crate::core::contexts::JobContexts> = None;
+    if let Ok(mut obj) = serde_json::from_slice::<serde_json::Value>(&body) {
+        if let Some(raw_ctx) = obj.as_object_mut().and_then(|m| m.remove("contexts")) {
+            match serde_json::from_value::<crate::core::contexts::JobContexts>(raw_ctx) {
+                Ok(parsed) => {
+                    contexts_payload = Some(parsed);
+                    if let Ok(v) = serde_json::to_vec(&obj) {
+                        body = Bytes::from(v);
+                    }
+                }
+                Err(e) => {
+                    return api_error(
+                        StatusCode::BAD_REQUEST,
+                        "invalid_body",
+                        format!("invalid contexts payload: {}", e),
                     );
                 }
             }
@@ -536,7 +556,7 @@ async fn apply_session(
         }
     }
     if let Some(creds) = creds_payload.as_ref() {
-        if creds.items.is_empty() {
+        if creds.items.is_empty() && !crate::core::run_creds::payload_has_settings(creds) {
             crate::core::run_creds::remove_session_creds(&name);
             if let Ok(core_cfg) = crate::core::config::Config::load() {
                 crate::core::run_creds::clear_session_creds_expected(&core_cfg.state_root, &name);
@@ -551,6 +571,27 @@ async fn apply_session(
                     "invalid_credentials",
                     format!("cannot write the session's credentials: {}", e),
                 );
+            }
+        }
+    }
+    if let Some(ctxs) = contexts_payload.as_ref() {
+        if let Ok(core_cfg) = crate::core::config::Config::load() {
+            let ctx_dir = core_cfg.state_root.join("session-data").join(&name);
+            if let Err(e) = std::fs::create_dir_all(&ctx_dir) {
+                return api_error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "internal",
+                    format!("cannot create session contexts dir: {}", e),
+                );
+            }
+            if let Ok(raw) = serde_json::to_vec(ctxs) {
+                if let Err(e) = std::fs::write(ctx_dir.join("contexts.json"), raw) {
+                    return api_error(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "internal",
+                        format!("cannot persist session contexts: {}", e),
+                    );
+                }
             }
         }
     }

@@ -99,18 +99,12 @@ func TestMergeAgentWithTemplate(t *testing.T) {
 			template: &kubeadpv1alpha1.AgentTemplate{
 				Spec: kubeadpv1alpha1.AgentTemplateSpec{
 					WorkspaceDir: "/workspace",
-					Contexts: []kubeadpv1alpha1.ContextItem{
-						{Name: "tmpl-ctx", Type: kubeadpv1alpha1.ContextTypeText, Text: "tmpl"},
-					},
 					Credentials: []kubeadpv1alpha1.Credential{
 						{Name: "tmpl-cred", SecretRef: kubeadpv1alpha1.SecretReference{Name: "secret"}},
 					},
 				},
 			},
 			check: func(t *testing.T, cfg agentConfig) {
-				if len(cfg.contexts) != 1 || cfg.contexts[0].Name != "tmpl-ctx" {
-					t.Errorf("expected template contexts inherited, got %v", cfg.contexts)
-				}
 				if len(cfg.credentials) != 1 || cfg.credentials[0].Name != "tmpl-cred" {
 					t.Errorf("expected template credentials inherited, got %v", cfg.credentials)
 				}
@@ -230,15 +224,9 @@ func TestMergeAgentWithTemplate(t *testing.T) {
 			template: &kubeadpv1alpha1.AgentTemplate{
 				Spec: kubeadpv1alpha1.AgentTemplateSpec{
 					WorkspaceDir: "/workspace",
-					Skills: []kubeadpv1alpha1.SkillSource{
-						{Name: "tmpl-skills", Git: &kubeadpv1alpha1.GitSkillSource{Repository: "https://github.com/org/tmpl.git"}},
-					},
 				},
 			},
 			check: func(t *testing.T, cfg agentConfig) {
-				if len(cfg.skills) != 1 || cfg.skills[0].Name != "tmpl-skills" {
-					t.Errorf("expected template skills inherited, got %v", cfg.skills)
-				}
 			},
 		},
 		{
@@ -1251,45 +1239,33 @@ func int64Ptr(i int64) *int64 {
 	return &i
 }
 
-func TestMergeAgentWithTemplate_MCPServers(t *testing.T) {
-	agent := &kubeadpv1alpha1.Agent{
-		ObjectMeta: metav1.ObjectMeta{Name: "a", Namespace: "default"},
-		Spec: kubeadpv1alpha1.AgentSpec{
-			TeamRef: &kubeadpv1alpha1.TeamReference{Name: "t"},
-			MCPServers: []kubeadpv1alpha1.MCPServerSpec{
-				{Name: "fs", Package: "agent-fs"},
-				{Name: "shared", Package: "agent-version"},
-			},
+func TestResolveRunSettings_MCPServers(t *testing.T) {
+	got := resolveRunSettings(RunSettingsInput{
+		RunOrigin: kubeadpv1alpha1.RunSettingOriginJob,
+		ProjectMCPServers: []kubeadpv1alpha1.MCPServerSpec{
+			{Name: "shared", Package: "project-version"},
+			{Name: "git", Package: "project-git"},
 		},
-	}
-	tmpl := &kubeadpv1alpha1.AgentTemplate{
-		ObjectMeta: metav1.ObjectMeta{Name: "tmpl", Namespace: "default"},
-		Spec: kubeadpv1alpha1.AgentTemplateSpec{
-			TeamRef: &kubeadpv1alpha1.TeamReference{Name: "t"},
-			MCPServers: []kubeadpv1alpha1.MCPServerSpec{
-				{Name: "shared", Package: "template-version"},
-				{Name: "git", Package: "template-git"},
-			},
+		RunMCPServers: []kubeadpv1alpha1.MCPServerSpec{
+			{Name: "fs", Package: "job-fs"},
+			{Name: "shared", Package: "job-version"},
 		},
-	}
-
-	cfg := MergeAgentWithTemplate(agent, tmpl)
-
-	if len(cfg.mcpServers) != 3 {
-		t.Fatalf("expected 3 merged mcpServers (agent wins on the same name), got %d: %+v", len(cfg.mcpServers), cfg.mcpServers)
+	})
+	if len(got.MCPServers) != 3 {
+		t.Fatalf("expected 3 merged mcpServers (job wins on the same name), got %d: %+v", len(got.MCPServers), got.MCPServers)
 	}
 	byName := map[string]kubeadpv1alpha1.MCPServerSpec{}
-	for _, m := range cfg.mcpServers {
+	for _, m := range got.MCPServers {
 		byName[m.Name] = m
 	}
-	if byName["fs"].Package != "agent-fs" {
-		t.Errorf("agent server missing: %+v", byName["fs"])
+	if byName["fs"].Package != "job-fs" {
+		t.Errorf("job server missing: %+v", byName["fs"])
 	}
-	if byName["git"].Package != "template-git" {
-		t.Errorf("template server not inherited: %+v", byName["git"])
+	if byName["git"].Package != "project-git" {
+		t.Errorf("project server not inherited: %+v", byName["git"])
 	}
-	if byName["shared"].Package != "agent-version" {
-		t.Errorf("agent entry must win on the same name, got %+v", byName["shared"])
+	if byName["shared"].Package != "job-version" {
+		t.Errorf("job entry must win on the same name, got %+v", byName["shared"])
 	}
 }
 

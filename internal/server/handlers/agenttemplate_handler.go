@@ -196,7 +196,7 @@ func (h *AgentTemplateHandler) Get(w http.ResponseWriter, r *http.Request) {
 // templateContexts returns an agent template's contexts with stable ids. It is
 // the single rule shared by the listed contexts and the content endpoint.
 func templateContexts(tmpl *kubeadpv1alpha1.AgentTemplate) []types.ContextItem {
-	return assignContextIds(contextsToItems(tmpl.Spec.Contexts))
+	return nil
 }
 
 // GetContext returns the content of a single context of an Agent Template,
@@ -333,19 +333,19 @@ func templateToResponse(tmpl *kubeadpv1alpha1.AgentTemplate) types.AgentTemplate
 		Namespace:        tmpl.Namespace,
 		KubeadpImage:     tmpl.Spec.KubeadpImage,
 		WorkspaceDir:     tmpl.Spec.WorkspaceDir,
-		ContextsCount:    len(tmpl.Spec.Contexts),
+		ContextsCount:    0,
 		CredentialsCount: len(tmpl.Spec.Credentials),
-		SkillsCount:      len(tmpl.Spec.Skills),
+		SkillsCount:      0,
 		PluginsCount:     len(tmpl.Spec.Plugins),
 		Plugins:          pluginsToInfo(tmpl.Spec.Plugins),
-		MCPServers:       tmpl.Spec.MCPServers,
+		MCPServers:       nil,
 		Config:           rawExtensionToMap(tmpl.Spec.Config),
 		CreatedAt:        tmpl.CreationTimestamp.Time,
 		Labels:           tmpl.Labels,
 		Conditions:       conditionsToResponse(tmpl.Status.Conditions),
 		Credentials:      credentialsToInfo(tmpl.Spec.Credentials),
 		Contexts:         templateContexts(tmpl),
-		Skills:           skillsToInfo(tmpl.Spec.Skills),
+		Skills:           nil,
 		Engine:           tmpl.Spec.Engine,
 		Hosts:            tmpl.Spec.Hosts,
 		Worker:           tmpl.Spec.Worker,

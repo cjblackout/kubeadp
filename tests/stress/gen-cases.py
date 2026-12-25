@@ -93,6 +93,7 @@ CLUSTER_SCOPED = {"KubeadpConfig"}
 # context list path per kind
 CTX = {
     "Agent": "spec.contexts",
+    "AgentSession": "spec.contexts",
     "AgentTemplate": "spec.contexts",
     "CronJob": "spec.jobTemplate.spec.contexts",
     "Job": "spec.contexts",

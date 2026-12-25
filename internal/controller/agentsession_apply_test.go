@@ -159,7 +159,7 @@ func TestAgentSessionReconcileLiveApply(t *testing.T) {
 	_ = corev1.AddToScheme(scheme)
 	_ = kubeadpv1alpha1.AddToScheme(scheme)
 
-	w, agent, secret := newTestSessionReconcileSetup(t, []string{kubeadp.FeatureSessionsApply})
+	w, agent, secret := newTestSessionReconcileSetup(t, []string{kubeadp.FeatureSessionsApply, runSettingsFeature})
 	defer w.Close()
 
 	session := &kubeadpv1alpha1.AgentSession{
@@ -373,7 +373,7 @@ func TestSessionRepoChangeSurfacesRequiresPodRollUntilPodRolls(t *testing.T) {
 	_ = corev1.AddToScheme(scheme)
 	_ = kubeadpv1alpha1.AddToScheme(scheme)
 
-	w, agent, secret := newTestSessionReconcileSetup(t, []string{kubeadp.FeatureSessionsApply})
+	w, agent, secret := newTestSessionReconcileSetup(t, []string{kubeadp.FeatureSessionsApply, runSettingsFeature})
 	defer w.Close()
 
 	session := &kubeadpv1alpha1.AgentSession{
@@ -478,7 +478,7 @@ func TestSessionInstructionsChangeSurfacesRequiresPodRollUntilDeploymentRolls(t 
 	_ = corev1.AddToScheme(scheme)
 	_ = kubeadpv1alpha1.AddToScheme(scheme)
 
-	w, agent, secret := newTestSessionReconcileSetup(t, []string{kubeadp.FeatureSessionsApply})
+	w, agent, secret := newTestSessionReconcileSetup(t, []string{kubeadp.FeatureSessionsApply, runSettingsFeature})
 	defer w.Close()
 
 	instrCM := &corev1.ConfigMap{
@@ -574,7 +574,7 @@ func TestAgentSessionDeferstoWorkerReachableCondition(t *testing.T) {
 	_ = corev1.AddToScheme(scheme)
 	_ = kubeadpv1alpha1.AddToScheme(scheme)
 
-	w, agent, secret := newTestSessionReconcileSetup(t, []string{kubeadp.FeatureSessionsApply})
+	w, agent, secret := newTestSessionReconcileSetup(t, []string{kubeadp.FeatureSessionsApply, runSettingsFeature})
 	defer w.Close()
 	agent.Status.Conditions = []metav1.Condition{
 		{

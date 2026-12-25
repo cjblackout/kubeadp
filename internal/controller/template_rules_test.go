@@ -75,14 +75,12 @@ func TestNamedListsAreCombined(t *testing.T) {
 		Credentials: []v1.Credential{{Name: "base"}, {Name: "other-key", Env: ptrTo("API_KEY")}, {Name: "shared"}, {Name: "unwanted"}},
 		Plugins:     []v1.PluginSpec{{Name: "@org/pkg-a@1.0.0"}, {Name: "pkg-b"}, {Name: "pkg-c@3"}},
 		ExtraPorts:  []v1.ExtraPort{{Name: "app", Port: 3000}, {Name: "ide", Port: 8080}},
-		Skills:      []v1.SkillSource{{Name: "s"}},
 	}}
 	cfg := MergeAgentWithTemplate(agent, tmpl)
 	for _, tt := range []struct{ what, got, want string }{
 		{"credentials", names(cfg.credentials, func(c v1.Credential) string { return c.Name }), "base mine shared"},
 		{"plugins", names(cfg.plugins, func(p v1.PluginSpec) string { return p.Name }), "pkg-b @org/pkg-a@2.0.0"},
 		{"ports", names(cfg.extraPorts, func(p v1.ExtraPort) string { return p.Name }), "ide web"},
-		{"skills", names(cfg.skills, func(s v1.SkillSource) string { return s.Name }), "s"},
 	} {
 		if tt.got != tt.want {
 			t.Errorf("%s = %q, want %q", tt.what, tt.got, tt.want)

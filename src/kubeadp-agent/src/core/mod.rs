@@ -21,6 +21,7 @@ pub mod access_token;
 pub mod activity;
 pub mod antigravity_cleanup;
 pub mod antigravity_conversations;
+pub mod antigravity_home;
 pub mod args;
 pub mod auth;
 pub mod commands;

@@ -263,7 +263,7 @@ fn project_repo_grants(
 /// Wraps a [`crate::engine::LaunchPlan`] with `sandbox-exec` in exactly one function,
 /// for every engine and role.
 pub fn sandboxed(
-    plan: crate::engine::LaunchPlan,
+    mut plan: crate::engine::LaunchPlan,
     config: &Config,
     meta: &JobMetadata,
 ) -> Result<(Command, std::path::PathBuf, Option<String>)> {
@@ -356,8 +356,9 @@ pub fn sandboxed(
             base_policy.env_allow.push(k.clone());
         }
     }
-    // Materialize per-run settings (contexts, skills, mcpServers, instructions)
-    // into an isolated per-job home directory for the active engine.
+    // Materialize per-run settings (skills, mcpServers, instructions) into the
+    // in-memory per-run `creds_dir/settings/` directory so expanded secret values
+    // never touch the persistent volume or worktree.
     let mut run_settings_env: Vec<(String, String)> = Vec::new();
     if let Some(settings) = crate::core::run_creds::load_job_settings(&meta.job_id) {
         let engine_name = meta
@@ -365,23 +366,49 @@ pub fn sandboxed(
             .as_deref()
             .or(config.default_engine.as_deref())
             .unwrap_or("opencode");
-        let run_home =
-            crate::core::job_data::job_data_dir(&config.state_root, &meta.job_id).join("home");
-        let materialized = crate::core::run_settings::materialize_run_settings(
-            engine_name,
-            &run_home,
-            &meta.worktree_path,
-            &settings,
-            &run_cred_env,
-        )?;
-        if !base_policy.rw.contains(&run_home) {
-            base_policy.rw.push(run_home);
-        }
-        for (k, v) in materialized.env {
-            if !base_policy.env_allow.contains(&k) {
-                base_policy.env_allow.push(k.clone());
+        let existing_oc = plan
+            .env
+            .iter()
+            .find(|(k, _)| k == "OPENCODE_CONFIG_CONTENT")
+            .map(|(_, v)| v.clone())
+            .or_else(|| std::env::var("OPENCODE_CONFIG_CONTENT").ok());
+        if let Some(ref cdir) = creds_dir {
+            let materialized = crate::core::run_settings::materialize_run_settings(
+                engine_name,
+                cdir,
+                &config.sandbox_home,
+                &settings,
+                &run_cred_env,
+                existing_oc.as_deref(),
+            )?;
+            for p in materialized.rw_dirs {
+                if !base_policy.rw.contains(&p) {
+                    base_policy.rw.push(p);
+                }
             }
-            run_settings_env.push((k, v));
+            if materialized.ro_paths.is_empty() {
+                if !base_policy.ro.contains(&materialized.settings_dir) {
+                    base_policy.ro.push(materialized.settings_dir);
+                }
+            } else {
+                for p in materialized.ro_paths {
+                    if !base_policy.ro.contains(&p) {
+                        base_policy.ro.push(p);
+                    }
+                }
+            }
+            if !materialized.args.is_empty() {
+                crate::core::run_settings::merge_claude_cli_args(
+                    &mut plan.args,
+                    &materialized.args,
+                );
+            }
+            for (k, v) in materialized.env {
+                if !base_policy.env_allow.contains(&k) {
+                    base_policy.env_allow.push(k.clone());
+                }
+                run_settings_env.push((k, v));
+            }
         }
         if let Some(ref g) = settings.grants {
             let mut sg = crate::orchestrate::config::SessionGrants::from_payload(g);

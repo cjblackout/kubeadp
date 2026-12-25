@@ -43,16 +43,6 @@ type RunGitSource struct {
 	Names             []string `json:"names,omitempty"`
 }
 
-// RunFileEntry describes one resolved context entry handed to a single run.
-// Inline content is base64-encoded; Git sources are fetched by the daemon.
-type RunFileEntry struct {
-	Name       string        `json:"name"`
-	MountPath  string        `json:"mount_path,omitempty"`
-	ContentB64 *string       `json:"content_b64,omitempty"`
-	FileMode   int32         `json:"file_mode,omitempty"`
-	Git        *RunGitSource `json:"git,omitempty"`
-}
-
 // RunSkillEntry describes one skill source handed to a single run.
 type RunSkillEntry struct {
 	Name string        `json:"name"`
@@ -78,7 +68,6 @@ type RunInstructionEntry struct {
 type RunCredsPayload struct {
 	Items        []RunCredEntry        `json:"items"`
 	Grants       *RunGrantsPayload     `json:"grants,omitempty"`
-	Files        []RunFileEntry        `json:"files,omitempty"`
 	Skills       []RunSkillEntry       `json:"skills,omitempty"`
 	MCPServers   []RunMCPServerEntry   `json:"mcp_servers,omitempty"`
 	Instructions []RunInstructionEntry `json:"instructions,omitempty"`
@@ -87,13 +76,13 @@ type RunCredsPayload struct {
 // String redacts every secret value and content entry in the payload.
 func (p RunCredsPayload) String() string {
 	hasGrants := p.Grants != nil
-	return fmt.Sprintf("RunCredsPayload{items:%d grants:%t files:%d skills:%d mcp:%d instructions:%d [REDACTED]}",
-		len(p.Items), hasGrants, len(p.Files), len(p.Skills), len(p.MCPServers), len(p.Instructions))
+	return fmt.Sprintf("RunCredsPayload{items:%d grants:%t skills:%d mcp:%d instructions:%d [REDACTED]}",
+		len(p.Items), hasGrants, len(p.Skills), len(p.MCPServers), len(p.Instructions))
 }
 
 // IsEmpty reports whether the payload carries no credentials and no run settings.
 func (p RunCredsPayload) IsEmpty() bool {
-	return len(p.Items) == 0 && p.Grants == nil && len(p.Files) == 0 &&
+	return len(p.Items) == 0 && p.Grants == nil &&
 		len(p.Skills) == 0 && len(p.MCPServers) == 0 && len(p.Instructions) == 0
 }
 

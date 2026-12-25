@@ -44,14 +44,13 @@ func testProjectAgent(projects ...string) *kubeadpv1alpha1.Agent {
 func TestProjectReposAreInjectedIntoAttachedAgents(t *testing.T) {
 	scheme := kubeadpTestScheme(t)
 	agent := testProjectAgent("web")
-	agent.Spec.Contexts = []kubeadpv1alpha1.ContextItem{{Name: "own", Type: kubeadpv1alpha1.ContextTypeText, Text: "hi"}}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(agent, testProject("web", "api", "ui")).Build()
 
 	cfg := ResolveAgentConfig(agent)
 	if err := applyProjects(context.Background(), c, agent, &cfg); err != nil {
 		t.Fatal(err)
 	}
-	if len(cfg.contexts) != 3 || cfg.contexts[0].Name != "api" || cfg.contexts[1].Name != "ui" || cfg.contexts[2].Name != "own" {
+	if len(cfg.contexts) != 2 || cfg.contexts[0].Name != "api" || cfg.contexts[1].Name != "ui" {
 		t.Fatalf("contexts = %+v", cfg.contexts)
 	}
 	r := &AgentReconciler{Client: c, Scheme: scheme}
@@ -65,6 +64,29 @@ func TestProjectReposAreInjectedIntoAttachedAgents(t *testing.T) {
 	}
 	if plan.repos[0].link != "/workspace/projects/api" {
 		t.Fatalf("link = %q", plan.repos[0].link)
+	}
+}
+
+func TestAgentWithTwoProjectsOnlyReceivesReposInPod(t *testing.T) {
+	scheme := kubeadpTestScheme(t)
+	agent := testProjectAgent("alpha", "beta")
+	projA := testProject("alpha", "repo-a")
+	projA.Spec.Contexts = []kubeadpv1alpha1.ContextItem{{Name: "ctx-a", Type: kubeadpv1alpha1.ContextTypeText, Text: "secret-a"}}
+	projA.Spec.Skills = []kubeadpv1alpha1.SkillSource{{Name: "sk-a", Git: &kubeadpv1alpha1.GitSkillSource{Repository: "https://example.com/sk-a.git"}}}
+	projB := testProject("beta", "repo-b")
+	projB.Spec.Contexts = []kubeadpv1alpha1.ContextItem{{Name: "ctx-b", Type: kubeadpv1alpha1.ContextTypeText, Text: "secret-b"}}
+	projB.Spec.Skills = []kubeadpv1alpha1.SkillSource{{Name: "sk-b", Git: &kubeadpv1alpha1.GitSkillSource{Repository: "https://example.com/sk-b.git"}}}
+
+	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(agent, projA, projB).Build()
+	cfg := ResolveAgentConfig(agent)
+	if err := applyProjects(context.Background(), c, agent, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.contexts) != 2 || cfg.contexts[0].Name != "repo-a" || cfg.contexts[1].Name != "repo-b" {
+		t.Fatalf("pod contexts must contain only repos, got %+v", cfg.contexts)
+	}
+	if len(cfg.skills) != 0 {
+		t.Fatalf("pod skills must be empty, got %+v", cfg.skills)
 	}
 }
 

@@ -55,6 +55,7 @@ pub fn capabilities_json_with_features(registry: &EngineRegistry, features: &[&s
         "job.contexts",
         "access.token",
         "run.credentials",
+        "run.settings",
     ] {
         if !all.contains(&feature) {
             all.push(feature);

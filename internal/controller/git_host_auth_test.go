@@ -145,16 +145,22 @@ func TestAgentShowsWhyItsContextsAreRejected(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: "ag", Namespace: "ns", UID: "u"},
 		Spec: kubeadpv1alpha1.AgentSpec{
 			TeamRef:      &kubeadpv1alpha1.TeamReference{Name: "default"},
+			Projects:     []kubeadpv1alpha1.ProjectReference{{Name: "proj"}},
 			WorkspaceDir: "/workspace",
-			Contexts: []kubeadpv1alpha1.ContextItem{
-				{Name: "a", Type: kubeadpv1alpha1.ContextTypeGit, MountPath: "a", Git: &kubeadpv1alpha1.GitContext{
+		},
+	}
+	proj := &kubeadpv1alpha1.Project{
+		ObjectMeta: metav1.ObjectMeta{Name: "proj", Namespace: "ns"},
+		Spec: kubeadpv1alpha1.ProjectSpec{
+			Repos: []kubeadpv1alpha1.ProjectRepo{
+				{Name: "a", Git: kubeadpv1alpha1.GitContext{
 					Repository: "https://github.com/o/a.git", SecretRef: &kubeadpv1alpha1.GitSecretReference{Name: "one"}}},
-				{Name: "b", Type: kubeadpv1alpha1.ContextTypeGit, MountPath: "b", Git: &kubeadpv1alpha1.GitContext{
+				{Name: "b", Git: kubeadpv1alpha1.GitContext{
 					Repository: "https://github.com/o/b.git", SecretRef: &kubeadpv1alpha1.GitSecretReference{Name: "two"}}},
 			},
 		},
 	}
-	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeadpv1alpha1.Agent{}).WithObjects(agent, &kubeadpv1alpha1.Team{ObjectMeta: metav1.ObjectMeta{Name: "default", Namespace: "ns"}}).Build()
+	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeadpv1alpha1.Agent{}).WithObjects(agent, proj, &kubeadpv1alpha1.Team{ObjectMeta: metav1.ObjectMeta{Name: "default", Namespace: "ns"}}).Build()
 	r := &AgentReconciler{Client: c, Scheme: scheme, Recorder: events.NewFakeRecorder(10)}
 	res, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Name: "ag", Namespace: "ns"}})
 	if err != nil {

@@ -25,7 +25,6 @@ import (
 	"sigs.k8s.io/yaml"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
-	"github.com/cjblackout/kubeadp/internal/controller"
 	"github.com/cjblackout/kubeadp/internal/kubeadp"
 	"github.com/cjblackout/kubeadp/internal/logging"
 	"github.com/cjblackout/kubeadp/internal/server/types"
@@ -480,9 +479,6 @@ func redactAddress(raw string) string {
 // "project <name>").
 func contextOrigin(agent *kubeadpv1alpha1.Agent) func(index int, name string) string {
 	own := map[string]bool{}
-	for _, c := range agent.Spec.Contexts {
-		own[c.Name] = true
-	}
 	inherited := map[string]string{}
 	for _, v := range agent.Status.Inherited {
 		if name, ok := strings.CutPrefix(v.Field, "contexts/"); ok {
@@ -572,15 +568,9 @@ func constOrigin(origin string) func(index int, name string) string {
 // contexts that could not be fetched are skipped. This is the single source of
 // truth for both the agent's listed contexts and its content endpoint.
 func effectiveAgentContexts(ctx context.Context, k8sClient client.Client, agent *kubeadpv1alpha1.Agent) []types.ContextItem {
-	items := contextsToItemsWithOrigin(agent.Spec.Contexts, contextOrigin(agent))
+	var items []types.ContextItem
 	appendCtx := func(ctxs []kubeadpv1alpha1.ContextItem, origin string) {
 		items = append(items, contextsToItemsWithOrigin(ctxs, constOrigin(origin))...)
-	}
-	if agent.Spec.TemplateRef != nil && agent.Spec.TemplateRef.Name != "" {
-		var tmpl kubeadpv1alpha1.AgentTemplate
-		if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: agent.Namespace, Name: agent.Spec.TemplateRef.Name}, &tmpl); err == nil {
-			appendCtx(controller.TemplateContexts(agent, &tmpl), "template "+agent.Spec.TemplateRef.Name)
-		}
 	}
 	for _, p := range agent.Spec.Projects {
 		var proj kubeadpv1alpha1.Project

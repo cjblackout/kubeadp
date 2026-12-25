@@ -182,6 +182,25 @@ func validateProject(p *kubeadpv1alpha1.Project) error {
 	return nil
 }
 
+// projectReposAsContexts returns only a Project's Git repositories as ContextItems
+// for repo-sync in the Agent pod. Project contexts, skills, mcpServers,
+// instructions, and grants are delivered exclusively to individual runs.
+func projectReposAsContexts(p *kubeadpv1alpha1.Project) []kubeadpv1alpha1.ContextItem {
+	items := make([]kubeadpv1alpha1.ContextItem, 0, len(p.Spec.Repos))
+	for i := range p.Spec.Repos {
+		repo := p.Spec.Repos[i]
+		git := repo.Git
+		items = append(items, kubeadpv1alpha1.ContextItem{
+			Name:        repo.Name,
+			Description: repo.Description,
+			Type:        kubeadpv1alpha1.ContextTypeGit,
+			MountPath:   repo.Name,
+			Git:         &git,
+		})
+	}
+	return items
+}
+
 // projectContexts turns a Project into what an Agent receives: every repository as a Git context
 // checked out at ${WORKSPACE_DIR}/<name>, then the Project's own contexts. A repository's
 // directory is its name, which is also the worker project name Jobs use.
@@ -234,7 +253,6 @@ func projectSkills(p *kubeadpv1alpha1.Project) []kubeadpv1alpha1.SkillSource {
 // Project of the same Agent.
 func applyProjects(ctx context.Context, c client.Reader, agent *kubeadpv1alpha1.Agent, cfg *agentConfig) error {
 	var contexts []kubeadpv1alpha1.ContextItem
-	var skills []kubeadpv1alpha1.SkillSource
 	var plugins []kubeadpv1alpha1.PluginSpec
 	loaded := make(map[string]*kubeadpv1alpha1.Project, len(agentProjects(agent)))
 	for _, ref := range agentProjects(agent) {
@@ -249,8 +267,10 @@ func applyProjects(ctx context.Context, c client.Reader, agent *kubeadpv1alpha1.
 			return fmt.Errorf("project %q: %w", ref.Name, err)
 		}
 		loaded[ref.Name] = &p
-		contexts = append(contexts, projectContexts(&p)...)
-		skills = append(skills, projectSkills(&p)...)
+		// Only repositories (for repo-sync) and plugins belong in the shared
+		// Agent pod. Contexts, skills, mcpServers, instructions, and grants go
+		// exclusively to each run.
+		contexts = append(contexts, projectReposAsContexts(&p)...)
 		plugins = append(plugins, p.Spec.Plugins...)
 		if p.Spec.Hindsight != nil {
 			if cfg.worker == nil {
@@ -287,7 +307,6 @@ func applyProjects(ctx context.Context, c client.Reader, agent *kubeadpv1alpha1.
 	cfg.projectBanks = projectBankMap(agentProjects(agent), loaded)
 
 	cfg.contexts = append(contexts, cfg.contexts...)
-	cfg.skills = append(skills, cfg.skills...)
 	cfg.plugins = append(plugins, cfg.plugins...)
 	return nil
 }

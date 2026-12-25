@@ -104,10 +104,7 @@ func ResolveAgentConfig(agent *kubeadpv1alpha1.Agent) agentConfig {
 	cfg := agentConfig{
 		kubeadpImage:       defaultString(agent.Spec.KubeadpImage, DefaultKubeadpImage()),
 		workspaceDir:       agent.Spec.WorkspaceDir,
-		contexts:           agent.Spec.Contexts,
-		skills:             agent.Spec.Skills,
 		plugins:            agent.Spec.Plugins,
-		mcpServers:         agent.Spec.MCPServers,
 		config:             agent.Spec.Config,
 		configRef:          agent.Spec.ConfigRef,
 		credentials:        agent.Spec.Credentials,

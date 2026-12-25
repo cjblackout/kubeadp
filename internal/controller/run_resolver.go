@@ -21,14 +21,11 @@ type RunSettingsInput struct {
 	ProjectCredentials []kubeadpv1alpha1.Credential
 	RunCredentials     []kubeadpv1alpha1.Credential
 
-	// Contexts, skills, MCP servers.
-	AgentContexts     []kubeadpv1alpha1.ContextItem
+	// Contexts, skills, MCP servers (project and run layers only).
 	ProjectContexts   []kubeadpv1alpha1.ContextItem
 	RunContexts       []kubeadpv1alpha1.ContextItem
-	AgentSkills       []kubeadpv1alpha1.SkillSource
 	ProjectSkills     []kubeadpv1alpha1.SkillSource
 	RunSkills         []kubeadpv1alpha1.SkillSource
-	AgentMCPServers   []kubeadpv1alpha1.MCPServerSpec
 	ProjectMCPServers []kubeadpv1alpha1.MCPServerSpec
 	RunMCPServers     []kubeadpv1alpha1.MCPServerSpec
 
@@ -132,7 +129,6 @@ func resolveRunSettings(in RunSettingsInput) ResolvedRunSettings {
 	}
 	out.Contexts, out.Status.Contexts = mergeNamedWithOrigin(
 		contextItemKey,
-		ctxLayer{kubeadpv1alpha1.RunSettingOriginAgent, in.AgentContexts},
 		ctxLayer{kubeadpv1alpha1.RunSettingOriginProject, in.ProjectContexts},
 		ctxLayer{in.RunOrigin, in.RunContexts},
 	)
@@ -143,7 +139,6 @@ func resolveRunSettings(in RunSettingsInput) ResolvedRunSettings {
 	}
 	out.Skills, out.Status.Skills = mergeNamedWithOrigin(
 		skillSourceKey,
-		skillLayer{kubeadpv1alpha1.RunSettingOriginAgent, in.AgentSkills},
 		skillLayer{kubeadpv1alpha1.RunSettingOriginProject, in.ProjectSkills},
 		skillLayer{in.RunOrigin, in.RunSkills},
 	)
@@ -154,7 +149,6 @@ func resolveRunSettings(in RunSettingsInput) ResolvedRunSettings {
 	}
 	out.MCPServers, out.Status.MCPServers = mergeNamedWithOrigin(
 		func(m kubeadpv1alpha1.MCPServerSpec) string { return m.Name },
-		mcpLayer{kubeadpv1alpha1.RunSettingOriginAgent, in.AgentMCPServers},
 		mcpLayer{kubeadpv1alpha1.RunSettingOriginProject, in.ProjectMCPServers},
 		mcpLayer{in.RunOrigin, in.RunMCPServers},
 	)

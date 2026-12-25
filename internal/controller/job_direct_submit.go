@@ -321,7 +321,7 @@ func (r *JobReconciler) submitJobToWorker(
 		}
 		req.Access = spec
 	}
-	runCreds, runCredsHash, credErr := r.resolveJobStartCreds(ctx, job, agent)
+	runCreds, runCredsHash, effectiveStatus, credErr := r.resolveJobStartCreds(ctx, job, agent)
 	if credErr != nil {
 		if statusErr := r.Status().Update(ctx, job); statusErr != nil && !apierrors.IsConflict(statusErr) {
 			return ctrl.Result{}, statusErr
@@ -329,57 +329,6 @@ func (r *JobReconciler) submitJobToWorker(
 		return ctrl.Result{RequeueAfter: runCredsRetryBackoff}, nil
 	}
 	req.Credentials = runCreds
-	// Resolve run settings into the single RunCredsPayload and hold
-	// effectiveStatus until the daemon confirms the start.
-	var effectiveStatus *kubeadpv1alpha1.RunEffectiveSettings
-	if job.Spec.Project != "" {
-		var proj kubeadpv1alpha1.Project
-		if err := r.Get(ctx, types.NamespacedName{Namespace: job.Namespace, Name: job.Spec.Project}, &proj); err != nil {
-			reason := "ProjectReadError"
-			if apierrors.IsNotFound(err) {
-				reason = "ProjectNotFound"
-			}
-			jobRunCredsRun(job).setCondition(metav1.ConditionFalse, reason,
-				fmt.Sprintf("Cannot read Project %q: %v", job.Spec.Project, err))
-			if statusErr := r.Status().Update(ctx, job); statusErr != nil && !apierrors.IsConflict(statusErr) {
-				return ctrl.Result{}, statusErr
-			}
-			return ctrl.Result{RequeueAfter: runCredsRetryBackoff}, nil
-		}
-		resolved := resolveRunSettings(RunSettingsInput{
-			RunOrigin:           kubeadpv1alpha1.RunSettingOriginJob,
-			ProjectGrants:       proj.Spec.Grants,
-			RunGrants:           job.Spec.Grants,
-			ProjectCredentials:  proj.Spec.Credentials,
-			RunCredentials:      job.Spec.Credentials,
-			AgentContexts:       agent.Spec.Contexts,
-			ProjectContexts:     projectContexts(&proj),
-			RunContexts:         job.Spec.Contexts,
-			AgentSkills:         agent.Spec.Skills,
-			ProjectSkills:       projectSkills(&proj),
-			RunSkills:           job.Spec.Skills,
-			AgentMCPServers:     agent.Spec.MCPServers,
-			ProjectMCPServers:   proj.Spec.MCPServers,
-			RunMCPServers:       job.Spec.MCPServers,
-			ProjectInstructions: proj.Spec.Instructions,
-			RunInstructions:     job.Spec.Instructions,
-		})
-		payload := req.Credentials
-		if payload == nil {
-			payload = &kubeadp.RunCredsPayload{Items: []kubeadp.RunCredEntry{}}
-		}
-		if reason, err := populateRunSettingsPayload(ctx, r.Client, job.Namespace, resolved, payload); err != nil {
-			jobRunCredsRun(job).setCondition(metav1.ConditionFalse, reason, err.Error())
-			if statusErr := r.Status().Update(ctx, job); statusErr != nil && !apierrors.IsConflict(statusErr) {
-				return ctrl.Result{}, statusErr
-			}
-			return ctrl.Result{RequeueAfter: runCredsRetryBackoff}, nil
-		}
-		if !payload.IsEmpty() {
-			req.Credentials = payload
-		}
-		effectiveStatus = resolved.Status
-	}
 	submitCtx, cancel := context.WithTimeout(ctx, directSubmitTimeout)
 	defer cancel()
 

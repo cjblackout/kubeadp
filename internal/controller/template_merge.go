@@ -96,10 +96,7 @@ func MergeAgentWithTemplate(agent *kubeadpv1alpha1.Agent, tmpl *kubeadpv1alpha1.
 		maxConcurrentJobs: firstNonNilPtr(agent.Spec.MaxConcurrentJobs, tmpl.Spec.MaxConcurrentJobs),
 		quota:             mergeQuota(agent.Spec.Quota, tmpl.Spec.Quota),
 
-		contexts:         inheritNamed(agent.Spec.Contexts, tmpl.Spec.Contexts, omit, contextKeys),
-		skills:           inheritNamed(agent.Spec.Skills, tmpl.Spec.Skills, omit, skillKeys),
 		plugins:          inheritNamed(agent.Spec.Plugins, tmpl.Spec.Plugins, omit, pluginKeys),
-		mcpServers:       inheritNamed(agent.Spec.MCPServers, tmpl.Spec.MCPServers, omit, mcpServerKeys),
 		config:           config,
 		configRef:        configRef,
 		credentials:      inheritNamed(agent.Spec.Credentials, tmpl.Spec.Credentials, omit, credentialKeys),
@@ -263,18 +260,6 @@ func inheritNamed[T any](own, base []T, omit []string, keys func(T) []string) []
 		}
 	}
 	return append(out, own...)
-}
-
-// TemplateContexts returns the contexts an Agent takes from its template: those
-// it does not define itself and does not omit.
-func TemplateContexts(agent *kubeadpv1alpha1.Agent, tmpl *kubeadpv1alpha1.AgentTemplate) []kubeadpv1alpha1.ContextItem {
-	var omit []string
-	if agent.Spec.TemplateRef != nil {
-		omit = agent.Spec.TemplateRef.Omit
-	}
-	own := agent.Spec.Contexts
-	merged := inheritNamed(own, tmpl.Spec.Contexts, omit, contextKeys)
-	return merged[:len(merged)-len(own)]
 }
 
 func contextKeys(c kubeadpv1alpha1.ContextItem) []string {

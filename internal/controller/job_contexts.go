@@ -33,10 +33,35 @@ func (r *JobReconciler) jobInputs(ctx context.Context, job *kubeadpv1alpha1.Job,
 		req.FromPatchContent = content
 	}
 
+	var projectCtxs []kubeadpv1alpha1.ContextItem
+	if job.Spec.Project != "" {
+		var proj kubeadpv1alpha1.Project
+		if err := r.Get(ctx, types.NamespacedName{Namespace: job.Namespace, Name: job.Spec.Project}, &proj); err != nil {
+			return fmt.Errorf("project %q contexts: %w", job.Spec.Project, err)
+		}
+		projectCtxs = proj.Spec.Contexts
+	}
+	mergedCtxs := make([]kubeadpv1alpha1.ContextItem, 0, len(projectCtxs)+len(job.Spec.Contexts))
+	jobNamed := make(map[string]struct{}, len(job.Spec.Contexts))
+	for _, c := range job.Spec.Contexts {
+		if c.Name != "" {
+			jobNamed[c.Name] = struct{}{}
+		}
+	}
+	for _, c := range projectCtxs {
+		if c.Name != "" {
+			if _, overridden := jobNamed[c.Name]; overridden {
+				continue
+			}
+		}
+		mergedCtxs = append(mergedCtxs, c)
+	}
+	mergedCtxs = append(mergedCtxs, job.Spec.Contexts...)
+
 	var contexts kubeadp.JobContexts
 	used := map[string]string{}
-	for i := range job.Spec.Contexts {
-		item := &job.Spec.Contexts[i]
+	for i := range mergedCtxs {
+		item := &mergedCtxs[i]
 		name := defaultString(item.Name, fmt.Sprintf("context-%d", i+1))
 		var added kubeadp.JobContexts
 		if err := r.addJobContext(ctx, job.Namespace, cfg, name, item, req, &added); err != nil {

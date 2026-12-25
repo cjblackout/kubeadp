@@ -27,6 +27,28 @@ Precedence order everywhere: `Job` / `AgentSession` > `Project` > `Agent` > `Kub
 | `Agent.spec.skills` / `AgentTemplate.spec.skills` (target move) | `Project.spec.skills`, `AgentSession.spec.skills`, `Job.spec.skills` | `skills: [{ name: "lint", git: { repository: "https://example.com/skills.git" } }]` |
 | `Agent.spec.mcpServers` / `AgentTemplate.spec.mcpServers` (target move) | `Project.spec.mcpServers`, `AgentSession.spec.mcpServers`, `Job.spec.mcpServers` | `mcpServers: [{ name: "fs", package: "@modelcontextprotocol/server-filesystem", args: ["/workspace"] }]` |
 
+### Find objects still using removed fields
+
+Run this command to list any `Agent` or `AgentTemplate` objects across all namespaces that still declare `contexts`, `skills`, `mcpServers`, `worker.sandbox`, or `instructions.sessionsFrom`:
+
+```bash
+kubectl get agents.kubeadp.io,agenttemplates.kubeadp.io -A -o json | jq -r '
+  .items[] |
+  [
+    (.kind),
+    (.metadata.namespace + "/" + .metadata.name),
+    ([
+      (if (.spec.contexts // [] | length) > 0 then "contexts" else empty end),
+      (if (.spec.skills // [] | length) > 0 then "skills" else empty end),
+      (if (.spec.mcpServers // [] | length) > 0 then "mcpServers" else empty end),
+      (if .spec.worker.sandbox != null then "worker.sandbox" else empty end),
+      (if .spec.sessions.instructions.sessionsFrom != null then "sessions.instructions.sessionsFrom" else empty end),
+      (if .spec.orchestrator.instructions.sessionsFrom != null then "orchestrator.instructions.sessionsFrom" else empty end)
+    ] | join(","))
+  ] | select(.[2] != "") | @tsv
+'
+```
+
 ## Prerequisites
 
 - `helm` CLI installed
