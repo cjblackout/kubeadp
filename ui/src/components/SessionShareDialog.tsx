@@ -91,7 +91,7 @@ export default function SessionShareDialog({
         enabled: next.enabled,
         readOnly: next.readOnly,
         ...(next.expiresIn ? { expiresIn: next.expiresIn } : {}),
-        ...(next.allowedIPs.length > 0 ? { allowedIPs: next.allowedIPs } : {}),
+        allowedIPs: next.allowedIPs,
       });
       addToast(successMessage, 'success');
       invalidate();

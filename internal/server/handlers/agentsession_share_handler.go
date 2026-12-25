@@ -110,6 +110,12 @@ func (h *AgentSessionHandler) UpdateShare(w http.ResponseWriter, r *http.Request
 		ReadOnly:   &readOnly,
 	}
 
+	// Without allowedIPs an enabled link keeps its list, so that another change
+	// does not open it to every address; an empty list removes it.
+	if req.AllowedIPs == nil && session.Spec.Share != nil && session.Spec.Share.Enabled {
+		shareConfig.AllowedIPs = session.Spec.Share.AllowedIPs
+	}
+
 	// Without expiresIn an enabled link keeps its expiry, so that changing
 	// another setting does not move it; "0" removes the expiry.
 	switch req.ExpiresIn {

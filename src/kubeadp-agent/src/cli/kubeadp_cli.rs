@@ -266,7 +266,7 @@ pub enum SessionCommand {
         /// Expiry duration (e.g. 1h, 24h); omit to keep existing expiry, "0" to remove it
         #[arg(long)]
         expires_in: Option<String>,
-        /// Allowed IP address or CIDR range (repeatable)
+        /// Allowed IP address or CIDR range (repeatable); omit to keep the existing list
         #[arg(long = "allowed-ip")]
         allowed_ips: Vec<String>,
         /// Allow everybody with the link to type into the session terminal

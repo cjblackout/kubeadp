@@ -19,8 +19,8 @@ import (
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 )
 
-// Changing another setting of an enabled share link must not move its expiry.
-func TestUpdateShareKeepsExpiry(t *testing.T) {
+// Changing another setting of an enabled share link must not move its expiry or drop its address list.
+func TestUpdateShareKeepsUnsetFields(t *testing.T) {
 	expiry := metav1.NewTime(time.Now().Add(3 * time.Hour).Truncate(time.Second))
 	session := &kubeadpv1alpha1.AgentSession{
 		ObjectMeta: metav1.ObjectMeta{Name: "s", Namespace: "default"},
@@ -45,8 +45,23 @@ func TestUpdateShareKeepsExpiry(t *testing.T) {
 		return rec.Code, got.Spec.Share.ExpiresAt
 	}
 
+	allowed := func() []string {
+		t.Helper()
+		var got kubeadpv1alpha1.AgentSession
+		if err := c.Get(context.Background(), client.ObjectKeyFromObject(session), &got); err != nil {
+			t.Fatal(err)
+		}
+		return got.Spec.Share.AllowedIPs
+	}
+
 	if code, got := update(`{"enabled":true,"allowedIPs":["10.0.0.0/8"]}`); code != http.StatusOK || got == nil || !got.Time.Equal(expiry.Time) {
 		t.Fatalf("status %d, expiry %v, want unchanged %v", code, got, expiry)
+	}
+	if code, _ := update(`{"enabled":true}`); code != http.StatusOK || len(allowed()) != 1 {
+		t.Fatalf("status %d, allowed addresses %v, want the list kept", code, allowed())
+	}
+	if code, _ := update(`{"enabled":true,"allowedIPs":[]}`); code != http.StatusOK || len(allowed()) != 0 {
+		t.Fatalf("status %d, allowed addresses %v, want none", code, allowed())
 	}
 	if code, _ := update(`{"enabled":true,"expiresIn":"-1h"}`); code != http.StatusBadRequest {
 		t.Fatalf("negative expiry: status %d, want 400", code)
