@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Area B: Agents (worker, orchestrator, suspend/resume, standby, persistence, contexts, templateRef, share, deletion)
+# Area B: Agents (worker, orchestrator, suspend/resume, standby, persistence, templateRef, share, deletion)
 
 _check_worker_features() {
   [[ -n "$(kctl -n "$STRESS_NS" get agents.kubeadp.io stress-worker -o jsonpath='{.status.worker.features}' 2>/dev/null)" ]]
@@ -29,10 +29,6 @@ spec:
       value: "mock-key"
     - name: OPENAI_BASE_URL
       value: "http://mock-llm.${STRESS_NS}.svc.cluster.local:8000/v1"
-  contexts:
-  - name: stress-ctx
-    type: Text
-    text: "Stress context content"
 EOF
   wait_agent_ready "stress-worker" 120 || return 1
   if [[ "$STRESS_DRY_RUN" != "1" ]]; then
@@ -94,11 +90,17 @@ metadata:
 spec:
   workspaceDir: /tpl-ws
   maxConcurrentJobs: 5
-  contexts:
-  - name: tpl-ctx
-    type: Text
-    text: "from template"
+  credentials:
+  - name: tpl-cred
+    secretRef:
+      name: stress-cred-tpl
 EOF
+  kctl -n "$STRESS_NS" create secret generic stress-cred-tpl \
+    --from-literal=username=u --from-literal=password=p \
+    --dry-run=client -o yaml | kctl -n "$STRESS_NS" apply -f - >/dev/null
+  kctl -n "$STRESS_NS" create secret generic stress-cred-agent \
+    --from-literal=username=u --from-literal=password=p \
+    --dry-run=client -o yaml | kctl -n "$STRESS_NS" apply -f - >/dev/null
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: Agent
@@ -114,19 +116,19 @@ spec:
     name: stress-tpl-merge
   workspaceDir: /agent-ws
   suspend: true
-  contexts:
-  - name: agent-ctx
-    type: Text
-    text: "from agent"
+  credentials:
+  - name: agent-cred
+    secretRef:
+      name: stress-cred-agent
 EOF
   if [[ "$STRESS_DRY_RUN" != "1" ]]; then
     local ws
     ws="$(kctl -n "$STRESS_NS" get agents.kubeadp.io stress-agent-merged -o jsonpath='{.spec.workspaceDir}')"
     assert_eq "/agent-ws" "$ws" "Agent scalar wins over template" || return 1
-    _agent_inherits_tpl_ctx() {
-      kctl -n "$STRESS_NS" get agents.kubeadp.io stress-agent-merged -o jsonpath='{.status.inherited[*].field}' | grep -q "contexts/tpl-ctx"
+    _agent_inherits_tpl_cred() {
+      kctl -n "$STRESS_NS" get agents.kubeadp.io stress-agent-merged -o jsonpath='{.status.inherited[*].field}' | grep -q "credentials/tpl-cred"
     }
-    poll_until 60 2 "the context of the template is inherited next to the own one" _agent_inherits_tpl_ctx || return 1
+    poll_until 60 2 "the credential of the template is inherited next to the own one" _agent_inherits_tpl_cred || return 1
     _agent_tpl_valid() {
       [[ "$(kctl -n "$STRESS_NS" get agents.kubeadp.io stress-agent-merged -o jsonpath='{.status.conditions[?(@.type=="TemplateValid")].status}' 2>/dev/null)" == "True" ]]
     }
@@ -679,121 +681,6 @@ case_agents_16_sandbox_ready() {
   poll_until 90 3 "sandbox reported" _agent_sandbox_ready "stress-worker"
 }
 
-# A URL context of an Agent is in the workspace before the worker starts
-case_agents_17_url_context() {
-  cleanup_init
-  trap cleanup_run RETURN
-  cleanup_k8s agents.kubeadp.io stress-agent-url "$STRESS_NS"
-  ensure_team "default"
-  ensure_project "stress-agent-url"
-  ensure_mock_llm || return 1
-  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
-apiVersion: kubeadp.io/v1alpha1
-kind: Agent
-metadata:
-  name: stress-agent-url
-spec:
-  projects:
-  - name: stress-agent-url
-  teamRef:
-    name: default
-  workspaceDir: /workspace${STRESS_AGENT_IMAGE:+
-  kubeadpImage: ${STRESS_AGENT_IMAGE}}
-  config: $(mock_config)
-  persistence:
-    sessions:
-      size: 256Mi
-    workspace:
-      size: 1Gi
-  contexts:
-  - name: models
-    type: URL
-    url:
-      source: http://mock-llm.${STRESS_NS}.svc.cluster.local:8000/v1/models
-    mountPath: docs/models.json
-EOF
-  wait_agent_ready "stress-agent-url" 180 || return 1
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then
-    local out
-    out="$(kctl -n "$STRESS_NS" exec deploy/stress-agent-url-server -c kubeadp-agent -- cat /workspace/docs/models.json)"
-    assert_contains "$out" "mock" "The downloaded file is in the workspace" || return 1
-  fi
-}
-
-# Contexts are readable in the console: the agent response carries each context's
-# source (no secret values) and the content endpoint returns text, ConfigMap
-# content and the redacted URL/Git source.
-case_agents_20_contexts_readable() {
-  cleanup_init
-  trap cleanup_run RETURN
-  cleanup_k8s agents.kubeadp.io "stress-agent-ctx" "$STRESS_NS"
-  ensure_team "default"
-  ensure_project "stress-agent-ctx"
-  kctl -n "$STRESS_NS" create configmap stress-ctx-cm \
-    --from-literal=a.md="# Stress Context" --from-literal=b.txt="plain body" \
-    --dry-run=client -o yaml | kctl -n "$STRESS_NS" apply -f - >/dev/null
-  kctl -n "$STRESS_NS" create secret generic stress-ctx-secret \
-    --from-literal=username=u --from-literal=password=p \
-    --dry-run=client -o yaml | kctl -n "$STRESS_NS" apply -f - >/dev/null
-  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
-apiVersion: kubeadp.io/v1alpha1
-kind: Agent
-metadata:
-  name: stress-agent-ctx
-  namespace: ${STRESS_NS}
-spec:
-  projects:
-  - name: stress-agent-ctx
-  teamRef:
-    name: default
-  workspaceDir: /workspace
-  contexts:
-  - name: ctx-text
-    type: Text
-    text: "Stress context body"
-  - name: ctx-cm
-    type: ConfigMap
-    configMap:
-      name: stress-ctx-cm
-  - name: ctx-url
-    type: URL
-    url:
-      source: "https://user:pass@example.com/doc.md"
-  - name: ctx-git
-    type: Git
-    mountPath: ctx-repo
-    git:
-      repository: "https://example.com/repo.git"
-      secretRef:
-        name: stress-ctx-secret
-EOF
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then
-    local base="/api/v1/namespaces/${STRESS_NS}/agents/stress-agent-ctx"
-    rest_call admin GET "${base}/contexts/ctx-text"
-    assert_http_in "200" "text context content" || return 1
-    assert_contains "$REST_BODY" "Stress context body" "text context body returned" || return 1
-    rest_call admin GET "${base}/contexts/ctx-cm"
-    assert_http_in "200" "configmap context content" || return 1
-    assert_contains "$REST_BODY" "a.md" "configmap file list" || return 1
-    rest_call admin GET "${base}/contexts/ctx-url"
-    assert_http_in "200" "url context source" || return 1
-    assert_not_contains "$REST_BODY" "user:pass" "url credentials redacted" || return 1
-    assert_contains "$REST_BODY" "example.com/doc.md" "url source host kept" || return 1
-    rest_call admin GET "${base}/contexts/ctx-git"
-    assert_http_in "200" "git context source" || return 1
-    assert_contains "$REST_BODY" "https://example.com/repo.git" "git repository returned" || return 1
-    rest_call admin GET "${base}/contexts/nope"
-    assert_http_in "404" "unknown context" || return 1
-    # The context list of the agent response is redacted. Its spec is the stored
-    # one, unchanged for the edit form: whoever reads it may read the Agent.
-    rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-agent-ctx"
-    assert_http_in "200" "agent response" || return 1
-    assert_contains "$REST_BODY" "https://example.com/repo.git" "git source in agent response" || return 1
-    assert_not_contains "$(jq -c .contexts <<<"$REST_BODY")" "user:pass" "url credentials not in the context list" || return 1
-    assert_not_contains "$REST_BODY" "\"pass\":\"p\"" "git secret value not in agent response" || return 1
-  fi
-}
-
 _agent_sandbox_ready() {
   [[ "$(kctl -n "$STRESS_NS" get agents.kubeadp.io "$1" \
     -o jsonpath='{.status.conditions[?(@.type=="SandboxReady")].status}')" == "True" ]]
@@ -816,59 +703,6 @@ spec:
   project: $2
   description: "$3"
 EOF
-}
-
-# npm MCP servers: the operator installs the packages with plugin-init and passes
-# the server list to the worker; verified on the Deployment spec while the Agent
-# is suspended (replicas 0, no init container runs, no registry access needed).
-case_agents_21_mcp_servers() {
-  require_agent_ready "stress-worker" || return $?
-  cleanup_init
-  trap cleanup_run RETURN
-  kctl -n "$STRESS_NS" patch agents.kubeadp.io stress-worker --type=merge \
-    -p '{"spec":{"suspend":true}}' >/dev/null
-  poll_until 60 2 "stress-worker suspended (replicas=0)" _check_deploy_replicas_zero || return 1
-  cleanup_register "kctl -n '${STRESS_NS}' patch agents.kubeadp.io stress-worker --type=merge -p '{\"spec\":{\"mcpServers\":null,\"suspend\":false}}' >/dev/null 2>&1 || true"
-  kctl -n "$STRESS_NS" patch agents.kubeadp.io stress-worker --type=merge -p '{"spec":{"mcpServers":[{"name":"fs","package":"@example/server-fs@1.0.0","args":["/workspace"],"env":{"DEBUG":"1"}}]}}' >/dev/null
-  poll_until 60 2 "deployment carries the MCP payload" _check_mcp_deployment || return 1
-  if [[ "$STRESS_DRY_RUN" != "1" ]]; then
-    # CRD validation: the server name pattern and the required package are enforced.
-    crd_expect_reject "mcpServers entry with an invalid name" "-n ${STRESS_NS}" "--dry-run=server" "
-apiVersion: kubeadp.io/v1alpha1
-kind: Agent
-metadata:
-  name: stress-bad-mcp
-  namespace: ${STRESS_NS}
-spec:
-  teamRef:
-    name: default
-  workspaceDir: /workspace
-  mcpServers:
-  - name: \"bad name!\"
-    package: server-fs
-"
-    crd_expect_reject "mcpServers entry without a package" "-n ${STRESS_NS}" "--dry-run=server" "
-apiVersion: kubeadp.io/v1alpha1
-kind: Agent
-metadata:
-  name: stress-bad-mcp2
-  namespace: ${STRESS_NS}
-spec:
-  teamRef:
-    name: default
-  workspaceDir: /workspace
-  mcpServers:
-  - name: fs
-"
-  fi
-}
-
-_check_mcp_deployment() {
-  local pkgs payload
-  pkgs="$(kctl -n "$STRESS_NS" get deploy stress-worker-server -o jsonpath='{.spec.template.spec.initContainers[?(@.name=="plugin-init")].env[?(@.name=="PLUGIN_PACKAGES")].value}' 2>/dev/null || true)"
-  [[ "$pkgs" == *"@example/server-fs@1.0.0"* ]] || return 1
-  payload="$(kctl -n "$STRESS_NS" get deploy stress-worker-server -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="KUBEADP_MCP_SERVERS")].value}' 2>/dev/null || true)"
-  [[ "$payload" == *'"name":"fs"'* && "$payload" == *'"package":"@example/server-fs"'* && "$payload" == *'"args":["/workspace"]'* ]]
 }
 
 # Memory defaults and the OOM-kill surface: the agent container requests 1Gi and

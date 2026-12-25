@@ -381,6 +381,77 @@ func TestJobHandler_Create(t *testing.T) {
 	}
 }
 
+func TestJobHandler_CreateStoresRunSettings(t *testing.T) {
+	// Grants, skills, MCP servers and instructions are settable at create time
+	// and must be stored on the Job spec.
+	scheme := newTestScheme()
+	agent := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "my-agent", Namespace: "default"},
+		Spec: kubeadpv1alpha1.AgentSpec{
+			WorkspaceDir: "/workspace",
+			Projects:     []kubeadpv1alpha1.ProjectReference{{Name: "web"}},
+		},
+	}
+	project := &kubeadpv1alpha1.Project{
+		ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default"},
+		Spec:       kubeadpv1alpha1.ProjectSpec{},
+	}
+	k8sClient := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(agent, project).
+		Build()
+	handler := NewJobHandler(k8sClient)
+
+	body := types.CreateJobRequest{
+		Name:        "run-settings",
+		Description: "test job",
+		AgentRef:    &types.AgentReference{Name: "my-agent"},
+		JobStartOptions: types.JobStartOptions{
+			Project: "web",
+		},
+		Grants: &kubeadpv1alpha1.SessionGrants{
+			ROPaths: []string{"/opt/tools"},
+			Env:     []string{"FOO"},
+		},
+		Skills: []kubeadpv1alpha1.SkillSource{
+			{Name: "sk", Git: &kubeadpv1alpha1.GitSkillSource{Repository: "https://example.com/skills.git"}},
+		},
+		MCPServers: []kubeadpv1alpha1.MCPServerSpec{
+			{Name: "fs", Package: "server-filesystem"},
+		},
+		Instructions: &corev1.ConfigMapKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "cm"}, Key: "instructions.md"},
+	}
+	bodyBytes, _ := json.Marshal(body)
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(bodyBytes))
+	r.URL = &url.URL{Path: "/"}
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("namespace", "default")
+	r = r.WithContext(context.WithValue(r.Context(), chi.RouteCtxKey, rctx))
+
+	handler.Create(w, r)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("expected status %d, got %d: %s", http.StatusCreated, w.Code, w.Body.String())
+	}
+
+	var job kubeadpv1alpha1.Job
+	if err := k8sClient.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: "run-settings"}, &job); err != nil {
+		t.Fatalf("get created job: %v", err)
+	}
+	if job.Spec.Grants == nil || len(job.Spec.Grants.ROPaths) != 1 || len(job.Spec.Grants.Env) != 1 {
+		t.Errorf("grants = %v, want roPaths and env stored", job.Spec.Grants)
+	}
+	if len(job.Spec.Skills) != 1 || job.Spec.Skills[0].Name != "sk" {
+		t.Errorf("skills = %v, want the requested skill", job.Spec.Skills)
+	}
+	if len(job.Spec.MCPServers) != 1 || job.Spec.MCPServers[0].Package != "server-filesystem" {
+		t.Errorf("mcpServers = %v, want the requested server", job.Spec.MCPServers)
+	}
+	if job.Spec.Instructions == nil || job.Spec.Instructions.Name != "cm" || job.Spec.Instructions.Key != "instructions.md" {
+		t.Errorf("instructions = %v, want cm/instructions.md", job.Spec.Instructions)
+	}
+}
+
 func TestJobHandler_CreateRepositoryRequired(t *testing.T) {
 	// A Project with several repositories needs the Job to name one; without a
 	// repository the create must be refused with repository_required that lists

@@ -53,6 +53,48 @@ describe('ProjectSpecForm', () => {
     expect(screen.getByRole('button', { name: /^Plugins$/i })).toBeInTheDocument();
   });
 
+  it('edits MCP servers, instructions, and sandbox grants', () => {
+    const onChange = vi.fn();
+    render(<ProjectSpecForm value={{}} onChange={onChange} />);
+
+    // MCP server: open the section, open the draft, confirm with required fields.
+    fireEvent.click(screen.getByRole('button', { name: /MCP Servers/i }));
+    fireEvent.click(screen.getByRole('button', { name: /\+ Add MCP Server/i }));
+    fireEvent.change(screen.getByPlaceholderText('server-filesystem'), { target: { value: 'fs' } });
+    fireEvent.change(screen.getByPlaceholderText('@modelcontextprotocol/server-filesystem'), { target: { value: '@modelcontextprotocol/server-filesystem' } });
+    fireEvent.click(screen.getByRole('button', { name: /^Add MCP Server$/i }));
+    expect(onChange).toHaveBeenCalledWith(
+      expect.objectContaining({
+        mcpServers: [
+          expect.objectContaining({
+            name: 'fs',
+            package: '@modelcontextprotocol/server-filesystem',
+          }),
+        ],
+      }),
+    );
+
+    // Instructions: open the section, fill ConfigMap and Key.
+    fireEvent.click(screen.getByRole('button', { name: /Instructions/ }));
+    fireEvent.change(screen.getByPlaceholderText('run-instructions'), { target: { value: 'run-instructions' } });
+    fireEvent.change(screen.getByPlaceholderText('instructions.md'), { target: { value: 'instructions.md' } });
+    expect(onChange).toHaveBeenCalledWith(
+      expect.objectContaining({
+        instructions: expect.objectContaining({ name: 'run-instructions', key: 'instructions.md' }),
+      }),
+    );
+
+    // Sandbox grants: open the section, add a read-only path.
+    fireEvent.click(screen.getByRole('button', { name: /Sandbox Grants/ }));
+    fireEvent.change(screen.getByPlaceholderText('/opt/tools'), { target: { value: '/opt/bin' } });
+    fireEvent.keyDown(screen.getByPlaceholderText('/opt/tools'), { key: 'Enter', code: 'Enter' });
+    expect(onChange).toHaveBeenCalledWith(
+      expect.objectContaining({
+        grants: expect.objectContaining({ roPaths: ['/opt/bin'] }),
+      }),
+    );
+  });
+
   it('opens a draft editor without adding a row until confirmed, and discards on Cancel', () => {
     const onChange = vi.fn();
     const onDraftChange = vi.fn();

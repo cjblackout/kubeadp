@@ -456,3 +456,98 @@ func TestCreate_BySession_Contexts(t *testing.T) {
 		}
 	})
 }
+
+func TestCreate_BySession_RunSettingsOutsideStarterDenied(t *testing.T) {
+	// The starter session "sess" of the fixture declares no grants, skills, MCP
+	// servers or instructions, so a run may not add them to a new Job.
+	h, cr := newRunStartFixture(t, true, true)
+	cases := []struct {
+		name string
+		body string
+		want string
+	}{
+		{
+			name: "grants",
+			body: `{"description":"d","project":"default","agentRef":{"name":"worker"},"grants":{"roPaths":["/etc"]}}`,
+			want: "cannot grant paths or environment variables",
+		},
+		{
+			name: "skills",
+			body: `{"description":"d","project":"default","agentRef":{"name":"worker"},"skills":[{"name":"sk","git":{"repository":"https://example.com/skills.git"}}]}`,
+			want: "cannot add a skill its starter did not have",
+		},
+		{
+			name: "mcpServers",
+			body: `{"description":"d","project":"default","agentRef":{"name":"worker"},"mcpServers":[{"name":"fs","package":"server-filesystem"}]}`,
+			want: "cannot add an MCP server its starter did not have",
+		},
+		{
+			name: "instructions",
+			body: `{"description":"d","project":"default","agentRef":{"name":"worker"},"instructions":{"name":"cm","key":"instructions.md"}}`,
+			want: "instruction ConfigMaps its starter did not have",
+		},
+	}
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			rr := doRunCreate(t, h, sessionRunPrincipal(), tt.body)
+			if rr.Code != http.StatusForbidden {
+				t.Fatalf("status = %d, want 403; body = %s", rr.Code, rr.Body.String())
+			}
+			var er apiError
+			if err := json.Unmarshal(rr.Body.Bytes(), &er); err != nil || !strings.Contains(er.Error, tt.want) {
+				t.Fatalf("body = %s, want %q", rr.Body.String(), tt.want)
+			}
+			if n := len(createdJobs(t, cr)); n != 0 {
+				t.Fatalf("created %d jobs, want 0", n)
+			}
+		})
+	}
+}
+
+func TestCreate_BySession_RunSettingsWithinStarterAllowed(t *testing.T) {
+	// A run may reuse exactly the run settings its starter declared; the new
+	// Job stores them.
+	h, cr := newRunStartFixture(t, true, true)
+	var sess kubeadpv1alpha1.AgentSession
+	if err := cr.Get(context.Background(), client.ObjectKey{Namespace: "ns", Name: "sess"}, &sess); err != nil {
+		t.Fatalf("get starter session: %v", err)
+	}
+	sess.Spec.Grants = &kubeadpv1alpha1.SessionGrants{ROPaths: []string{"/opt/tools"}}
+	sess.Spec.Skills = []kubeadpv1alpha1.SkillSource{
+		{Name: "sk", Git: &kubeadpv1alpha1.GitSkillSource{Repository: "https://example.com/skills.git"}},
+	}
+	sess.Spec.MCPServers = []kubeadpv1alpha1.MCPServerSpec{
+		{Name: "fs", Package: "server-filesystem"},
+	}
+	sess.Spec.Instructions = &corev1.ConfigMapKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "cm"}, Key: "instructions.md"}
+	if err := cr.Update(context.Background(), &sess); err != nil {
+		t.Fatalf("update starter session: %v", err)
+	}
+
+	body := `{"description":"d","project":"default","agentRef":{"name":"worker"},` +
+		`"grants":{"roPaths":["/opt/tools"]},` +
+		`"skills":[{"name":"sk","git":{"repository":"https://example.com/skills.git"}}],` +
+		`"mcpServers":[{"name":"fs","package":"server-filesystem"}],` +
+		`"instructions":{"name":"cm","key":"instructions.md"}}`
+	rr := doRunCreate(t, h, sessionRunPrincipal(), body)
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("status = %d, want 201; body = %s", rr.Code, rr.Body.String())
+	}
+	jobs := createdJobs(t, cr)
+	if len(jobs) != 1 {
+		t.Fatalf("created %d jobs, want 1", len(jobs))
+	}
+	got := jobs[0]
+	if got.Spec.Grants == nil || len(got.Spec.Grants.ROPaths) != 1 || got.Spec.Grants.ROPaths[0] != "/opt/tools" {
+		t.Errorf("grants = %v, want the starter grants", got.Spec.Grants)
+	}
+	if len(got.Spec.Skills) != 1 || got.Spec.Skills[0].Name != "sk" {
+		t.Errorf("skills = %v, want the starter skill", got.Spec.Skills)
+	}
+	if len(got.Spec.MCPServers) != 1 || got.Spec.MCPServers[0].Package != "server-filesystem" {
+		t.Errorf("mcpServers = %v, want the starter MCP server", got.Spec.MCPServers)
+	}
+	if got.Spec.Instructions == nil || got.Spec.Instructions.Name != "cm" || got.Spec.Instructions.Key != "instructions.md" {
+		t.Errorf("instructions = %v, want cm/instructions.md", got.Spec.Instructions)
+	}
+}

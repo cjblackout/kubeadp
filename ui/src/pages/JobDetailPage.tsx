@@ -20,6 +20,7 @@ import { ErrorState } from '../components/ErrorState';
 import RawButton from '../components/RawButton';
 import JobActionBar from '../components/JobActionBar';
 import { JobWorkerPanel, JobActionsPanel } from '../components/JobWorkerPanel';
+import EffectiveSettingsPanel from '../components/EffectiveSettingsPanel';
 import JobFilesViewer from '../components/JobFilesViewer';
 import JobDiffViewer from '../components/JobDiffViewer';
 import JobTodoViewer from '../components/JobTodoViewer';
@@ -515,6 +516,8 @@ function JobDetailPage() {
                 </dd>
               </div>
             )}
+
+            <EffectiveSettingsPanel effective={job.effective} />
 
             <JobWorkerPanel job={job} />
             <JobActionsPanel job={job} />

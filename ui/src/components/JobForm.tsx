@@ -1,13 +1,25 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
-import api, { agentHostsJobs, CreateJobRequest, Job, type ContextItem } from '../api/client';
+import api, {
+  agentHostsJobs,
+  CreateJobRequest,
+  Job,
+  type AssemblySkillInput,
+  type ConfigMapKeySelectorInput,
+  type ContextItem,
+  type RunGrantsInput,
+} from '../api/client';
 import { useNamespace } from '../contexts/NamespaceContext';
 import { useToast } from '../contexts/ToastContext';
 import FormShell, { FormSectionConfig } from './FormShell';
 import AccessFormSection, { useAccessConfirm } from './AccessFormSection';
 import JobOptionsForm, { JobOptions, emptyJobOptions, jobOptionsToRequest } from './JobOptionsForm';
 import ContextsEditor, { cleanContextItem } from './ContextsEditor';
+import SkillsEditor from './SkillsEditor';
+import MCPServersEditor, { mcpInputsToRows, mcpRowsToInputs, MCPServerRow } from './MCPServersEditor';
+import SandboxGrantsEditor from './SandboxGrantsEditor';
+import InstructionsEditor from './InstructionsEditor';
 import Select from './Select';
 import QuotaCreateWarning from './QuotaCreateWarning';
 import { toTitleCase } from '../lib/conditions';
@@ -48,6 +60,10 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
   const [selectedAgent, setSelectedAgent] = useState('');
   const [jobOptions, setJobOptions] = useState<JobOptions>(emptyJobOptions);
   const [contexts, setContexts] = useState<ContextItem[]>([]);
+  const [grants, setGrants] = useState<RunGrantsInput>({});
+  const [skills, setSkills] = useState<AssemblySkillInput[]>([]);
+  const [mcpServers, setMcpServers] = useState<MCPServerRow[]>([]);
+  const [instructions, setInstructions] = useState<ConfigMapKeySelectorInput>({});
   const [access, setAccess] = useState<{ roles?: import('../api/client').AccessRoleRef[]; rules?: import('../api/client').AccessRule[] }>({
     roles: [],
     rules: [],
@@ -193,6 +209,18 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
     }
     const cleanedContexts = contexts.map((c) => cleanContextItem(c)).filter((c) => c.type && (c.name?.trim() || c.text?.trim() || c.configMap?.name?.trim() || c.git?.repository?.trim() || c.url?.source?.trim() || c.skill?.repository?.trim()));
     if (cleanedContexts.length > 0) job.contexts = cleanedContexts;
+    if ((grants.roPaths?.length ?? 0) > 0 || (grants.rwPaths?.length ?? 0) > 0 || (grants.env?.length ?? 0) > 0) {
+      job.grants = grants;
+    }
+    if (skills.length > 0) job.skills = skills;
+    const mcp = mcpRowsToInputs(mcpServers);
+    if (mcp.length > 0) job.mcpServers = mcp;
+    const instr = {
+      name: instructions.name?.trim() || undefined,
+      key: instructions.key?.trim() || undefined,
+      optional: instructions.optional,
+    };
+    if (instr.name || instr.key) job.instructions = instr;
 
     Object.assign(job, jobOptionsToRequest(jobOptions));
 
@@ -207,7 +235,12 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
   };
 
   const validationSummary = showValidation ? Object.values(errors) : [];
-  const isDirty = Boolean(name || displayName || description || selectedAgent || timeout || attachJobId || contexts.length > 0);
+  const isDirty = Boolean(
+    name || displayName || description || selectedAgent || timeout || attachJobId ||
+    contexts.length > 0 || skills.length > 0 || mcpServers.length > 0 ||
+    (grants.roPaths?.length ?? 0) > 0 || (grants.rwPaths?.length ?? 0) > 0 || (grants.env?.length ?? 0) > 0 ||
+    instructions.name?.trim() || instructions.key?.trim(),
+  );
 
   const sections: FormSectionConfig[] = [
     {
@@ -406,6 +439,36 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
       title: 'Contexts',
       description: 'Inline sources injected into the job context.',
       render: () => <ContextsEditor items={contexts} onChange={setContexts} />,
+    },
+    {
+      id: 'section-grants',
+      title: 'Sandbox Grants',
+      description: 'Additional paths and environment variables exposed inside the sandbox.',
+      hidden: jobOptions.sandbox !== 'true',
+      render: () => <SandboxGrantsEditor value={grants} onChange={setGrants} idPrefix="job-grants" />,
+    },
+    {
+      id: 'section-skills',
+      title: 'Skills',
+      description: 'Git repositories with SKILL.md folders added to the job.',
+      render: () => <SkillsEditor items={skills} onChange={setSkills} />,
+    },
+    {
+      id: 'section-mcp-servers',
+      title: 'MCP Servers',
+      description: 'Model Context Protocol servers attached to the job.',
+      render: () => (
+        <MCPServersEditor
+          items={mcpRowsToInputs(mcpServers)}
+          onChange={(inputs) => setMcpServers(mcpInputsToRows(inputs))}
+        />
+      ),
+    },
+    {
+      id: 'section-instructions',
+      title: 'Instructions',
+      description: 'A ConfigMap key with instructions for this job.',
+      render: () => <InstructionsEditor value={instructions} onChange={setInstructions} idPrefix="job-instructions" />,
     },
     {
       id: 'section-access',

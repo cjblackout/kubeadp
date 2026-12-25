@@ -1,6 +1,14 @@
 import React, { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import api, { agentHostsJobs, CreateCronJobRequest, CronJob, type ContextItem } from '../api/client';
+import api, {
+  agentHostsJobs,
+  CreateCronJobRequest,
+  CronJob,
+  type AssemblySkillInput,
+  type ConfigMapKeySelectorInput,
+  type ContextItem,
+  type RunGrantsInput,
+} from '../api/client';
 import { useNamespace } from '../contexts/NamespaceContext';
 import { useToast } from '../contexts/ToastContext';
 import FormShell, { FormSectionConfig } from './FormShell';
@@ -12,6 +20,10 @@ import JobOptionsForm, {
   jobOptionsFromSpec,
 } from './JobOptionsForm';
 import ContextsEditor, { cleanContextItem } from './ContextsEditor';
+import SkillsEditor from './SkillsEditor';
+import MCPServersEditor, { MCPServerRow, mcpInputsToRows, mcpRowsToInputs } from './MCPServersEditor';
+import SandboxGrantsEditor from './SandboxGrantsEditor';
+import InstructionsEditor from './InstructionsEditor';
 import { specPatch, text, number } from '../forms/spec';
 import { validateCronExpression } from '../utils/cron';
 import Select from './Select';
@@ -102,6 +114,22 @@ export default function CronJobForm({
     roles: storedJobSpec.access?.roles ?? [],
     rules: storedJobSpec.access?.rules ?? [],
   });
+  const [grants, setGrants] = useState<RunGrantsInput>({
+    roPaths: storedJobSpec.grants?.roPaths ?? [],
+    rwPaths: storedJobSpec.grants?.rwPaths ?? [],
+    env: storedJobSpec.grants?.env ?? [],
+  });
+  const [skills, setSkills] = useState<AssemblySkillInput[]>(
+    (storedJobSpec.skills ?? []).map((s: AssemblySkillInput) => ({ ...s })),
+  );
+  const [mcpServers, setMcpServers] = useState<MCPServerRow[]>(
+    mcpInputsToRows(storedJobSpec.mcpServers ?? []),
+  );
+  const [instructions, setInstructions] = useState<ConfigMapKeySelectorInput>({
+    name: storedJobSpec.instructions?.name ?? '',
+    key: storedJobSpec.instructions?.key ?? '',
+    optional: storedJobSpec.instructions?.optional,
+  });
   const { requestConfirm: confirmAccess, accessConfirmDialog } = useAccessConfirm();
   const [showValidation, setShowValidation] = useState(false);
 
@@ -152,6 +180,7 @@ export default function CronJobForm({
             c.url?.source?.trim() ||
             c.skill?.repository?.trim()),
       );
+    const mcp = mcpRowsToInputs(mcpServers);
     const jobSpec: Record<string, unknown> = {
       ...storedJobSpec,
       description,
@@ -159,6 +188,22 @@ export default function CronJobForm({
       contexts: cleanedContexts.length > 0 ? cleanedContexts : undefined,
       access:
         (access.roles?.length ?? 0) > 0 || (access.rules?.length ?? 0) > 0 ? access : undefined,
+      grants:
+        (grants.roPaths?.length ?? 0) > 0 ||
+        (grants.rwPaths?.length ?? 0) > 0 ||
+        (grants.env?.length ?? 0) > 0
+          ? grants
+          : undefined,
+      skills: skills.length > 0 ? skills : undefined,
+      mcpServers: mcp.length > 0 ? mcp : undefined,
+      instructions:
+        instructions.name || instructions.key
+          ? {
+              name: instructions.name || undefined,
+              key: instructions.key || undefined,
+              optional: instructions.optional,
+            }
+          : undefined,
       ...opts,
     };
     if (jobTimeout.trim()) jobSpec.timeout = jobTimeout.trim();
@@ -298,11 +343,29 @@ export default function CronJobForm({
     description,
     selectedAgent,
     contexts,
+    grants,
+    skills,
+    mcpServers,
+    instructions,
     jobTimeout,
     jobOptions,
   ]);
 
-  const isDirty = isEdit ? changes.length > 0 : Boolean(name || description || selectedAgent || contexts.length > 0);
+  const isDirty = isEdit
+    ? changes.length > 0
+    : Boolean(
+        name ||
+          description ||
+          selectedAgent ||
+          contexts.length > 0 ||
+          grants.roPaths?.length ||
+          grants.rwPaths?.length ||
+          grants.env?.length ||
+          skills.length > 0 ||
+          mcpServers.length > 0 ||
+          instructions.name ||
+          instructions.key,
+      );
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -336,6 +399,19 @@ export default function CronJobForm({
             c.skill?.repository?.trim()),
       );
     if (cleanedContexts.length > 0) payload.contexts = cleanedContexts;
+    if (grants.roPaths?.length || grants.rwPaths?.length || grants.env?.length) {
+      payload.grants = grants;
+    }
+    if (skills.length > 0) payload.skills = skills;
+    const mcp = mcpRowsToInputs(mcpServers);
+    if (mcp.length > 0) payload.mcpServers = mcp;
+    if (instructions.name || instructions.key) {
+      payload.instructions = {
+        name: instructions.name || undefined,
+        key: instructions.key || undefined,
+        optional: instructions.optional,
+      };
+    }
 
     Object.assign(payload, jobOptionsToRequest(jobOptions));
 
@@ -542,6 +618,44 @@ export default function CronJobForm({
             <ContextsEditor items={contexts} onChange={setContexts} />
           </div>
         </div>
+      ),
+    },
+    {
+      id: 'section-grants',
+      title: 'Sandbox Grants',
+      description: 'Additional paths and environment variables exposed inside the sandbox.',
+      hidden: jobOptions.sandbox !== 'true',
+      render: () => (
+        <SandboxGrantsEditor value={grants} onChange={setGrants} idPrefix="cronjob-grants" />
+      ),
+    },
+    {
+      id: 'section-skills',
+      title: 'Skills',
+      description: 'Git repositories with SKILL.md folders added to each Cron Job.',
+      render: () => <SkillsEditor items={skills} onChange={setSkills} />,
+    },
+    {
+      id: 'section-mcp-servers',
+      title: 'MCP Servers',
+      description: 'Model Context Protocol servers attached to each Cron Job.',
+      render: () => (
+        <MCPServersEditor
+          items={mcpRowsToInputs(mcpServers)}
+          onChange={(inputs) => setMcpServers(mcpInputsToRows(inputs))}
+        />
+      ),
+    },
+    {
+      id: 'section-instructions',
+      title: 'Instructions',
+      description: 'A ConfigMap key with instructions for each Cron Job.',
+      render: () => (
+        <InstructionsEditor
+          value={instructions}
+          onChange={setInstructions}
+          idPrefix="cronjob-instructions"
+        />
       ),
     },
     {

@@ -354,3 +354,329 @@ EOF
     fi
   fi
 }
+
+# The credential policy: a user who may create Projects and Jobs but may not read
+# a Secret is refused for a URL context, a Git context and a skill with secretRef,
+# for an entry that only changes its address but keeps the Secret, and for a list
+# in which only the ninth entry carries the Secret; a user with get on the
+# Secret is accepted in all of them.
+case_run_creds_08_project_context_secret_ref() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+  cleanup_init
+  trap cleanup_run RETURN
+  local sa_no="stress-rc-pno" sa_yes="stress-rc-pget" sec="stress-rc-adm-sec"
+  local msg_ctx="contexts secretRef: requester must hold the get verb on every referenced Secret for new or modified entries"
+  local msg_skill="skills secretRef: requester must hold the get verb on every referenced Secret for new or modified entries"
+  cleanup_k8s projects.kubeadp.io "stress-rc-p-url" "$STRESS_NS"
+  cleanup_k8s projects.kubeadp.io "stress-rc-p-git" "$STRESS_NS"
+  cleanup_k8s projects.kubeadp.io "stress-rc-p-skill" "$STRESS_NS"
+  cleanup_k8s projects.kubeadp.io "stress-rc-p-upd" "$STRESS_NS"
+  cleanup_k8s projects.kubeadp.io "stress-rc-p-nine" "$STRESS_NS"
+  cleanup_k8s projects.kubeadp.io "stress-rc-pget-all" "$STRESS_NS"
+  cleanup_k8s projects.kubeadp.io "stress-rc-pget-nine" "$STRESS_NS"
+  cleanup_k8s serviceaccounts "$sa_no" "$STRESS_NS"
+  cleanup_k8s serviceaccounts "$sa_yes" "$STRESS_NS"
+  cleanup_k8s roles.rbac.authorization.k8s.io "$sa_no" "$STRESS_NS"
+  cleanup_k8s roles.rbac.authorization.k8s.io "$sa_yes" "$STRESS_NS"
+  cleanup_k8s rolebindings.rbac.authorization.k8s.io "$sa_no" "$STRESS_NS"
+  cleanup_k8s rolebindings.rbac.authorization.k8s.io "$sa_yes" "$STRESS_NS"
+  cleanup_k8s secrets "$sec" "$STRESS_NS"
+
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: v1
+kind: Secret
+metadata:
+  name: ${sec}
+  namespace: ${STRESS_NS}
+type: Opaque
+stringData:
+  password: p
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ${sa_no}
+  namespace: ${STRESS_NS}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ${sa_no}
+  namespace: ${STRESS_NS}
+rules:
+  - apiGroups: ["kubeadp.io"]
+    resources: ["projects", "jobs"]
+    verbs: ["create", "get", "update", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ${sa_no}
+  namespace: ${STRESS_NS}
+subjects:
+  - kind: ServiceAccount
+    name: ${sa_no}
+    namespace: ${STRESS_NS}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ${sa_no}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ${sa_yes}
+  namespace: ${STRESS_NS}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ${sa_yes}
+  namespace: ${STRESS_NS}
+rules:
+  - apiGroups: ["kubeadp.io"]
+    resources: ["projects", "jobs"]
+    verbs: ["create", "get", "update", "patch"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["${sec}"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ${sa_yes}
+  namespace: ${STRESS_NS}
+subjects:
+  - kind: ServiceAccount
+    name: ${sa_yes}
+    namespace: ${STRESS_NS}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ${sa_yes}
+EOF
+
+  # Refused: URL context with secretRef.
+  local out
+  if out="$(kctl -n "$STRESS_NS" --as="system:serviceaccount:${STRESS_NS}:${sa_no}" apply -f - 2>&1 <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Project
+metadata:
+  name: stress-rc-p-url
+  namespace: ${STRESS_NS}
+spec:
+  displayName: Creds URL
+  contexts:
+  - name: pctx
+    type: URL
+    url:
+      source: http://example.com/doc.md
+      secretRef:
+        name: ${sec}
+EOF
+)"; then
+    fail_case "URL context secretRef without secret get" "allowed" "denied"
+    return 1
+  fi
+  assert_contains "$out" "$msg_ctx" "URL context refused by the credential policy" || return 1
+
+  # Refused: Git context with secretRef.
+  if out="$(kctl -n "$STRESS_NS" --as="system:serviceaccount:${STRESS_NS}:${sa_no}" apply -f - 2>&1 <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Project
+metadata:
+  name: stress-rc-p-git
+  namespace: ${STRESS_NS}
+spec:
+  displayName: Creds Git
+  contexts:
+  - name: pgit
+    type: Git
+    git:
+      repository: https://example.com/repo.git
+      secretRef:
+        name: ${sec}
+EOF
+)"; then
+    fail_case "Git context secretRef without secret get" "allowed" "denied"
+    return 1
+  fi
+  assert_contains "$out" "$msg_ctx" "Git context refused by the credential policy" || return 1
+
+  # Refused: skill with secretRef.
+  if out="$(kctl -n "$STRESS_NS" --as="system:serviceaccount:${STRESS_NS}:${sa_no}" apply -f - 2>&1 <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Project
+metadata:
+  name: stress-rc-p-skill
+  namespace: ${STRESS_NS}
+spec:
+  displayName: Creds Skill
+  skills:
+  - name: pskill
+    git:
+      repository: https://example.com/skills.git
+      secretRef:
+        name: ${sec}
+EOF
+)"; then
+    fail_case "skill secretRef without secret get" "allowed" "denied"
+    return 1
+  fi
+  assert_contains "$out" "$msg_skill" "skill refused by the credential policy" || return 1
+
+  # The entry that is changed: created by an admin first.
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Project
+metadata:
+  name: stress-rc-p-upd
+  namespace: ${STRESS_NS}
+spec:
+  displayName: Creds Update
+  contexts:
+  - name: pctx
+    type: URL
+    url:
+      source: http://old.example.com/doc.md
+      secretRef:
+        name: ${sec}
+EOF
+  # Refused: only the address changes, the Secret is kept.
+  if kctl -n "$STRESS_NS" --as="system:serviceaccount:${STRESS_NS}:${sa_no}" \
+    patch projects.kubeadp.io stress-rc-p-upd --type=merge \
+    -p '{"spec":{"contexts":[{"name":"pctx","type":"URL","url":{"source":"http://new.example.com/doc.md","secretRef":{"name":"'"${sec}"'"}}}]}}' >/dev/null 2>&1; then
+    fail_case "address-only update keeping the Secret without secret get" "allowed" "denied"
+    return 1
+  fi
+
+  # Refused: nine entries, only the ninth carries the Secret.
+  if out="$(kctl -n "$STRESS_NS" --as="system:serviceaccount:${STRESS_NS}:${sa_no}" apply -f - 2>&1 <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Project
+metadata:
+  name: stress-rc-p-nine
+  namespace: ${STRESS_NS}
+spec:
+  displayName: Creds Nine
+  contexts:
+  - name: c1
+    type: Text
+    text: one
+  - name: c2
+    type: Text
+    text: two
+  - name: c3
+    type: Text
+    text: three
+  - name: c4
+    type: Text
+    text: four
+  - name: c5
+    type: Text
+    text: five
+  - name: c6
+    type: Text
+    text: six
+  - name: c7
+    type: Text
+    text: seven
+  - name: c8
+    type: Text
+    text: eight
+  - name: c9
+    type: URL
+    url:
+      source: http://example.com/c9
+      secretRef:
+        name: ${sec}
+EOF
+)"; then
+    fail_case "ninth entry with secretRef without secret get" "allowed" "denied"
+    return 1
+  fi
+  assert_contains "$out" "$msg_ctx" "ninth entry refused by the credential policy" || return 1
+
+  # Accepted: the same operations by a user with get on the Secret.
+  kctl -n "$STRESS_NS" --as="system:serviceaccount:${STRESS_NS}:${sa_yes}" apply -f - >/dev/null <<EOF || {
+apiVersion: kubeadp.io/v1alpha1
+kind: Project
+metadata:
+  name: stress-rc-pget-all
+  namespace: ${STRESS_NS}
+spec:
+  displayName: Creds Accepted
+  contexts:
+  - name: pctx
+    type: URL
+    url:
+      source: http://example.com/doc.md
+      secretRef:
+        name: ${sec}
+  - name: pgit
+    type: Git
+    git:
+      repository: https://example.com/repo.git
+      secretRef:
+        name: ${sec}
+  skills:
+  - name: pskill
+    git:
+      repository: https://example.com/skills.git
+      secretRef:
+        name: ${sec}
+EOF
+    fail_case "URL, Git and skill with secretRef with secret get" "denied" "allowed"
+    return 1
+  }
+  kctl -n "$STRESS_NS" --as="system:serviceaccount:${STRESS_NS}:${sa_yes}" \
+    patch projects.kubeadp.io stress-rc-p-upd --type=merge \
+    -p '{"spec":{"contexts":[{"name":"pctx","type":"URL","url":{"source":"http://new.example.com/doc.md","secretRef":{"name":"'"${sec}"'"}}}]}}' >/dev/null || {
+    fail_case "address-only update keeping the Secret with secret get" "denied" "allowed"
+    return 1
+  }
+  kctl -n "$STRESS_NS" --as="system:serviceaccount:${STRESS_NS}:${sa_yes}" apply -f - >/dev/null <<EOF || {
+apiVersion: kubeadp.io/v1alpha1
+kind: Project
+metadata:
+  name: stress-rc-pget-nine
+  namespace: ${STRESS_NS}
+spec:
+  displayName: Creds Nine Accepted
+  contexts:
+  - name: c1
+    type: Text
+    text: one
+  - name: c2
+    type: Text
+    text: two
+  - name: c3
+    type: Text
+    text: three
+  - name: c4
+    type: Text
+    text: four
+  - name: c5
+    type: Text
+    text: five
+  - name: c6
+    type: Text
+    text: six
+  - name: c7
+    type: Text
+    text: seven
+  - name: c8
+    type: Text
+    text: eight
+  - name: c9
+    type: URL
+    url:
+      source: http://example.com/c9
+      secretRef:
+        name: ${sec}
+EOF
+    fail_case "ninth entry with secretRef with secret get" "denied" "allowed"
+    return 1
+  }
+}

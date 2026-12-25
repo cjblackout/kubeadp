@@ -20,9 +20,7 @@ describe('SessionDrawer', () => {
       hosts: ['jobs'],
       engine: 'opencode',
       workspaceDir: '/workspace',
-      contextsCount: 0,
       credentialsCount: 0,
-      skillsCount: 0,
       pluginsCount: 0,
       createdAt: '2026-01-01T00:00:00Z',
     });
@@ -44,9 +42,7 @@ describe('SessionDrawer', () => {
       hosts: ['sessions'],
       engine: 'claude-code',
       workspaceDir: '/workspace',
-      contextsCount: 0,
       credentialsCount: 0,
-      skillsCount: 0,
       pluginsCount: 0,
       createdAt: '2026-01-01T00:00:00Z',
     });
@@ -98,5 +94,48 @@ describe('SessionDrawer', () => {
     expect(screen.queryByLabelText('Repository URL')).not.toBeInTheDocument();
     fireEvent.click(screen.getByText('Repository and Instructions'));
     expect(screen.getByLabelText('Repository URL')).toBeInTheDocument();
+  });
+
+  it('shows the effective settings table in the config view', async () => {
+    vi.spyOn(api, 'getAgent').mockResolvedValue({
+      name: 'orch-1',
+      namespace: 'default',
+      hosts: ['sessions'],
+      engine: 'opencode',
+      workspaceDir: '/workspace',
+      credentialsCount: 0,
+      pluginsCount: 0,
+      createdAt: '2026-01-01T00:00:00Z',
+    });
+    vi.spyOn(api, 'listAgentSessions').mockResolvedValue({
+      sessions: [
+        {
+          name: 'sess-1',
+          namespace: 'default',
+          agentName: 'orch-1',
+          phase: 'Running',
+          paused: false,
+          controlled: true,
+          createdAt: '2026-01-01T00:00:00Z',
+          effective: {
+            credentials: [{ name: 'gh', origin: 'agent' }],
+            contexts: [{ name: 'app', origin: 'project' }],
+          },
+        },
+      ],
+      total: 1,
+    });
+
+    renderWithProviders(<SessionDrawer namespace="default" agentName="orch-1" />);
+
+    // Expand the session row and open the Config view.
+    await screen.findByRole('button', { name: /Running session sess-1/ });
+    fireEvent.click(screen.getByRole('button', { name: /Running session sess-1/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Config' }));
+
+    expect(await screen.findByRole('heading', { name: 'Effective Settings' })).toBeInTheDocument();
+    expect(screen.getAllByRole('row')).toHaveLength(3);
+    expect(screen.getByText('Agent')).toBeInTheDocument();
+    expect(screen.getByText('Project')).toBeInTheDocument();
   });
 });

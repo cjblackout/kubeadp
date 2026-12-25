@@ -56,9 +56,7 @@ describe('AgentCreatePage', () => {
       name: 'worker-1',
       namespace: 'default',
       hosts: ['jobs'],
-      contextsCount: 0,
       credentialsCount: 0,
-      skillsCount: 0,
       pluginsCount: 0,
       createdAt: '2026-01-01T00:00:00Z',
     });
@@ -97,9 +95,7 @@ describe('AgentCreatePage', () => {
       name: 'orch-1',
       namespace: 'default',
       hosts: ['sessions'],
-      contextsCount: 0,
       credentialsCount: 0,
-      skillsCount: 0,
       pluginsCount: 0,
       createdAt: '2026-01-01T00:00:00Z',
     });
@@ -130,9 +126,7 @@ describe('AgentCreatePage', () => {
       name: 'orch-2',
       namespace: 'default',
       hosts: ['sessions'],
-      contextsCount: 0,
       credentialsCount: 0,
-      skillsCount: 0,
       pluginsCount: 0,
       createdAt: '2026-01-01T00:00:00Z',
     });

@@ -471,44 +471,6 @@ func redactAddress(raw string) string {
 	return parsed.String()
 }
 
-// contextOrigin returns an origin resolver for the contexts of an agent: a
-// context the agent defines itself is "own"; a context inherited from its
-// template (tracked in status.Inherited) is "template <name>"; a context from
-// the platform defaults is "platform". projectContextNames maps a context name
-// to the project that provides it (contexts not otherwise resolved become
-// "project <name>").
-func contextOrigin(agent *kubeadpv1alpha1.Agent) func(index int, name string) string {
-	own := map[string]bool{}
-	inherited := map[string]string{}
-	for _, v := range agent.Status.Inherited {
-		if name, ok := strings.CutPrefix(v.Field, "contexts/"); ok {
-			inherited[name] = v.From
-		}
-	}
-	tmplName := ""
-	if agent.Spec.TemplateRef != nil {
-		tmplName = agent.Spec.TemplateRef.Name
-	}
-	return func(_ int, name string) string {
-		if name == "" {
-			return ""
-		}
-		if own[name] {
-			return "own"
-		}
-		if from, ok := inherited[name]; ok {
-			if from == "template" {
-				if tmplName != "" {
-					return "template " + tmplName
-				}
-				return "template"
-			}
-			return from
-		}
-		return ""
-	}
-}
-
 // contextID derives a stable, URL-safe identifier from a context name. Contexts
 // without a name share the base "context"; duplicates are disambiguated by a
 // numeric suffix in assignContextIds.
@@ -554,33 +516,6 @@ func assignContextIds(items []types.ContextItem) []types.ContextItem {
 	return items
 }
 
-// constOrigin is an origin resolver that returns the same origin for every
-// context.
-func constOrigin(origin string) func(index int, name string) string {
-	return func(_ int, _ string) string { return origin }
-}
-
-// effectiveAgentContexts returns the full effective set of an agent's contexts,
-// each with a stable, unique Id and an Origin: the agent's own contexts, plus
-// the contexts of its template ("template <name>") and of its projects
-// ("project <name>"). A template context the agent replaces or omits is not
-// listed; contexts that share a name keep an id of their own. Template or project
-// contexts that could not be fetched are skipped. This is the single source of
-// truth for both the agent's listed contexts and its content endpoint.
-func effectiveAgentContexts(ctx context.Context, k8sClient client.Client, agent *kubeadpv1alpha1.Agent) []types.ContextItem {
-	var items []types.ContextItem
-	appendCtx := func(ctxs []kubeadpv1alpha1.ContextItem, origin string) {
-		items = append(items, contextsToItemsWithOrigin(ctxs, constOrigin(origin))...)
-	}
-	for _, p := range agent.Spec.Projects {
-		var proj kubeadpv1alpha1.Project
-		if err := k8sClient.Get(ctx, client.ObjectKey{Namespace: agent.Namespace, Name: p.Name}, &proj); err == nil {
-			appendCtx(proj.Spec.Contexts, "project "+p.Name)
-		}
-	}
-	return assignContextIds(items)
-}
-
 // projectContexts returns the unified context list of a project, in the order
 // the console shows it: its Git repositories as Git contexts, its contexts, and
 // its skills as Skill contexts.
@@ -606,27 +541,6 @@ func projectContexts(p *kubeadpv1alpha1.Project) []kubeadpv1alpha1.ContextItem {
 		out = append(out, kubeadpv1alpha1.ContextItem{Name: s.Name, Type: kubeadpv1alpha1.ContextTypeSkill, Skill: git})
 	}
 	return out
-}
-
-// skillsToInfo converts CRD skill sources to API response format.
-func skillsToInfo(skills []kubeadpv1alpha1.SkillSource) []types.SkillInfo {
-	if len(skills) == 0 {
-		return nil
-	}
-	result := make([]types.SkillInfo, 0, len(skills))
-	for _, s := range skills {
-		info := types.SkillInfo{Name: s.Name}
-		if s.Git != nil {
-			info.Git = &types.GitSkillInfo{
-				Repository: redactAddress(s.Git.Repository),
-				Ref:        s.Git.Ref,
-				Path:       s.Git.Path,
-				Names:      s.Git.Names,
-			}
-		}
-		result = append(result, info)
-	}
-	return result
 }
 
 // conditionsToResponse converts CRD conditions to API response format.

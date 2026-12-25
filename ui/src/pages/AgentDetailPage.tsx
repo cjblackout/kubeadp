@@ -16,7 +16,6 @@ import RawButton from '../components/RawButton';
 import { EditIconButton } from '../components/EditIconButton';
 import TerminalPanel from '../components/TerminalPanel';
 import { AgentWorkerTabs } from '../components/AgentWorkerTabs';
-import ContextList, { gitWebUrl } from '../components/ContextList';
 import { EnforcementBadge } from '../components/QuotaPanel';
 import { DetailSkeleton } from '../components/Skeleton';
 import SessionDrawer from '../components/SessionDrawer';
@@ -382,19 +381,6 @@ function AgentDetailPage() {
     },
   });
 
-  // Worker Git repositories, merged into the Contexts section on the Overview
-  // tab (a Git repository is a Git context, not a Project).
-  const { data: workerProjects } = useQuery({
-    queryKey: ['agent-projects', namespace, name],
-    queryFn: () => api.getAgentWorkerProjects(namespace!, name!),
-    enabled:
-      !!namespace &&
-      !!name &&
-      !!agent?.serverStatus?.ready &&
-      agentHostsJobs(agent) &&
-      activeTab === 'overview',
-  });
-
   const [searchParams] = useSearchParams();
   const initialSession = searchParams.get('session');
   const [createSignal, setCreateSignal] = useState(0);
@@ -445,10 +431,8 @@ function AgentDetailPage() {
     (c) => c.type === 'UpdatePending' && c.status === 'True'
   );
   const hasCredentials = agent.credentials && agent.credentials.length > 0;
-  const hasSkills = agent.skills && agent.skills.length > 0;
   const hasPlugins = agent.plugins && agent.plugins.length > 0;
   const hasConfig = agent.config && Object.keys(agent.config).length > 0;
-  const hasContexts = agent.contexts && agent.contexts.length > 0;
 
 
   return (
@@ -983,54 +967,6 @@ function AgentDetailPage() {
               </div>
             )}
 
-            {/* Skills */}
-            {hasSkills && (
-              <div>
-                <h3 className="text-xs font-display font-semibold text-stone-500 mb-3">
-                  Skills ({agent.skills!.length})
-                </h3>
-                <div className="space-y-2">
-                  {agent.skills!.map((skill, idx) => (
-                    <div key={idx} className="bg-stone-50 rounded-lg p-3 border border-stone-100">
-                      <div className="flex items-center justify-between gap-3">
-                        <span className="font-medium text-sm text-stone-800">
-                          {skill.name}
-                        </span>
-                        <span className="text-[11px] px-2 py-0.5 rounded-md bg-violet-50 text-violet-600 border border-violet-200 font-medium">
-                          Git
-                        </span>
-                      </div>
-                      {skill.git && (
-                        <p className="mt-1 text-[11px] text-stone-400 font-mono truncate">
-                          {(() => {
-                            const web = gitWebUrl(skill.git.repository, skill.git.ref, skill.git.path);
-                            return web ? (
-                              <a href={web} target="_blank" rel="noreferrer noopener" className="text-primary-600 hover:underline">
-                                {skill.git.repository}
-                              </a>
-                            ) : (
-                              skill.git.repository
-                            );
-                          })()}
-                          {skill.git.ref && skill.git.ref !== 'HEAD' ? `@${skill.git.ref}` : ''}
-                          {skill.git.path ? ` / ${skill.git.path}` : ''}
-                        </p>
-                      )}
-                      {skill.git?.names && skill.git.names.length > 0 && (
-                        <div className="mt-1.5 flex flex-wrap gap-1">
-                          {skill.git.names.map((sname, i) => (
-                            <span key={i} className="text-[10px] px-1.5 py-0.5 rounded bg-violet-50 text-violet-500 border border-violet-100">
-                              {sname}
-                            </span>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
             {/* Plugins */}
             {hasPlugins && (
               <div>
@@ -1074,19 +1010,6 @@ function AgentDetailPage() {
                 <pre className="text-xs text-stone-600 font-mono bg-stone-50 rounded-lg p-4 border border-stone-100 overflow-x-auto">
                   {JSON.stringify(agent.config, null, 2)}
                 </pre>
-              </div>
-            )}
-
-            {/* Contexts */}
-            {(hasContexts || (workerProjects?.length ?? 0) > 0) && (
-              <div>
-                <ContextList
-                  contexts={agent.contexts!}
-                  workerProjects={workerProjects}
-                  loadContent={(id) =>
-                    api.getAgentContextContent(agent.namespace, agent.name, id)
-                  }
-                />
               </div>
             )}
           </div>

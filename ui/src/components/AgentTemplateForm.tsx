@@ -6,8 +6,6 @@ import api, {
   AgentTemplateSpecInput,
   DeletionPolicy,
   engineDisplayName,
-  type ContextItem,
-  type MCPServerInput,
   type CompactionInput,
 } from '../api/client';
 import { useNamespace } from '../contexts/NamespaceContext';
@@ -21,7 +19,6 @@ import { StorageSection } from './StorageSection';
 import ReferencePicker from './ReferencePicker';
 import ListEditor from './ListEditor';
 import ItemEditorTable, { ItemEditorColumn } from './ItemEditorTable';
-import ContextsEditor, { cleanContextItem } from './ContextsEditor';
 import EngineTermsFields, { engineHasTermsScreen } from './EngineTermsFields';
 import {
   AdvancedOrchestratorFields,
@@ -64,30 +61,11 @@ interface ExtraPortRow {
   protocol: string;
 }
 
-interface SkillRow {
-  source?: unknown;
-  name: string;
-  repository: string;
-  ref: string;
-  path: string;
-  depth?: string;
-  recurseSubmodules: boolean;
-  secretRefName?: string;
-}
-
 interface PluginRow {
   source?: unknown;
   name: string;
   target: 'server' | 'tui';
   options?: string;
-}
-
-interface MCPServerRow {
-  source?: MCPServerInput;
-  name: string;
-  pkg: string;
-  args: string;
-  env: string;
 }
 
 interface CredentialRow {
@@ -145,9 +123,6 @@ export default function AgentTemplateForm({
   const [podSpec, setPodSpec] = useState<AgentPodSpec | undefined>(() =>
     clonePodSpec(stored.podSpec),
   );
-  const [contexts, setContexts] = useState<ContextItem[]>(
-    (stored.contexts ?? []).map((c) => ({ ...c })),
-  );
   const [invalidYaml, setInvalidYaml] = useState<InvalidYaml>({});
   const [maxWait, setMaxWait] = useState(stored.updatePolicy?.maxWait ?? '');
   const [showValidation, setShowValidation] = useState(false);
@@ -201,23 +176,11 @@ export default function AgentTemplateForm({
     (stored.imagePullSecrets ?? []).map((s) => s.name),
   );
 
-  // Credentials, skills, plugins
+  // Credentials and plugins
   const [credentials, setCredentials] = useState<CredentialRow[]>(() =>
     (stored.credentials ?? []).map((c) => ({
       ...c,
       fileMode: c.fileMode != null ? String(c.fileMode) : '',
-    })),
-  );
-  const [skills, setSkills] = useState<SkillRow[]>(() =>
-    (stored.skills ?? []).map((s) => ({
-      source: s,
-      name: s.name,
-      repository: s.git?.repository ?? '',
-      ref: s.git?.ref ?? '',
-      path: s.git?.path ?? '',
-      depth: s.git?.depth != null ? String(s.git.depth) : '',
-      recurseSubmodules: s.git?.recurseSubmodules ?? false,
-      secretRefName: s.git?.secretRef?.name ?? '',
     })),
   );
   const [plugins, setPlugins] = useState<PluginRow[]>(() =>
@@ -226,15 +189,6 @@ export default function AgentTemplateForm({
       name: p.name,
       target: (p.target ?? 'server') as PluginRow['target'],
       options: p.options ? JSON.stringify(p.options, null, 2) : '',
-    })),
-  );
-  const [mcpServers, setMcpServers] = useState<MCPServerRow[]>(() =>
-    (stored.mcpServers ?? []).map((m) => ({
-      source: m,
-      name: m.name,
-      pkg: m.package,
-      args: (m.args ?? []).join(', '),
-      env: m.env ? JSON.stringify(m.env, null, 2) : '',
     })),
   );
 
@@ -417,29 +371,6 @@ export default function AgentTemplateForm({
               : undefined,
         })),
       ),
-      contexts: list(contexts.map((c) => cleanContextItem(c))),
-      skills: list(
-        skills
-          .filter((s) => s.name.trim() && s.repository.trim())
-          .map((s) => {
-            const sdepth = s.depth ?? '';
-            return {
-              ...(s.source as object),
-              name: s.name.trim(),
-              git: {
-                ...(s.source as { git?: object })?.git,
-                repository: s.repository.trim(),
-                ref: text(s.ref),
-                path: text(s.path),
-                depth: sdepth !== '' ? number(sdepth) : undefined,
-                recurseSubmodules: s.recurseSubmodules || undefined,
-                secretRef: text(s.secretRefName ?? '')
-                  ? { name: (s.secretRefName ?? '').trim() }
-                  : undefined,
-              },
-            };
-          }),
-      ),
       plugins: list(
         plugins
           .filter((p) => p.name.trim())
@@ -448,22 +379,6 @@ export default function AgentTemplateForm({
             name: p.name.trim(),
             target: p.target,
             options: (p.options ?? '').trim() ? JSON.parse(p.options!) : undefined,
-          })),
-      ),
-      mcpServers: list(
-        mcpServers
-          .filter((m) => m.name.trim() && m.pkg.trim())
-          .map((m) => ({
-            ...(m.source as object),
-            name: m.name.trim(),
-            package: m.pkg.trim(),
-            args: m.args
-              ? m.args
-                  .split(',')
-                  .map((a) => a.trim())
-                  .filter(Boolean)
-              : undefined,
-            env: (m.env ?? '').trim() ? JSON.parse(m.env!) : undefined,
           })),
       ),
       worker: hostsJobs
@@ -595,9 +510,6 @@ export default function AgentTemplateForm({
     if ((stored.kubeadpImage || '') !== kubeadpImage) {
       list.push(`kubeadpImage: ${stored.kubeadpImage || '(default)'} -> ${kubeadpImage || '(default)'}`);
     }
-    if (JSON.stringify(stored.contexts || []) !== JSON.stringify(contexts.map((c) => cleanContextItem(c)))) {
-      list.push('contexts changed');
-    }
     const initMaxJobs = stored.maxConcurrentJobs != null ? String(stored.maxConcurrentJobs) : '';
     if (initMaxJobs !== maxConcurrentJobs) {
       list.push(`maxConcurrentJobs: ${initMaxJobs || '(default)'} -> ${maxConcurrentJobs || '(default)'}`);
@@ -648,14 +560,8 @@ export default function AgentTemplateForm({
     if (JSON.stringify(stored.credentials || []) !== JSON.stringify(spec.credentials || [])) {
       list.push('credentials changed');
     }
-    if (JSON.stringify(stored.skills || []) !== JSON.stringify(spec.skills || [])) {
-      list.push('skills changed');
-    }
     if (JSON.stringify(stored.plugins || []) !== JSON.stringify(spec.plugins || [])) {
       list.push('plugins changed');
-    }
-    if (JSON.stringify(stored.mcpServers || []) !== JSON.stringify(spec.mcpServers || [])) {
-      list.push('MCP servers changed');
     }
     if ((stored.configRef && JSON.stringify(stored.configRef) !== JSON.stringify(spec.configRef)) ||
         (!stored.configRef && spec.configRef)) {
@@ -670,8 +576,8 @@ export default function AgentTemplateForm({
   }, [
     isEdit, initial, stored, original, scope, selectedTeam, selectedProject, hosts, engine, termsAccepted, dataSharing,
     workspaceDir, kubeadpImage, defaultModel, maxConcurrentJobs,
-    maxJobStarts, windowSeconds, quotaProvider, credentials, contexts, skills,
-    plugins, mcpServers, advWorker, advOrchestrator, gcMaxAgeDays, stallMinutes, defaultEffort,
+    maxJobStarts, windowSeconds, quotaProvider, credentials,
+    plugins, advWorker, advOrchestrator, gcMaxAgeDays, stallMinutes, defaultEffort,
     maxRuntime, sandboxROPaths, sandboxEnvAllow,
     sessionsSize, sessionsStorageClass, workspaceSize, workspaceStorageClass,
     sessionsDeletionPolicy, workspaceDeletionPolicy, extraPorts, httpProxy, httpsProxy, noProxy, caBundleKind,
@@ -710,12 +616,6 @@ export default function AgentTemplateForm({
       header: 'Target',
       render: (c) => <span className="font-mono">{c.env ? `env:${c.env}` : c.mountPath || '-'}</span>,
     },
-  ];
-
-  const skillColumns: ItemEditorColumn<SkillRow>[] = [
-    { key: 'name', header: 'Name', render: (s) => <span className="font-mono">{s.name}</span> },
-    { key: 'repository', header: 'Repository', render: (s) => <span className="font-mono">{s.repository}</span> },
-    { key: 'ref', header: 'Ref', render: (s) => s.ref || 'default' },
   ];
 
   const pluginColumns: ItemEditorColumn<PluginRow>[] = [
@@ -979,126 +879,11 @@ export default function AgentTemplateForm({
       ),
     },
     {
-      id: 'section-contexts',
-      title: 'Contexts',
-      description: 'Inline sources injected into the agent context.',
-      render: () => (
-        <ContextsEditor
-          items={contexts}
-          onChange={setContexts}
-        />
-      ),
-    },
-    {
-      id: 'section-skills-plugins',
-      title: 'Skills & Plugins',
-      description: 'Extra skills from Git repositories and OpenCode plugins.',
+      id: 'section-plugins',
+      title: 'Plugins',
+      description: 'OpenCode plugins installed for the agent.',
       render: () => (
         <div className="space-y-5">
-          <div>
-            <label className={labelClass}>Skills</label>
-            <ItemEditorTable<SkillRow>
-              columns={skillColumns}
-              items={skills}
-              onChange={setSkills}
-              createDraft={() => ({
-                name: '',
-                repository: '',
-                ref: '',
-                path: '',
-                depth: '',
-                recurseSubmodules: false,
-                secretRefName: '',
-              })}
-              validateDraft={(s) => {
-                const errs: string[] = [];
-                if (!s.name.trim()) errs.push('Skill name is required.');
-                if (!s.repository.trim()) errs.push('Repository URL is required.');
-                return errs;
-              }}
-              addLabel="Add Skill"
-              itemLabel="skill"
-              renderEditor={(draft, setDraft) => (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label htmlFor="skill-editor-name" className={labelClass}>Name</label>
-                    <input
-                      type="text"
-                      id="skill-editor-name"
-                      value={draft.name}
-                      onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-                      className={inputClass}
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="skill-editor-repository" className={labelClass}>Repository</label>
-                    <input
-                      type="text"
-                      id="skill-editor-repository"
-                      value={draft.repository}
-                      onChange={(e) => setDraft({ ...draft, repository: e.target.value })}
-                      placeholder="https://github.com/org/skills.git"
-                      className={monoInputClass}
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="skill-editor-ref" className={labelClass}>Ref</label>
-                    <input
-                      type="text"
-                      id="skill-editor-ref"
-                      value={draft.ref}
-                      onChange={(e) => setDraft({ ...draft, ref: e.target.value })}
-                      placeholder="Branch or tag"
-                      className={monoInputClass}
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="skill-editor-path" className={labelClass}>Path</label>
-                    <input
-                      type="text"
-                      id="skill-editor-path"
-                      value={draft.path}
-                      onChange={(e) => setDraft({ ...draft, path: e.target.value })}
-                      placeholder="Subdirectory path"
-                      className={monoInputClass}
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="skill-editor-depth" className={labelClass}>Clone Depth</label>
-                    <input
-                      type="number"
-                      id="skill-editor-depth"
-                      min={1}
-                      value={draft.depth ?? ''}
-                      onChange={(e) => setDraft({ ...draft, depth: e.target.value })}
-                      placeholder="Full clone"
-                      className={inputClass}
-                    />
-                  </div>
-                  <div className="flex items-end pb-2">
-                    <Checkbox
-                      id={`skill-recurse-${draft.name}`}
-                      checked={draft.recurseSubmodules}
-                      onChange={(v) => setDraft({ ...draft, recurseSubmodules: v })}
-                      label="Recurse submodules"
-                    />
-                  </div>
-                  <div className="sm:col-span-2">
-                    <label htmlFor="skill-editor-secret" className={labelClass}>Git Secret</label>
-                    <input
-                      type="text"
-                      id="skill-editor-secret"
-                      value={draft.secretRefName ?? ''}
-                      onChange={(e) => setDraft({ ...draft, secretRefName: e.target.value })}
-                      placeholder="Secret name for private repositories"
-                      className={monoInputClass}
-                    />
-                  </div>
-                </div>
-              )}
-            />
-          </div>
-
           <div>
             <label className={labelClass}>Plugins</label>
             <ItemEditorTable<PluginRow>
@@ -1160,102 +945,6 @@ export default function AgentTemplateForm({
                       value={draft.options ?? ''}
                       onChange={(e) => setDraft({ ...draft, options: e.target.value })}
                       placeholder='{"key": "value"}'
-                      className={monoInputClass}
-                    />
-                  </div>
-                </div>
-              )}
-            />
-          </div>
-        </div>
-      ),
-    },
-    {
-      id: 'section-mcp-servers',
-      title: 'MCP Servers',
-      description: 'Model Context Protocol servers attached to agents of this type.',
-      render: () => (
-        <div className="space-y-4">
-          <div>
-            <label className={labelClass}>MCP Servers</label>
-            <ItemEditorTable<MCPServerRow>
-              items={mcpServers}
-              onChange={setMcpServers}
-              columns={[
-                {
-                  key: 'name',
-                  header: 'Name',
-                  render: (m) => <span className="font-mono">{m.name}</span>,
-                },
-                {
-                  key: 'pkg',
-                  header: 'Package',
-                  render: (m) => <span className="font-mono">{m.pkg}</span>,
-                },
-              ]}
-              createDraft={() => ({ name: '', pkg: '', args: '', env: '' })}
-              validateDraft={(d: MCPServerRow) => {
-                const errs: string[] = [];
-                if (!d.name.trim()) errs.push('Name is required.');
-                else if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(d.name.trim()) || d.name.trim().length > 63)
-                  errs.push('Name must be 1-63 characters: letters, digits, - and _.');
-                if (!d.pkg.trim()) errs.push('Package is required.');
-                if ((d.env ?? '').trim()) {
-                  try {
-                    const parsed = JSON.parse(d.env);
-                    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
-                      errs.push('Env must be a JSON object.');
-                  } catch {
-                    errs.push('Env must be valid JSON.');
-                  }
-                }
-                return errs;
-              }}
-              addLabel="Add MCP Server"
-              itemLabel="mcp server"
-              renderEditor={(draft, setDraft) => (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label htmlFor="mcp-name" className={labelClass}>Name</label>
-                    <input
-                      id="mcp-name"
-                      type="text"
-                      value={draft.name}
-                      onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-                      placeholder="my-server"
-                      className={monoInputClass}
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="mcp-package" className={labelClass}>Package</label>
-                    <input
-                      id="mcp-package"
-                      type="text"
-                      value={draft.pkg}
-                      onChange={(e) => setDraft({ ...draft, pkg: e.target.value })}
-                      placeholder="npm package specifier"
-                      className={monoInputClass}
-                    />
-                  </div>
-                  <div className="sm:col-span-2">
-                    <label htmlFor="mcp-args" className={labelClass}>Arguments</label>
-                    <input
-                      id="mcp-args"
-                      type="text"
-                      value={draft.args}
-                      onChange={(e) => setDraft({ ...draft, args: e.target.value })}
-                      placeholder="comma-separated, e.g. --port=8080, --verbose"
-                      className={monoInputClass}
-                    />
-                  </div>
-                  <div className="sm:col-span-2">
-                    <label htmlFor="mcp-env" className={labelClass}>Env (JSON)</label>
-                    <textarea
-                      id="mcp-env"
-                      rows={3}
-                      value={draft.env}
-                      onChange={(e) => setDraft({ ...draft, env: e.target.value })}
-                      placeholder='{"KEY": "value"}'
                       className={monoInputClass}
                     />
                   </div>

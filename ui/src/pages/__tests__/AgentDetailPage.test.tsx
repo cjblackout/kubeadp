@@ -135,16 +135,6 @@ describe('AgentDetailPage', () => {
     });
   });
 
-  it('shows contexts section', async () => {
-    renderAgentDetailPage('default', 'opencode-agent');
-
-    await waitFor(() => {
-      expect(screen.getByText('Contexts (3)')).toBeInTheDocument();
-      expect(screen.getByText('coding-standards')).toBeInTheDocument();
-      expect(screen.getByText('source')).toBeInTheDocument();
-    });
-  });
-
   it('shows server status for all agents', async () => {
     renderAgentDetailPage('default', 'opencode-agent');
 

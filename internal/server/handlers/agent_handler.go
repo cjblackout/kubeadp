@@ -255,7 +255,6 @@ func (h *AgentHandler) Get(w http.ResponseWriter, r *http.Request) {
 
 	resp := agentToResponse(&agent)
 	resp.Spec = &agent.Spec
-	resp.Contexts = effectiveAgentContexts(ctx, k8sClient, &agent)
 	writeResourceOutput(w, r, http.StatusOK, &agent, resp)
 }
 
@@ -268,7 +267,6 @@ func agentToResponse(agent *kubeadpv1alpha1.Agent) types.AgentResponse {
 		Projects:         agent.Spec.Projects,
 		KubeadpImage:     agent.Spec.KubeadpImage,
 		WorkspaceDir:     agent.Spec.WorkspaceDir,
-		ContextsCount:    0,
 		CredentialsCount: len(agent.Spec.Credentials),
 		CreatedAt:        agent.CreationTimestamp.Time,
 		Labels:           agent.Labels,
@@ -322,12 +320,8 @@ func agentToResponse(agent *kubeadpv1alpha1.Agent) types.AgentResponse {
 	resp.ServerStatus = serverStatus
 
 	resp.Credentials = credentialsToInfo(agent.Spec.Credentials)
-	resp.Contexts = nil
-	resp.SkillsCount = 0
-	resp.Skills = nil
 	resp.PluginsCount = len(agent.Spec.Plugins)
 	resp.Plugins = pluginsToInfo(agent.Spec.Plugins)
-	resp.MCPServers = nil
 	resp.Config = rawExtensionToMap(agent.Spec.Config)
 	if agent.Spec.Engine != nil && *agent.Spec.Engine != "" {
 		resp.Engine = agent.Spec.Engine

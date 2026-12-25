@@ -8,9 +8,7 @@ const baseAgent: Agent = {
   name: 'test-agent',
   namespace: 'default',
   workspaceDir: '/workspace',
-  contextsCount: 0,
   credentialsCount: 0,
-  skillsCount: 0,
   pluginsCount: 0,
   createdAt: '2026-01-01T00:00:00Z',
 };

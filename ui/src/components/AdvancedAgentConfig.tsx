@@ -180,7 +180,6 @@ export function advancedOrchestratorFromSpec(
     instructionsGlobalName: o?.instructions?.global?.name,
     instructionsGlobalKey: o?.instructions?.global?.key,
     instructionsGlobalOptional: o?.instructions?.global?.optional,
-    instructionsSessionsFrom: o?.instructions?.sessionsFrom?.name,
   };
 }
 
@@ -210,11 +209,6 @@ export function advancedOrchestratorToSpec(
   const instructions = filledObject({
     ...base?.instructions,
     global,
-    sessionsFrom: textHelper(v.instructionsSessionsFrom)
-      ? { name: textHelper(v.instructionsSessionsFrom)! }
-      : base?.instructions?.sessionsFrom
-        ? { name: base.instructions.sessionsFrom.name }
-        : undefined,
   });
   return {
     ...base,
@@ -521,7 +515,6 @@ export interface AdvancedOrchestratorValue {
   instructionsGlobalName?: string;
   instructionsGlobalKey?: string;
   instructionsGlobalOptional?: boolean;
-  instructionsSessionsFrom?: string;
 }
 
 interface AdvancedOrchestratorProps {
@@ -597,9 +590,6 @@ export function AdvancedOrchestratorFields({ value, onChange }: AdvancedOrchestr
               label="Optional"
             />
           </div>
-        </div>
-        <div className="mt-4 max-w-sm">
-          {textInput('orch-instructions-sessionsFrom', 'Session Instructions ConfigMap', 'One key per session.', value.instructionsSessionsFrom, (v) => set({ instructionsSessionsFrom: v }))}
         </div>
       </div>
     </div>

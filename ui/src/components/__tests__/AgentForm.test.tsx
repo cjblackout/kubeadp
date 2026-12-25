@@ -38,9 +38,7 @@ const SAMPLE_AGENT: Agent = {
     teamRef: { name: 'default' },
     projects: [{ name: 'web' }],
   },
-  contextsCount: 0,
   credentialsCount: 0,
-  skillsCount: 0,
   pluginsCount: 0,
   createdAt: '2026-12-01T00:00:00Z',
 };
@@ -53,7 +51,7 @@ const EXPECTED_SECTIONS = [
   'Resources and Pod',
   'Network and Ports',
   'Credentials',
-  'Contexts, Skills, and Plugins',
+  'Plugins',
   'Quota',
   'Standby and Lifecycle',
   'Advanced',
@@ -368,59 +366,6 @@ describe('AgentForm', () => {
     });
   });
 
-  it('sends MCP servers in the create payload', async () => {
-    vi.mocked(api.createAgent).mockResolvedValueOnce(SAMPLE_AGENT);
-    renderWithProviders(
-      <AgentForm mode="create" initialNamespace="default" onSuccess={vi.fn()} onCancel={vi.fn()} />,
-    );
-    fireEvent.click(screen.getByRole('button', { name: /Expand All/i }));
-
-    await waitFor(() => {
-      expect(document.getElementById('agent-projects')!).not.toHaveTextContent('Loading');
-    });
-    fireEvent.change(screen.getByPlaceholderText('e.g. my-agent'), {
-      target: { value: 'worker-mcp' },
-    });
-    fireEvent.click(document.getElementById('agent-projects')!);
-    fireEvent.click(screen.getByRole('button', { name: /^web$/i }));
-
-    fireEvent.click(screen.getByRole('button', { name: /Add MCP Server/i }));
-    fireEvent.change(screen.getByPlaceholderText('my-server'), {
-      target: { value: 'ctx' },
-    });
-    fireEvent.change(screen.getByPlaceholderText('npm package specifier'), {
-      target: { value: '@acme/ctx' },
-    });
-    fireEvent.change(screen.getByPlaceholderText('comma-separated, e.g. --port=8080, --verbose'), {
-      target: { value: '--port=8080, --verbose' },
-    });
-    fireEvent.change(screen.getByPlaceholderText('{"KEY": "value"}'), {
-      target: { value: '{"MODE": "full"}' },
-    });
-    await waitFor(() => {
-      expect(screen.getByRole('button', { name: 'Add mcp server' })).toBeEnabled();
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Add mcp server' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
-
-    await waitFor(() => {
-      expect(api.createAgent).toHaveBeenCalledWith(
-        'default',
-        'worker-mcp',
-        expect.objectContaining({
-          mcpServers: [
-            {
-              name: 'ctx',
-              package: '@acme/ctx',
-              args: ['--port=8080', '--verbose'],
-              env: { MODE: 'full' },
-            },
-          ],
-        }),
-      );
-    });
-  });
-
   it('preselects an existing project on edit and saves', async () => {
     vi.mocked(api.patchAgent).mockResolvedValueOnce(SAMPLE_AGENT);
     renderWithProviders(
@@ -442,9 +387,7 @@ describe('AgentForm', () => {
     const retainTemplate = {
       name: 'retain-tmpl',
       namespace: 'default',
-      contextsCount: 0,
       credentialsCount: 0,
-      skillsCount: 0,
       pluginsCount: 0,
       agentCount: 0,
       createdAt: '2026-12-01T00:00:00Z',
@@ -500,9 +443,7 @@ describe('AgentForm', () => {
     const tRetain = {
       name: 'tmpl-retain',
       namespace: 'default',
-      contextsCount: 0,
       credentialsCount: 0,
-      skillsCount: 0,
       pluginsCount: 0,
       agentCount: 0,
       createdAt: '2026-12-01T00:00:00Z',
@@ -550,9 +491,7 @@ describe('AgentForm', () => {
     vi.mocked(api.getAgentTemplate).mockResolvedValue({
       name: 'retain-tmpl',
       namespace: 'default',
-      contextsCount: 0,
       credentialsCount: 0,
-      skillsCount: 0,
       pluginsCount: 0,
       agentCount: 1,
       createdAt: '2026-12-01T00:00:00Z',
@@ -594,9 +533,7 @@ describe('AgentForm', () => {
     const retainTemplate = {
       name: 'retain-tmpl',
       namespace: 'default',
-      contextsCount: 0,
       credentialsCount: 0,
-      skillsCount: 0,
       pluginsCount: 0,
       agentCount: 0,
       createdAt: '2026-12-01T00:00:00Z',

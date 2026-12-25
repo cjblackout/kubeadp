@@ -76,23 +76,17 @@ async function runSection(page, h, ctx) {
     h.assert(/Stale/.test(text), 'an expired quota window must render the Stale badge');
   });
 
-  // Contexts are listed read-only on the Agent detail page; a worker agent
-  // with Git repositories shows them in the Contexts section and the rows
-  // expand.
-  await h.step('ui_agent_contexts_section', async () => {
+  // Contexts, skills, and MCP servers belong to the Project, Job, and Agent
+  // Session now: the agent detail page renders no Contexts section; shared
+  // run settings live on the Projects tab.
+  await h.step('ui_agent_no_contexts_section', async () => {
     await gotoAndWaitReady(page, `${ctx.baseUrl}/agents/${ns}/worker-opencode`);
-    const contextsHeading = page.getByRole('heading', { name: /Contexts/ });
-    await contextsHeading.first().waitFor({ state: 'visible', timeout: 10000 });
-    h.assert((await contextsHeading.count()) > 0, 'Agent detail page must render a Contexts section');
-    const expandBtn = page.getByRole('button', { name: 'Expand row' }).first();
-    await expandBtn.waitFor({ state: 'visible', timeout: 10000 });
-    h.assert((await expandBtn.count()) > 0, 'Contexts section must list an expandable row');
-    await expandBtn.click();
-    // After expanding, the toggle reports aria-expanded=true and its label
-    // switches to "Collapse row".
-    const collapseBtn = page.getByRole('button', { name: 'Collapse row' }).first();
-    await collapseBtn.waitFor({ state: 'visible', timeout: 10000 });
-    h.assert((await collapseBtn.getAttribute('aria-expanded')) === 'true', 'Context row must expand');
+    const body = await page.locator('body').innerText();
+    h.assert(!/\bContexts\b/.test(body), 'Agent detail page must not render a Contexts section');
+    const projectsTab = page.getByRole('button', { name: 'Projects', exact: true });
+    await projectsTab.first().waitFor({ state: 'visible', timeout: 10000 });
+    h.assert((await projectsTab.count()) > 0, 'Agent detail page must have a Projects tab');
+    await clickTabAndWait(page, projectsTab);
   });
 }
 

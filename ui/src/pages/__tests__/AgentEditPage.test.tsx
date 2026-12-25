@@ -27,9 +27,7 @@ describe('AgentEditPage', () => {
         quota: { provider: { enforcement: 'strict' } },
         credentials: [{ name: 'git', secretRef: { name: 'git', key: 'token' }, env: 'GIT_TOKEN' }],
       },
-      contextsCount: 0,
       credentialsCount: 0,
-      skillsCount: 0,
       pluginsCount: 0,
       createdAt: '2026-01-01T00:00:00Z',
     });
@@ -37,9 +35,7 @@ describe('AgentEditPage', () => {
       name: 'agent-1',
       namespace: 'default',
       hosts: ['jobs'],
-      contextsCount: 0,
       credentialsCount: 0,
-      skillsCount: 0,
       pluginsCount: 0,
       createdAt: '2026-01-01T00:00:00Z',
     });
@@ -76,9 +72,7 @@ describe('AgentEditPage', () => {
       hosts: ['jobs'],
       projects: [{ name: 'web' }],
       spec: { hosts: ['jobs'], workspaceDir: '/workspace' },
-      contextsCount: 0,
       credentialsCount: 0,
-      skillsCount: 0,
       pluginsCount: 0,
       createdAt: '2026-01-01T00:00:00Z',
     });
@@ -111,9 +105,7 @@ describe('AgentEditPage', () => {
         projects: [{ name: 'web' }, { name: 'proj-a' }],
         workspaceDir: '/workspace',
       },
-      contextsCount: 0,
       credentialsCount: 0,
-      skillsCount: 0,
       pluginsCount: 0,
       createdAt: '2026-01-01T00:00:00Z',
     });

@@ -45,6 +45,8 @@ type AgentSessionResponse struct {
 	Spec              *AgentSessionSpecResponse             `json:"spec,omitempty"`
 	// RawSpec is the stored spec so a form can carry along the fields it does not show.
 	RawSpec *kubeadpv1alpha1.AgentSessionSpec `json:"rawSpec,omitempty"`
+	// Effective reports the resolved run settings and their origins (status.effective).
+	Effective *kubeadpv1alpha1.RunEffectiveSettings `json:"effective,omitempty"`
 }
 
 // AgentSessionSpecResponse is the session spec as rendered by the dashboard
@@ -304,6 +306,15 @@ type CreateJobRequest struct {
 	Access *kubeadpv1alpha1.AccessSpec `json:"access,omitempty"`
 	// Credentials attach Secrets of the namespace to this Job only.
 	Credentials []kubeadpv1alpha1.Credential `json:"credentials,omitempty"`
+	// Grants re-exposes selected resources (env, roPaths, rwPaths) to a
+	// sandboxed Job.
+	Grants *kubeadpv1alpha1.SessionGrants `json:"grants,omitempty"`
+	// Skills configures external skills for this Job.
+	Skills []kubeadpv1alpha1.SkillSource `json:"skills,omitempty"`
+	// MCPServers configures MCP servers for this Job.
+	MCPServers []kubeadpv1alpha1.MCPServerSpec `json:"mcpServers,omitempty"`
+	// Instructions selects a ConfigMap key holding instructions for this Job.
+	Instructions *corev1.ConfigMapKeySelector `json:"instructions,omitempty"`
 	// Annotations are copied to the created Job's metadata (for example the
 	// kubeadp.io/quota-override annotation of the "Start Anyway" choice).
 	Annotations map[string]string `json:"annotations,omitempty"`
@@ -418,6 +429,8 @@ type JobResponse struct {
 	// QuotaNextCheck is when the operator will next re-check the provider
 	// quota for this held Job (status.quotaNextCheck); set while held.
 	QuotaNextCheck *time.Time `json:"quotaNextCheck,omitempty"`
+	// Effective reports the resolved run settings and their origins (status.effective).
+	Effective *kubeadpv1alpha1.RunEffectiveSettings `json:"effective,omitempty"`
 }
 
 // SessionInfoResponse represents session information in API responses
@@ -482,20 +495,6 @@ type QuotaInfo struct {
 	WindowSeconds *int32 `json:"windowSeconds,omitempty"`
 }
 
-// SkillInfo represents a skill source in API responses
-type SkillInfo struct {
-	Name string        `json:"name"`
-	Git  *GitSkillInfo `json:"git,omitempty"`
-}
-
-// GitSkillInfo represents Git source details for a skill
-type GitSkillInfo struct {
-	Repository string   `json:"repository"`
-	Ref        string   `json:"ref,omitempty"`
-	Path       string   `json:"path,omitempty"`
-	Names      []string `json:"names,omitempty"`
-}
-
 // PluginInfo represents a plugin in API responses
 type PluginInfo struct {
 	Name    string                 `json:"name"`
@@ -525,19 +524,14 @@ type AgentResponse struct {
 	Projects           []kubeadpv1alpha1.ProjectReference  `json:"projects,omitempty"`
 	KubeadpImage       string                              `json:"kubeadpImage,omitempty"`
 	WorkspaceDir       string                              `json:"workspaceDir,omitempty"`
-	ContextsCount      int                                 `json:"contextsCount"`
 	CredentialsCount   int                                 `json:"credentialsCount"`
-	SkillsCount        int                                 `json:"skillsCount"`
 	PluginsCount       int                                 `json:"pluginsCount"`
 	MaxConcurrentJobs  *int32                              `json:"maxConcurrentJobs,omitempty"`
 	RunningJobs        *int                                `json:"runningJobs,omitempty"`
 	SessionsCount      *int                                `json:"sessionsCount,omitempty"`
 	Quota              *QuotaInfo                          `json:"quota,omitempty"`
 	Credentials        []CredentialInfo                    `json:"credentials,omitempty"`
-	Contexts           []ContextItem                       `json:"contexts,omitempty"`
-	Skills             []SkillInfo                         `json:"skills,omitempty"`
 	Plugins            []PluginInfo                        `json:"plugins,omitempty"`
-	MCPServers         []kubeadpv1alpha1.MCPServerSpec     `json:"mcpServers,omitempty"`
 	Config             map[string]interface{}              `json:"config,omitempty"`
 	CreatedAt          time.Time                           `json:"createdAt"`
 	Labels             map[string]string                   `json:"labels,omitempty"`
@@ -567,29 +561,24 @@ type AgentResponse struct {
 
 // AgentTemplateResponse represents an agent template in API responses
 type AgentTemplateResponse struct {
-	Name             string                          `json:"name"`
-	Namespace        string                          `json:"namespace"`
-	KubeadpImage     string                          `json:"kubeadpImage,omitempty"`
-	WorkspaceDir     string                          `json:"workspaceDir,omitempty"`
-	ContextsCount    int                             `json:"contextsCount"`
-	CredentialsCount int                             `json:"credentialsCount"`
-	SkillsCount      int                             `json:"skillsCount"`
-	PluginsCount     int                             `json:"pluginsCount"`
-	Credentials      []CredentialInfo                `json:"credentials,omitempty"`
-	Contexts         []ContextItem                   `json:"contexts,omitempty"`
-	Skills           []SkillInfo                     `json:"skills,omitempty"`
-	Plugins          []PluginInfo                    `json:"plugins,omitempty"`
-	MCPServers       []kubeadpv1alpha1.MCPServerSpec `json:"mcpServers,omitempty"`
-	Config           map[string]interface{}          `json:"config,omitempty"`
-	CreatedAt        time.Time                       `json:"createdAt"`
-	Labels           map[string]string               `json:"labels,omitempty"`
-	Conditions       []Condition                     `json:"conditions,omitempty"`
-	AgentCount       int                             `json:"agentCount"`
-	Engine           *kubeadpv1alpha1.AgentEngine    `json:"engine,omitempty"`
-	Hosts            []kubeadpv1alpha1.AgentHost     `json:"hosts,omitempty"`
-	Worker           *kubeadpv1alpha1.WorkerConfig   `json:"worker,omitempty"`
-	PodSpec          *kubeadpv1alpha1.AgentPodSpec   `json:"podSpec,omitempty"`
-	Generation       int64                           `json:"generation,omitempty"`
+	Name             string                        `json:"name"`
+	Namespace        string                        `json:"namespace"`
+	KubeadpImage     string                        `json:"kubeadpImage,omitempty"`
+	WorkspaceDir     string                        `json:"workspaceDir,omitempty"`
+	CredentialsCount int                           `json:"credentialsCount"`
+	PluginsCount     int                           `json:"pluginsCount"`
+	Credentials      []CredentialInfo              `json:"credentials,omitempty"`
+	Plugins          []PluginInfo                  `json:"plugins,omitempty"`
+	Config           map[string]interface{}        `json:"config,omitempty"`
+	CreatedAt        time.Time                     `json:"createdAt"`
+	Labels           map[string]string             `json:"labels,omitempty"`
+	Conditions       []Condition                   `json:"conditions,omitempty"`
+	AgentCount       int                           `json:"agentCount"`
+	Engine           *kubeadpv1alpha1.AgentEngine  `json:"engine,omitempty"`
+	Hosts            []kubeadpv1alpha1.AgentHost   `json:"hosts,omitempty"`
+	Worker           *kubeadpv1alpha1.WorkerConfig `json:"worker,omitempty"`
+	PodSpec          *kubeadpv1alpha1.AgentPodSpec `json:"podSpec,omitempty"`
+	Generation       int64                         `json:"generation,omitempty"`
 	// TeamRef and ProjectRef say who may use the template; without both it is for every Agent
 	// of the namespace.
 	TeamRef    *kubeadpv1alpha1.TeamReference    `json:"teamRef,omitempty"`
@@ -912,6 +901,16 @@ type CreateCronJobRequest struct {
 	Timeout                 string                        `json:"timeout,omitempty"`
 	Contexts                []kubeadpv1alpha1.ContextItem `json:"contexts,omitempty"`
 	Access                  *kubeadpv1alpha1.AccessSpec   `json:"access,omitempty"`
+	// Grants re-exposes selected resources (env, roPaths, rwPaths) to a
+	// sandboxed Job created by this CronJob.
+	Grants *kubeadpv1alpha1.SessionGrants `json:"grants,omitempty"`
+	// Skills configures external skills for the Jobs this CronJob creates.
+	Skills []kubeadpv1alpha1.SkillSource `json:"skills,omitempty"`
+	// MCPServers configures MCP servers for the Jobs this CronJob creates.
+	MCPServers []kubeadpv1alpha1.MCPServerSpec `json:"mcpServers,omitempty"`
+	// Instructions selects a ConfigMap key holding instructions for the Jobs
+	// this CronJob creates.
+	Instructions *corev1.ConfigMapKeySelector `json:"instructions,omitempty"`
 	// JobTemplateAnnotations are copied to the metadata of created Jobs (for
 	// example the kubeadp.io/quota-override annotation of "Start Anyway").
 	JobTemplateAnnotations map[string]string `json:"jobTemplateAnnotations,omitempty"`

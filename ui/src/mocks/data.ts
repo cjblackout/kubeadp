@@ -102,6 +102,14 @@ export const mockJobs: Job[] = [
     conditions: [
       { type: 'PodReady', status: 'True', reason: 'PodRunning' },
     ],
+    effective: {
+      grantsOrigin: 'project',
+      grants: { roPaths: ['/opt/tools'] },
+      credentials: [{ name: 'gh', origin: 'agent' }],
+      contexts: [{ name: 'app', origin: 'project' }],
+      skills: [{ name: 'team', origin: 'job' }],
+      mcpServers: [{ name: 'fs', origin: 'config' }],
+    },
   },
   {
     name: 'add-user-profile',
@@ -482,7 +490,6 @@ export const mockAgents: Agent[] = [
       { field: 'workspaceDir', from: 'platform' },
     ],
     workspaceDir: '/workspace',
-    contextsCount: 3,
     credentialsCount: 2,
     maxConcurrentJobs: 5,
     quotaStatus: { enforcement: 'Warn', canUsePercent: 0, violation: true },
@@ -506,15 +513,6 @@ export const mockAgents: Agent[] = [
       { name: 'github-token', secretRef: 'github-creds', env: 'GITHUB_TOKEN' },
       { name: 'anthropic-key', secretRef: 'ai-credentials', env: 'ANTHROPIC_API_KEY' },
     ],
-    contexts: [
-      { name: 'coding-standards', type: 'Text', description: 'Organization coding standards and best practices' },
-      { name: 'source', type: 'Git', mountPath: '/workspace/source', description: 'Main application repository', git: { repository: 'https://example.org/main.git', sync: { enabled: true, interval: '5m0s', policy: 'HotReload' } } },
-      { name: 'api-docs', type: 'URL', description: 'Internal API documentation' },
-    ],
-    skillsCount: 1,
-    skills: [
-      { name: 'official-skills', git: { repository: 'https://github.com/anthropics/skills.git', ref: 'main', path: 'skills/', names: ['frontend-design', 'webapp-testing'] } },
-    ],
     pluginsCount: 2,
     plugins: [
       { name: '@kubeadp/opencode-slack-plugin', target: 'server' },
@@ -533,9 +531,7 @@ export const mockAgents: Agent[] = [
     profile: 'Deployment and infrastructure agent for CI/CD pipelines',
     templateRef: { name: 'standard-base' },
     workspaceDir: '/workspace',
-    contextsCount: 1,
     credentialsCount: 3,
-    skillsCount: 0,
     pluginsCount: 0,
     maxConcurrentJobs: 2,
     createdAt: '2026-02-10T00:00:00Z',
@@ -552,9 +548,6 @@ export const mockAgents: Agent[] = [
       { name: 'gcloud-sa', secretRef: 'gcloud-sa-key', mountPath: '/etc/gcloud/sa.json' },
       { name: 'kubeconfig', secretRef: 'staging-kubeconfig', mountPath: '/root/.kube/config' },
     ],
-    contexts: [
-      { name: 'deploy-runbook', type: 'ConfigMap', description: 'Deployment runbook and procedures' },
-    ],
     labels: { team: 'devops', env: 'staging', 'kubeadp.io/agent-template': 'standard-base' },
   },
   {
@@ -562,9 +555,7 @@ export const mockAgents: Agent[] = [
     namespace: 'production',
     profile: 'Production-grade agent with strict security controls and audit logging',
     workspaceDir: '/workspace',
-    contextsCount: 2,
     credentialsCount: 1,
-    skillsCount: 0,
     pluginsCount: 0,
     maxConcurrentJobs: 1,
     quota: { maxJobStarts: 10, windowSeconds: 3600 },
@@ -582,10 +573,6 @@ export const mockAgents: Agent[] = [
     credentials: [
       { name: 'github-token', secretRef: 'prod-github-creds', env: 'GITHUB_TOKEN' },
     ],
-    contexts: [
-      { name: 'security-policy', type: 'Text', description: 'Production security requirements' },
-      { name: 'incident-playbook', type: 'ConfigMap', description: 'Incident response playbook' },
-    ],
     labels: { team: 'sre', env: 'production', tier: 'restricted' },
   },
   {
@@ -600,9 +587,7 @@ export const mockAgents: Agent[] = [
       sessions: { size: '2Gi' },
       workspace: { size: '20Gi', storageClassName: 'standard' },
     },
-    contextsCount: 1,
     credentialsCount: 1,
-    skillsCount: 0,
     pluginsCount: 0,
     maxConcurrentJobs: 3,
     createdAt: '2026-03-01T00:00:00Z',
@@ -645,9 +630,6 @@ export const mockAgents: Agent[] = [
     credentials: [
       { name: 'anthropic-key', secretRef: 'opencode-credentials', env: 'ANTHROPIC_API_KEY' },
     ],
-    contexts: [
-      { name: 'project-context', type: 'Text', description: 'Project development guidelines' },
-    ],
     labels: { team: 'dev', 'kubeadp.io/agent-template': 'local-dev-base' },
   },
   {
@@ -658,9 +640,7 @@ export const mockAgents: Agent[] = [
     profile: 'Ephemeral agent for one-off jobs',
     templateRef: { name: 'local-dev-base' },
     workspaceDir: '/workspace',
-    contextsCount: 0,
     credentialsCount: 1,
-    skillsCount: 0,
     pluginsCount: 0,
     createdAt: '2026-03-01T00:00:00Z',
     serverStatus: {
@@ -683,9 +663,7 @@ export const mockAgents: Agent[] = [
     teamRef: { name: 'dev-team' },
     profile: 'Agent currently suspended to save compute resources',
     workspaceDir: '/workspace',
-    contextsCount: 0,
     credentialsCount: 1,
-    skillsCount: 0,
     pluginsCount: 0,
     createdAt: '2026-02-20T00:00:00Z',
     serverStatus: {
@@ -710,9 +688,7 @@ export const mockAgents: Agent[] = [
     profile: 'kubeadp agent — PR review, refactoring, dependency updates, GitHub and Slack responses, community operations, documentation generation, release management, security scanning, and cross-repository coordination',
     templateRef: { name: 'standard-base' },
     workspaceDir: '/workspace',
-    contextsCount: 5,
     credentialsCount: 3,
-    skillsCount: 0,
     pluginsCount: 0,
     maxConcurrentJobs: 8,
     createdAt: '2026-01-10T00:00:00Z',
@@ -729,13 +705,6 @@ export const mockAgents: Agent[] = [
       { name: 'anthropic-key', secretRef: 'ai-credentials', env: 'ANTHROPIC_API_KEY' },
       { name: 'slack-token', secretRef: 'slack-creds', env: 'SLACK_BOT_TOKEN' },
     ],
-    contexts: [
-      { name: 'coding-standards', type: 'Text', description: 'Organization coding standards and best practices' },
-      { name: 'source', type: 'Git', mountPath: '/workspace/source', description: 'Main application repository' },
-      { name: 'api-docs', type: 'URL', description: 'Internal API documentation' },
-      { name: 'slack-context', type: 'Text', description: 'Slack channel guidelines and response templates' },
-      { name: 'release-runbook', type: 'ConfigMap', description: 'Release management procedures' },
-    ],
     labels: { team: 'platform', tier: 'core', role: 'multi-purpose', 'kubeadp.io/agent-template': 'standard-base' },
   },
   {
@@ -743,9 +712,7 @@ export const mockAgents: Agent[] = [
     namespace: 'platform',
     profile: 'Platform engineering agent for infrastructure and monitoring jobs',
     workspaceDir: '/workspace',
-    contextsCount: 2,
     credentialsCount: 2,
-    skillsCount: 0,
     pluginsCount: 0,
     maxConcurrentJobs: 3,
     createdAt: '2026-01-15T00:00:00Z',
@@ -761,10 +728,6 @@ export const mockAgents: Agent[] = [
       { name: 'github-token', secretRef: 'github-creds', env: 'GITHUB_TOKEN' },
       { name: 'aws-creds', secretRef: 'aws-credentials', mountPath: '/root/.aws' },
     ],
-    contexts: [
-      { name: 'infra-docs', type: 'Git', mountPath: '/workspace/infra', description: 'Infrastructure documentation repo', git: { repository: 'https://example.org/infra.git', sync: { enabled: true, interval: '10m0s', policy: 'Rollout' } } },
-      { name: 'runbooks', type: 'ConfigMap', description: 'Operational runbooks' },
-    ],
     labels: { team: 'platform', tier: 'core' },
   },
   {
@@ -773,9 +736,7 @@ export const mockAgents: Agent[] = [
     profile: 'Agent with quota enforcement in audit mode (records decisions, never blocks)',
     templateRef: { name: 'standard-base' },
     workspaceDir: '/workspace',
-    contextsCount: 1,
     credentialsCount: 1,
-    skillsCount: 0,
     pluginsCount: 0,
     maxConcurrentJobs: 2,
     quotaStatus: { enforcement: 'Audit', canUsePercent: 40 },
@@ -797,9 +758,7 @@ export const mockAgents: Agent[] = [
     profile: 'Agent that hosts managed sessions with a live terminal cockpit',
     templateRef: { name: 'standard-base' },
     workspaceDir: '/workspace',
-    contextsCount: 1,
     credentialsCount: 1,
-    skillsCount: 0,
     pluginsCount: 0,
     maxConcurrentJobs: 4,
     projects: [{ name: 'web' }],
@@ -821,9 +780,6 @@ export const mockAgents: Agent[] = [
     credentials: [
       { name: 'anthropic-key', secretRef: 'ai-credentials', env: 'ANTHROPIC_API_KEY' },
     ],
-    contexts: [
-      { name: 'orchestration-guide', type: 'Text', description: 'Session orchestration guidelines' },
-    ],
     labels: { team: 'platform', role: 'orchestrator' },
   },
 ];
@@ -835,9 +791,7 @@ export const mockAgentTemplates: AgentTemplate[] = [
     engine: 'opencode',
     hosts: ['jobs'],
     workspaceDir: '/workspace',
-    contextsCount: 1,
     credentialsCount: 1,
-    skillsCount: 0,
     pluginsCount: 1,
     plugins: [
       { name: 'opencode-plugin-otel', target: 'server', options: { endpoint: 'http://otel-collector:4318' } },
@@ -845,9 +799,6 @@ export const mockAgentTemplates: AgentTemplate[] = [
     config: { model: 'anthropic/claude-sonnet-4-20250514' },
     credentials: [
       { name: 'anthropic-key', secretRef: 'ai-credentials', env: 'ANTHROPIC_API_KEY' },
-    ],
-    contexts: [
-      { name: 'org-standards', type: 'Text', description: 'Organization-wide coding standards' },
     ],
     createdAt: '2026-01-01T00:00:00Z',
     labels: { tier: 'standard' },
@@ -857,9 +808,7 @@ export const mockAgentTemplates: AgentTemplate[] = [
     name: 'local-dev-base',
     namespace: 'test',
     workspaceDir: '/workspace',
-    contextsCount: 0,
     credentialsCount: 1,
-    skillsCount: 0,
     pluginsCount: 0,
     credentials: [
       { name: 'anthropic-key', secretRef: 'opencode-credentials', env: 'ANTHROPIC_API_KEY' },
@@ -872,17 +821,11 @@ export const mockAgentTemplates: AgentTemplate[] = [
     name: 'production-base',
     namespace: 'production',
     workspaceDir: '/workspace',
-    contextsCount: 2,
     credentialsCount: 2,
-    skillsCount: 0,
     pluginsCount: 0,
     credentials: [
       { name: 'anthropic-key', secretRef: 'prod-ai-credentials', env: 'ANTHROPIC_API_KEY' },
       { name: 'github-token', secretRef: 'prod-github-creds', env: 'GITHUB_TOKEN' },
-    ],
-    contexts: [
-      { name: 'security-policy', type: 'Text', description: 'Production security requirements' },
-      { name: 'change-management', type: 'Text', description: 'Change management procedures' },
     ],
     createdAt: '2026-02-01T00:00:00Z',
     labels: { tier: 'production', compliance: 'required' },

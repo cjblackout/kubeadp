@@ -95,6 +95,25 @@ describe('JobDetailPage', () => {
     });
   });
 
+  it('shows the effective settings table with name, type, and source', async () => {
+    renderJobDetailPage('default', 'fix-auth-bug');
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Effective Settings' })).toBeInTheDocument();
+    });
+
+    // One row per effective setting, plus the header row.
+    expect(screen.getAllByRole('row')).toHaveLength(6);
+    expect(screen.getByRole('columnheader', { name: 'Name' })).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'Type' })).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'Source' })).toBeInTheDocument();
+
+    // Sources are shown Title Case
+    expect(screen.getByText('Project')).toBeInTheDocument();
+    expect(screen.getByText('Agent')).toBeInTheDocument();
+    expect(screen.getByText('Config')).toBeInTheDocument();
+  });
+
   it('renders LogViewer for running jobs', async () => {
     const user = userEvent.setup();
     renderJobDetailPage('default', 'fix-auth-bug');
