@@ -147,11 +147,13 @@ func mergePersistence(agent, tmpl *kubeadpv1alpha1.PersistenceConfig) *kubeadpv1
 		out.DeletionPolicy = tmpl.DeletionPolicy
 		if tmpl.Sessions != nil {
 			out.Sessions = &kubeadpv1alpha1.VolumePersistence{}
+			out.Sessions.DeletionPolicy = tmpl.Sessions.DeletionPolicy
 			out.Sessions.StorageClassName = tmpl.Sessions.StorageClassName
 			out.Sessions.Size = tmpl.Sessions.Size
 		}
 		if tmpl.Workspace != nil {
 			out.Workspace = &kubeadpv1alpha1.VolumePersistence{}
+			out.Workspace.DeletionPolicy = tmpl.Workspace.DeletionPolicy
 			out.Workspace.StorageClassName = tmpl.Workspace.StorageClassName
 			out.Workspace.Size = tmpl.Workspace.Size
 		}
@@ -164,6 +166,9 @@ func mergePersistence(agent, tmpl *kubeadpv1alpha1.PersistenceConfig) *kubeadpv1
 			if out.Sessions == nil {
 				out.Sessions = &kubeadpv1alpha1.VolumePersistence{}
 			}
+			if agent.Sessions.DeletionPolicy != "" {
+				out.Sessions.DeletionPolicy = agent.Sessions.DeletionPolicy
+			}
 			if agent.Sessions.StorageClassName != nil {
 				out.Sessions.StorageClassName = agent.Sessions.StorageClassName
 			}
@@ -175,6 +180,9 @@ func mergePersistence(agent, tmpl *kubeadpv1alpha1.PersistenceConfig) *kubeadpv1
 			if out.Workspace == nil {
 				out.Workspace = &kubeadpv1alpha1.VolumePersistence{}
 			}
+			if agent.Workspace.DeletionPolicy != "" {
+				out.Workspace.DeletionPolicy = agent.Workspace.DeletionPolicy
+			}
 			if agent.Workspace.StorageClassName != nil {
 				out.Workspace.StorageClassName = agent.Workspace.StorageClassName
 			}
@@ -183,7 +191,47 @@ func mergePersistence(agent, tmpl *kubeadpv1alpha1.PersistenceConfig) *kubeadpv1
 			}
 		}
 	}
+	// Resolve each volume's effective deletionPolicy with agent always winning over
+	// template: agent.<vol> > agent.deletionPolicy > tmpl.<vol> > tmpl.deletionPolicy.
+	if p := firstDeletionPolicy(
+		persistenceVol(agent, "session").DeletionPolicy,
+		topDeletionPolicy(agent),
+		persistenceVol(tmpl, "session").DeletionPolicy,
+		topDeletionPolicy(tmpl),
+	); p != "" {
+		if out.Sessions == nil {
+			out.Sessions = &kubeadpv1alpha1.VolumePersistence{}
+		}
+		out.Sessions.DeletionPolicy = p
+	}
+	if p := firstDeletionPolicy(
+		persistenceVol(agent, "workspace").DeletionPolicy,
+		topDeletionPolicy(agent),
+		persistenceVol(tmpl, "workspace").DeletionPolicy,
+		topDeletionPolicy(tmpl),
+	); p != "" {
+		if out.Workspace == nil {
+			out.Workspace = &kubeadpv1alpha1.VolumePersistence{}
+		}
+		out.Workspace.DeletionPolicy = p
+	}
 	return out
+}
+
+func topDeletionPolicy(p *kubeadpv1alpha1.PersistenceConfig) kubeadpv1alpha1.DeletionPolicy {
+	if p == nil {
+		return ""
+	}
+	return p.DeletionPolicy
+}
+
+func firstDeletionPolicy(vals ...kubeadpv1alpha1.DeletionPolicy) kubeadpv1alpha1.DeletionPolicy {
+	for _, v := range vals {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 func firstNonEmptyStringSlice(a, b []string) []string {

@@ -105,6 +105,8 @@ const (
 type PersistenceConfig struct {
 	// DeletionPolicy controls what happens to the Agent's persistent volumes when the
 	// Agent is deleted. Defaults to "Delete".
+	// Deprecated: use Sessions.DeletionPolicy and Workspace.DeletionPolicy instead.
+	// Still used as the fallback for any volume that does not set its own DeletionPolicy.
 	// +optional
 	// +kubebuilder:validation:Enum=Delete;Retain
 	DeletionPolicy DeletionPolicy `json:"deletionPolicy,omitempty"`
@@ -120,6 +122,12 @@ type PersistenceConfig struct {
 
 // VolumePersistence defines PVC configuration for a persistent volume.
 type VolumePersistence struct {
+	// DeletionPolicy controls what happens to this volume's PVC when the Agent is
+	// deleted. Falls back to PersistenceConfig.DeletionPolicy, then "Delete".
+	// +optional
+	// +kubebuilder:validation:Enum=Delete;Retain
+	DeletionPolicy DeletionPolicy `json:"deletionPolicy,omitempty"`
+
 	// StorageClassName for the PVC. If empty, uses cluster default StorageClass.
 	// +optional
 	StorageClassName *string `json:"storageClassName,omitempty"`

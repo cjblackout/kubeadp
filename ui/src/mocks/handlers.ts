@@ -1233,6 +1233,15 @@ export const handlers = [
     });
   }),
 
+  http.get(`${API_BASE}/namespaces/:namespace/storageclasses`, () => {
+    return HttpResponse.json({
+      items: [
+        { name: 'standard', provisioner: 'rancher.io/local-path', default: true },
+        { name: 'fast-ssd', provisioner: 'csi.example.io/ssd', default: false },
+      ],
+    });
+  }),
+
   http.get(`${API_BASE}/schemas/:kind`, ({ params }) => {
     const kind = String(params.kind);
     return HttpResponse.json({

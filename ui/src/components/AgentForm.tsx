@@ -18,6 +18,7 @@ import { useNamespace } from '../contexts/NamespaceContext';
 import FormShell, { FormSectionConfig } from './FormShell';
 import Checkbox from './Checkbox';
 import Select from './Select';
+import { StorageSection } from './StorageSection';
 import MultiSelect from './MultiSelect';
 import ReferencePicker from './ReferencePicker';
 import ListEditor from './ListEditor';
@@ -233,17 +234,24 @@ export default function AgentForm({
   });
   const [teamName, setTeamName] = useState(stored.teamRef?.name ?? '');
 
-  // Storage
-  const [sessionsSize, setSessionsSize] = useState(stored.persistence?.sessions?.size ?? '');
-  const [sessionsStorageClass, setSessionsStorageClass] = useState(
-    stored.persistence?.sessions?.storageClassName ?? '',
+  // Storage: undefined means "not set by the agent / inherit from template".
+  const [sessionsSize, setSessionsSize] = useState<string | undefined>(
+    stored.persistence?.sessions?.size,
   );
-  const [deletionPolicy, setDeletionPolicy] = useState<DeletionPolicy | ''>(
-    stored.persistence?.deletionPolicy ?? '',
+  const [sessionsStorageClass, setSessionsStorageClass] = useState<string | undefined>(
+    stored.persistence?.sessions?.storageClassName,
   );
-  const [workspaceSize, setWorkspaceSize] = useState(stored.persistence?.workspace?.size ?? '');
-  const [workspaceStorageClass, setWorkspaceStorageClass] = useState(
-    stored.persistence?.workspace?.storageClassName ?? '',
+  const [sessionsDeletionPolicy, setSessionsDeletionPolicy] = useState<DeletionPolicy | undefined>(
+    stored.persistence?.sessions?.deletionPolicy,
+  );
+  const [workspaceSize, setWorkspaceSize] = useState<string | undefined>(
+    stored.persistence?.workspace?.size,
+  );
+  const [workspaceStorageClass, setWorkspaceStorageClass] = useState<string | undefined>(
+    stored.persistence?.workspace?.storageClassName,
+  );
+  const [workspaceDeletionPolicy, setWorkspaceDeletionPolicy] = useState<DeletionPolicy | undefined>(
+    stored.persistence?.workspace?.deletionPolicy,
   );
 
   // Resources and Pod
@@ -466,6 +474,56 @@ export default function AgentForm({
   const templates = useMemo(() => templateList?.templates ?? [], [templateList]);
   const fit = { engine, role, team: teamName, projects };
   const selectedTemplate = templates.find((t) => t.name === templateName);
+  const { data: selectedTemplateDetail } = useQuery({
+    queryKey: ['agent-template', effectiveNamespace, templateName],
+    queryFn: () => api.getAgentTemplate(effectiveNamespace, templateName),
+    enabled: !!effectiveNamespace && !!templateName,
+  });
+  const templatePersistence =
+    selectedTemplateDetail?.spec?.persistence ?? selectedTemplate?.spec?.persistence;
+
+  // Effective storage values (agent volume -> agent old common -> template volume -> template old common -> default).
+  const effectiveSessionsPolicy: DeletionPolicy =
+    sessionsDeletionPolicy ??
+    stored.persistence?.deletionPolicy ??
+    templatePersistence?.sessions?.deletionPolicy ??
+    templatePersistence?.deletionPolicy ??
+    'Delete';
+  const effectiveWorkspacePolicy: DeletionPolicy =
+    workspaceDeletionPolicy ??
+    stored.persistence?.deletionPolicy ??
+    templatePersistence?.workspace?.deletionPolicy ??
+    templatePersistence?.deletionPolicy ??
+    'Delete';
+  const effectiveSessionsSize = sessionsSize ?? templatePersistence?.sessions?.size ?? '';
+  const effectiveWorkspaceSize = workspaceSize ?? templatePersistence?.workspace?.size ?? '';
+  const effectiveSessionsStorageClass =
+    sessionsStorageClass ?? templatePersistence?.sessions?.storageClassName ?? '';
+  const effectiveWorkspaceStorageClass =
+    workspaceStorageClass ?? templatePersistence?.workspace?.storageClassName ?? '';
+
+  const sessionsDeletionPolicyInherited =
+    !!templateName &&
+    sessionsDeletionPolicy === undefined &&
+    stored.persistence?.deletionPolicy === undefined &&
+    !!(templatePersistence?.sessions?.deletionPolicy ?? templatePersistence?.deletionPolicy);
+  const workspaceDeletionPolicyInherited =
+    !!templateName &&
+    workspaceDeletionPolicy === undefined &&
+    stored.persistence?.deletionPolicy === undefined &&
+    !!(templatePersistence?.workspace?.deletionPolicy ?? templatePersistence?.deletionPolicy);
+  const sessionsSizeInherited =
+    !!templateName && sessionsSize === undefined && !!templatePersistence?.sessions?.size;
+  const workspaceSizeInherited =
+    !!templateName && workspaceSize === undefined && !!templatePersistence?.workspace?.size;
+  const sessionsStorageClassInherited =
+    !!templateName &&
+    sessionsStorageClass === undefined &&
+    !!templatePersistence?.sessions?.storageClassName;
+  const workspaceStorageClassInherited =
+    !!templateName &&
+    workspaceStorageClass === undefined &&
+    !!templatePersistence?.workspace?.storageClassName;
   const templateProblem = selectedTemplate ? templateMismatch(selectedTemplate, fit) : null;
   const offered = templates.filter((t) => t.name === templateName || !templateMismatch(t, fit));
   const hiddenTemplates = templates.length - offered.length;
@@ -509,12 +567,18 @@ export default function AgentForm({
     ).join(',');
     if (initProjects !== projects.join(','))
       list.push(`Projects: [${initProjects}] → [${projects.join(',')}]`);
-    if ((stored.persistence?.deletionPolicy ?? '') !== deletionPolicy)
-      list.push(`Volumes on Deletion: "${stored.persistence?.deletionPolicy ?? ''}" → "${deletionPolicy}"`);
-    if ((stored.persistence?.sessions?.size ?? '') !== sessionsSize)
-      list.push(`Sessions Storage Size: "${stored.persistence?.sessions?.size ?? ''}" → "${sessionsSize}"`);
-    if ((stored.persistence?.workspace?.size ?? '') !== workspaceSize)
-      list.push(`Workspace Storage Size: "${stored.persistence?.workspace?.size ?? ''}" → "${workspaceSize}"`);
+    if (sessionsDeletionPolicy !== stored.persistence?.sessions?.deletionPolicy) {
+      const from = stored.persistence?.sessions?.deletionPolicy ?? stored.persistence?.deletionPolicy ?? '';
+      list.push(`Sessions Deletion Policy: "${from}" → "${sessionsDeletionPolicy ?? ''}"`);
+    }
+    if (workspaceDeletionPolicy !== stored.persistence?.workspace?.deletionPolicy) {
+      const from = stored.persistence?.workspace?.deletionPolicy ?? stored.persistence?.deletionPolicy ?? '';
+      list.push(`Workspace Deletion Policy: "${from}" → "${workspaceDeletionPolicy ?? ''}"`);
+    }
+    if ((stored.persistence?.sessions?.size ?? '') !== (sessionsSize ?? ''))
+      list.push(`Sessions Storage Size: "${stored.persistence?.sessions?.size ?? ''}" → "${sessionsSize ?? ''}"`);
+    if ((stored.persistence?.workspace?.size ?? '') !== (workspaceSize ?? ''))
+      list.push(`Workspace Storage Size: "${stored.persistence?.workspace?.size ?? ''}" → "${workspaceSize ?? ''}"`);
     if (String(stored.port ?? '') !== port)
       list.push(`Port: "${stored.port ?? ''}" → "${port}"`);
     if ((stored.suspend ?? false) !== suspend)
@@ -522,7 +586,7 @@ export default function AgentForm({
     if ((stored.standby?.idleTimeout ?? '') !== idleTimeout)
       list.push(`Standby Idle Timeout: "${stored.standby?.idleTimeout ?? ''}" → "${idleTimeout}"`);
     if ((stored.updatePolicy?.maxWait ?? '') !== maxWait)
-      list.push(`Longest Wait Before an Update: "${stored.updatePolicy?.maxWait ?? ''}" → "${maxWait}"`);
+      list.push(`Maximum Update Delay: "${stored.updatePolicy?.maxWait ?? ''}" → "${maxWait}"`);
     if (JSON.stringify(stored.credentials ?? []) !== JSON.stringify(credentials))
       list.push(`Credentials updated (${credentials.length} items)`);
     list.push(...diffPodSpec(stored.podSpec, podSpec));
@@ -538,7 +602,8 @@ export default function AgentForm({
     maxConcurrentJobs,
     teamName,
     projects,
-    deletionPolicy,
+    sessionsDeletionPolicy,
+    workspaceDeletionPolicy,
     sessionsSize,
     workspaceSize,
     port,
@@ -579,20 +644,38 @@ export default function AgentForm({
       suspend: suspend || undefined,
       updatePolicy: text(maxWait) ? { maxWait: maxWait.trim() } : undefined,
       standby: text(idleTimeout) ? { idleTimeout: idleTimeout.trim() } : undefined,
-      persistence: filled({
-        ...stored.persistence,
-        deletionPolicy: deletionPolicy || undefined,
-        sessions: filled({
-          ...stored.persistence?.sessions,
-          size: text(sessionsSize),
-          storageClassName: text(sessionsStorageClass),
-        }),
-        workspace: filled({
-          ...stored.persistence?.workspace,
-          size: text(workspaceSize),
-          storageClassName: text(workspaceStorageClass),
-        }),
-      }),
+      persistence: (() => {
+        const writeSessionsPolicy =
+          sessionsDeletionPolicy !== undefined ||
+          stored.persistence?.deletionPolicy !== undefined ||
+          (!templateName && !isEdit);
+        const writeWorkspacePolicy =
+          workspaceDeletionPolicy !== undefined ||
+          stored.persistence?.deletionPolicy !== undefined ||
+          (!templateName && !isEdit);
+        return filled({
+          ...stored.persistence,
+          deletionPolicy: undefined,
+          sessions: filled({
+            ...stored.persistence?.sessions,
+            deletionPolicy: writeSessionsPolicy
+              ? (sessionsDeletionPolicy ?? stored.persistence?.deletionPolicy ?? 'Delete')
+              : undefined,
+            size: sessionsSize !== undefined ? text(sessionsSize) : undefined,
+            storageClassName:
+              sessionsStorageClass !== undefined ? text(sessionsStorageClass) : undefined,
+          }),
+          workspace: filled({
+            ...stored.persistence?.workspace,
+            deletionPolicy: writeWorkspacePolicy
+              ? (workspaceDeletionPolicy ?? stored.persistence?.deletionPolicy ?? 'Delete')
+              : undefined,
+            size: workspaceSize !== undefined ? text(workspaceSize) : undefined,
+            storageClassName:
+              workspaceStorageClass !== undefined ? text(workspaceStorageClass) : undefined,
+          }),
+        });
+      })(),
       quota: filled({
         ...stored.quota,
         maxJobStarts: number(maxJobStarts),
@@ -1284,6 +1367,8 @@ export default function AgentForm({
               Projects <span className="text-red-500">*</span>
             </label>
             <MultiSelect
+              id="agent-projects"
+              variant="field"
               options={projectOptions}
               selected={projects}
               onChange={(next) => {
@@ -1291,6 +1376,7 @@ export default function AgentForm({
                 markDirty();
               }}
               label="Projects"
+              allLabel="Select project..."
             />
             {showValidation && fieldErrors.projects && (
               <p className="mt-1 text-xs text-red-600 dark:text-red-400">{fieldErrors.projects}</p>
@@ -1349,90 +1435,46 @@ export default function AgentForm({
       title: 'Storage',
       description: 'Persistent volume sizes and storage classes for sessions and workspace.',
       render: () => (
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div>
-            <label htmlFor="storage-sessions-size" className={labelClass}>
-              Sessions Size
-            </label>
-            <input
-              id="storage-sessions-size"
-              type="text"
-              value={sessionsSize}
-              onChange={(e) => {
-                setSessionsSize(e.target.value);
-                markDirty();
-              }}
-              placeholder="1Gi"
-              className={monoInputClass}
-            />
-          </div>
-          <div>
-            <label htmlFor="storage-sessions-class" className={labelClass}>
-              Sessions Storage Class
-            </label>
-            <input
-              id="storage-sessions-class"
-              type="text"
-              value={sessionsStorageClass}
-              onChange={(e) => {
-                setSessionsStorageClass(e.target.value);
-                markDirty();
-              }}
-              placeholder="Cluster default"
-              className={monoInputClass}
-            />
-          </div>
-          <div>
-            <label htmlFor="storage-workspace-size" className={labelClass}>
-              Workspace Size
-            </label>
-            <input
-              id="storage-workspace-size"
-              type="text"
-              value={workspaceSize}
-              onChange={(e) => {
-                setWorkspaceSize(e.target.value);
-                markDirty();
-              }}
-              placeholder="10Gi"
-              className={monoInputClass}
-            />
-          </div>
-          <div>
-            <label htmlFor="storage-workspace-class" className={labelClass}>
-              Workspace Storage Class
-            </label>
-            <input
-              id="storage-workspace-class"
-              type="text"
-              value={workspaceStorageClass}
-              onChange={(e) => {
-                setWorkspaceStorageClass(e.target.value);
-                markDirty();
-              }}
-              placeholder="Cluster default"
-              className={monoInputClass}
-            />
-          </div>
-          <div>
-            <label htmlFor="storage-deletion-policy" className={labelClass}>
-              When the Agent Is Deleted
-            </label>
-            <Select
-              id="storage-deletion-policy"
-              value={deletionPolicy}
-              onChange={(v) => {
-                setDeletionPolicy(v as DeletionPolicy | '');
-                markDirty();
-              }}
-              options={[
-                { value: '', label: 'Default' },
-                { value: 'Delete', label: 'Delete the volumes' },
-                { value: 'Retain', label: 'Keep the volumes' },
-              ]}
-            />
-          </div>
-        </div>
+        <StorageSection
+          namespace={selectedNamespace}
+          sessionsSize={effectiveSessionsSize}
+          sessionsSizeInherited={sessionsSizeInherited}
+          onSessionsSizeChange={(v) => {
+            setSessionsSize(v);
+            markDirty();
+          }}
+          sessionsDeletionPolicy={effectiveSessionsPolicy}
+          sessionsDeletionPolicyInherited={sessionsDeletionPolicyInherited}
+          onSessionsDeletionPolicyChange={(v) => {
+            setSessionsDeletionPolicy(v);
+            markDirty();
+          }}
+          sessionsStorageClass={effectiveSessionsStorageClass}
+          sessionsStorageClassInherited={sessionsStorageClassInherited}
+          onSessionsStorageClassChange={(v) => {
+            setSessionsStorageClass(v);
+            markDirty();
+          }}
+          workspaceSize={effectiveWorkspaceSize}
+          workspaceSizeInherited={workspaceSizeInherited}
+          onWorkspaceSizeChange={(v) => {
+            setWorkspaceSize(v);
+            markDirty();
+          }}
+          workspaceDeletionPolicy={effectiveWorkspacePolicy}
+          workspaceDeletionPolicyInherited={workspaceDeletionPolicyInherited}
+          onWorkspaceDeletionPolicyChange={(v) => {
+            setWorkspaceDeletionPolicy(v);
+            markDirty();
+          }}
+          workspaceStorageClass={effectiveWorkspaceStorageClass}
+          workspaceStorageClassInherited={workspaceStorageClassInherited}
+          onWorkspaceStorageClassChange={(v) => {
+            setWorkspaceStorageClass(v);
+            markDirty();
+          }}
+          volumesExist={isEdit}
+        />
       ),
     },
     {
@@ -2107,7 +2149,7 @@ export default function AgentForm({
           </div>
           <div>
             <label htmlFor="agent-update-max-wait" className={labelClass}>
-              Longest Wait Before an Update
+              Maximum Update Delay
             </label>
             <input
               id="agent-update-max-wait"

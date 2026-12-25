@@ -607,9 +607,13 @@ func (s *Server) setupRoutes() *chi.Mux {
 		teamHandler := handlers.NewTeamHandler(s.k8sClient)
 		featuresHandler := handlers.NewFeaturesHandler(s.k8sClient)
 		referencesHandler := handlers.NewReferencesHandler(s.k8sClient)
+		storageClassesHandler := handlers.NewStorageClassesHandler(s.clientset)
 		r.Get("/features", featuresHandler.Get)
 		r.With(s.authzMiddleware).Get("/schemas/{kind}", featuresHandler.Schema)
 		r.With(s.authzMiddleware).Get("/namespaces/{namespace}/references/{kind}", referencesHandler.List)
+		// Authorization (create or update on agents in the namespace) is
+		// enforced inside the handler before reading with the server client.
+		r.Get("/namespaces/{namespace}/storageclasses", storageClassesHandler.List)
 
 		r.Route("/namespaces/{namespace}/teams", func(r chi.Router) {
 			r.With(s.authzMiddleware).Get("/", teamHandler.List)

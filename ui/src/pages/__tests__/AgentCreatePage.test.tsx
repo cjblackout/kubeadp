@@ -73,7 +73,7 @@ describe('AgentCreatePage', () => {
       expect(screen.getByRole('button', { name: /Select team/i })).toHaveTextContent('default');
     });
 
-    fireEvent.click(screen.getByRole('button', { name: /Projects:/i }));
+    fireEvent.click(document.getElementById('agent-projects')!);
     fireEvent.click(screen.getByRole('button', { name: /^web$/i }));
 
     fireEvent.click(screen.getByRole('button', { name: 'Create Agent' }));
@@ -116,7 +116,7 @@ describe('AgentCreatePage', () => {
     const orchOption = await screen.findByRole('option', { name: 'Orchestrator' });
     fireEvent.click(orchOption);
 
-    fireEvent.click(screen.getByRole('button', { name: /Projects:/i }));
+    fireEvent.click(document.getElementById('agent-projects')!);
     fireEvent.click(screen.getByRole('button', { name: /^web$/i }));
 
     fireEvent.click(screen.getByRole('button', { name: 'Create Agent' }));
@@ -152,7 +152,7 @@ describe('AgentCreatePage', () => {
     fireEvent.change(screen.getByLabelText(/Preview Port Start/i), { target: { value: '18060' } });
     fireEvent.change(screen.getByLabelText(/Preview Port End/i), { target: { value: '18079' } });
 
-    fireEvent.click(screen.getByRole('button', { name: /Projects:/i }));
+    fireEvent.click(document.getElementById('agent-projects')!);
     fireEvent.click(screen.getByRole('button', { name: /^web$/i }));
 
     fireEvent.click(screen.getByRole('button', { name: 'Create Agent' }));

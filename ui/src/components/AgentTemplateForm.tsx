@@ -14,6 +14,7 @@ import { useToast } from '../contexts/ToastContext';
 import FormShell, { FormSectionConfig } from './FormShell';
 import Checkbox from './Checkbox';
 import Select from './Select';
+import { StorageSection } from './StorageSection';
 import ReferencePicker from './ReferencePicker';
 import ListEditor from './ListEditor';
 import ItemEditorTable, { ItemEditorColumn } from './ItemEditorTable';
@@ -148,12 +149,15 @@ export default function AgentTemplateForm({
   const [sessionsStorageClass, setSessionsStorageClass] = useState(
     stored.persistence?.sessions?.storageClassName ?? '',
   );
+  const [sessionsDeletionPolicy, setSessionsDeletionPolicy] = useState<DeletionPolicy>(
+    stored.persistence?.sessions?.deletionPolicy ?? stored.persistence?.deletionPolicy ?? 'Delete',
+  );
   const [workspaceSize, setWorkspaceSize] = useState(stored.persistence?.workspace?.size ?? '');
   const [workspaceStorageClass, setWorkspaceStorageClass] = useState(
     stored.persistence?.workspace?.storageClassName ?? '',
   );
-  const [deletionPolicy, setDeletionPolicy] = useState<DeletionPolicy | ''>(
-    stored.persistence?.deletionPolicy ?? '',
+  const [workspaceDeletionPolicy, setWorkspaceDeletionPolicy] = useState<DeletionPolicy>(
+    stored.persistence?.workspace?.deletionPolicy ?? stored.persistence?.deletionPolicy ?? 'Delete',
   );
 
   // Quota
@@ -341,20 +345,37 @@ export default function AgentTemplateForm({
       kubeadpImage: text(kubeadpImage),
       command: stored.command,
       maxConcurrentJobs: number(maxConcurrentJobs),
-      persistence: filled({
-        ...stored.persistence,
-        deletionPolicy: deletionPolicy || undefined,
-        sessions: filled({
-          ...stored.persistence?.sessions,
-          size: text(sessionsSize),
-          storageClassName: text(sessionsStorageClass),
-        }),
-        workspace: filled({
-          ...stored.persistence?.workspace,
-          size: text(workspaceSize),
-          storageClassName: text(workspaceStorageClass),
-        }),
-      }),
+      persistence: (() => {
+        const initSessionsPolicy =
+          stored.persistence?.sessions?.deletionPolicy ?? stored.persistence?.deletionPolicy ?? 'Delete';
+        const initWorkspacePolicy =
+          stored.persistence?.workspace?.deletionPolicy ?? stored.persistence?.deletionPolicy ?? 'Delete';
+        const hasStoredPolicy =
+          !!stored.persistence?.deletionPolicy ||
+          !!stored.persistence?.sessions?.deletionPolicy ||
+          !!stored.persistence?.workspace?.deletionPolicy;
+        const writePolicies =
+          !isEdit ||
+          hasStoredPolicy ||
+          sessionsDeletionPolicy !== initSessionsPolicy ||
+          workspaceDeletionPolicy !== initWorkspacePolicy;
+        return filled({
+          ...stored.persistence,
+          deletionPolicy: undefined,
+          sessions: filled({
+            ...stored.persistence?.sessions,
+            deletionPolicy: writePolicies ? sessionsDeletionPolicy : undefined,
+            size: text(sessionsSize),
+            storageClassName: text(sessionsStorageClass),
+          }),
+          workspace: filled({
+            ...stored.persistence?.workspace,
+            deletionPolicy: writePolicies ? workspaceDeletionPolicy : undefined,
+            size: text(workspaceSize),
+            storageClassName: text(workspaceStorageClass),
+          }),
+        });
+      })(),
       quota: filled({
         ...stored.quota,
         maxJobStarts: number(maxJobStarts),
@@ -649,7 +670,7 @@ export default function AgentTemplateForm({
     plugins, mcpServers, advWorker, advOrchestrator, gcMaxAgeDays, stallMinutes, defaultEffort,
     defaultBaseBranch, maxRuntime, sandboxROPaths, sandboxEnvAllow,
     sessionsSize, sessionsStorageClass, workspaceSize, workspaceStorageClass,
-    deletionPolicy, extraPorts, httpProxy, httpsProxy, noProxy, caBundleKind,
+    sessionsDeletionPolicy, workspaceDeletionPolicy, extraPorts, httpProxy, httpsProxy, noProxy, caBundleKind,
     caBundleName, caBundleKey, imagePullSecrets, webTerminalEnabled,
     webTerminalPort, previewPortStart, previewPortEnd, a2aLabels, configRefKind,
     configRefName, configRefKey, maxWait, configJson, podSpec,
@@ -923,77 +944,21 @@ export default function AgentTemplateForm({
       title: 'Storage',
       description: 'Persistent volumes for sessions and the workspace.',
       render: () => (
-        <div className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label htmlFor="storage-sessions-size" className={labelClass}>
-                Session Volume Size
-              </label>
-              <input
-                type="text"
-                id="storage-sessions-size"
-                value={sessionsSize}
-                onChange={(e) => setSessionsSize(e.target.value)}
-                placeholder="1Gi"
-                className={monoInputClass}
-              />
-            </div>
-            <div>
-              <label htmlFor="storage-sessions-class" className={labelClass}>
-                Session Storage Class
-              </label>
-              <input
-                type="text"
-                id="storage-sessions-class"
-                value={sessionsStorageClass}
-                onChange={(e) => setSessionsStorageClass(e.target.value)}
-                placeholder="Cluster default"
-                className={monoInputClass}
-              />
-            </div>
-            <div>
-              <label htmlFor="storage-workspace-size" className={labelClass}>
-                Workspace Volume Size
-              </label>
-              <input
-                type="text"
-                id="storage-workspace-size"
-                value={workspaceSize}
-                onChange={(e) => setWorkspaceSize(e.target.value)}
-                placeholder="10Gi"
-                className={monoInputClass}
-              />
-            </div>
-            <div>
-              <label htmlFor="storage-workspace-class" className={labelClass}>
-                Workspace Storage Class
-              </label>
-              <input
-                type="text"
-                id="storage-workspace-class"
-                value={workspaceStorageClass}
-                onChange={(e) => setWorkspaceStorageClass(e.target.value)}
-                placeholder="Cluster default"
-                className={monoInputClass}
-              />
-            </div>
-          </div>
-          <div>
-            <label htmlFor="storage-deletion-policy" className={labelClass}>
-              Delete Volumes When Agent Is Removed
-            </label>
-            <Select
-              id="storage-deletion-policy"
-              value={deletionPolicy}
-              onChange={(v) => setDeletionPolicy(v as DeletionPolicy | '')}
-              options={[
-                { value: '', label: 'Default' },
-                { value: 'Delete', label: 'Delete the volumes' },
-                { value: 'Retain', label: 'Keep the volumes' },
-              ]}
-            />
-          </div>
-        </div>
+        <StorageSection
+          namespace={selectedNamespace}
+          sessionsSize={sessionsSize}
+          onSessionsSizeChange={setSessionsSize}
+          sessionsDeletionPolicy={sessionsDeletionPolicy}
+          onSessionsDeletionPolicyChange={setSessionsDeletionPolicy}
+          sessionsStorageClass={sessionsStorageClass}
+          onSessionsStorageClassChange={setSessionsStorageClass}
+          workspaceSize={workspaceSize}
+          onWorkspaceSizeChange={setWorkspaceSize}
+          workspaceDeletionPolicy={workspaceDeletionPolicy}
+          onWorkspaceDeletionPolicyChange={setWorkspaceDeletionPolicy}
+          workspaceStorageClass={workspaceStorageClass}
+          onWorkspaceStorageClassChange={setWorkspaceStorageClass}
+        />
       ),
     },
     {
@@ -1656,7 +1621,7 @@ export default function AgentTemplateForm({
           </div>
           <div>
             <label htmlFor="updateMaxWait" className={labelClass}>
-              Longest Wait Before an Update
+              Maximum Update Delay
             </label>
             <input
               type="text"
