@@ -115,9 +115,7 @@ fn store_policy(state_root: &Path, policy: &SandboxPolicy) -> Result<PathBuf> {
         return Ok(path);
     }
     std::fs::create_dir_all(&dir)?;
-    let mut file = tempfile::NamedTempFile::new_in(&dir)?;
-    std::io::Write::write_all(&mut file, json.as_bytes())?;
-    file.persist(&path).map_err(|e| e.error)?;
+    SandboxPolicy::write_policy_file(policy, &path).map_err(Error::other)?;
     Ok(path)
 }
 

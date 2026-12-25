@@ -369,9 +369,16 @@ impl SandboxPolicy {
     pub fn write_policy_file(policy: &SandboxPolicy, path: &Path) -> Result<(), String> {
         let json = serde_json::to_string_pretty(policy)
             .map_err(|e| format!("failed to serialize sandbox policy: {e}"))?;
-        std::fs::write(path, json)
-            .map_err(|e| format!("failed to write sandbox policy '{}': {e}", path.display()))?;
-        Ok(())
+        // Replaced as a whole and readable for the agent only: a policy names
+        // every path a run may use.
+        let write = || -> std::io::Result<()> {
+            let dir = path.parent().unwrap_or(Path::new("."));
+            let mut file = tempfile::NamedTempFile::new_in(dir)?;
+            std::io::Write::write_all(&mut file, json.as_bytes())?;
+            file.persist(path)?;
+            Ok(())
+        };
+        write().map_err(|e| format!("failed to write sandbox policy '{}': {e}", path.display()))
     }
 
     /// Checks whether an environment variable name matches any pattern in `env_allow`
@@ -1207,6 +1214,9 @@ mod tests {
         let on_disk = std::fs::read_to_string(&path).unwrap();
         let reparsed = SandboxPolicy::parse_json(&on_disk).expect("written policy must reparse");
         assert_eq!(reparsed, policy);
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
 
         // A path under a missing directory must fail with a descriptive error.
         let bad_path = dir.path().join("no-such-dir").join("policy.json");
