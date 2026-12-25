@@ -29,13 +29,6 @@ spec:
   profile: "QA review agent for feature-xyz"
   kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:latest
   workspaceDir: /workspace
-  contexts:
-    - name: codebase
-      type: Git
-      git:
-        repository: https://github.com/your-org/your-repo.git
-        ref: feature/xyz
-      mountPath: code
   credentials:
     - name: api-key
       secretRef:

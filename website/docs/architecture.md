@@ -145,7 +145,7 @@ Every REST route has a rule in a default-deny table: the Kubernetes resource, ve
 | **CronJob** | Scheduled/recurring job execution | Stable |
 | **Agent** | Running AI agent instance (Deployment + Service) | Stable |
 | **AgentTemplate** | Reusable base configuration for Agents | Stable |
-| **Project** | Shared repositories, contexts, skills, plugins, and credentials attached to Agents | Alpha |
+| **Project** | Shared repositories, contexts, skills, MCP servers, plugins, instructions, grants and credentials for the runs of attached Agents | Alpha |
 | **Team** | Named record of a group of Agents (display name, A2A policy, membership status) | Alpha |
 | **AgentSession** | Supervised interactive session on an Agent that hosts sessions | Alpha |
 | **KubeadpConfig** | Cluster-scoped system-level configuration (singleton named `cluster`) | Stable |
@@ -208,8 +208,6 @@ Agent (running AI agent instance — always creates Deployment + Service)
     ├── persistence: *PersistenceConfig  (session/workspace PVCs)
     ├── suspend: bool                (scale Deployment to 0 replicas)
     ├── standby: *StandbyConfig      (automatic suspend/resume)
-    ├── contexts: []ContextItem      (inline context definitions)
-    ├── skills: []SkillSource        (external SKILL.md from Git repos)
     ├── plugins: []PluginSpec        (OpenCode plugins to load)
     ├── config: *runtime.RawExtension (inline OpenCode config, YAML object)
     ├── configRef: *OpenCodeConfigSource (OpenCode config from ConfigMap/Secret; mutually exclusive with config)

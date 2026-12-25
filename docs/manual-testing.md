@@ -172,11 +172,11 @@ kubectl get agent test-short-timeout -o jsonpath='{.status.conditions}' | jq '.[
 
 ## Git Auto-Sync
 
-The repo-sync sidecar keeps Git contexts current on a fixed interval (`sync.interval`, default 300 s, minimum 30 s). Sync is continuous: both `sync.policy` values (`HotReload`, `Rollout`) behave the same, and new commits do not roll the Agent pod or wait for running Jobs.
+The repo-sync sidecar keeps a Project's Git contexts current on a fixed interval (`sync.interval`, default 300 s, minimum 30 s). Sync is continuous: both `sync.policy` values (`HotReload`, `Rollout`) behave the same, and new commits do not roll the Agent pod or wait for running Jobs.
 
 ### Test 5: Contexts Stay Current
 
-**Precondition**: Agent with a Git context pointing to a repo you can push to.
+**Precondition**: Agent attached to a Project with a Git context pointing to a repo you can push to.
 
 1. Create the Agent and wait for the initial clone
 2. Push a new commit to the remote repo

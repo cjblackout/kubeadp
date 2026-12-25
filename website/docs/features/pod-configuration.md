@@ -131,7 +131,7 @@ kubectl port-forward svc/dev-agent 3000:3000 8080:8080
 # http://localhost:8080 (vscode)
 ```
 
-`extraPorts` can also be defined on `AgentTemplate`. When an Agent references a template, the Agent's `extraPorts` replaces the template's list (same merge strategy as `credentials` and `contexts`).
+`extraPorts` can also be defined on `AgentTemplate`. When an Agent references a template, the lists are combined, and the entry of the Agent wins on the same name.
 
 ## Extra Environment Variables
 

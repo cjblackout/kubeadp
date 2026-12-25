@@ -6,7 +6,7 @@ description: Step-by-step guide to configure a production-ready AI agent on Kube
 
 # Setting Up an Agent
 
-This guide walks you through configuring a fully functional Agent — from choosing your AI model to enabling persistence, skills, and context. By the end, you'll have a production-ready Agent running on Kubernetes.
+This guide walks you through configuring a fully functional Agent — from choosing your AI model to enabling persistence and project context. By the end, you'll have a production-ready Agent running on Kubernetes.
 
 :::tip Prerequisites
 Make sure kubeadp is installed on your cluster. See [Getting Started](getting-started.md) for installation instructions.
@@ -19,7 +19,7 @@ An Agent in kubeadp is a persistent, running AI service on Kubernetes. Configuri
 1. **Model & Provider** — Which AI model powers the agent (most important)
 2. **Images** — The runtime environment (init container + executor)
 3. **Workspace** — Where the agent works
-4. **Features** — Persistence, standby, skills, context, and more
+4. **Features** — Persistence, standby, and more
 
 ## Step 1: Configure the AI Model
 
@@ -169,7 +169,7 @@ spec:
 
 The `systemContainers` field has keys for each container type:
 - `contextInit` — Copies ConfigMap content into the workspace
-- `repoSync` — The repo-sync init container and sidecar (clone and periodic sync of Git contexts)
+- `repoSync` — The repo-sync init container and sidecar (clone and periodic sync of a Project's Git contexts)
 - `pluginInit` — Installs OpenCode plugins via npm
 
 See [Pod Configuration](features/pod-configuration.md) for detailed examples.
@@ -226,7 +226,7 @@ spec:
   workspaceDir: /workspace
 ```
 
-**Relationship with Context:** When you add [Git contexts](#context), they are cloned into subdirectories of `workspaceDir`. For example, a Git context with `mountPath: my-repo` will be available at `/workspace/my-repo`.
+**Relationship with Context:** When a Project has [Git contexts](#context), they are cloned into subdirectories of `workspaceDir`. For example, a Git context with `mountPath: my-repo` will be available at `/workspace/my-repo`.
 
 **Relationship with Persistence:** If you enable [workspace persistence](#persistence), the `workspaceDir` is backed by a PersistentVolumeClaim. Files in this directory survive pod restarts.
 
@@ -318,7 +318,7 @@ See [Persistence & Lifecycle — Suspend/Resume](features/persistence.md#suspend
 
 ### Context
 
-Contexts provide knowledge to the agent — codebases, documentation, configuration. kubeadp supports multiple context types:
+Contexts provide knowledge to the agent — codebases, documentation, configuration. They are declared on a Project (available to every run of an attached Agent) or on a run (Job, Cron Job or Agent Session). kubeadp supports multiple context types:
 
 ```yaml
 spec:
@@ -371,7 +371,7 @@ See [Flexible Context System](features/context-system.md) for all context types 
 
 ### Skills
 
-Skills are reusable AI capabilities defined as `SKILL.md` files. They teach the agent *how to do things* (as opposed to contexts, which tell the agent *what it knows*).
+Skills are reusable AI capabilities defined as `SKILL.md` files. They teach the agent *how to do things* (as opposed to contexts, which tell the agent *what it knows*). They are declared on a Project or on a run (Job, Cron Job or Agent Session).
 
 ```yaml
 spec:
@@ -386,7 +386,7 @@ spec:
           - skill-creator
 ```
 
-kubeadp automatically clones the skill repos and injects the paths into the OpenCode config. See [Skills](features/skills.md) for private repos and advanced usage.
+For every run, the worker clones the skill repositories and exposes the skills to the engine. See [Skills](features/skills.md) for private repos and advanced usage.
 
 ### Plugins
 
@@ -405,7 +405,7 @@ The controller installs plugins to `/plugins/node_modules/` and merges `file://`
 
 ### MCP Servers
 
-`spec.mcpServers` declares Model Context Protocol servers as npm packages. The controller installs them with the same plugin-init container and shared `/plugins` volume as plugins, and the worker starts each server with `node` and wires it into every engine's MCP configuration — one declaration serves opencode, claude-code and antigravity:
+A Project's `spec.mcpServers` declares Model Context Protocol servers as npm packages. The controller installs them with the same plugin-init container and shared `/plugins` volume as plugins, and the worker starts each server with `node` and wires it into every engine's MCP configuration — one declaration serves opencode, claude-code and antigravity:
 
 ```yaml
 spec:
@@ -419,7 +419,7 @@ spec:
         GITHUB_TOKEN: "github_pat_..."
 ```
 
-Prefer a shared HTTP MCP server when one is available: several Agents then share one running server, and no per-Agent install or process is needed. Use `spec.mcpServers` for servers that must run next to the Agent (local files, private network, npm-only distribution). A server whose package is missing or has no resolvable `bin` entry is skipped with a warning, never fatal. Credentials for the server process belong in `spec.credentials` (the server inherits its engine's environment).
+Prefer a shared HTTP MCP server when one is available: the Agents of the Project then share one running server, and no per-run install or process is needed. Use `spec.mcpServers` for servers that must run next to the Agents of the Project (local files, private network, npm-only distribution). A server whose package is missing or has no resolvable `bin` entry is skipped with a warning, never fatal. Credentials for the server process belong in `spec.credentials` (the server inherits its engine's environment).
 
 ### Concurrency & Quota
 
@@ -493,25 +493,8 @@ spec:
 
   maxConcurrentJobs: 3
 
-  contexts:
-    - name: platform-repo
-      description: "Platform service codebase"
-      type: Git
-      git:
-        repository: https://github.com/your-org/platform.git
-        ref: main
-        sync:
-          enabled: true
-          interval: "5m"
-          policy: HotReload
-      mountPath: platform/
-
-  skills:
-    - name: team-skills
-      git:
-        repository: https://github.com/your-org/ai-skills.git
-        ref: main
-        path: skills/
+  # Contexts, skills, MCP servers, instructions and grants belong to a Project
+  # (or to a single Job / Cron Job / Agent Session) — see features/projects.md
 ```
 
 ## Using AgentTemplate for Team Sharing
@@ -546,13 +529,6 @@ spec:
     name: team-base
   profile: "Frontend development specialist"
   # Override or extend template settings
-  contexts:
-    - name: frontend-repo
-      type: Git
-      git:
-        repository: https://github.com/your-org/frontend.git
-        ref: main
-      mountPath: frontend/
   persistence:
     sessions:
       size: "1Gi"
@@ -560,7 +536,7 @@ spec:
     idleTimeout: "1h"
 ```
 
-Agent fields override template fields for scalars. For lists (contexts, credentials), the Agent **replaces** the template list entirely.
+Agent fields override template fields for scalars. Lists with named entries (credentials, plugins, extra ports, image pull secrets) are combined, and the entry of the Agent wins on the same name.
 
 See [Agent Templates](features/agent-templates.md) for merge behavior details.
 

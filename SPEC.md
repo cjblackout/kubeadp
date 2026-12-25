@@ -73,8 +73,7 @@ Key spec fields (all validated by the CRD schema and the console):
 | `port` | Server port, default 4096. |
 | `persistence` | PVCs are always created; defaults 1 Gi sessions, 10 Gi workspace. |
 | `suspend`, `standby` | Manual and automatic suspend (§3.1). |
-| `contexts`, `skills`, `plugins`, `config`/`configRef`, `credentials` | Injection into jobs and sessions; `config` (inline JSON) and `configRef` (ConfigMap) are mutually exclusive. |
-| `mcpServers` | npm MCP servers installed into the shared `/plugins` volume and wired into every engine's MCP configuration; combined with the template's entries by name. Prefer a shared HTTP MCP server when one is available. |
+| `plugins`, `config`/`configRef`, `credentials` | Injection into jobs and sessions; `config` (inline JSON) and `configRef` (ConfigMap) are mutually exclusive. Contexts, skills, MCP servers, instructions and grants belong to the Project, the Job, the Cron Job and the Agent Session (§2.7). |
 | `maxConcurrentJobs` | Job start gate; unlimited when unset. |
 | `quota` | Start-rate quota and provider quota (§6). |
 | `compaction` | Conversation compaction (`auto`, `thresholdTokens`, `keepTokens`, `model`, `instructions`, `beforeRetry`) for every session and job on every engine; fields resolve per field Agent > template > `agentDefaults` > built-in; `beforeRetry` defaults to true (a job is never restarted without compaction unless asked). A job overrides one run with `spec.compaction.beforeRetry`. Engines that cannot apply a field report `CompactionPartlySupported` (`False` naming the unsupported fields). |
@@ -88,7 +87,7 @@ Conditions on an Agent: `Ready`, `WorkerReachable`, `WorkerSyncStale`, `Instruct
 
 An AgentTemplate is a type of Agent (engine, role and the settings that belong to them); an Agent is an instance of it. A template without a scope is for every Agent of its namespace; `spec.teamRef` or `spec.projectRef` (not both) reserves it for the members of one Team or Project. Engine, role and scope must agree, otherwise the Agent gets `TemplateValid=False` (`TemplateNotFound`, `EngineMismatch`, `RoleMismatch`, `OtherTeam`, `OtherProject`) and its running pod stays unchanged. An Agent without a role takes the one of its template.
 
-Order of values: Agent, template, `KubeadpConfig.spec.agentDefaults`, built-in default. Lists with named entries (credentials, contexts, skills, plugins, mcpServers, extraPorts, imagePullSecrets) are combined and the Agent's entry wins; `spec.templateRef.omit` leaves entries of the template out. `config`/`configRef` of the Agent replace the template's completely; blocks such as `podSpec`, `quota` and `persistence` are merged field by field. `status.inherited` lists every inherited value and its source.
+Order of values: Agent, template, `KubeadpConfig.spec.agentDefaults`, built-in default. Lists with named entries (credentials, plugins, extraPorts, imagePullSecrets) are combined and the Agent's entry wins; `spec.templateRef.omit` leaves entries of the template out. `config`/`configRef` of the Agent replace the template's completely; blocks such as `podSpec`, `quota` and `persistence` are merged field by field. `status.inherited` lists every inherited value and its source.
 
 ### 2.3 Job
 
@@ -126,7 +125,7 @@ An A2APolicy is a namespaced set of ordered messaging rules. Each rule has `effe
 
 ### 2.7 Project
 
-A Project is a namespaced bundle of shared agent configuration: `displayName`, `description`, `repos`, `contexts`, `skills`, `plugins`, `credentials`, `externalSecrets`. Every Agent names at least one project (`spec.projects`, required; there is no default, so the Projects must exist before the Agent is created). The controller maintains only the `Valid` condition; the Agent controller injects project configuration ahead of the Agent's own. Job project resolution: `spec.project` must name a Project attached to the Agent; the repository comes from the Project (`spec.repository`, else the Project's only repository, else the empty repository named after the Project).
+A Project is a namespaced bundle of shared agent configuration: `displayName`, `description`, `repos`, `contexts`, `skills`, `mcpServers`, `plugins`, `credentials`, `grants`, `instructions`, `externalSecrets`. Every Agent names at least one project (`spec.projects`, required; there is no default, so the Projects must exist before the Agent is created). The controller maintains only the `Valid` condition; the Agent controller takes over the Project's repositories and plugins, and every run of an attached Agent gets the Project's contexts, skills, MCP servers, instructions and grants (a same-named entry of the run wins). Job project resolution: `spec.project` must name a Project attached to the Agent; the repository comes from the Project (`spec.repository`, else the Project's only repository, else the empty repository named after the Project).
 
 ### 2.8 Team
 
@@ -150,7 +149,7 @@ A cluster-scoped singleton named `cluster`: `systemImage` (image for internal co
 ### 3.1 Agent lifecycle
 
 - Creating an Agent creates a Deployment and a Service; the pod runs `kubeadp-agent worker` (or `orchestrator`). Owner references tie pod resources to the Agent.
-- Changing spec data that the pod consumes rolls the pod; injected ConfigMaps (contexts, repo-sync, instructions) are data-owned by the controller.
+- Changing spec data that the pod consumes rolls the pod; injected ConfigMaps (repo-sync, instructions) are data-owned by the controller.
 - `spec.suspend: true` scales the Deployment to zero; `suspend: false` restores it. `standby.idleTimeout` auto-suspends after idle; any new job auto-resumes. An active web terminal or CLI attach prevents auto-suspend through the heartbeat annotation `kubeadp.io/last-connection-active`.
 - Deleting an Agent removes its access bindings, then its server pod, and only then the rest (finalizer `kubeadp.io/agent`, at most 90 s if the pod does not end). Its volumes go with it, or stay with `persistence.deletionPolicy: Retain`. Its sessions are deleted; a running Job whose Agent stays missing fails with reason `AgentNotFound`.
 
@@ -202,7 +201,7 @@ Agents run headlessly: no session or job may wait silently at an interactive pro
 
 - Repository checkouts live under `<workspaceDir>/projects/`; a Project without repositories gets one empty repository `<workspaceDir>/projects/<project>`, created once with an empty initial commit on `main`.
 - A legacy checkout at the old direct path is moved into the projects directory; the old path remains as a compatibility symlink. A context mount that would collide with the projects directory is rejected.
-- Git contexts are cloned by an init container and kept current by a `repo-sync` sidecar (default period 300 s, minimum 30 s, policy `HotReload`); tokens come from the Git context's `secretRef` and are never on the sandbox allow-list.
+- A Project's Git contexts are cloned by an init container and kept current by a `repo-sync` sidecar (default period 300 s, minimum 30 s, policy `HotReload`); tokens come from the Git context's `secretRef` and are never on the sandbox allow-list.
 - One credential per Git host: repo-sync gets a per-repository token; the worker gets its own credential set for fetches.
 - A Job's worktree is private to the job; a fork creates a real git worktree at the source HEAD and a finished job record pointing back (`forked_from`).
 
@@ -284,7 +283,7 @@ The console covers every object (§1.1). Pages:
 | Jobs (list/create/detail) | Job table with phase, worker job id, age; create with project, engine-agnostic options, contexts; detail with log (data/control planes), diff, files, results, actions (retry, stop, message…), events. |
 | CronJobs | Table with schedule, suspend, last/next run; create/edit; trigger, suspend/resume, history. |
 | Sessions | Session list and create (orchestrator agents only); redirect page; detail with terminal (read-only/read-write), log, messages. |
-| Projects | Project list/create/detail/edit: display name, repos, contexts, skills, plugins, credentials, external secrets. |
+| Projects | Project list/create/detail/edit: display name, repos, contexts, skills, MCP servers, plugins, credentials, instructions, sandbox grants, external secrets. |
 | Teams | Team list/create/detail/edit: members with readiness and A2A settings; member move. |
 | Messaging | Access policies for traffic between agents, sessions and jobs: the rule table (with the fixed default deny row), the principal directory, the audit log, Test Access and the rule form. |
 | Logs | Control-plane logs for this release. Sources: the Controller, Server and Tracker of this release, and the agents of the namespace (all together or one). One read-only terminal screen for the selected sources (several at once): one log in a single time order across all sources (unstructured lines stay with the entry that started them; reconnecting a stream never shows a line twice), in-screen search, Follow (keeps the screen at the end of the log; scrolling up pauses the view and new lines arrive without moving it, and Jump to End resumes following), Copy and Download of the shown lines, and Job and Session links in the text. Filters kept in the link and combined with AND: Source (multi-select), Level (minimum), Object, Job, Session, Time Range, Text (plain or regular expression) and Field (key=value); active filters show as removable chips and a counter shows the shown of the loaded lines. A Previous Container toggle appears for a single selected pod that has restarted. The entry is shown only to callers that may read at least one source; the release pods stay for administrators. |

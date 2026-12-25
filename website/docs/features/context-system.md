@@ -1,6 +1,6 @@
 # Flexible Context System
 
-Jobs and Agents use inline **ContextItem** to provide additional context to AI agents.
+Projects, Jobs, Cron Jobs and Agent Sessions use inline **ContextItem** to provide additional context to AI agents.
 
 ## Context Types
 
@@ -21,14 +21,14 @@ All context types support these optional fields:
 | `name` | string | - | Identifier for logging, XML tags, and deduplication |
 | `description` | string | - | Human-readable documentation (no functional effect) |
 | `type` | string | (required) | Context type: `Text`, `ConfigMap`, `Git`, `Runtime`, or `URL` |
-| `mountPath` | string | - | Destination path (relative to workspaceDir). Empty = write to `.kubeadp/context.md` |
+| `mountPath` | string | - | Destination path (relative to the worktree of the run it belongs to). Empty = write to `.kubeadp/context.md` |
 | `fileMode` | *int32 | - | File permission mode (e.g., `493` for `0755` to make scripts executable) |
 
 ## Content Aggregation
 
 Contexts without `mountPath` are written to `.kubeadp/context.md` with XML tags. OpenCode loads this via `OPENCODE_CONFIG_CONTENT`, preserving any existing `AGENTS.md` in the repository.
 
-Contexts **with** `mountPath` are written as files at the specified path relative to workspaceDir. Absolute paths are used as-is.
+Contexts **with** `mountPath` are written as files at the specified path relative to the worktree of the run they belong to. Absolute paths are used as-is.
 
 ## Examples
 

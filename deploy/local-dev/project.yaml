@@ -13,6 +13,39 @@ spec:
   displayName: Team workspace
   description: Shared workspace for the local-dev team agents
   repos: []
+
+  # Context: auto-sync from Git repository (HotReload = in-place update, no pod restart)
+  contexts:
+  - name: kubeadp-agent
+    description: "kubeadp agent repo — workflows, SOPs, and project knowledge"
+    type: Git
+    git:
+      repository: https://github.com/example/kubeadp-agent.git
+      ref: main
+      sync:
+        enabled: true
+        interval: "5m"
+        policy: HotReload
+    mountPath: .
+
+  # Skills: import SKILL.md files from Git repositories
+  skills:
+  - name: anthropic-skills
+    git:
+      repository: https://github.com/anthropics/skills.git
+      ref: main
+      path: skills/
+      names:
+      - skill-creator
+      - frontend-design
+      - doc-coauthoring
+  - name: kubeadp-skills
+    git:
+      repository: https://github.com/example/skills.git
+      ref: main
+      path: kubeadp/skills/
+      names:
+      - kubeadp-cli
 ---
 apiVersion: kubeadp.io/v1alpha1
 kind: Project

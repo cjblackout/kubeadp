@@ -38,9 +38,9 @@ type AgentTemplate struct {
 // AgentTemplateSpec defines the shareable agent configuration.
 //
 // Order of precedence: Agent, then template, then KubeadpConfig.spec.agentDefaults. A single
-// value of the Agent replaces the one of the template; lists with named entries (contexts,
-// skills, plugins, credentials, extraPorts, imagePullSecrets) are combined, and the Agent's
-// entry wins on the same name (spec.templateRef.omit leaves entries out).
+// value of the Agent replaces the one of the template; lists with named entries (plugins,
+// credentials, extraPorts, imagePullSecrets) are combined, and the Agent's entry wins on the
+// same name (spec.templateRef.omit leaves entries out).
 type AgentTemplateSpec struct {
 	// TeamRef reserves the template for the Agents of one Team of the namespace.
 	// A template without teamRef and projectRef is for every Agent of the namespace.

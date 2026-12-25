@@ -99,7 +99,7 @@ spec:
 
 ## Plugins in Templates
 
-Plugins can be defined in AgentTemplates and inherited by Agents. Agent-level plugins replace template-level plugins (same merge strategy as contexts and skills):
+Plugins can be defined in AgentTemplates and inherited by Agents. The lists are combined, and the entry of the Agent wins on the same name:
 
 ```yaml
 apiVersion: kubeadp.io/v1alpha1

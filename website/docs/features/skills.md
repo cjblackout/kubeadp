@@ -13,7 +13,7 @@ kubeadp supports two complementary approaches for loading skills:
 | Approach | How | Best for |
 |----------|-----|----------|
 | **File-based (workspace)** | Place skills in your project repo's `.opencode/skills/` or `.agents/skills/` directory | Team-owned skills that live alongside your code |
-| **CRD `skills[]` field** | Reference external Git repositories in the Agent spec | Shared/public skills from other repositories |
+| **CRD `skills[]` field** | Reference external Git repositories in a Project, Job, Cron Job or Agent Session spec | Shared/public skills from other repositories |
 
 ### File-based skills (workspace directory)
 
@@ -54,7 +54,7 @@ Since the repo is mounted at the workspace root (`/workspace`), the `.opencode/s
 
 ### External skills (CRD `skills[]` field)
 
-For skills maintained in **separate repositories** — such as community skills, organization-wide shared skills, or third-party skill collections — use the `skills[]` field in the Agent spec. The controller clones these repositories and injects them into OpenCode's skill discovery paths.
+For skills maintained in **separate repositories** — such as community skills, organization-wide shared skills, or third-party skill collections — use the `skills[]` field of a Project, Job, Cron Job or Agent Session. For every run, the worker clones the repositories and makes the skills available to the engine.
 
 Both approaches work side by side. You can have project-local skills in your workspace **and** reference external skills via the CRD — they are all available to the agent.
 
@@ -62,11 +62,11 @@ Both approaches work side by side. You can have project-local skills in your wor
 
 ```yaml
 apiVersion: kubeadp.io/v1alpha1
-kind: Agent
+kind: Project
 metadata:
-  name: skilled-agent
+  name: team-project
 spec:
-  workspaceDir: /workspace
+  displayName: Team Project
   skills:
   - name: official-skills
     git:
@@ -77,6 +77,8 @@ spec:
       - frontend-design
       - webapp-testing
 ```
+
+Every run of an attached Agent gets the Project's skills; a Job or Agent Session can add its own `skills[]` entries, which win over same-named Project entries.
 
 ## Select Specific Skills
 
@@ -109,22 +111,21 @@ skills:
 
 ## How It Works
 
-1. The controller clones skill Git repositories via the `repo-sync` init container
-2. Skills are mounted at `/skills/{source-name}/` in the agent pod
-3. The controller auto-injects `skills.paths` into `opencode.json`
-4. OpenCode discovers SKILL.md files and makes them available as slash commands
+1. For every run, the worker clones each skill Git repository into the run's workspace
+2. The skills live below the repository's `git.path` and are exposed to the engine's skill discovery
+3. The engine discovers SKILL.md files and makes them available as slash commands
 
-## Skills in Templates
+## Skills on a Project
 
-Skills can be defined in AgentTemplates and inherited by Agents. Agent-level skills replace template-level skills (same merge strategy as contexts):
+Skills defined on a Project are available to every run of an attached Agent:
 
 ```yaml
 apiVersion: kubeadp.io/v1alpha1
-kind: AgentTemplate
+kind: Project
 metadata:
-  name: base-template
+  name: team-project
 spec:
-  workspaceDir: /workspace
+  displayName: Team Project
   skills:
   - name: org-standards
     git:
