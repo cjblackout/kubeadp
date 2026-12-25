@@ -239,6 +239,11 @@ fn session_json(
     if let Some(ready) = engine_ready {
         value["engine_ready"] = json!(ready);
     }
+    // Additive: only sessions whose engine reports its remote control carry
+    // the field (never OpenCode, never a disabled session).
+    if let Some(rc) = &sess.remote_control {
+        value["remote_control"] = serde_json::to_value(rc).unwrap_or(Value::Null);
+    }
     value
 }
 
@@ -303,7 +308,12 @@ fn attach_session_meta(
     if let (Some(ctrl), Some(map)) = (state.controls.get(name), obj.as_object_mut()) {
         map.insert(
             "config_hash".to_string(),
-            Value::String(ctrl.config_hash.clone()),
+            Value::String(
+                ctrl.config_hash
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone(),
+            ),
         );
         map.insert(
             "source".to_string(),
@@ -629,7 +639,7 @@ async fn apply_session(
 
     let existing = state.controls.get(&name);
     if let Some(ref ctrl) = existing {
-        if ctrl.config_hash == config_hash {
+        if *ctrl.config_hash.lock().unwrap_or_else(|e| e.into_inner()) == config_hash {
             let mut obj = session_state_snapshot(&state, &name)
                 .map(|(s, p, r, er)| session_json(&name, &s, p, r, er))
                 .unwrap_or_else(|| json!({ "name": name }));
@@ -1810,6 +1820,8 @@ mod tests {
                 sandbox: true,
                 grants: None,
                 access: false,
+                remote_control: None,
+                remote_name: None,
                 base_backoff_secs: 1.0,
                 max_backoff_secs: 10.0,
                 healthy_run_secs: 30.0,

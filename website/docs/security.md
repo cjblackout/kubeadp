@@ -614,12 +614,9 @@ The system control-plane log endpoints (`GET /api/v1/system/logs`, `GET /api/v1/
 | `PUT /api/v1/namespaces/{namespace}/jobs/{name}/access` | `jobs` | `update` | — |
 | `GET /api/v1/namespaces/{namespace}/agents/{name}/worker/jobs` | `agents` | `get` | `worker/jobs` |
 | `GET /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/status` | `agents` | `get` | `worker/auth` |
-| `GET /api/v1/namespaces/{namespace}/agents/{name}/worker/remote-control/status` | `agents` | `get` | `worker/auth` |
 | `POST /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/start` | `agents` | `update` | `worker/auth` |
 | `POST /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/code` | `agents` | `update` | `worker/auth` |
 | `POST /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/cancel` | `agents` | `update` | `worker/auth` |
-| `POST /api/v1/namespaces/{namespace}/agents/{name}/worker/remote-control/enable` | `agents` | `update` | `worker/auth` |
-| `POST /api/v1/namespaces/{namespace}/agents/{name}/worker/remote-control/disable` | `agents` | `update` | `worker/auth` |
 | `POST /api/v1/namespaces/{namespace}/agents/{name}/worker/gc` | `agents` | `update` | `worker/maintenance` |
 | `POST /api/v1/namespaces/{namespace}/agents/{name}/worker/init` | `agents` | `update` | `worker/maintenance` |
 | `POST /api/v1/namespaces/{namespace}/agents/{name}/worker/jobs/repair` | `agents` | `update` | `worker/jobs` |

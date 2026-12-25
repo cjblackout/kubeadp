@@ -647,7 +647,7 @@ The full list, with the Kubernetes permission each route needs, is the [REST API
 | Jobs | `jobs`, `jobs/{name}` (get, create, delete), `jobs/{name}/{retry,kill,interrupt,pause,resume,message,compact,fork,revert,unrevert,commit,discard,review,clean}` (declarative actions), `jobs/{name}/{diff,files,cat,todo,events,job-log,report,export}` (reads from the worker), `jobs/{name}/permissions` |
 | CronJobs | `cronjobs`, `cronjobs/{name}` (+ `suspend`, `resume`, `trigger`, `history`) |
 | Agents | `agents`, `agents/{name}` (+ `suspend`, `resume`, `share`, `terminal`) |
-| Agent worker | `agents/{name}/worker/{info,capabilities,models,quota,projects,jobs,auth/*,remote-control/*,gc,init,jobs/repair,jobsets/{id}/end}` |
+| Agent worker | `agents/{name}/worker/{info,capabilities,models,quota,projects,jobs,auth/*,gc,init,jobs/repair,jobsets/{id}/end}` |
 | Projects | `projects`, `projects/{name}`, `projects/{name}/repos/{repo}/branches` |
 | ServiceAccounts | `serviceaccounts`, `serviceaccounts/{name}` |
 | Sessions | `agentsessions`, `agentsessions/{name}` (+ `start`, `stop`, `restart`, `log`, `message`) |

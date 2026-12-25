@@ -76,8 +76,6 @@ pub const MIN_A2A_LIVE_IDLE_SECS: u64 = 10;
 /// either way).
 pub const DEFAULT_A2A_ECHO: bool = true;
 pub const DEFAULT_HINDSIGHT_PATH: &str = "hindsight";
-pub const DEFAULT_REMOTE_CONTROL_CHECK_SECS: u64 = 60;
-pub const MIN_REMOTE_CONTROL_CHECK_SECS: u64 = 10;
 
 /// Serialized representation of `agent-run` configuration file (e.g. `config.toml`).
 ///
@@ -145,14 +143,6 @@ pub struct ConfigFile {
     pub https_proxy: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub no_proxy: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub remote_control: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub remote_control_autostart: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub remote_control_check_secs: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub remote_control_name: Option<String>,
     /// Default engine id for jobs (read by the worker role).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_engine: Option<String>,
@@ -520,10 +510,6 @@ pub struct Config {
     pub http_proxy: Option<String>,
     pub https_proxy: Option<String>,
     pub no_proxy: Option<String>,
-    pub remote_control: bool,
-    pub remote_control_autostart: bool,
-    pub remote_control_check_secs: u64,
-    pub remote_control_name: Option<String>,
     /// Default engine id for jobs (engine selection precedence level 3,
     /// per-role fallback; unused until E3 routes jobs behind the trait).
     pub default_engine: Option<String>,
@@ -621,10 +607,6 @@ impl Default for Config {
             http_proxy: None,
             https_proxy: None,
             no_proxy: None,
-            remote_control: false,
-            remote_control_autostart: false,
-            remote_control_check_secs: DEFAULT_REMOTE_CONTROL_CHECK_SECS,
-            remote_control_name: None,
             default_engine: None,
             default_session_engine: None,
             a2a_interrupt_min_secs: DEFAULT_A2A_INTERRUPT_MIN_SECS,
@@ -1292,75 +1274,6 @@ impl Config {
             }
         });
 
-        // 13. Resolve remote_control
-        let remote_control = if let Some(env_val) = env_vars.get("AGENT_RUN_REMOTE_CONTROL") {
-            parse_bool_env("AGENT_RUN_REMOTE_CONTROL", env_val)?
-        } else {
-            file_cfg.remote_control.unwrap_or(false)
-        };
-
-        // 13b. Resolve remote_control_autostart
-        let remote_control_autostart =
-            if let Some(env_val) = env_vars.get("AGENT_RUN_REMOTE_CONTROL_AUTOSTART") {
-                parse_bool_env("AGENT_RUN_REMOTE_CONTROL_AUTOSTART", env_val)?
-            } else {
-                file_cfg.remote_control_autostart.unwrap_or(false)
-            };
-
-        // 13d. Resolve remote_control_name
-        let remote_control_name = env_vars
-            .get("AGENT_RUN_REMOTE_CONTROL_NAME")
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .or_else(|| {
-                file_cfg
-                    .remote_control_name
-                    .as_deref()
-                    .map(|s| s.trim().to_string())
-                    .filter(|s| !s.is_empty())
-            });
-
-        // 13c. Resolve remote_control_check_secs
-        let remote_control_check_secs = if let Some(env_val) = env_vars
-            .get("AGENT_RUN_REMOTE_CONTROL_CHECK_SECS")
-            .map(|s| s.trim())
-            .filter(|s| !s.is_empty())
-        {
-            match env_val.parse::<u64>() {
-                Ok(secs) if secs >= MIN_REMOTE_CONTROL_CHECK_SECS => secs,
-                Ok(_secs) => {
-                    tracing::warn!(
-                        component = "config",
-                        env = "AGENT_RUN_REMOTE_CONTROL_CHECK_SECS",
-                        min = MIN_REMOTE_CONTROL_CHECK_SECS,
-                        error = "value below minimum",
-                        action = "degraded",
-                        "value is below minimum; clamping"
-                    );
-                    MIN_REMOTE_CONTROL_CHECK_SECS
-                }
-                Err(_) => {
-                    tracing::warn!(
-                        component = "config",
-                        env = "AGENT_RUN_REMOTE_CONTROL_CHECK_SECS",
-                        value = ?env_val,
-                        error = "invalid numeric value",
-                        action = "ignored",
-                        "ignoring invalid value; using the default"
-                    );
-                    file_cfg
-                        .remote_control_check_secs
-                        .unwrap_or(DEFAULT_REMOTE_CONTROL_CHECK_SECS)
-                        .max(MIN_REMOTE_CONTROL_CHECK_SECS)
-                }
-            }
-        } else {
-            file_cfg
-                .remote_control_check_secs
-                .unwrap_or(DEFAULT_REMOTE_CONTROL_CHECK_SECS)
-                .max(MIN_REMOTE_CONTROL_CHECK_SECS)
-        };
-
         // 13d. Resolve engine selection defaults (E1). These feed the
         // engine registry selection precedence level 3 (per-role default)
         // once E3/E5 route jobs/sessions behind the engine trait; until then
@@ -1440,10 +1353,6 @@ impl Config {
             http_proxy,
             https_proxy,
             no_proxy,
-            remote_control,
-            remote_control_autostart,
-            remote_control_check_secs,
-            remote_control_name,
             default_engine,
             default_session_engine,
             a2a_interrupt_min_secs,
@@ -2429,164 +2338,6 @@ no_proxy = "file-no-proxy"
             ("AGENT_RUN_MAX_RUNTIME", "not-a-duration"),
         ]);
         assert!(Config::load_with_env(&env_bad).is_err());
-    }
-
-    #[test]
-    fn test_remote_control_config_precedence_and_env_values() {
-        let temp_dir = tempdir().unwrap();
-        let state_root = temp_dir.path().join("state").to_str().unwrap().to_string();
-
-        // 1. Unset by default -> false
-        let env_unset = env_with(&[("AGENT_RUN_STATE_ROOT", &state_root)]);
-        let cfg = Config::load_with_env(&env_unset).unwrap();
-        assert!(!cfg.remote_control);
-
-        // 2. Env values: "0", "1", "true", "TRUE"
-        let env_zero = env_with(&[
-            ("AGENT_RUN_STATE_ROOT", &state_root),
-            ("AGENT_RUN_REMOTE_CONTROL", "0"),
-        ]);
-        assert!(!Config::load_with_env(&env_zero).unwrap().remote_control);
-
-        let env_one = env_with(&[
-            ("AGENT_RUN_STATE_ROOT", &state_root),
-            ("AGENT_RUN_REMOTE_CONTROL", "1"),
-        ]);
-        assert!(Config::load_with_env(&env_one).unwrap().remote_control);
-
-        let env_true = env_with(&[
-            ("AGENT_RUN_STATE_ROOT", &state_root),
-            ("AGENT_RUN_REMOTE_CONTROL", "true"),
-        ]);
-        assert!(Config::load_with_env(&env_true).unwrap().remote_control);
-
-        let env_caps = env_with(&[
-            ("AGENT_RUN_STATE_ROOT", &state_root),
-            ("AGENT_RUN_REMOTE_CONTROL", "TRUE"),
-        ]);
-        assert!(Config::load_with_env(&env_caps).unwrap().remote_control);
-
-        // 3. TOML file resolution and env precedence
-        let config_file_path = temp_dir.path().join("config.toml");
-        fs::write(&config_file_path, "remote_control = true\n").unwrap();
-
-        let env_file = env_with(&[
-            ("AGENT_RUN_CONFIG", config_file_path.to_str().unwrap()),
-            ("AGENT_RUN_STATE_ROOT", &state_root),
-        ]);
-        assert!(Config::load_with_env(&env_file).unwrap().remote_control);
-
-        let env_override = env_with(&[
-            ("AGENT_RUN_CONFIG", config_file_path.to_str().unwrap()),
-            ("AGENT_RUN_STATE_ROOT", &state_root),
-            ("AGENT_RUN_REMOTE_CONTROL", "0"),
-        ]);
-        assert!(!Config::load_with_env(&env_override).unwrap().remote_control);
-
-        // 4. Invalid value fails
-        let env_invalid = env_with(&[
-            ("AGENT_RUN_STATE_ROOT", &state_root),
-            ("AGENT_RUN_REMOTE_CONTROL", "invalid_bool"),
-        ]);
-        assert!(Config::load_with_env(&env_invalid).is_err());
-    }
-
-    #[test]
-    fn test_remote_control_autostart_and_check_secs() {
-        let temp_dir = tempdir().unwrap();
-        let state_root = temp_dir.path().join("state").to_str().unwrap().to_string();
-
-        // 1. Defaults
-        let env_unset = env_with(&[("AGENT_RUN_STATE_ROOT", &state_root)]);
-        let cfg = Config::load_with_env(&env_unset).unwrap();
-        assert!(!cfg.remote_control_autostart);
-        assert_eq!(
-            cfg.remote_control_check_secs,
-            DEFAULT_REMOTE_CONTROL_CHECK_SECS
-        );
-
-        // 2. Autostart env values
-        let env_as_true = env_with(&[
-            ("AGENT_RUN_STATE_ROOT", &state_root),
-            ("AGENT_RUN_REMOTE_CONTROL_AUTOSTART", "true"),
-        ]);
-        assert!(
-            Config::load_with_env(&env_as_true)
-                .unwrap()
-                .remote_control_autostart
-        );
-
-        let env_as_one = env_with(&[
-            ("AGENT_RUN_STATE_ROOT", &state_root),
-            ("AGENT_RUN_REMOTE_CONTROL_AUTOSTART", "1"),
-        ]);
-        assert!(
-            Config::load_with_env(&env_as_one)
-                .unwrap()
-                .remote_control_autostart
-        );
-
-        let env_as_zero = env_with(&[
-            ("AGENT_RUN_STATE_ROOT", &state_root),
-            ("AGENT_RUN_REMOTE_CONTROL_AUTOSTART", "0"),
-        ]);
-        assert!(
-            !Config::load_with_env(&env_as_zero)
-                .unwrap()
-                .remote_control_autostart
-        );
-
-        // 3. Check secs valid, clamped, fallback
-        let env_cs_valid = env_with(&[
-            ("AGENT_RUN_STATE_ROOT", &state_root),
-            ("AGENT_RUN_REMOTE_CONTROL_CHECK_SECS", "30"),
-        ]);
-        assert_eq!(
-            Config::load_with_env(&env_cs_valid)
-                .unwrap()
-                .remote_control_check_secs,
-            30
-        );
-
-        // Below minimum 10 clamps to 10
-        let env_cs_small = env_with(&[
-            ("AGENT_RUN_STATE_ROOT", &state_root),
-            ("AGENT_RUN_REMOTE_CONTROL_CHECK_SECS", "5"),
-        ]);
-        assert_eq!(
-            Config::load_with_env(&env_cs_small)
-                .unwrap()
-                .remote_control_check_secs,
-            10
-        );
-
-        // Invalid integer falls back to default 60
-        let env_cs_invalid = env_with(&[
-            ("AGENT_RUN_STATE_ROOT", &state_root),
-            ("AGENT_RUN_REMOTE_CONTROL_CHECK_SECS", "abc"),
-        ]);
-        assert_eq!(
-            Config::load_with_env(&env_cs_invalid)
-                .unwrap()
-                .remote_control_check_secs,
-            60
-        );
-
-        // 4. File config resolution
-        let config_file_path = temp_dir.path().join("config.toml");
-        fs::write(
-            &config_file_path,
-            "remote_control_autostart = true\nremote_control_check_secs = 45\n",
-        )
-        .unwrap();
-
-        let env_file = env_with(&[
-            ("AGENT_RUN_CONFIG", config_file_path.to_str().unwrap()),
-            ("AGENT_RUN_STATE_ROOT", &state_root),
-        ]);
-        let cfg_file = Config::load_with_env(&env_file).unwrap();
-        assert!(cfg_file.remote_control_autostart);
-        assert_eq!(cfg_file.remote_control_check_secs, 45);
     }
 
     #[test]

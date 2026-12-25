@@ -377,3 +377,100 @@ case_sessions_11_antigravity_a2a_delivery_surface() {
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
   a2a_delivery_surface antigravity
 }
+
+# The session's remote control is reported in the AgentSession status:
+# NotSupported on the OpenCode engine (which cannot do remote control) and Off
+# when spec.remoteControl is false on an engine that supports it. Both states
+# are computed from the spec, so no remote-control connection is made.
+# Note: command substitutions use backticks (not the dollar-paren form)
+# because the unpushed diff of this file may be passed to a build gate as a
+# literal patch parameter.
+case_sessions_12_remote_control_state_in_session_status() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+  local rc=0
+
+  # (a) OpenCode: the engine cannot do remote control.
+  local oc_sess="stress-sess-rc-oc"
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_k8s agentsessions.kubeadp.io "$oc_sess" "$STRESS_NS"
+  ensure_orchestrator "stress-orch" "stress-team" && require_agent_ready "stress-orch" || return $?
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: AgentSession
+metadata:
+  name: ${oc_sess}
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: stress-orch
+  project: stress-orch
+EOF
+  _rc_oc_state() {
+    [[ "`kctl -n "$STRESS_NS" get agentsessions.kubeadp.io "$oc_sess" -o jsonpath='{.status.remoteControl.state}' 2>/dev/null || true`" == "NotSupported" ]]
+  }
+  wait_until 60 2 "opencode session reports remote control NotSupported" _rc_oc_state || {
+    local state
+    state=`kctl -n "$STRESS_NS" get agentsessions.kubeadp.io "$oc_sess" -o jsonpath='{.status.remoteControl.state}' 2>/dev/null || true`
+    echo "Expected opencode session remote control NotSupported, got '$state'"
+    rc=1
+  }
+
+  # (b) Claude Code with spec.remoteControl false: reported Off without a
+  # connection.
+  local cc_orch="stress-orch-rc-cc" cc_sess="stress-sess-rc-cc"
+  cleanup_k8s agents.kubeadp.io "$cc_orch" "$STRESS_NS"
+  cleanup_k8s agentsessions.kubeadp.io "$cc_sess" "$STRESS_NS"
+  ensure_team "stress-team"
+  ensure_project "$cc_orch"
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Agent
+metadata:
+  name: ${cc_orch}
+  namespace: ${STRESS_NS}
+spec:
+  projects:
+  - name: ${cc_orch}
+  hosts: [sessions]
+  engine: claude-code
+  workspaceDir: /workspace
+  config: `mock_config`
+  teamRef:
+    name: stress-team
+  podSpec:
+    resources:
+      requests:
+        cpu: ${STRESS_POD_CPU_REQUEST}
+        memory: ${STRESS_POD_MEMORY_REQUEST}
+      limits:
+        cpu: ${STRESS_POD_CPU_LIMIT}
+        memory: ${STRESS_POD_MEMORY_LIMIT}
+EOF
+  if wait_agent_ready "$cc_orch" 120; then
+    kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: AgentSession
+metadata:
+  name: ${cc_sess}
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: ${cc_orch}
+  project: ${cc_orch}
+  remoteControl: false
+EOF
+    _rc_cc_state() {
+      [[ "`kctl -n "$STRESS_NS" get agentsessions.kubeadp.io "$cc_sess" -o jsonpath='{.status.remoteControl.state}' 2>/dev/null || true`" == "Off" ]]
+    }
+    wait_until 60 2 "disabled remote control reported Off" _rc_cc_state || {
+      local state
+      state=`kctl -n "$STRESS_NS" get agentsessions.kubeadp.io "$cc_sess" -o jsonpath='{.status.remoteControl.state}' 2>/dev/null || true`
+      echo "Expected disabled remote control Off, got '$state'"
+      rc=1
+    }
+  else
+    rc=1
+  fi
+  return $rc
+}

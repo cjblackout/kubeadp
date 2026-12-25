@@ -48,28 +48,6 @@ use std::path::{Path, PathBuf};
 /// the capability tables carry).
 pub const ANTIGRAVITY_ENGINE_ID: &str = "antigravity";
 
-/// Maps a `core::commands` result into the engine error type, preserving the
-/// typed status of refusals. The core classifies permission/safety-gate
-/// refusals as `AgentRunError` with `ErrorKind::Forbidden` (e.g.
-/// `remote_control_disabled` when `AGENT_RUN_REMOTE_CONTROL` is unset); those
-/// must survive the engine boundary as [`EngineError::Forbidden`] so the HTTP
-/// layer answers 403 instead of collapsing to a 500. Everything else is an
-/// `Internal` engine error.
-fn map_core_error(e: anyhow::Error) -> EngineError {
-    if let Some(typed) = e
-        .chain()
-        .find_map(|cause| cause.downcast_ref::<crate::core::error::AgentRunError>())
-    {
-        if typed.kind == crate::core::error::ErrorKind::Forbidden {
-            return EngineError::Forbidden {
-                code: typed.code.to_string(),
-                message: typed.message.clone(),
-            };
-        }
-    }
-    EngineError::Internal(e.to_string())
-}
-
 /// The antigravity job engine: a thin wrapper over the existing antigravity job driver.
 pub struct AntigravityEngine {
     config: Arc<Config>,
@@ -991,6 +969,26 @@ impl Engine for AntigravityEngine {
         true
     }
 
+    fn supports_remote_control(&self) -> bool {
+        true
+    }
+
+    fn new_remote_control_observer(
+        &self,
+        session: &crate::orchestrate::config::SessionConfig,
+        _pid: i32,
+    ) -> Option<Box<dyn crate::engine::RemoteControlObserver>> {
+        if session.remote_control.unwrap_or(true) {
+            Some(Box::new(AntigravityRemoteControlObserver {
+                detector: crate::orchestrate::remote_control::RemoteControlDetector::new(
+                    session.remote_name.clone(),
+                ),
+            }))
+        } else {
+            None
+        }
+    }
+
     async fn compact(
         &self,
         run: &Run,
@@ -1129,7 +1127,8 @@ impl Engine for AntigravityEngine {
                 "--add-dir".to_string(),
                 session.workdir.to_string_lossy().to_string(),
             ];
-            if self.config.remote_control {
+            // Per-session remote control (on by default; `false` opts out).
+            if session.remote_control.unwrap_or(true) {
                 a.push("--remote-control".to_string());
             }
             match (resume, resume_conv_id) {
@@ -1210,10 +1209,6 @@ impl Engine for AntigravityEngine {
     ) -> Result<Vec<(String, String)>, EngineError> {
         crate::core::commands::models::list_antigravity_models(config)
             .map_err(|e| EngineError::Internal(e.to_string()))
-    }
-
-    fn supports_remote_control(&self) -> bool {
-        true
     }
 
     fn supports_auth(&self) -> bool {
@@ -1390,27 +1385,6 @@ impl Engine for AntigravityEngine {
         );
         crate::core::commands::models::invalidate_antigravity_models_cache();
         Ok(())
-    }
-
-    fn remote_control_enable(
-        &self,
-        config: &Config,
-    ) -> Result<crate::core::output::CommandOutput, EngineError> {
-        crate::core::commands::remote_control::enable(config).map_err(map_core_error)
-    }
-
-    fn remote_control_disable(
-        &self,
-        config: &Config,
-    ) -> Result<crate::core::output::CommandOutput, EngineError> {
-        crate::core::commands::remote_control::disable(config).map_err(map_core_error)
-    }
-
-    fn remote_control_status(
-        &self,
-        config: &Config,
-    ) -> Result<crate::core::output::CommandOutput, EngineError> {
-        crate::core::commands::remote_control::status(config).map_err(map_core_error)
     }
 
     fn refresh_quota(
@@ -1767,6 +1741,54 @@ pub(crate) fn write_antigravity_api_key(
 
 pub(crate) fn delete_antigravity_api_key(home: &std::path::Path) -> anyhow::Result<bool> {
     crate::core::auth::remove_secret_file(&antigravity_api_key_path(home))
+}
+
+/// The Antigravity remote-control observer: reads the engine's own banner
+/// lines from the session's terminal output (the Antigravity engine reports
+/// its remote control in the PTY).
+pub(crate) struct AntigravityRemoteControlObserver {
+    detector: crate::orchestrate::remote_control::RemoteControlDetector,
+}
+
+impl crate::engine::RemoteControlObserver for AntigravityRemoteControlObserver {
+    fn feed(
+        &mut self,
+        chunk: &[u8],
+    ) -> Option<crate::orchestrate::remote_control::SessionRemoteControlStatus> {
+        self.detector.feed(chunk)
+    }
+
+    fn poll(
+        &mut self,
+        _switch_active: bool,
+    ) -> Option<crate::orchestrate::remote_control::SessionRemoteControlStatus> {
+        // Antigravity reports in the terminal; there is no file to poll.
+        None
+    }
+
+    fn set_screen_size(&mut self, rows: u16, cols: u16) {
+        self.detector.resize(rows, cols);
+    }
+
+    fn current(&self) -> crate::orchestrate::remote_control::SessionRemoteControlStatus {
+        self.detector.current()
+    }
+
+    fn url(&self) -> Option<&str> {
+        self.detector.url()
+    }
+
+    fn switch_command(&self, target_on: bool) -> Option<String> {
+        Some(if target_on {
+            "/remote-control on".to_string()
+        } else {
+            "/remote-control off".to_string()
+        })
+    }
+
+    fn redact(&self, line: &str) -> String {
+        self.detector.redact(line)
+    }
 }
 
 /// The compaction environment for an Antigravity launch, from the live
@@ -2759,6 +2781,8 @@ some non-json noise line
             sandbox: true,
             grants: None,
             access: false,
+            remote_control: None,
+            remote_name: None,
             base_backoff_secs: 2.0,
             max_backoff_secs: 60.0,
             healthy_run_secs: 30.0,
@@ -3043,6 +3067,8 @@ exit 99
             sandbox: false,
             grants: None,
             access: false,
+            remote_control: None,
+            remote_name: None,
             base_backoff_secs: 2.0,
             max_backoff_secs: 60.0,
             healthy_run_secs: 30.0,
@@ -3072,7 +3098,6 @@ exit 99
 
         let cfg = Config {
             antigravity_path: mock_bin.clone(),
-            remote_control: true,
             ..Default::default()
         };
         let engine = AntigravityEngine::new(Arc::new(cfg));
@@ -3083,6 +3108,7 @@ exit 99
         assert!(reason.is_some());
 
         let mut sess_a = test_session_def_with_binary(mock_bin.clone(), workdir_a.clone());
+        sess_a.remote_control = Some(true);
         sess_a
             .env
             .insert("HOME".to_string(), home.to_string_lossy().to_string());
@@ -3228,65 +3254,6 @@ exit 99
         assert!(output_contains_antigravity_resume_not_found(
             "Conversation abc-123 not found, ignoring --conversation flag"
         ));
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn antigravity_remote_control_autostart_and_stable_name_over_two_restarts() {
-        let _lock = crate::test_env_lock();
-        let tmp = tempdir().unwrap();
-        let mock_state = tmp.path().join("mock-state");
-        let mock_bin = write_strict_mock_antigravity_cli(tmp.path(), &mock_state);
-
-        // Autostart off vs on gate checks.
-        assert_eq!(
-            crate::worker::supervisor::should_start_supervisor(true, false, Some("antigravity")),
-            (false, None)
-        );
-        assert_eq!(
-            crate::worker::supervisor::should_start_supervisor(true, true, Some("antigravity")),
-            (true, None)
-        );
-
-        let cfg = Config {
-            antigravity_path: mock_bin,
-            remote_control: true,
-            remote_control_autostart: true,
-            remote_control_name: Some("orch-agent".to_string()),
-            ..Default::default()
-        };
-
-        // Start 1, stop, Start 2 (simulating two restarts) -> static name "orch-agent-ops".
-        let first = crate::core::commands::remote_control::enable_with_session(&cfg, Some("ops"))
-            .expect("first remote-control enable");
-        assert_eq!(
-            first.data.get("instance_name").and_then(|v| v.as_str()),
-            Some("orch-agent-ops")
-        );
-
-        crate::core::commands::remote_control::disable(&cfg).expect("disable before restart 1");
-        let second = crate::core::commands::remote_control::enable_with_session(&cfg, Some("ops"))
-            .expect("second remote-control enable");
-        assert_eq!(
-            second.data.get("instance_name").and_then(|v| v.as_str()),
-            Some("orch-agent-ops")
-        );
-
-        crate::core::commands::remote_control::disable(&cfg).expect("disable before restart 2");
-        let third = crate::core::commands::remote_control::enable_with_session(&cfg, Some("ops"))
-            .expect("third remote-control enable");
-        assert_eq!(
-            third.data.get("instance_name").and_then(|v| v.as_str()),
-            Some("orch-agent-ops")
-        );
-
-        let start_log = fs::read_to_string(mock_state.join("rc_start_log")).unwrap();
-        let names: Vec<&str> = start_log.lines().collect();
-        assert_eq!(
-            names,
-            vec!["orch-agent-ops", "orch-agent-ops", "orch-agent-ops"],
-            "daemon name must remain static across restarts"
-        );
     }
 
     /// An antigravity job on a worker whose default engine is NOT antigravity

@@ -149,9 +149,11 @@ QUOTA_MARKERS = [
 
 # ---------------------------------------------------------------------------
 # J5/J6 engine capability matrix.
-# Flags mirror src/kubeadp-agent/src/engine/mod.rs: only antigravity supports native
-# auth and remote control. The model list is per engine and never falls back
-# across engines (server/mod.rs models_cmd: "never a cross-engine fallback").
+# Flags mirror src/kubeadp-agent/src/engine/mod.rs: every engine has a native
+# login (supports_auth). The worker's old remote-control daemon routes are
+# gone (404); remote control is per-session, reported in the AgentSession
+# status. The model list is per engine and never falls back across engines
+# (server/mod.rs models_cmd: "never a cross-engine fallback").
 # ---------------------------------------------------------------------------
 ENGINE_MODELS = {
     "antigravity": [("mock-model-a", "Mock Model A"), ("mock-model-b", "Mock Model B")],
@@ -161,12 +163,11 @@ ENGINE_MODELS = {
 }
 # Every engine has a native login (antigravity OAuth flow, claude `auth login`, opencode
 # `auth login` device flow) -- the worker's auth surfaces are engine-native, not
-# an antigravity-only fallback (KA-123). remote_control mirrors the product's per-engine
-# native endpoint.
+# an antigravity-only fallback (KA-123).
 ENGINE_SUPPORTS = {
-    "antigravity": {"auth": True, "remote_control": True},
-    "claude-code": {"auth": True, "remote_control": True},
-    "opencode": {"auth": True, "remote_control": True},
+    "antigravity": {"auth": True},
+    "claude-code": {"auth": True},
+    "opencode": {"auth": True},
 }
 
 
@@ -1545,7 +1546,7 @@ class FakeREST(RESTMixin):
         m = re.match(
             r"^/api/v1/namespaces/[^/]+/agents/([^/]+)/worker/"
             r"(models|auth/status|auth/start|auth/code|auth/cancel|quota|quota/refresh"
-            r"|info|capabilities|remote-control/status|remote-control/enable|remote-control/disable)$",
+            r"|info|capabilities)$",
             path)
         if m:
             agent, sub = m.group(1), m.group(2)
@@ -1559,9 +1560,6 @@ class FakeREST(RESTMixin):
                 "quota/refresh": self._w_quota_refresh,
                 "info": self._w_info,
                 "capabilities": self._w_capabilities,
-                "remote-control/status": self._w_rc_status,
-                "remote-control/enable": self._w_rc_enable,
-                "remote-control/disable": self._w_rc_disable,
             }[sub]
             return handler(agent, body, params)
         m = re.match(r"^/api/v1/namespaces/[^/]+/agents/([^/]+)/quota/refresh$", path)
@@ -1676,8 +1674,7 @@ class FakeREST(RESTMixin):
     # -- agent-worker proxy routes (J6: the worker's own surfaces) --------
     # The controller proxies these to the agent's worker; the engine is the
     # agent's spec.engine (never another agent's, never a cross-engine
-    # fallback -- server/mod.rs models_cmd / check_auth_supported /
-    # check_remote_control_supported).
+    # fallback -- server/mod.rs models_cmd / check_auth_supported).
     def _r_session(self, method: str, path: str, body: Optional[Any],
                    params: Dict[str, str]) -> Tuple[int, Dict[str, str], bytes]:
         """J7 AgentSession routes -> runner/fake_j7.FakeSessionBackend. The
@@ -1914,29 +1911,11 @@ class FakeREST(RESTMixin):
         sup = ENGINE_SUPPORTS.get(engine, {})
         return self._ok({"capabilities": [
             {"engine": engine,
-             "endpoints": {"auth": sup.get("auth", False),
-                           "remote_control": sup.get("remote_control", False)}}],
+             "endpoints": {"auth": sup.get("auth", False)}}],
                          "engines": [engine],
                          "defaults": {"model": ENGINE_MODELS.get(engine, [["default", "Default"]])[0][0]},
                          "features": []})
 
-    def _w_rc_status(self, agent, body, params):
-        engine = self._agent_engine(agent)
-        if not ENGINE_SUPPORTS.get(engine, {}).get("remote_control"):
-            return self._w_unsupported("remote control", engine)
-        return self._ok({"enabled": False, "suppressed": False, "status": "off"})
-
-    def _w_rc_enable(self, agent, body, params):
-        engine = self._agent_engine(agent)
-        if not ENGINE_SUPPORTS.get(engine, {}).get("remote_control"):
-            return self._w_unsupported("remote control", engine)
-        return self._ok({"status": "enabled"})
-
-    def _w_rc_disable(self, agent, body, params):
-        engine = self._agent_engine(agent)
-        if not ENGINE_SUPPORTS.get(engine, {}).get("remote_control"):
-            return self._w_unsupported("remote control", engine)
-        return self._ok({"status": "disabled"})
 
     # -- GET subresources (J1) --------------------------------------------
     def _r_get_job_log(self, job, name, body, params):

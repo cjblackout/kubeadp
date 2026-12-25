@@ -99,9 +99,7 @@ func writeEngineUnsupported(w http.ResponseWriter, surface, engine string) {
 // surface identified by `surface`. The auth surface (NATIVE login) is served
 // by antigravity (its own OAuth flow), opencode (`opencode auth login` device-code
 // flow) and claude (`claude auth login` PTY flow): the worker proxies it and
-// the engine's own login facility answers. Remote control is NOT gated here:
-// every engine dispatches it natively through the worker's Engine trait, so
-// the operator proxies the request and lets the worker answer.
+// the engine's own login facility answers.
 func engineSurfaceSupported(agent *kubeadpv1alpha1.Agent, surface string) bool {
 	if agent == nil || agent.Spec.Engine == nil {
 		return true
@@ -116,8 +114,6 @@ func engineSurfaceSupported(agent *kubeadpv1alpha1.Agent, surface string) bool {
 		default:
 			return false
 		}
-	case "remote-control":
-		return *agent.Spec.Engine == kubeadpv1alpha1.AgentEngineAntigravity
 	default:
 		return true
 	}
@@ -702,64 +698,6 @@ func (h *AgentWorkerHandler) AuthDeleteCredentials(w http.ResponseWriter, r *htt
 		return
 	}
 	writeJSON(w, http.StatusOK, res)
-}
-
-// RemoteControlStatus handles GET .../agents/{name}/worker/remote-control/status
-func (h *AgentWorkerHandler) RemoteControlStatus(w http.ResponseWriter, r *http.Request) {
-	ns := chi.URLParam(r, "namespace")
-	name := chi.URLParam(r, "name")
-
-	client, _, err := h.resolveAgentClient(r.Context(), ns, name)
-	if err != nil {
-		writeResolveError(w, err)
-		return
-	}
-
-	st, err := client.RemoteControlStatus(r.Context())
-	if err != nil {
-		writeWorkerError(w, err)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, st)
-}
-
-// RemoteControlEnable handles POST .../agents/{name}/worker/remote-control/enable
-func (h *AgentWorkerHandler) RemoteControlEnable(w http.ResponseWriter, r *http.Request) {
-	ns := chi.URLParam(r, "namespace")
-	name := chi.URLParam(r, "name")
-
-	client, _, err := h.resolveAgentClient(r.Context(), ns, name)
-	if err != nil {
-		writeResolveError(w, err)
-		return
-	}
-
-	if err := client.RemoteControlEnable(r.Context()); err != nil {
-		writeWorkerError(w, err)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, map[string]string{"status": "enabled"})
-}
-
-// RemoteControlDisable handles POST .../agents/{name}/worker/remote-control/disable
-func (h *AgentWorkerHandler) RemoteControlDisable(w http.ResponseWriter, r *http.Request) {
-	ns := chi.URLParam(r, "namespace")
-	name := chi.URLParam(r, "name")
-
-	client, _, err := h.resolveAgentClient(r.Context(), ns, name)
-	if err != nil {
-		writeResolveError(w, err)
-		return
-	}
-
-	if err := client.RemoteControlDisable(r.Context()); err != nil {
-		writeWorkerError(w, err)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, map[string]string{"status": "disabled"})
 }
 
 // GC handles POST .../agents/{name}/worker/gc

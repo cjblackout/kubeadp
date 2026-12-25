@@ -732,6 +732,22 @@ impl Engine for ClaudeCodeEngine {
         true
     }
 
+    fn supports_remote_control(&self) -> bool {
+        true
+    }
+
+    fn new_remote_control_observer(
+        &self,
+        session: &crate::orchestrate::config::SessionConfig,
+        _pid: i32,
+    ) -> Option<Box<dyn crate::engine::RemoteControlObserver>> {
+        if session.remote_control.unwrap_or(true) {
+            Some(Box::new(ClaudeRemoteControlObserver::new(session)))
+        } else {
+            None
+        }
+    }
+
     fn job_command(
         &self,
         job: &JobMetadata,
@@ -820,11 +836,50 @@ impl Engine for ClaudeCodeEngine {
         resume: ResumeMode,
     ) -> Result<LaunchPlan, EngineError> {
         let is_resume = matches!(resume, ResumeMode::Resume);
+        // Per-session remote control (on by default; `false` opts out). Claude
+        // Code honours the wished name and adds the option itself; the
+        // controller renders remote_control/remote_name rather than baking the
+        // option into the args.
+        let remote_control = session.remote_control.unwrap_or(true);
         let mut args: Vec<String> = Vec::new();
         let mut session_arg_inserted = false;
+        let mut has_remote_control = false;
 
-        for arg in &session.claude_args {
-            args.push(arg.clone());
+        let claude_args = &session.claude_args;
+        let mut i = 0;
+        while i < claude_args.len() {
+            let arg = claude_args[i].as_str();
+            if let Some(value) = arg.strip_prefix("--remote-control=") {
+                // Inline form `--remote-control=<name>`: kept only when remote
+                // control is enabled.
+                has_remote_control = true;
+                if remote_control {
+                    args.push(format!("--remote-control={value}"));
+                }
+                i += 1;
+                continue;
+            }
+            if arg == "--remote-control" {
+                // Bare flag; the following token is its value unless it is
+                // another flag. A user-supplied form is kept as-is (dedup).
+                has_remote_control = true;
+                if !remote_control {
+                    // Opted out: drop the flag and its separate value.
+                    if i + 1 < claude_args.len() && !claude_args[i + 1].starts_with('-') {
+                        i += 1;
+                    }
+                    i += 1;
+                    continue;
+                }
+                args.push(arg.to_string());
+                if i + 1 < claude_args.len() && !claude_args[i + 1].starts_with('-') {
+                    i += 1;
+                    args.push(claude_args[i].clone());
+                }
+                i += 1;
+                continue;
+            }
+            args.push(arg.to_string());
             if arg == "--dangerously-skip-permissions" && !session_arg_inserted {
                 if is_resume {
                     args.push("--resume".to_string());
@@ -835,6 +890,7 @@ impl Engine for ClaudeCodeEngine {
                 }
                 session_arg_inserted = true;
             }
+            i += 1;
         }
 
         if !session_arg_inserted {
@@ -844,6 +900,16 @@ impl Engine for ClaudeCodeEngine {
             } else {
                 args.push("--session-id".to_string());
                 args.push(session.session_id.clone());
+            }
+        }
+
+        // Add the remote-control option when enabled and not already present.
+        if remote_control && !has_remote_control {
+            args.push("--remote-control".to_string());
+            if let Some(name) = session.remote_name.as_deref() {
+                if !name.is_empty() {
+                    args.push(name.to_string());
+                }
             }
         }
 
@@ -987,10 +1053,6 @@ impl Engine for ClaudeCodeEngine {
             }
         }
         Ok(out)
-    }
-
-    fn supports_remote_control(&self) -> bool {
-        true
     }
 
     fn supports_auth(&self) -> bool {
@@ -1424,31 +1486,6 @@ impl Engine for ClaudeCodeEngine {
             }
             None => Err(no_flow()),
         }
-    }
-
-    fn remote_control_enable(
-        &self,
-        config: &crate::core::config::Config,
-    ) -> Result<crate::core::output::CommandOutput, EngineError> {
-        let program = self.configured_program(config);
-        let pid_path = config.state_root.join("remote-control-claude.pid");
-        crate::engine::spawn_remote_control_daemon(&program, &["remote-control"], &pid_path)
-    }
-
-    fn remote_control_disable(
-        &self,
-        config: &crate::core::config::Config,
-    ) -> Result<crate::core::output::CommandOutput, EngineError> {
-        let pid_path = config.state_root.join("remote-control-claude.pid");
-        crate::engine::stop_remote_control_daemon(&pid_path)
-    }
-
-    fn remote_control_status(
-        &self,
-        config: &crate::core::config::Config,
-    ) -> Result<crate::core::output::CommandOutput, EngineError> {
-        let pid_path = config.state_root.join("remote-control-claude.pid");
-        crate::engine::status_remote_control_daemon(&pid_path)
     }
 
     fn refresh_quota(
@@ -2425,11 +2462,733 @@ fn session_name_from_workdir(workdir: &std::path::Path) -> String {
     run_id_from_workdir(workdir)
 }
 
+/// The Claude Code remote-control observer. Claude Code does not report its
+/// remote control in the terminal: an interactive session with remote control
+/// writes a state file `$CLAUDE_CONFIG_DIR/sessions/<pid>.json` (the config
+/// dir falls back to `~/.claude`) with `pid`, `sessionId`, `status`
+/// (`busy` or `idle`), `bridgeSessionId` (present while remote control is
+/// connected), `name` and `updatedAt`, and a `bridge_status` line in the
+/// transcript. The observer reads that file (the pid of the child or of its
+/// descendant) and the transcript, never the terminal.
+pub(crate) struct ClaudeRemoteControlObserver {
+    config_dir: std::path::PathBuf,
+    transcript: std::path::PathBuf,
+    conversation_id: String,
+    started: std::time::SystemTime,
+    state: String,
+    url: Option<String>,
+    name: Option<String>,
+    message: Option<String>,
+    turn_status: Option<String>,
+    ever_connected: bool,
+    last_poll: std::time::Instant,
+    first_poll: Option<std::time::Instant>,
+}
+
+impl ClaudeRemoteControlObserver {
+    fn new(session: &crate::orchestrate::config::SessionConfig) -> Self {
+        // The transcript is exactly where the engine writes it: the same
+        // resolution the engine's `session_file` uses. `resolve_session_file`
+        // reads only the session and the ambient HOME, so a default config
+        // resolves it identically to the supervisor's own.
+        let transcript =
+            crate::orchestrate::config::SupervisorConfig::default().resolve_session_file(session);
+        // The state-file directory is the engine's `.claude` directory as the
+        // session sees it (its CLAUDE_CONFIG_DIR, else its HOME/.claude) -- not
+        // the daemon's ambient CLAUDE_CONFIG_DIR.
+        let home = session
+            .env
+            .get("HOME")
+            .map(std::path::PathBuf::from)
+            .or_else(|| std::env::var("HOME").ok().map(std::path::PathBuf::from))
+            .unwrap_or_else(|| std::path::PathBuf::from("/root"));
+        let config_dir = session
+            .env
+            .get("CLAUDE_CONFIG_DIR")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| home.join(".claude"));
+        Self {
+            config_dir,
+            transcript,
+            conversation_id: session.session_id.clone(),
+            // File times come from the coarse kernel clock, which runs up to
+            // one tick (10 ms) behind: a file written right after this line
+            // may carry a time before it.
+            started: std::time::SystemTime::now() - std::time::Duration::from_millis(20),
+            state: crate::orchestrate::remote_control::STATE_PENDING.to_string(),
+            url: None,
+            // The name of the connection as shown by the operator; the
+            // state file's own `name` replaces it when present.
+            name: session.remote_name.clone(),
+            message: None,
+            turn_status: None,
+            ever_connected: false,
+            last_poll: std::time::Instant::now() - std::time::Duration::from_secs(1),
+            first_poll: None,
+        }
+    }
+
+    /// The state file of this session, if any is readable: the file whose
+    /// `sessionId` is the session's own conversation id, written after this
+    /// process started (a leftover of an earlier run must not count); of
+    /// several, the newest. The file name's number is the engine's pid inside
+    /// its sandbox and is never matched against.
+    fn read_sessions_file(&self) -> Option<serde_json::Value> {
+        let dir = self.config_dir.join("sessions");
+        let mut best: Option<(std::time::SystemTime, serde_json::Value)> = None;
+        for e in std::fs::read_dir(&dir).ok()?.flatten() {
+            let s = e.file_name().to_string_lossy().to_string();
+            if !s.ends_with(".json") {
+                // A non-state file (a lock, a partial write): skip it and keep
+                // scanning, do not abandon the whole directory.
+                continue;
+            }
+            let Ok(b) = std::fs::read(e.path()) else {
+                continue;
+            };
+            let Ok(v) = serde_json::from_slice::<serde_json::Value>(&b) else {
+                continue;
+            };
+            let is_ours =
+                v.get("sessionId").and_then(|s| s.as_str()) == Some(self.conversation_id.as_str());
+            if !is_ours {
+                continue;
+            }
+            let Ok(modified) = e.metadata().and_then(|m| m.modified()) else {
+                continue;
+            };
+            if modified <= self.started {
+                // Left over from an earlier run of this session.
+                continue;
+            }
+            if best.as_ref().is_none_or(|(t, _)| modified > *t) {
+                best = Some((modified, v));
+            }
+        }
+        best.map(|(_, v)| v)
+    }
+
+    /// The URL of the last `bridge_status` line in the transcript.
+    fn transcript_link(&self) -> Option<String> {
+        use std::io::{Read, Seek, SeekFrom};
+        let mut f = std::fs::File::open(&self.transcript).ok()?;
+        let len = f.metadata().ok()?.len();
+        let start = len.saturating_sub(64 * 1024);
+        let mut buf = vec![0u8; (len - start) as usize];
+        f.seek(SeekFrom::Start(start)).ok()?;
+        f.read_exact(&mut buf).ok()?;
+        let text = String::from_utf8_lossy(&buf);
+        let mut url = None;
+        // The first line may be partial (the read starts mid-file); skip it
+        // only when the window is truncated, so a short transcript still
+        // yields its link.
+        let mut lines = text.lines();
+        if start > 0 {
+            lines.next();
+        }
+        for line in lines {
+            if line.contains("\"bridge_status\"") {
+                if let Ok(v) = serde_json::from_str::<serde_json::Value>(line) {
+                    if let Some(u) = v.get("url").and_then(|u| u.as_str()) {
+                        url = Some(u.to_string());
+                    }
+                }
+            }
+        }
+        url
+    }
+
+    /// Re-read the state file and the transcript; `true` when the observed
+    /// status changed.
+    fn refresh(&mut self) -> bool {
+        use crate::orchestrate::remote_control::STATE_ON;
+        let before = (
+            self.state.clone(),
+            self.url.clone(),
+            self.name.clone(),
+            self.message.clone(),
+        );
+        let link = self.transcript_link();
+        match self.read_sessions_file() {
+            Some(v) => {
+                self.turn_status = v
+                    .get("status")
+                    .and_then(|s| s.as_str())
+                    .map(|s| s.to_string());
+                let bridge = v
+                    .get("bridgeSessionId")
+                    .and_then(|s| s.as_str())
+                    .filter(|s| !s.is_empty());
+                if bridge.is_some() {
+                    self.state = STATE_ON.to_string();
+                    self.ever_connected = true;
+                    self.message = None;
+                    if let Some(n) = v
+                        .get("name")
+                        .and_then(|s| s.as_str())
+                        .map(|s| s.to_string())
+                    {
+                        self.name = Some(n);
+                    }
+                } else {
+                    self.set_no_bridge_state();
+                }
+                self.url = link;
+            }
+            None => {
+                self.turn_status = None;
+                self.set_no_bridge_state();
+            }
+        }
+        self.state != before.0
+            || self.url != before.1
+            || self.name != before.2
+            || self.message != before.3
+    }
+
+    /// The state when there is no active bridge: Off only if this process was
+    /// connected once; otherwise Pending until the first-connection timeout,
+    /// then Unavailable. A file without a bridge right after the start is the
+    /// engine still connecting, so it must not be reported as Off.
+    fn set_no_bridge_state(&mut self) {
+        use crate::orchestrate::remote_control::{STATE_OFF, STATE_PENDING, STATE_UNAVAILABLE};
+        if self.ever_connected {
+            self.state = STATE_OFF.to_string();
+            self.message = None;
+        } else if self
+            .first_poll
+            .map(|fp| fp.elapsed() >= std::time::Duration::from_secs(60))
+            .unwrap_or(false)
+        {
+            self.state = STATE_UNAVAILABLE.to_string();
+            self.message = Some("Claude Code did not connect".to_string());
+        } else {
+            self.state = STATE_PENDING.to_string();
+            self.message = None;
+        }
+    }
+}
+
+impl crate::engine::RemoteControlObserver for ClaudeRemoteControlObserver {
+    fn feed(
+        &mut self,
+        _chunk: &[u8],
+    ) -> Option<crate::orchestrate::remote_control::SessionRemoteControlStatus> {
+        // Claude Code does not report remote control in the terminal.
+        None
+    }
+
+    fn poll(
+        &mut self,
+        switch_active: bool,
+    ) -> Option<crate::orchestrate::remote_control::SessionRemoteControlStatus> {
+        let now = std::time::Instant::now();
+        // Read at most once per second while it matters (the state is not
+        // settled, or a switch is in progress), otherwise every 10 s.
+        let matters =
+            self.state == crate::orchestrate::remote_control::STATE_PENDING || switch_active;
+        let interval = if matters {
+            std::time::Duration::from_secs(1)
+        } else {
+            std::time::Duration::from_secs(10)
+        };
+        if now < self.last_poll + interval {
+            return None;
+        }
+        self.last_poll = now;
+        if self.first_poll.is_none() {
+            self.first_poll = Some(now);
+        }
+        let changed = self.refresh();
+        changed.then(|| self.current())
+    }
+
+    fn current(&self) -> crate::orchestrate::remote_control::SessionRemoteControlStatus {
+        crate::orchestrate::remote_control::SessionRemoteControlStatus {
+            state: self.state.clone(),
+            name: self.name.clone(),
+            url: self.url.clone(),
+            message: self.message.clone(),
+        }
+    }
+
+    fn url(&self) -> Option<&str> {
+        self.url.as_deref()
+    }
+
+    fn switch_command(&self, target_on: bool) -> Option<String> {
+        // `/remote-control` connects (when the connection is already active it
+        // opens the dialog). There is no "off" command: switching off is the
+        // restart of the engine process without the option, so the off target
+        // has no command and is reported as `None`.
+        target_on.then(|| "/remote-control".to_string())
+    }
+
+    fn turn_busy(&self) -> Option<bool> {
+        match self.turn_status.as_deref() {
+            Some("busy") => Some(true),
+            Some("idle") => Some(false),
+            _ => None,
+        }
+    }
+
+    fn refresh_now(
+        &mut self,
+    ) -> Option<crate::orchestrate::remote_control::SessionRemoteControlStatus> {
+        let changed = self.refresh();
+        changed.then(|| self.current())
+    }
+
+    fn redact(&self, line: &str) -> String {
+        match &self.url {
+            Some(u) if !u.is_empty() => line.replace(u.as_str(), "[remote-control-url]"),
+            _ => line.to_string(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::engine::capability::Capability;
+    use crate::engine::RemoteControlObserver;
     use std::path::PathBuf;
+
+    /// A complete, neutral session config for the observer tests; the tests
+    /// override the fields they need (session id, workdir, ...).
+    fn test_session() -> crate::orchestrate::config::SessionConfig {
+        crate::orchestrate::config::SessionConfig {
+            name: String::new(),
+            workdir: PathBuf::new(),
+            session_id: String::new(),
+            claude_code_binary: PathBuf::from("claude"),
+            claude_args: vec![],
+            antigravity_binary: PathBuf::from("antigravity"),
+            env: Default::default(),
+            session_file: None,
+            memory_file: None,
+            instructions_file: None,
+            readiness_poll_secs: 1.0,
+            hang_timeout_secs: 0.0,
+            kill_grace_secs: 1.0,
+            pty_eof_grace_secs: 1.0,
+            kill_wait_secs: 2.0,
+            sandbox: false,
+            grants: None,
+            access: false,
+            remote_control: None,
+            remote_name: None,
+            base_backoff_secs: 1.0,
+            max_backoff_secs: 10.0,
+            healthy_run_secs: 30.0,
+            max_crashes: 3,
+            crash_window_secs: 60.0,
+            prefix_output: false,
+            transcript_path: None,
+            failed_cooldown_secs: 1.0,
+            backoff_window_secs: 60.0,
+            resume_fail_quarantine_after: 3,
+            resume_fail_uptime_secs: 60.0,
+        }
+    }
+
+    /// A non-state file (a lock, a partial write) in the sessions directory
+    /// must not stop the scan: the state file is still found. Regression for
+    /// the `strip_suffix(".json")?` that abandoned the whole directory on the
+    /// first non-`.json` entry.
+    #[test]
+    fn read_sessions_file_skips_files_without_the_json_suffix() {
+        let _g = crate::test_env_lock();
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = dir.path();
+        let sessions = cfg.join(".claude").join("sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+        let saved = std::env::var_os("HOME");
+        std::env::set_var("HOME", cfg);
+        // The observer first, so its start time precedes the state file it
+        // matches by content (the file name's number is never a pid here).
+        let mut session = test_session();
+        session.session_id = "conv-x".to_string();
+        let obs = ClaudeRemoteControlObserver::new(&session);
+        // A non-`.json` file (a lock) must be skipped, not abandon the scan.
+        std::fs::write(sessions.join("0.lock"), "lock\n").unwrap();
+        std::fs::write(
+            sessions.join("4242.json"),
+            r#"{"pid":4242,"sessionId":"conv-x","status":"idle","bridgeSessionId":"bridge-x"}"#,
+        )
+        .unwrap();
+        let v = obs
+            .read_sessions_file()
+            .expect("the state file must be found despite the non-json file");
+        assert_eq!(
+            v.get("bridgeSessionId").and_then(|b| b.as_str()),
+            Some("bridge-x")
+        );
+        match saved {
+            Some(v) => std::env::set_var("HOME", v),
+            None => std::env::remove_var("HOME"),
+        }
+    }
+
+    /// A state file left by an earlier run of the same session (written before
+    /// this process started) must not be reported, even when the `sessionId`
+    /// matches: only a file written after the start counts.
+    #[test]
+    fn read_sessions_file_ignores_a_leftover_of_an_earlier_run() {
+        let _g = crate::test_env_lock();
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = dir.path();
+        let sessions = cfg.join(".claude").join("sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+        let saved = std::env::var_os("HOME");
+        std::env::set_var("HOME", cfg);
+        // Written before the observer starts: an earlier run's leftover.
+        std::fs::write(
+            sessions.join("100.json"),
+            r#"{"pid":100,"sessionId":"conv-y","status":"idle","bridgeSessionId":"old"}"#,
+        )
+        .unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        let mut session = test_session();
+        session.session_id = "conv-y".to_string();
+        let obs = ClaudeRemoteControlObserver::new(&session);
+        assert!(
+            obs.read_sessions_file().is_none(),
+            "a leftover of an earlier run must not be reported"
+        );
+        match saved {
+            Some(v) => std::env::set_var("HOME", v),
+            None => std::env::remove_var("HOME"),
+        }
+    }
+
+    /// Of several live state files of the same session (all written after the
+    /// start), the one with the newest modification time is the one in use.
+    #[test]
+    fn read_sessions_file_prefers_the_newest_matching_file() {
+        let _g = crate::test_env_lock();
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = dir.path();
+        let sessions = cfg.join(".claude").join("sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+        let saved = std::env::var_os("HOME");
+        std::env::set_var("HOME", cfg);
+        let mut session = test_session();
+        session.session_id = "conv-z".to_string();
+        let obs = ClaudeRemoteControlObserver::new(&session);
+        std::fs::write(
+            sessions.join("1.json"),
+            r#"{"pid":1,"sessionId":"conv-z","status":"idle","bridgeSessionId":"first"}"#,
+        )
+        .unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        std::fs::write(
+            sessions.join("2.json"),
+            r#"{"pid":2,"sessionId":"conv-z","status":"idle","bridgeSessionId":"second"}"#,
+        )
+        .unwrap();
+        let v = obs.read_sessions_file().expect("a matching state file");
+        assert_eq!(
+            v.get("bridgeSessionId").and_then(|b| b.as_str()),
+            Some("second")
+        );
+        match saved {
+            Some(v) => std::env::set_var("HOME", v),
+            None => std::env::remove_var("HOME"),
+        }
+    }
+
+    #[test]
+    fn transcript_link_finds_the_bridge_when_transcript_path_is_unset() {
+        let _g = crate::test_env_lock();
+        let dir = tempfile::tempdir().expect("tempdir");
+        let home = dir.path();
+        let saved = std::env::var_os("HOME");
+        std::env::set_var("HOME", home);
+
+        let mut session = test_session();
+        session.session_id = "conv-t".to_string();
+        session.workdir = home.join("work");
+        std::fs::create_dir_all(&session.workdir).expect("workdir");
+
+        // `transcript_path` is unset: the link must still be found at the
+        // engine's session file, where the engine writes the bridge url.
+        let transcript =
+            crate::orchestrate::config::SupervisorConfig::default().resolve_session_file(&session);
+        std::fs::create_dir_all(transcript.parent().expect("parent")).expect("parent dir");
+        std::fs::write(
+            &transcript,
+            "{\"type\":\"system\",\"subtype\":\"bridge_status\",\"url\":\"https://claude.ai/code/r/xyz987\"}\n",
+        )
+        .expect("transcript");
+
+        let obs = ClaudeRemoteControlObserver::new(&session);
+        assert_eq!(
+            obs.transcript_link(),
+            Some("https://claude.ai/code/r/xyz987".to_string())
+        );
+
+        match saved {
+            Some(v) => std::env::set_var("HOME", v),
+            None => std::env::remove_var("HOME"),
+        }
+    }
+
+    #[test]
+    fn state_file_dir_comes_from_the_session_not_the_daemon_env() {
+        let _g = crate::test_env_lock();
+        let daemon = tempfile::tempdir().expect("daemon cfg");
+        let sess = tempfile::tempdir().expect("session home");
+        let daemon_cfg = daemon.path();
+        let sess_home = sess.path();
+
+        let saved_ccd = std::env::var_os("CLAUDE_CONFIG_DIR");
+        let saved_home = std::env::var_os("HOME");
+        // The daemon's ambient CLAUDE_CONFIG_DIR points the wrong way: the
+        // observer must use the session's directory, not it.
+        std::env::set_var("CLAUDE_CONFIG_DIR", daemon_cfg);
+        std::env::set_var("HOME", sess_home);
+
+        let mut session = test_session();
+        session.session_id = "conv-d".to_string();
+        // The session's own CLAUDE_CONFIG_DIR wins over the daemon's.
+        let sess_cfg = sess_home.join(".claude");
+        session.env.insert(
+            "CLAUDE_CONFIG_DIR".to_string(),
+            sess_cfg.display().to_string(),
+        );
+
+        let sessions = sess_cfg.join("sessions");
+        std::fs::create_dir_all(&sessions).expect("sessions dir");
+
+        let obs = ClaudeRemoteControlObserver::new(&session);
+        std::fs::write(
+            sessions.join("7.json"),
+            r#"{"pid": 7, "sessionId": "conv-d", "status": "idle", "bridgeSessionId": "bridge-d"}"#,
+        )
+        .expect("state file");
+
+        let v = obs.read_sessions_file().expect("state file found");
+        assert_eq!(
+            v.get("bridgeSessionId").and_then(|s| s.as_str()),
+            Some("bridge-d")
+        );
+
+        match saved_ccd {
+            Some(v) => std::env::set_var("CLAUDE_CONFIG_DIR", v),
+            None => std::env::remove_var("CLAUDE_CONFIG_DIR"),
+        }
+        match saved_home {
+            Some(v) => std::env::set_var("HOME", v),
+            None => std::env::remove_var("HOME"),
+        }
+    }
+
+    /// A state file without a bridge right after the start is the engine still
+    /// connecting: it must be reported Pending, not Off.
+    #[test]
+    fn a_file_without_a_bridge_right_after_start_is_pending_not_off() {
+        let _g = crate::test_env_lock();
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = dir.path();
+        let sessions = cfg.join(".claude").join("sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+        let saved = std::env::var_os("HOME");
+        std::env::set_var("HOME", cfg);
+        let mut session = test_session();
+        session.session_id = "conv-p".to_string();
+        let mut obs = ClaudeRemoteControlObserver::new(&session);
+        std::fs::write(
+            sessions.join("11.json"),
+            r#"{"pid":11,"sessionId":"conv-p","status":"idle"}"#,
+        )
+        .unwrap();
+        obs.refresh();
+        assert_eq!(
+            obs.state,
+            crate::orchestrate::remote_control::STATE_PENDING,
+            "the engine is still connecting, so the state is pending"
+        );
+        match saved {
+            Some(v) => std::env::set_var("HOME", v),
+            None => std::env::remove_var("HOME"),
+        }
+    }
+
+    /// A file without a bridge that never connects escalates Pending to
+    /// Unavailable after the first-connection timeout, with the reason.
+    #[test]
+    fn a_file_without_a_bridge_escalates_to_unavailable_after_the_timeout() {
+        let _g = crate::test_env_lock();
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = dir.path();
+        let sessions = cfg.join(".claude").join("sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+        let saved = std::env::var_os("HOME");
+        std::env::set_var("HOME", cfg);
+        let mut session = test_session();
+        session.session_id = "conv-u".to_string();
+        let mut obs = ClaudeRemoteControlObserver::new(&session);
+        std::fs::write(
+            sessions.join("13.json"),
+            r#"{"pid":13,"sessionId":"conv-u","status":"idle"}"#,
+        )
+        .unwrap();
+        // First poll marks the start of the waiting window; rewind it past the
+        // 60 s timeout instead of sleeping.
+        obs.poll(false);
+        obs.first_poll = Some(std::time::Instant::now() - std::time::Duration::from_secs(61));
+        obs.refresh();
+        assert_eq!(
+            obs.state,
+            crate::orchestrate::remote_control::STATE_UNAVAILABLE
+        );
+        assert_eq!(obs.message.as_deref(), Some("Claude Code did not connect"));
+        match saved {
+            Some(v) => std::env::set_var("HOME", v),
+            None => std::env::remove_var("HOME"),
+        }
+    }
+
+    /// Once the process was connected, a dropped bridge is Off (the engine is
+    /// reachable, the connection is not active).
+    #[test]
+    fn a_dropped_bridge_is_off_once_the_process_was_connected() {
+        let _g = crate::test_env_lock();
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = dir.path();
+        let sessions = cfg.join(".claude").join("sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+        let saved = std::env::var_os("HOME");
+        std::env::set_var("HOME", cfg);
+        let mut session = test_session();
+        session.session_id = "conv-o".to_string();
+        let mut obs = ClaudeRemoteControlObserver::new(&session);
+        std::fs::write(
+            sessions.join("12.json"),
+            r#"{"pid":12,"sessionId":"conv-o","status":"idle","bridgeSessionId":"bridge-o"}"#,
+        )
+        .unwrap();
+        obs.refresh();
+        assert_eq!(obs.state, crate::orchestrate::remote_control::STATE_ON);
+        std::fs::write(
+            sessions.join("12.json"),
+            r#"{"pid":12,"sessionId":"conv-o","status":"idle"}"#,
+        )
+        .unwrap();
+        obs.refresh();
+        assert_eq!(
+            obs.state,
+            crate::orchestrate::remote_control::STATE_OFF,
+            "connected once in this process, so a dropped bridge is Off"
+        );
+        match saved {
+            Some(v) => std::env::set_var("HOME", v),
+            None => std::env::remove_var("HOME"),
+        }
+    }
+
+    /// While a live switch is in progress, the state file is re-read every
+    /// second: the turn-end decision that sends the switch command must not
+    /// be made on a report that is seconds old (without a switch the poll
+    /// interval would be ten seconds).
+    #[test]
+    fn poll_reads_the_state_file_every_second_while_a_switch_is_active() {
+        let _g = crate::test_env_lock();
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = dir.path();
+        let sessions = cfg.join(".claude").join("sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+        let saved = std::env::var_os("HOME");
+        std::env::set_var("HOME", cfg);
+        let mut session = test_session();
+        session.session_id = "conv-s".to_string();
+        let mut obs = ClaudeRemoteControlObserver::new(&session);
+        std::fs::write(
+            sessions.join("21.json"),
+            r#"{"pid":21,"sessionId":"conv-s","status":"idle","bridgeSessionId":"bridge-s"}"#,
+        )
+        .unwrap();
+        obs.poll(true);
+        assert_eq!(obs.state, crate::orchestrate::remote_control::STATE_ON);
+        // The engine starts a turn.
+        std::fs::write(
+            sessions.join("21.json"),
+            r#"{"pid":21,"sessionId":"conv-s","status":"busy","bridgeSessionId":"bridge-s"}"#,
+        )
+        .unwrap();
+        // More than one poll interval later: with a switch in progress the
+        // file must have been re-read.
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        obs.poll(true);
+        assert_eq!(
+            obs.turn_busy(),
+            Some(true),
+            "the turn state must be the fresh one, not the one from the first read"
+        );
+        match saved {
+            Some(v) => std::env::set_var("HOME", v),
+            None => std::env::remove_var("HOME"),
+        }
+    }
+
+    /// Right before the switch command is sent, the report is re-read
+    /// immediately (refresh_now), even inside the poll interval: the command
+    /// must not be sent on a turn state that is a second or more old.
+    #[test]
+    fn refresh_now_reads_the_state_file_immediately() {
+        let _g = crate::test_env_lock();
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = dir.path();
+        let sessions = cfg.join(".claude").join("sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+        let saved = std::env::var_os("HOME");
+        std::env::set_var("HOME", cfg);
+        let mut session = test_session();
+        session.session_id = "conv-r".to_string();
+        let mut obs = ClaudeRemoteControlObserver::new(&session);
+        std::fs::write(
+            sessions.join("22.json"),
+            r#"{"pid":22,"sessionId":"conv-r","status":"idle","bridgeSessionId":"bridge-r"}"#,
+        )
+        .unwrap();
+        obs.poll(true);
+        assert_eq!(obs.state, crate::orchestrate::remote_control::STATE_ON);
+        // The engine starts a turn right away (inside the 1 s poll interval).
+        std::fs::write(
+            sessions.join("22.json"),
+            r#"{"pid":22,"sessionId":"conv-r","status":"busy","bridgeSessionId":"bridge-r"}"#,
+        )
+        .unwrap();
+        obs.refresh_now();
+        assert_eq!(
+            obs.turn_busy(),
+            Some(true),
+            "the pre-send re-read must see the fresh turn state"
+        );
+        match saved {
+            Some(v) => std::env::set_var("HOME", v),
+            None => std::env::remove_var("HOME"),
+        }
+    }
+
+    /// `/remote-control` connects; there is no "off" command, so the off
+    /// target reports `None` (the session then restarts the engine process,
+    /// resuming the same conversation without the option).
+    #[test]
+    fn the_switch_command_is_the_connect_command_and_off_has_none() {
+        let session = test_session();
+        let obs = ClaudeRemoteControlObserver::new(&session);
+        assert_eq!(
+            obs.switch_command(true),
+            Some("/remote-control".to_string())
+        );
+        assert_eq!(
+            obs.switch_command(false),
+            None,
+            "there is no off command; switching off restarts the engine process"
+        );
+    }
 
     #[test]
     fn compaction_env_passes_the_sandbox_filter() {
@@ -3208,6 +3967,11 @@ exit 0
             sandbox: true,
             grants: None,
             access: false,
+            // Remote control is explicitly off so this test focuses on the
+            // session-id/resume injection (the engine otherwise appends its
+            // own remote-control option by default).
+            remote_control: Some(false),
+            remote_name: None,
             base_backoff_secs: 2.0,
             max_backoff_secs: 60.0,
             healthy_run_secs: 30.0,
@@ -3269,6 +4033,148 @@ exit 0
         assert_eq!(
             plan_no_dsp.args,
             vec!["--headless", "--session-id", "session-uuid-123"]
+        );
+    }
+
+    // A SessionDef with only the fields session_command reads varied; the rest
+    // are inert defaults.
+    fn rc_test_session(
+        remote_control: Option<bool>,
+        remote_name: Option<String>,
+        claude_args: Vec<String>,
+    ) -> SessionDef {
+        SessionDef {
+            name: "rc-sess".to_string(),
+            workdir: PathBuf::from("/workspace/claude-repo"),
+            session_id: "session-uuid-rc".to_string(),
+            claude_code_binary: PathBuf::from("/opt/tools/claude"),
+            claude_args,
+            antigravity_binary: PathBuf::from("antigravity"),
+            env: HashMap::new(),
+            session_file: None,
+            transcript_path: None,
+            memory_file: None,
+            instructions_file: None,
+            readiness_poll_secs: 5.0,
+            hang_timeout_secs: 0.0,
+            kill_grace_secs: 5.0,
+            pty_eof_grace_secs: 10.0,
+            kill_wait_secs: 15.0,
+            sandbox: true,
+            grants: None,
+            access: false,
+            remote_control,
+            remote_name,
+            base_backoff_secs: 2.0,
+            max_backoff_secs: 60.0,
+            healthy_run_secs: 30.0,
+            max_crashes: 5,
+            crash_window_secs: 60.0,
+            prefix_output: false,
+            failed_cooldown_secs: 300.0,
+            backoff_window_secs: 600.0,
+            resume_fail_quarantine_after: 5,
+            resume_fail_uptime_secs: 5.0,
+        }
+    }
+
+    #[test]
+    fn test_claude_session_command_remote_control() {
+        let engine = ClaudeCodeEngine::new(PathBuf::from("/usr/local/bin/claude"), None);
+        let dsp = vec!["--dangerously-skip-permissions".to_string()];
+
+        // Default (None): the engine appends its own --remote-control (no name).
+        let p = engine
+            .session_command(&rc_test_session(None, None, dsp.clone()), ResumeMode::Start)
+            .unwrap();
+        assert_eq!(
+            p.args,
+            vec![
+                "--dangerously-skip-permissions",
+                "--session-id",
+                "session-uuid-rc",
+                "--remote-control",
+            ]
+        );
+
+        // Enabled with a name: --remote-control <name>.
+        let p = engine
+            .session_command(
+                &rc_test_session(Some(true), Some("rc-name".to_string()), dsp.clone()),
+                ResumeMode::Start,
+            )
+            .unwrap();
+        assert_eq!(
+            p.args,
+            vec![
+                "--dangerously-skip-permissions",
+                "--session-id",
+                "session-uuid-rc",
+                "--remote-control",
+                "rc-name",
+            ]
+        );
+
+        // Enabled, claude_args already carry the option: kept once, user form
+        // wins (no duplicate appended).
+        let args = vec![
+            "--dangerously-skip-permissions".to_string(),
+            "--remote-control".to_string(),
+            "user-name".to_string(),
+        ];
+        let p = engine
+            .session_command(
+                &rc_test_session(Some(true), Some("ignored".to_string()), args),
+                ResumeMode::Start,
+            )
+            .unwrap();
+        assert_eq!(
+            p.args,
+            vec![
+                "--dangerously-skip-permissions",
+                "--session-id",
+                "session-uuid-rc",
+                "--remote-control",
+                "user-name",
+            ]
+        );
+
+        // Disabled: the option (and its separate value) is stripped out.
+        let args = vec![
+            "--dangerously-skip-permissions".to_string(),
+            "--remote-control".to_string(),
+            "user-name".to_string(),
+            "--verbose".to_string(),
+        ];
+        let p = engine
+            .session_command(&rc_test_session(Some(false), None, args), ResumeMode::Start)
+            .unwrap();
+        assert_eq!(
+            p.args,
+            vec![
+                "--dangerously-skip-permissions",
+                "--session-id",
+                "session-uuid-rc",
+                "--verbose",
+            ]
+        );
+
+        // Enabled, inline --remote-control=<name>: kept, no duplicate.
+        let args = vec![
+            "--dangerously-skip-permissions".to_string(),
+            "--remote-control=inline-name".to_string(),
+        ];
+        let p = engine
+            .session_command(&rc_test_session(Some(true), None, args), ResumeMode::Start)
+            .unwrap();
+        assert_eq!(
+            p.args,
+            vec![
+                "--dangerously-skip-permissions",
+                "--session-id",
+                "session-uuid-rc",
+                "--remote-control=inline-name",
+            ]
         );
     }
 

@@ -15,12 +15,6 @@ The HTTP API server is independently authenticated at the application layer: the
 - **Cluster network policy**: Ingress to port 8002 is restricted by `CiliumNetworkPolicy` (an ingress policy) exclusively to the orchestrator pods (matched by label and ServiceAccount). The API layer itself is independently authenticated: the operator bearer token or the jobset identity on `/api/v1`, and the jobset secret + proof on the A2A routes. There is no gateway route.
 - **Internal isolation**: Untrusted agent pods cannot access port 8002.
 
-## Remote Control Daemon Exposure
-
-The `remote-control` subcommand group controls the background daemon of the server's `antigravity` installation (`agy remote-control serve`). When active, this daemon exposes the host machine's `antigravity` instance—which runs with permissions auto-approved—to anyone logged in to the associated Google account on Antigravity (`https://antigravity.google.com`).
-
-Enabling remote control is gated by the `AGENT_RUN_REMOTE_CONTROL` environment variable on the server. `POST /api/v1/remote-control/enable` (`kubeadp-cli agent remote-control <agent> enable`) is refused with HTTP 403 (`remote_control_disabled`) unless `AGENT_RUN_REMOTE_CONTROL` is explicitly set to `1` or `true` (case-insensitive). The `disable` and `status` operations remain available without the gate.
-
 ## Credential Handling
 
 - **antigravity OAuth state**: Stored under `/home/agent/.gemini/antigravity-cli` on the persistent home volume. The client never transmits credential tokens over the HTTP API during `kubeadp-cli agent auth <agent>`; `antigravity` directly writes tokens to the server's filesystem upon receiving the authorization code.

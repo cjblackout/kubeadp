@@ -71,9 +71,6 @@
 //!   hindsight_auto_retain   -> AGENT_RUN_HINDSIGHT_AUTO_RETAIN
 //!   hindsight_url           -> AGENT_RUN_HINDSIGHT_URL
 //!   hindsight_profile       -> AGENT_RUN_HINDSIGHT_PROFILE
-//!   remote_control          -> AGENT_RUN_REMOTE_CONTROL
-//!   remote_control_autostart -> AGENT_RUN_REMOTE_CONTROL_AUTOSTART
-//!   remote_control_check_secs -> AGENT_RUN_REMOTE_CONTROL_CHECK_SECS
 //!   default_engine          -> AGENT_RUN_DEFAULT_ENGINE
 //!   api_listen              -> AGENT_RUN_API_LISTEN
 //!   antigravity_mcp_source          -> AGENT_RUN_ANTIGRAVITY_MCP_SOURCE
@@ -359,13 +356,6 @@ fn var_for_section_key(section: &str, key: &str) -> Option<String> {
         ("worker", "hindsight_turn_sync") => Some("AGENT_RUN_HINDSIGHT_TURN_SYNC".to_string()),
         ("worker", "hindsight_url") => Some("AGENT_RUN_HINDSIGHT_URL".to_string()),
         ("worker", "hindsight_profile") => Some("AGENT_RUN_HINDSIGHT_PROFILE".to_string()),
-        ("worker", "remote_control") => Some("AGENT_RUN_REMOTE_CONTROL".to_string()),
-        ("worker", "remote_control_autostart") => {
-            Some("AGENT_RUN_REMOTE_CONTROL_AUTOSTART".to_string())
-        }
-        ("worker", "remote_control_check_secs") => {
-            Some("AGENT_RUN_REMOTE_CONTROL_CHECK_SECS".to_string())
-        }
         ("worker", "default_engine") => Some("AGENT_RUN_DEFAULT_ENGINE".to_string()),
         ("worker", "api_listen") => Some("AGENT_RUN_API_LISTEN".to_string()),
         ("worker", "antigravity_mcp_source") => {
@@ -531,9 +521,6 @@ fn section_keys(section: &str) -> Vec<&'static str> {
             "hindsight_turn_sync",
             "hindsight_url",
             "hindsight_profile",
-            "remote_control",
-            "remote_control_autostart",
-            "remote_control_check_secs",
             "api_listen",
             "antigravity_mcp_source",
             "default_engine",
@@ -731,7 +718,6 @@ claude_max_crashes = 7
 [worker]
 max_parallel = 3
 hindsight_enabled = true
-remote_control = false
 gc_max_age_days = 14
 "#;
         let vars = parse(toml);
@@ -742,10 +728,6 @@ gc_max_age_days = 14
         assert_eq!(
             vars.get("AGENT_RUN_HINDSIGHT_ENABLED").map(|s| s.as_str()),
             Some("true")
-        );
-        assert_eq!(
-            vars.get("AGENT_RUN_REMOTE_CONTROL").map(|s| s.as_str()),
-            Some("false")
         );
         assert_eq!(
             vars.get("AGENT_RUN_GC_MAX_AGE_DAYS").map(|s| s.as_str()),

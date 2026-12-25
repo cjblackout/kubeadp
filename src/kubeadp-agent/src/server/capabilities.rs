@@ -75,7 +75,12 @@ pub async fn capabilities_handler(
         // The orchestrator/session role: it can apply and attach sessions AND
         // (since HTTP server-routed delivery) receive messages on those
         // sessions (the server POSTs to `/api/v1/a2a/deliver`).
-        &["sessions.apply", "session.attach", "a2a.deliver"]
+        &[
+            "sessions.apply",
+            "session.attach",
+            "a2a.deliver",
+            "session.remote_control",
+        ]
     } else {
         &["a2a.deliver"]
     };

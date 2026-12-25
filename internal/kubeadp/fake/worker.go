@@ -68,7 +68,6 @@ type Worker struct {
 	quota               *kubeadp.QuotaResponse
 	quotaV2             kubeadpQuotaState
 	serverInfo          *kubeadp.ServerInfo
-	rcStatus            kubeadp.RemoteControlStatus
 	authStatus          kubeadp.AuthStatusResponse
 	authStart           *kubeadp.AuthStartResponse
 	jobAccessTokens     map[string]kubeadp.AccessTokenSpec
@@ -113,9 +112,6 @@ func New(token string) *Worker {
 		sessionRunCreds:            make(map[string]kubeadp.RunCredsPayload),
 		jobStartCompactBeforeRetry: make(map[string]*bool),
 		jobRetryCompact:            make(map[string]*bool),
-		rcStatus: kubeadp.RemoteControlStatus{
-			Enabled: false,
-		},
 		authStatus: kubeadp.AuthStatusResponse{
 			Authenticated: true,
 		},
@@ -258,13 +254,6 @@ func (w *Worker) SetServerInfo(info *kubeadp.ServerInfo) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.serverInfo = info
-}
-
-// SetRemoteControlStatus sets remote control status on the worker.
-func (w *Worker) SetRemoteControlStatus(rc kubeadp.RemoteControlStatus) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	w.rcStatus = rc
 }
 
 // SetAuthStatus sets auth status on the worker.
@@ -495,23 +484,6 @@ func (w *Worker) handleHTTP(rw http.ResponseWriter, req *http.Request) {
 		w.writeJSON(rw, http.StatusOK, map[string]any{"data": map[string]any{"authenticated": true}})
 	case m == http.MethodPost && p == "/api/v1/auth/cancel":
 		w.writeJSON(rw, http.StatusOK, map[string]any{"data": map[string]any{"cancelled": true}})
-
-	// Remote Control
-	case m == http.MethodPost && p == "/api/v1/remote-control/enable":
-		w.mu.Lock()
-		w.rcStatus.Enabled = true
-		w.mu.Unlock()
-		w.writeJSON(rw, http.StatusOK, map[string]any{"data": map[string]any{"enabled": true}})
-	case m == http.MethodPost && p == "/api/v1/remote-control/disable":
-		w.mu.Lock()
-		w.rcStatus.Enabled = false
-		w.mu.Unlock()
-		w.writeJSON(rw, http.StatusOK, map[string]any{"data": map[string]any{"enabled": false}})
-	case m == http.MethodGet && p == "/api/v1/remote-control/status":
-		w.mu.RLock()
-		st := w.rcStatus
-		w.mu.RUnlock()
-		w.writeJSON(rw, http.StatusOK, map[string]any{"data": st})
 
 	// Sessions
 	case strings.HasPrefix(p, "/api/v1/sessions"):

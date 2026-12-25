@@ -112,8 +112,16 @@ type AgentSessionSpec struct {
 	// +kubebuilder:validation:MaxLength=128
 	RemoteName string `json:"remoteName,omitempty"`
 
+	// RemoteControl enables the session's native remote-control pairing. The
+	// controller defaults it to true for the Claude Code and Antigravity
+	// engines and always keeps it off for OpenCode, so the field has no CRD
+	// default; set it to false to opt a supported session out.
+	// +optional
+	RemoteControl *bool `json:"remoteControl,omitempty"`
+
 	// ClaudeArgs are the engine arguments. Default:
-	// --dangerously-skip-permissions --remote-control <remoteName>.
+	// --dangerously-skip-permissions. Remote control is rendered separately
+	// (see RemoteControl); the engine adds its own option.
 	// +optional
 	// +listType=atomic
 	// +kubebuilder:validation:MaxItems=32
@@ -249,7 +257,8 @@ type AgentSessionStatus struct {
 	// +optional
 	Paused bool `json:"paused,omitempty"`
 
-	// Controlled indicates whether remote control daemon is actively attached.
+	// Controlled indicates whether the session process is currently running
+	// under the supervisor's control.
 	// +optional
 	Controlled bool `json:"controlled,omitempty"`
 
@@ -281,9 +290,9 @@ type AgentSessionStatus struct {
 	// +optional
 	SessionID string `json:"sessionId,omitempty"`
 
-	// RemoteName is the resolved remote-control name.
+	// RemoteControl reports the state of the session's remote control.
 	// +optional
-	RemoteName string `json:"remoteName,omitempty"`
+	RemoteControl *AgentSessionRemoteControlStatus `json:"remoteControl,omitempty"`
 
 	// WorkDir is the session workdir inside the orchestrator pod.
 	// +optional
@@ -327,6 +336,47 @@ type AgentSessionStatus struct {
 	// Share contains the status of the share link feature.
 	// +optional
 	Share *ShareStatus `json:"share,omitempty"`
+}
+
+// Remote-control states reported in AgentSessionStatus.RemoteControl.State.
+// The controller sets NotSupported, Off and Pending from the session spec and
+// the agent's engine; the daemon updates the entry to On or Unavailable once
+// it knows whether the connection exists, and fills in Name and URL.
+const (
+	// RemoteControlStateNotSupported: the engine cannot do remote control (OpenCode).
+	RemoteControlStateNotSupported = "NotSupported"
+	// RemoteControlStateOff: remote control is switched off for this session.
+	RemoteControlStateOff = "Off"
+	// RemoteControlStatePending: remote control is switched on but the daemon
+	// has not reported the connection yet.
+	RemoteControlStatePending = "Pending"
+	// RemoteControlStateOn: the daemon reported the remote-control connection;
+	// Name and URL are filled in.
+	RemoteControlStateOn = "On"
+	// RemoteControlStateUnavailable: the daemon reported that the
+	// remote-control connection is not available.
+	RemoteControlStateUnavailable = "Unavailable"
+)
+
+// AgentSessionRemoteControlStatus reports the state of the session's remote
+// control. State is NotSupported when the engine cannot do remote control
+// (OpenCode), Off when it is switched off, and Pending when it is switched on
+// and the daemon has not reported the connection yet; the daemon updates it to
+// On or Unavailable and fills in Name and URL.
+type AgentSessionRemoteControlStatus struct {
+	// State is the remote-control state (NotSupported, Off, Pending, On,
+	// Unavailable).
+	// +optional
+	State string `json:"state,omitempty"`
+	// Name is the remote-control name, known once the daemon reports it.
+	// +optional
+	Name string `json:"name,omitempty"`
+	// URL is the remote-control URL, known once the daemon reports it.
+	// +optional
+	URL string `json:"url,omitempty"`
+	// Message is a human-readable detail (for example why it is not supported).
+	// +optional
+	Message string `json:"message,omitempty"`
 }
 
 // +genclient

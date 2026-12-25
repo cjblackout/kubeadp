@@ -174,7 +174,8 @@ spec:
               claudeArgs:
                 description: |-
                   ClaudeArgs are the engine arguments. Default:
-                  --dangerously-skip-permissions --remote-control <remoteName>.
+                  --dangerously-skip-permissions. Remote control is rendered separately
+                  (see RemoteControl); the engine adds its own option.
                 items:
                   maxLength: 512
                   type: string
@@ -765,6 +766,13 @@ spec:
                 format: int32
                 minimum: 1
                 type: integer
+              remoteControl:
+                description: |-
+                  RemoteControl enables the session's native remote-control pairing. The
+                  controller defaults it to true for the Claude Code and Antigravity
+                  engines and always keeps it off for OpenCode, so the field has no CRD
+                  default; set it to false to opt a supported session out.
+                type: boolean
               remoteName:
                 description: RemoteName is the remote-control name (default <agent>-<name>).
                 maxLength: 128
@@ -1078,8 +1086,9 @@ spec:
                   entry.
                 type: string
               controlled:
-                description: Controlled indicates whether remote control daemon is
-                  actively attached.
+                description: |-
+                  Controlled indicates whether the session process is currently running
+                  under the supervisor's control.
                 type: boolean
               credentials:
                 description: |-
@@ -1340,9 +1349,28 @@ spec:
               pid:
                 description: PID is the operating system process ID on the agent container.
                 type: integer
-              remoteName:
-                description: RemoteName is the resolved remote-control name.
-                type: string
+              remoteControl:
+                description: RemoteControl reports the state of the session's remote
+                  control.
+                properties:
+                  message:
+                    description: Message is a human-readable detail (for example why
+                      it is not supported).
+                    type: string
+                  name:
+                    description: Name is the remote-control name, known once the daemon
+                      reports it.
+                    type: string
+                  state:
+                    description: |-
+                      State is the remote-control state (NotSupported, Off, Pending, On,
+                      Unavailable).
+                    type: string
+                  url:
+                    description: URL is the remote-control URL, known once the daemon
+                      reports it.
+                    type: string
+                type: object
               restartCount:
                 description: RestartCount is how many times the process has been restarted
                   by the supervisor.

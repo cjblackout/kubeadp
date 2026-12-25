@@ -3,12 +3,13 @@
 Each case is one result-based regression for a defect found by hand (KA-123),
 driven through the same surfaces the product exposes: the Job CRD, the worker
 pod filesystem, and the worker's own REST surfaces (models / auth / quota /
-info / remote-control / projects / todo / files) via the controller's
-agent-worker proxy. The assertions encode INTENDED behaviour -- what the
-product must do once the defect is fixed. The worker's native per-engine
-surfaces (login for antigravity/claude/opencode, and remote control) are now
-implemented on the release fork, so these cases assert that behaviour directly
-(KA-123).
+info / projects / todo / files) via the controller's agent-worker proxy. The
+assertions encode INTENDED behaviour -- what the product must do once the
+defect is fixed. The worker's native per-engine surfaces (login for
+antigravity/claude/opencode) are now implemented on the release fork, so these
+cases assert that behaviour directly (KA-123). Remote control is per-session:
+the worker's old remote-control daemon routes are gone (404) and the session's
+remote-control state is reported in the AgentSession status.
 
 Defect map (KA-123): J6-01 empty model list on a fresh worker; J6-02 a session
 running another engine than its Agent; J6-03 login start with no link/code;
@@ -16,7 +17,8 @@ J6-04 the empty default workspace listed as a project; J6-05 a job's files
 showing another project's files; J6-06 storage numbers differing from df;
 J6-07 an empty job checklist; J6-08 a quota refresh with no data; J6-09 a
 queued retry expiring while the Agent is busy; J6-10 a Job left Running after
-a worker restart; J6-11 remote control calling another engine's binary;
+a worker restart; J6-11 remote control calling another engine's binary (the
+worker's remote-control daemon routes are now gone -- 404);
 J6-12 unparsable / incomplete Job CRD files; J6-13 missing global instructions
 not visible on the Agent; J6-14 mounts invisible to jobs not reported; J6-15 a
 job without a project failing on a fresh workspace.
@@ -405,17 +407,22 @@ def run_no_stuck_running_after_restart(ctx, engine):
 
 
 # ---------------------------------------------------------------------------
-# J6-11 remote control uses the Agent's OWN engine (antigravity) and is explicitly
-# unsupported for the other engines -- never another engine's binary
+# J6-11 the worker's remote-control daemon routes are gone: the old enable/
+# disable/status surfaces answer 404 for every engine -- no engine's binary
+# can be invoked through them any more. Remote control is per-session: the
+# session's state is reported in the AgentSession status (status.remoteControl).
 # ---------------------------------------------------------------------------
-def run_remote_control_own_engine(ctx, engine):
-    _agent(ctx, RC_AGENT, {"engine": engine, "worker": {"remoteControl": {"enabled": True}}})
+def run_remote_control_route_removed(ctx, engine):
+    _agent(ctx, RC_AGENT, {"engine": engine})
     enable = _agent_worker_path(ctx, RC_AGENT, "remote-control/enable")
     code, body = ctx.env.rest.post_json(enable, {})
-    ctx.assert_eq("rc.enable.code", code, 200)
-    # The operator replies {"status": "enabled"} for a successful
-    # remote-control toggle (agent_worker.go), not a data envelope.
-    ctx.assert_eq("rc.enable.status", (body or {}).get("status"), "enabled")
+    ctx.assert_eq("rc.enable.removed", code, 404)
+    disable = _agent_worker_path(ctx, RC_AGENT, "remote-control/disable")
+    code, body = ctx.env.rest.post_json(disable, {})
+    ctx.assert_eq("rc.disable.removed", code, 404)
+    status = _agent_worker_path(ctx, RC_AGENT, "remote-control/status")
+    code, body = ctx.env.rest.get_json(status)
+    ctx.assert_eq("rc.status.removed", code, 404)
 
 
 # ---------------------------------------------------------------------------
@@ -531,12 +538,12 @@ CASES = [
               description="after a worker restart the Job is not left Running nor lost: the "
                           "persisted run converges to its terminal outcome",
               run=run_no_stuck_running_after_restart),
-    CaseSpec(case_id="J6-11", title="remote control uses the Agent's own engine", journey="J6",
-             description="remote control enable works for its own engine (antigravity) and is a 501 "
-                         "naming the engine for the others -- never another engine's binary; "
-                         "expected to fail on the real product until the per-engine native "
-                         "endpoint lands (KA-123)",
-             run=run_remote_control_own_engine),
+    CaseSpec(case_id="J6-11", title="worker remote-control daemon routes removed", journey="J6",
+             description="the removed daemon's remote-control routes (enable / disable / status) "
+                         "answer 404 for every engine -- the surface is gone with the operator "
+                         "daemon; remote control is per-session and reported in the "
+                         "AgentSession status (status.remoteControl)",
+             run=run_remote_control_route_removed),
     CaseSpec(case_id="J6-12", title="incomplete Job CR is rejected", journey="J6",
              description="a Job without an agentRef is rejected up front (Failed/InvalidSpec), "
                          "not left dangling or silently running",

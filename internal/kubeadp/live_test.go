@@ -79,9 +79,6 @@ func TestLiveWorkerContract(t *testing.T) {
 	if _, err := c.Models(ctx); err != nil {
 		t.Logf("Models (needs an antigravity login on the worker): %v", err)
 	}
-	if _, err := c.RemoteControlStatus(ctx); err != nil {
-		t.Errorf("RemoteControlStatus: %v", err)
-	}
 	if _, err := c.AuthStatus(ctx); err != nil {
 		t.Errorf("AuthStatus: %v", err)
 	}

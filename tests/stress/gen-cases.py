@@ -718,7 +718,7 @@ def gen_parity_cases():
             for r in data.get("routes", []):
                 endpoints.append((r.get("method", "GET"), r.get("path", "/")))
     if not endpoints:
-        endpoints = [("GET", "/api/v1/models"), ("GET", "/api/v1/remote-control/status")]
+        endpoints = [("GET", "/api/v1/models"), ("GET", "/api/v1/capabilities")]
     idx = 10
     for engine in ("opencode", "claude-code", "antigravity"):
         for method, path in endpoints[:25]:

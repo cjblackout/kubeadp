@@ -75,11 +75,6 @@ func TestRenderWorkerConfigGolden(t *testing.T) {
 						Key:                  "key",
 					},
 				},
-				RemoteControl: &kubeadpv1alpha1.WorkerRemoteControlConfig{
-					Enabled:   ptrBool(true),
-					Autostart: ptrBool(true),
-					CheckSecs: ptrInt32(20),
-				},
 			},
 		},
 	}
@@ -107,9 +102,6 @@ func TestRenderWorkerConfigGolden(t *testing.T) {
 		`launch_timeout_secs = 25`,
 		`max_parallel = 16`,
 		`max_runtime = "1h30m"`,
-		`remote_control = true`,
-		`remote_control_autostart = true`,
-		`remote_control_check_secs = 20`,
 		`shutdown_grace_secs = 30`,
 		`stall_minutes = 20`,
 	}
@@ -151,9 +143,6 @@ func TestRenderWorkerConfigValidationErrors(t *testing.T) {
 				StallMinutes:      ptrInt32(-1), // Must be >= 1
 				LaunchTimeoutSecs: ptrInt32(0),  // Must be >= 1
 				ShutdownGraceSecs: ptrInt32(0),  // Must be >= 1
-				RemoteControl: &kubeadpv1alpha1.WorkerRemoteControlConfig{
-					CheckSecs: ptrInt32(5), // Minimum 10
-				},
 				A2A: &kubeadpv1alpha1.WorkerA2AConfig{
 					InboxTTLDurationSecs: ptrInt32(3), // Minimum 10
 				},
@@ -162,8 +151,8 @@ func TestRenderWorkerConfigValidationErrors(t *testing.T) {
 	}
 
 	rendered := RenderWorkerConfig(agent, nil, nil)
-	if len(rendered.Errors) != 7 {
-		t.Fatalf("expected 7 validation errors, got %d: %+v", len(rendered.Errors), rendered.Errors)
+	if len(rendered.Errors) != 6 {
+		t.Fatalf("expected 6 validation errors, got %d: %+v", len(rendered.Errors), rendered.Errors)
 	}
 
 	errorKeys := make(map[string]bool)
@@ -177,7 +166,6 @@ func TestRenderWorkerConfigValidationErrors(t *testing.T) {
 		"worker.stall_minutes",
 		"worker.launch_timeout_secs",
 		"worker.shutdown_grace_secs",
-		"worker.remote_control_check_secs",
 		"worker.a2a_inbox_ttl_secs",
 	} {
 		if !errorKeys[expectedKey] {
@@ -365,28 +353,5 @@ func TestRenderWorkerConfigQuotaBadCost(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("expected error key quota.budgets.fiveHour.costUSD, got %+v", rendered.Errors)
-	}
-}
-
-func TestRenderWorkerConfigRemoteControlStaticName(t *testing.T) {
-	enabled := true
-	agent := &kubeadpv1alpha1.Agent{
-		ObjectMeta: metav1.ObjectMeta{Name: "antigravity-orch"},
-		Spec: kubeadpv1alpha1.AgentSpec{
-			Worker: &kubeadpv1alpha1.WorkerConfig{
-				RemoteControl: &kubeadpv1alpha1.WorkerRemoteControlConfig{
-					Enabled:   &enabled,
-					Autostart: &enabled,
-				},
-			},
-		},
-	}
-	rendered := RenderWorkerConfig(agent, nil, nil)
-	if len(rendered.Errors) > 0 {
-		t.Fatalf("unexpected validation errors: %+v", rendered.Errors)
-	}
-	tomlStr := string(rendered.ConfigTOML)
-	if !strings.Contains(tomlStr, `remote_control_name = "antigravity-orch"`) {
-		t.Errorf("expected static remote_control_name in TOML, got:\n%s", tomlStr)
 	}
 }

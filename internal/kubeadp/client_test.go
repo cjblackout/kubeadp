@@ -525,21 +525,6 @@ func TestSystemAndAuthAndRemote(t *testing.T) {
 	if err := c.AuthCancel(ctx); err != nil {
 		t.Fatalf("AuthCancel() failed: %v", err)
 	}
-
-	// Remote Control
-	if err := c.RemoteControlEnable(ctx); err != nil {
-		t.Fatalf("RemoteControlEnable() failed: %v", err)
-	}
-	rcSt, err := c.RemoteControlStatus(ctx)
-	if err != nil {
-		t.Fatalf("RemoteControlStatus() failed: %v", err)
-	}
-	if !rcSt.Enabled {
-		t.Errorf("expected rc enabled")
-	}
-	if err := c.RemoteControlDisable(ctx); err != nil {
-		t.Fatalf("RemoteControlDisable() failed: %v", err)
-	}
 }
 
 func TestFailureInjectionAndContextCancel(t *testing.T) {

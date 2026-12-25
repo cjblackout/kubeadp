@@ -245,7 +245,7 @@ fn run_antigravity_models_with_stamp(
             let ttl = if signed_out {
                 MODELS_SIGNED_OUT_TTL
             } else {
-                crate::worker::supervisor::calculate_backoff_with_jitter(
+                crate::core::backoff::calculate_backoff_with_jitter(
                     MODELS_FAIL_BASE_BACKOFF,
                     failures,
                     MODELS_FAIL_MAX_BACKOFF,

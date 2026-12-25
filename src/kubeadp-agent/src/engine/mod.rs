@@ -49,7 +49,7 @@ use crate::engine::capability::CapabilityTable;
 pub use crate::orchestrate::config::SessionConfig as SessionDef;
 use async_trait::async_trait;
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 /// Everything the trait methods need that today is globbed in `Config` /
 /// `SupervisorConfig` (paths, perf limits, kill bounds, sandbox launcher),
@@ -190,6 +190,66 @@ pub enum ServerDelivery {
     /// The engine's server is dead or the delivery failed (mapped to a
     /// `409 not_running`, the pre-warm-up behaviour).
     Err(String),
+}
+
+/// The per-session observation of an engine's remote control. The session read
+/// loop feeds it the PTY output and polls it on its timer; each engine reports
+/// remote control the way it exposes it (Antigravity in the terminal, Claude
+/// Code in a state file beside the process). The session asks this trait and
+/// never compares engine names.
+pub trait RemoteControlObserver: Send {
+    /// Feed one raw PTY output chunk. Returns the new status only when the
+    /// detected state, name, URL, or message changed.
+    fn feed(
+        &mut self,
+        chunk: &[u8],
+    ) -> Option<crate::orchestrate::remote_control::SessionRemoteControlStatus>;
+
+    /// Read the engine's own report (a state file beside the process). Returns
+    /// the new status only when it changed. Reads at most once per second
+    /// while `switch_active` (a live remote-control switch is in progress and
+    /// the turn-end decision must not rest on a stale report) or the state is
+    /// still unsettled, otherwise at most every 10 seconds.
+    fn poll(
+        &mut self,
+        switch_active: bool,
+    ) -> Option<crate::orchestrate::remote_control::SessionRemoteControlStatus>;
+
+    /// Read the engine's report immediately, ignoring the poll interval: used
+    /// right before the switch command is sent or the engine process is
+    /// restarted, so the decision is made on the freshest report.
+    fn refresh_now(
+        &mut self,
+    ) -> Option<crate::orchestrate::remote_control::SessionRemoteControlStatus> {
+        None
+    }
+
+    /// The session terminal changed size (or its size is reported for the
+    /// first time): re-align the screen model to it, so wrapping matches what
+    /// the engine actually renders.
+    fn set_screen_size(&mut self, _rows: u16, _cols: u16) {}
+
+    /// The currently observed status.
+    fn current(&self) -> crate::orchestrate::remote_control::SessionRemoteControlStatus;
+
+    /// The detected link, if any.
+    fn url(&self) -> Option<&str>;
+
+    /// The engine's remote-control toggle command for the requested state,
+    /// sent as terminal input when the engine's turn ends.
+    fn switch_command(&self, target_on: bool) -> Option<String>;
+
+    /// The turn in progress right now, from the engine's own report; `None`
+    /// when the engine does not report it (the session falls back to its turn
+    /// hooks / output silence).
+    fn turn_busy(&self) -> Option<bool> {
+        None
+    }
+
+    /// Redact the observed link from a log line.
+    fn redact(&self, line: &str) -> String {
+        line.to_string()
+    }
 }
 
 /// The engine trait (design 2.2). Object-safe, async where needed,
@@ -361,11 +421,6 @@ pub trait Engine: Send + Sync {
         Ok(Vec::new())
     }
 
-    /// Whether this engine supports the `/api/v1/remote-control/*` daemon endpoints.
-    fn supports_remote_control(&self) -> bool {
-        false
-    }
-
     /// Whether this engine supports the `/api/v1/auth*` login endpoints.
     fn supports_auth(&self) -> bool {
         false
@@ -446,42 +501,6 @@ pub trait Engine: Send + Sync {
         _provider: &str,
     ) -> Result<(), EngineError> {
         Err(EngineError::unsupported(self.id(), "auth"))
-    }
-
-    /// Enables and starts the engine's native remote-control daemon.
-    fn remote_control_enable(
-        &self,
-        config: &crate::core::config::Config,
-    ) -> Result<crate::core::output::CommandOutput, EngineError> {
-        let _ = config;
-        Err(EngineError::Unsupported {
-            engine: self.id(),
-            endpoint: "remote_control_enable",
-        })
-    }
-
-    /// Disables and stops the engine's native remote-control daemon.
-    fn remote_control_disable(
-        &self,
-        config: &crate::core::config::Config,
-    ) -> Result<crate::core::output::CommandOutput, EngineError> {
-        let _ = config;
-        Err(EngineError::Unsupported {
-            engine: self.id(),
-            endpoint: "remote_control_disable",
-        })
-    }
-
-    /// Queries the status of the engine's native remote-control daemon.
-    fn remote_control_status(
-        &self,
-        config: &crate::core::config::Config,
-    ) -> Result<crate::core::output::CommandOutput, EngineError> {
-        let _ = config;
-        Err(EngineError::Unsupported {
-            engine: self.id(),
-            endpoint: "remote_control_status",
-        })
     }
 
     /// Refreshes quota snapshots using the engine's native provider.
@@ -651,6 +670,24 @@ pub trait Engine: Send + Sync {
     /// the warm-up has succeeded, `Some(false)` while the engine is still
     /// starting.
     fn engine_ready(&self, _session: &SessionDef) -> Option<bool> {
+        None
+    }
+
+    /// Whether the engine reports the remote control of its sessions at all
+    /// (Claude Code and Antigravity do; OpenCode has no remote control).
+    fn supports_remote_control(&self) -> bool {
+        false
+    }
+
+    /// Creates the per-session remote-control observer for a running session,
+    /// or `None` when the engine does not report its remote control (OpenCode
+    /// has no remote control) or the session was started without it. `pid` is
+    /// the session's child process.
+    fn new_remote_control_observer(
+        &self,
+        _session: &SessionDef,
+        _pid: i32,
+    ) -> Option<Box<dyn RemoteControlObserver>> {
         None
     }
 
@@ -907,88 +944,6 @@ impl EngineRegistry {
             return Ok(wrapped);
         }
         Err(EngineError::UnknownEngine { engine: engine_id })
-    }
-}
-
-pub(crate) fn spawn_remote_control_daemon(
-    program: &Path,
-    args: &[&str],
-    pid_path: &Path,
-) -> Result<crate::core::output::CommandOutput, EngineError> {
-    if let Some(pid) = read_alive_pid(pid_path) {
-        let mut out = crate::core::output::CommandOutput::new(serde_json::json!({
-            "enabled": true,
-            "running": true,
-            "pid": pid,
-        }));
-        out.push_out(format!("remote-control daemon already running (pid {pid})"));
-        return Ok(out);
-    }
-    if let Some(parent) = pid_path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    let child = std::process::Command::new(program)
-        .args(args)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .map_err(|e| {
-            EngineError::Internal(format!("failed to start remote-control daemon: {e}"))
-        })?;
-    let pid = child.id();
-    std::fs::write(pid_path, pid.to_string())
-        .map_err(|e| EngineError::Internal(format!("failed to write pidfile: {e}")))?;
-    let mut out = crate::core::output::CommandOutput::new(serde_json::json!({
-        "enabled": true,
-        "running": true,
-        "pid": pid,
-    }));
-    out.push_out(format!("remote-control daemon started (pid {pid})"));
-    Ok(out)
-}
-
-pub(crate) fn stop_remote_control_daemon(
-    pid_path: &Path,
-) -> Result<crate::core::output::CommandOutput, EngineError> {
-    if let Some(pid) = read_alive_pid(pid_path) {
-        let mut cmd = std::process::Command::new("kill");
-        cmd.args(["-TERM", &pid.to_string()]);
-        let _ = crate::core::reaper::status_tracked(&mut cmd);
-    }
-    let _ = std::fs::remove_file(pid_path);
-    let mut out = crate::core::output::CommandOutput::new(serde_json::json!({
-        "enabled": false,
-        "running": false,
-    }));
-    out.push_out("remote-control daemon stopped".to_string());
-    Ok(out)
-}
-
-pub(crate) fn status_remote_control_daemon(
-    pid_path: &Path,
-) -> Result<crate::core::output::CommandOutput, EngineError> {
-    let pid = read_alive_pid(pid_path);
-    let running = pid.is_some();
-    Ok(crate::core::output::CommandOutput::new(serde_json::json!({
-        "enabled": running,
-        "running": running,
-        "pid": pid,
-    })))
-}
-
-fn read_alive_pid(pid_path: &Path) -> Option<u32> {
-    let raw = std::fs::read_to_string(pid_path).ok()?;
-    let pid: u32 = raw.trim().parse().ok()?;
-    let mut cmd = std::process::Command::new("kill");
-    cmd.args(["-0", &pid.to_string()]);
-    let ok = crate::core::reaper::status_tracked(&mut cmd)
-        .map(|s| s.success())
-        .unwrap_or(false);
-    if ok {
-        Some(pid)
-    } else {
-        None
     }
 }
 
@@ -1278,12 +1233,8 @@ mod tests {
         assert!(!antigravity.supports_legacy_memory_file());
         assert!(claude.supports_legacy_memory_file());
 
-        // 5a. Remote control + auth surface (antigravity and claude both support the
-        // native surfaces; claude's `remote-control` daemon and `auth status`
-        // were wired in as part of the engine-native endpoints work; opencode
-        // supports auth natively).
-        assert!(antigravity.supports_remote_control());
-        assert!(claude.supports_remote_control());
+        // 5a. Auth surface (antigravity and claude both support the native
+        // surfaces; opencode supports auth natively).
         assert!(antigravity.supports_auth());
         assert!(claude.supports_auth());
         assert!(opencode.supports_auth());

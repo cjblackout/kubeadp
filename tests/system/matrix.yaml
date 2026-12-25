@@ -519,10 +519,9 @@ rows:
     note: the worker's /info reports disk numbers that match the pod filesystem (df), the global-instructions state (loaded/missing/not_configured), and its mounts -- none of them empty or hidden
   - kind: controller
     surface: Get /api/v1/namespaces/{namespace}/agents/{name}/worker/capabilities
-    capability: worker.capabilities
-    cases:
-    - J6-11
-    note: the per-engine capability table drives which surfaces the worker supports; remote control is enabled for its own engine (antigravity) and a 501 for the others (KA-123)
+    capability: unproven.capabilities
+    status: deferred
+    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: controller
     surface: Get /api/v1/namespaces/{namespace}/agents/{name}/worker/models
     capability: worker.models
@@ -587,11 +586,6 @@ rows:
     - J6-03
     note: auth start returns an oauth link the user can act on for every engine (Antigravity, Claude Code, OpenCode all have a native login) -- never a start with neither link nor code (KA-123)
   - kind: controller
-    surface: Get /api/v1/namespaces/{namespace}/agents/{name}/worker/remote-control/status
-    capability: unproven.status
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
-  - kind: controller
     surface: Post /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/start
     capability: worker.auth
     cases:
@@ -621,18 +615,6 @@ rows:
     cases:
     - J6-03
     note: auth start returns an oauth link the user can act on for every engine (Antigravity, Claude Code, OpenCode all have a native login) -- never a start with neither link nor code (KA-123)
-  - kind: controller
-    surface: Post /api/v1/namespaces/{namespace}/agents/{name}/worker/remote-control/enable
-    capability: worker.remote-control
-    cases:
-    - J6-11
-    note: remote control enable/disable uses the Agent's OWN engine and is explicitly unsupported (501) for the others -- never another engine's binary; expected to fail on the real product until the per-engine native endpoint lands (KA-123)
-  - kind: controller
-    surface: Post /api/v1/namespaces/{namespace}/agents/{name}/worker/remote-control/disable
-    capability: worker.remote-control
-    cases:
-    - J6-11
-    note: remote control enable/disable uses the Agent's OWN engine and is explicitly unsupported (501) for the others -- never another engine's binary; expected to fail on the real product until the per-engine native endpoint lands (KA-123)
   - kind: controller
     surface: Post /api/v1/namespaces/{namespace}/agents/{name}/worker/gc
     capability: unproven.gc
@@ -891,11 +873,6 @@ rows:
     status: deferred
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: worker
-    surface: GET /api/v1/remote-control/status
-    capability: unproven.status
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
-  - kind: worker
     surface: GET /api/v1/runs/{run_id}/permissions
     capability: unproven.permissions
     status: deferred
@@ -1039,16 +1016,6 @@ rows:
   - kind: worker
     surface: POST /api/v1/quota/refresh
     capability: unproven.refresh
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
-  - kind: worker
-    surface: POST /api/v1/remote-control/disable
-    capability: unproven.disable
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
-  - kind: worker
-    surface: POST /api/v1/remote-control/enable
-    capability: unproven.enable
     status: deferred
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: worker
@@ -1948,11 +1915,6 @@ rows:
   - kind: cli
     surface: auth
     capability: unproven.auth
-    status: deferred
-    note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
-  - kind: cli
-    surface: remote-control
-    capability: unproven.remote-control
     status: deferred
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: cli

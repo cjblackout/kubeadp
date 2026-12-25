@@ -78,7 +78,7 @@ data:
     const fs = require("fs");
     const path = require("path");
     const { execFileSync } = require("child_process");
-    if (/^[a-z]/.test(process.argv[1] || "")) process.exit(1); // models, remote-control
+    if (/^[a-z]/.test(process.argv[1] || "")) process.exit(1); // models, auth, quota and the other subcommands
     const conversationId = "stress-conversation-" + process.pid;
     const transcriptPath = path.join(process.env.HOME, ".gemini/antigravity-cli/brain", conversationId, ".system_generated/logs/transcript.jsonl");
     fs.mkdirSync(path.dirname(transcriptPath), { recursive: true });

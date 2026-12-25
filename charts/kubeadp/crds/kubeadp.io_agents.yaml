@@ -6299,27 +6299,6 @@ spec:
                         - message: exactly one of value or secretKeyRef must be specified
                           rule: has(self.value) != has(self.secretKeyRef)
                     type: object
-                  remoteControl:
-                    description: RemoteControl defines remote control daemon settings.
-                    properties:
-                      autostart:
-                        description: |-
-                          Autostart automatically starts the remote control daemon when the worker starts.
-                          Maps to [worker] remote_control_autostart / AGENT_RUN_REMOTE_CONTROL_AUTOSTART.
-                        type: boolean
-                      checkSecs:
-                        description: |-
-                          CheckSecs specifies check interval in seconds (minimum 10).
-                          Maps to [worker] remote_control_check_secs / AGENT_RUN_REMOTE_CONTROL_CHECK_SECS.
-                        format: int32
-                        minimum: 10
-                        type: integer
-                      enabled:
-                        description: |-
-                          Enabled enables or disables remote control.
-                          Maps to [worker] remote_control / AGENT_RUN_REMOTE_CONTROL.
-                        type: boolean
-                    type: object
                   shutdownGraceSecs:
                     description: |-
                       ShutdownGraceSecs specifies graceful shutdown period in seconds for job processes.
@@ -7081,17 +7060,6 @@ spec:
                     description: Ready indicates worker is ready to accept jobs (passing
                       /readyz).
                     type: boolean
-                  remoteControl:
-                    description: RemoteControl reports status of remote control daemon.
-                    properties:
-                      enabled:
-                        description: Enabled indicates whether remote control is enabled.
-                        type: boolean
-                      state:
-                        description: State indicates current remote control daemon
-                          state.
-                        type: string
-                    type: object
                   storage:
                     description: |-
                       Storage reports the measured use of the persistent volumes (sessions and

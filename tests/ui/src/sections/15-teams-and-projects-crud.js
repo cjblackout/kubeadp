@@ -38,7 +38,9 @@ async function runSection(page, h, ctx) {
     const body = await page.locator('body').innerText();
     h.assert(/3 members/.test(body), 'Expected the member count subtitle');
     h.assert((await page.getByRole('heading', { name: /^Agents$/ }).count()) > 0, 'Expected the Agents table section');
-    h.assert((await page.getByRole('heading', { name: /^Topology$/ }).count()) > 0, 'Expected the Topology section');
+    h.assert((await page.getByRole('heading', { name: /^Topology$/ }).count()) === 0, 'Topology section should be removed');
+    h.assert((await page.getByRole('heading', { name: /^Sessions$/ }).count()) > 0, 'Expected the Sessions section');
+    h.assert((await page.getByRole('heading', { name: /^Jobs$/ }).count()) > 0, 'Expected the Jobs section');
     const table = page.locator('table').first();
     await table.waitFor({ state: 'visible', timeout: 10000 });
     const headers = await table.locator('thead th').allTextContents();
@@ -54,9 +56,8 @@ async function runSection(page, h, ctx) {
     const tableText = await table.innerText();
     h.assert(/\bSessions\b/.test(tableText) && /\bJobs\b/.test(tableText),
       'Expected what each agent hosts (Jobs, Sessions) in the Agents table');
-    const sessionLink = page.locator(`a[href*="?session=session-orch-01"]`);
-    h.assert((await sessionLink.count()) > 0, 'Expected the orchestrator session link in the topology');
-    h.assert(/job-running-01/.test(body), 'Expected the session job listed under the session node');
+    h.assert(/session-orch-01/.test(body), 'Expected the orchestrator session in the Sessions section');
+    h.assert(/job-running-01/.test(body), 'Expected the job listed in the Jobs section');
   });
 
   await h.step('ui_teams_detail_health_and_jobs', async () => {

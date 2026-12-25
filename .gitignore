@@ -78,6 +78,7 @@ tests/ui/.generated/
 __pycache__/
 *.pyc
 .codegraph/
+.engine-message-queue
 
 # local build cache (never commit)
 .gocache/

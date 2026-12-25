@@ -24,6 +24,7 @@ pub mod antigravity_conversations;
 pub mod antigravity_home;
 pub mod args;
 pub mod auth;
+pub mod backoff;
 pub mod commands;
 pub mod config;
 pub mod contexts;
