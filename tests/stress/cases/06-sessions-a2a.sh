@@ -491,125 +491,79 @@ EOF
   return $rc
 }
 
-# Fresh-home headless setup check across all three engines (no interactive hang).
+# An empty engine home needs no answer at an interactive screen. Antigravity
+# without declared terms refuses sessions and jobs and says what is missing;
+# with declared terms, and on the other engines, nothing is missing.
 case_sessions_13_fresh_home_engine_setup() {
+  [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   cleanup_init
-  local rc=0
-  local agy_no_terms="setup-agy-noterms-${RANDOM}"
-  local agy_no_terms_sess="${agy_no_terms}-sess"
-  local agy_no_terms_job="${agy_no_terms}-job"
-  local agy_terms="setup-agy-terms-${RANDOM}"
-  local oc_name="setup-oc-${RANDOM}"
-  local cc_name="setup-cc-${RANDOM}"
+  trap cleanup_run RETURN
+  ensure_team "stress-team" || return 1
+  ensure_project "stress-setup" || return 1
+  cleanup_k8s projects.kubeadp.io stress-setup "$STRESS_NS"
 
-  cleanup_k8s agents.kubeadp.io "$agy_no_terms" "$STRESS_NS"
-  cleanup_k8s agentsessions.kubeadp.io "$agy_no_terms_sess" "$STRESS_NS"
-  cleanup_k8s jobs.kubeadp.io "$agy_no_terms_job" "$STRESS_NS"
-  for name in "$agy_terms" "$oc_name" "$cc_name"; do
+  local entry name eng terms
+  for entry in stress-setup-none:antigravity: stress-setup-terms:antigravity:accepted \
+    stress-setup-oc:opencode: stress-setup-cc:claude-code:; do
+    IFS=: read -r name eng terms <<<"$entry"
     cleanup_k8s agents.kubeadp.io "$name" "$STRESS_NS"
-    cleanup_k8s agentsessions.kubeadp.io "${name}-sess" "$STRESS_NS"
-  done
-
-  # 1. Antigravity without engineTerms: EngineSetupRequired, session and job refused.
-  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
-apiVersion: kubeadp.io/v1alpha1
-kind: Agent
-metadata:
-  name: ${agy_no_terms}
-  namespace: ${STRESS_NS}
-spec:
-  hosts:
-    - sessions
-    - jobs
-  engine: antigravity
-  teamRef:
-    name: ${STRESS_TEAM}
-  projects:
-    - name: ${STRESS_PROJECT}
-EOF
-  wait_agent_ready "$agy_no_terms" 120 || rc=1
-
-  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
-apiVersion: kubeadp.io/v1alpha1
-kind: AgentSession
-metadata:
-  name: ${agy_no_terms_sess}
-  namespace: ${STRESS_NS}
-spec:
-  agentRef:
-    name: ${agy_no_terms}
-  project: ${STRESS_PROJECT}
-EOF
-  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
-apiVersion: kubeadp.io/v1alpha1
-kind: Job
-metadata:
-  name: ${agy_no_terms_job}
-  namespace: ${STRESS_NS}
-spec:
-  agentRef:
-    name: ${agy_no_terms}
-  project: ${STRESS_PROJECT}
-  prompt: "hello"
-EOF
-
-  _engine_setup_required() {
-    local status reason
-    status="$(kctl -n "$STRESS_NS" get agents.kubeadp.io "$agy_no_terms" -o jsonpath='{.status.conditions[?(@.type=="EngineSetupRequired")].status}' 2>/dev/null || true)"
-    reason="$(kctl -n "$STRESS_NS" get agents.kubeadp.io "$agy_no_terms" -o jsonpath='{.status.conditions[?(@.type=="EngineSetupRequired")].reason}' 2>/dev/null || true)"
-    [[ "$status" == "True" && -n "$reason" ]]
-  }
-  wait_until 60 2 "EngineSetupRequired condition True with reason" _engine_setup_required || rc=1
-
-  # 2. Antigravity with declared terms, Claude Code, and OpenCode sessions start cleanly.
-  for spec in "${agy_terms}:antigravity:terms" "${oc_name}:opencode:none" "${cc_name}:claude-code:none"; do
-    local name="${spec%%:*}"
-    local rest="${spec#*:}"
-    local eng="${rest%%:*}"
-    local mode="${rest#*:}"
-    local terms_block=""
-    if [[ "$mode" == "terms" ]]; then
-      terms_block=$'  engineTerms:\n    accepted: true\n    dataSharing: false'
-    fi
-    kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+    cleanup_k8s agentsessions.kubeadp.io "$name" "$STRESS_NS"
+    if [[ -n "$terms" ]]; then terms="engineTerms: { accepted: true }"; fi
+    kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF || return 1
 apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: ${name}
-  namespace: ${STRESS_NS}
 spec:
-  hosts:
-    - sessions
-    - jobs
+  hosts: [sessions, jobs]
   engine: ${eng}
-${terms_block}
-  teamRef:
-    name: ${STRESS_TEAM}
-  projects:
-    - name: ${STRESS_PROJECT}
+  workspaceDir: /workspace
+  teamRef: { name: stress-team }
+  projects: [{ name: stress-setup }]
+  ${terms}
 EOF
-    if ! wait_agent_ready "$name" 120; then
-      echo "Agent $name ($eng) did not become ready"
-      rc=1
-      continue
-    fi
-    kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+    wait_agent_ready "$name" 120 || return 1
+    kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF || return 1
 apiVersion: kubeadp.io/v1alpha1
 kind: AgentSession
 metadata:
-  name: ${name}-sess
-  namespace: ${STRESS_NS}
+  name: ${name}
 spec:
-  agentRef:
-    name: ${name}
-  project: ${STRESS_PROJECT}
+  agentRef: { name: ${name} }
+  project: stress-setup
 EOF
-    _sess_ready() {
-      local phase
-      phase="$(kctl -n "$STRESS_NS" get agentsessions.kubeadp.io "${name}-sess" -o jsonpath='{.status.phase}' 2>/dev/null || true)"
-      [[ "$phase" == "Running" || "$phase" == "Ready" ]]
-    }
-    wait_until 60 2 "session ${name}-sess ready" _sess_ready || rc=1
   done
-  return $rc
+
+  _setup_condition() {
+    kctl -n "$STRESS_NS" get agents.kubeadp.io "$1" \
+      -o jsonpath='{.status.conditions[?(@.type=="EngineSetupRequired")].status}' 2>/dev/null || true
+  }
+  _setup_required() { [[ "$(_setup_condition stress-setup-none)" == "True" ]]; }
+  wait_until 90 2 "the agent without terms reports EngineSetupRequired" _setup_required || return 1
+  _setup_session_refused() {
+    kctl -n "$STRESS_NS" get agentsessions.kubeadp.io stress-setup-none \
+      -o jsonpath='{.status.phase} {.status.lastExitReason}' 2>/dev/null | grep -q '^Failed EngineSetupRequired'
+  }
+  wait_until 60 2 "its session is refused with the reason" _setup_session_refused || return 1
+
+  cleanup_k8s jobs.kubeadp.io stress-setup-none "$STRESS_NS"
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF || return 1
+apiVersion: kubeadp.io/v1alpha1
+kind: Job
+metadata:
+  name: stress-setup-none
+spec:
+  agentRef: { name: stress-setup-none }
+  project: stress-setup
+  description: "hello"
+EOF
+  wait_job_phase stress-setup-none Failed 90 || return 1
+
+  _setup_session_runs() {
+    [[ "$(kctl -n "$STRESS_NS" get agentsessions.kubeadp.io "$name" -o jsonpath='{.status.phase}' 2>/dev/null || true)" == "Running" ]]
+  }
+  for name in stress-setup-terms stress-setup-oc stress-setup-cc; do
+    wait_until 90 2 "session ${name} runs" _setup_session_runs || return 1
+    assert_ne "True" "$(_setup_condition "$name")" "${name} needs no engine setup" || return 1
+  done
 }

@@ -736,6 +736,19 @@ impl Engine for ClaudeCodeEngine {
         true
     }
 
+    /// The program writes its state file only after its start screens (theme,
+    /// sign-in, folder trust), so the file is the signal; the transcript is
+    /// not, it appears with the first message.
+    fn past_start_screens(
+        &self,
+        session: &crate::engine::SessionDef,
+        since: std::time::SystemTime,
+    ) -> Option<bool> {
+        let mut state = ClaudeRemoteControlObserver::new(session);
+        state.started = since;
+        Some(state.read_sessions_file().is_some())
+    }
+
     fn new_remote_control_observer(
         &self,
         session: &crate::orchestrate::config::SessionConfig,

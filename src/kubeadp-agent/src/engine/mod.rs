@@ -689,6 +689,17 @@ pub trait Engine: Send + Sync {
         None
     }
 
+    /// Whether the session's engine is past its start screens, for a process
+    /// started at `since`. `None` when the engine gives no such signal: the
+    /// supervisor then looks for a selection menu in the terminal.
+    fn past_start_screens(
+        &self,
+        _session: &SessionDef,
+        _since: std::time::SystemTime,
+    ) -> Option<bool> {
+        None
+    }
+
     /// Whether the engine reports the remote control of its sessions at all
     /// (Claude Code and Antigravity do; OpenCode has no remote control).
     fn supports_remote_control(&self) -> bool {

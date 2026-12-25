@@ -1289,6 +1289,14 @@ impl Engine for EmulatingEngine {
         self.inner.engine_ready(session)
     }
 
+    fn past_start_screens(
+        &self,
+        session: &crate::engine::SessionDef,
+        since: std::time::SystemTime,
+    ) -> Option<bool> {
+        self.inner.past_start_screens(session, since)
+    }
+
     fn materialize_instructions(
         &self,
         home: &std::path::Path,

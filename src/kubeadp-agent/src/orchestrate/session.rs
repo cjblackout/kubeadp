@@ -2158,12 +2158,9 @@ fn run_session_iteration(
     // transition once to StartBlocked with the last readable redacted lines.
     let mut startup_screen = crate::engine::setup::new_startup_parser();
     let startup_started = Instant::now();
-    let startup_limit = if session.hang_timeout_secs > 0.0 {
-        Duration::from_secs_f64(session.hang_timeout_secs)
-    } else {
-        Duration::from_secs(60)
-    };
-    let mut saw_ready = false;
+    let startup_since = std::time::SystemTime::now() - Duration::from_millis(20);
+    let mut startup_checked: Option<Instant> = None;
+    let mut past_start = false;
     let mut reported_start_blocked = false;
     let mut exit_reason = None;
     let mut captured_status = None;
@@ -2443,7 +2440,7 @@ fn run_session_iteration(
                 let chunk = &buf[..n];
                 // Turn state: every chunk is output (the silence fallback).
                 turn_state.note_output();
-                if !saw_ready {
+                if !past_start {
                     startup_screen.process(chunk);
                 }
                 // Remote-control observer: the single PTY reader feeds it,
@@ -2521,53 +2518,51 @@ fn run_session_iteration(
                     line_buf.clear();
                 }
 
-                // Unknown startup screen detection driven strictly by real engine readiness.
-                let engine_ready = match engine.as_str() {
-                    "claude-code" => session_file.exists(),
-                    "antigravity" => rc_observer
-                        .as_ref()
-                        .is_some_and(|o| o.current().state != "Pending"),
-                    _ => true,
-                };
-                match crate::engine::setup::evaluate_startup_gate(
-                    engine_ready,
-                    startup_started.elapsed(),
-                    startup_limit,
-                    reported_start_blocked,
-                    &startup_screen,
-                ) {
-                    crate::engine::setup::StartupGateTransition::None => {
-                        if engine_ready {
-                            saw_ready = true;
+                // Start screens nobody answers, checked every second.
+                if !past_start
+                    && startup_checked.is_none_or(|t| t.elapsed() >= Duration::from_secs(1))
+                {
+                    startup_checked = Some(Instant::now());
+                    match crate::engine::setup::evaluate_startup_gate(
+                        eng.past_start_screens(session, startup_since),
+                        startup_started.elapsed(),
+                        reported_start_blocked,
+                        &startup_screen,
+                    ) {
+                        crate::engine::setup::StartupGateTransition::Wait => {}
+                        crate::engine::setup::StartupGateTransition::Passed => {
+                            past_start = true;
+                            if reported_start_blocked {
+                                crate::engine::setup::record_engine_setup_for(
+                                    &session.name,
+                                    crate::engine::setup::EngineSetupState::Ready,
+                                    None,
+                                );
+                                let mut st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
+                                if let Some(sess_st) = st.sessions.get_mut(&session.name) {
+                                    sess_st.status = SessionStatus::Running;
+                                    sess_st.last_exit_reason = None;
+                                    sess_st.start_blocked_lines.clear();
+                                }
+                            }
                         }
-                    }
-                    crate::engine::setup::StartupGateTransition::Recovered => {
-                        saw_ready = true;
-                        reported_start_blocked = false;
-                        crate::engine::setup::record_engine_setup_for(
-                            &session.name,
-                            crate::engine::setup::EngineSetupState::Ready,
-                            None,
-                        );
-                        let mut st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
-                        if let Some(sess_st) = st.sessions.get_mut(&session.name) {
-                            sess_st.status = SessionStatus::Running;
-                            sess_st.start_blocked_lines.clear();
-                        }
-                    }
-                    crate::engine::setup::StartupGateTransition::EnterBlocked { lines, reason } => {
-                        reported_start_blocked = true;
-                        crate::engine::setup::record_engine_setup_for(
-                            &session.name,
-                            crate::engine::setup::EngineSetupState::Blocked,
-                            Some(reason.clone()),
-                        );
-                        log_event(&session.name, &reason);
-                        let mut st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
-                        if let Some(sess_st) = st.sessions.get_mut(&session.name) {
-                            sess_st.status = SessionStatus::StartBlocked;
-                            sess_st.last_exit_reason = Some(reason);
-                            sess_st.start_blocked_lines = lines;
+                        crate::engine::setup::StartupGateTransition::EnterBlocked {
+                            lines,
+                            reason,
+                        } => {
+                            reported_start_blocked = true;
+                            crate::engine::setup::record_engine_setup_for(
+                                &session.name,
+                                crate::engine::setup::EngineSetupState::Blocked,
+                                Some(reason.clone()),
+                            );
+                            log_event(&session.name, &reason);
+                            let mut st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
+                            if let Some(sess_st) = st.sessions.get_mut(&session.name) {
+                                sess_st.status = SessionStatus::StartBlocked;
+                                sess_st.last_exit_reason = Some(reason);
+                                sess_st.start_blocked_lines = lines;
+                            }
                         }
                     }
                 }

@@ -1253,7 +1253,7 @@ pub fn run_internal_runner(
     ) {
         Ok(crate::engine::setup::EngineSetupOutcome::Ready) => {
             crate::engine::setup::record_engine_setup_for(
-                &meta.job_id,
+                crate::engine::setup::JOBS_KEY,
                 crate::engine::setup::EngineSetupState::Ready,
                 None,
             );
@@ -1261,7 +1261,7 @@ pub fn run_internal_runner(
         Ok(crate::engine::setup::EngineSetupOutcome::Required(reason)) => {
             let msg = format!("EngineSetupRequired: {reason}");
             crate::engine::setup::record_engine_setup_for(
-                &meta.job_id,
+                crate::engine::setup::JOBS_KEY,
                 crate::engine::setup::EngineSetupState::Required,
                 Some(reason),
             );

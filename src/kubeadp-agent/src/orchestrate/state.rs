@@ -15,6 +15,8 @@ pub enum SessionStatus {
     Backoff,
     Failed,
     Stopped,
+    /// The engine shows a start screen nobody answers.
+    #[serde(rename = "start_blocked")]
     StartBlocked,
 }
 
@@ -41,7 +43,7 @@ impl SessionStatus {
             "backoff" => Some(SessionStatus::Backoff),
             "failed" => Some(SessionStatus::Failed),
             "stopped" => Some(SessionStatus::Stopped),
-            "start_blocked" | "StartBlocked" => Some(SessionStatus::StartBlocked),
+            "start_blocked" => Some(SessionStatus::StartBlocked),
             _ => None,
         }
     }

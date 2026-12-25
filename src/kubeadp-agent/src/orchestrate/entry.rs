@@ -558,6 +558,7 @@ impl crate::server::sessions::DynamicSessionManager for SupervisorDynamicManager
         self.state.lock().unwrap().sessions.remove(name);
         // The session is gone; its access credentials must not outlive it.
         crate::core::access_token::remove_session(name);
+        crate::engine::setup::remove_engine_setup(name);
         Ok(())
     }
 }

@@ -34,7 +34,7 @@ pub struct EngineSetupInfo {
     pub state: EngineSetupState,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
-    /// The run (job id or session name) that reported this state.
+    /// The session that reported this state, or `jobs`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run: Option<String>,
 }
@@ -48,6 +48,10 @@ pub enum EngineSetupOutcome {
     Required(String),
 }
 
+/// The key of all jobs: they share the engine home of the agent, so the last
+/// job that started tells the state for every one.
+pub const JOBS_KEY: &str = "jobs";
+
 static SETUP_BY_RUN: Mutex<BTreeMap<String, EngineSetupInfo>> = Mutex::new(BTreeMap::new());
 
 fn state_severity(state: EngineSetupState) -> u8 {
@@ -58,7 +62,7 @@ fn state_severity(state: EngineSetupState) -> u8 {
     }
 }
 
-/// Records the `engine_setup` state for one run (job id or session name).
+/// Records the `engine_setup` state of one session, or of the jobs ([`JOBS_KEY`]).
 pub fn record_engine_setup_for(run_id: &str, state: EngineSetupState, reason: Option<String>) {
     let mut guard = SETUP_BY_RUN.lock().unwrap_or_else(|e| e.into_inner());
     guard.insert(
@@ -71,12 +75,7 @@ pub fn record_engine_setup_for(run_id: &str, state: EngineSetupState, reason: Op
     );
 }
 
-/// Updates the `engine_setup` status under the default key.
-pub fn record_engine_setup(state: EngineSetupState, reason: Option<String>) {
-    record_engine_setup_for("default", state, reason);
-}
-
-/// Removes the `engine_setup` entry for a finished run.
+/// Removes the `engine_setup` entry of a deleted session.
 pub fn remove_engine_setup(run_id: &str) {
     let mut guard = SETUP_BY_RUN.lock().unwrap_or_else(|e| e.into_inner());
     guard.remove(run_id);
@@ -315,50 +314,68 @@ pub fn new_startup_parser() -> vt100::Parser {
     )
 }
 
+/// How long an engine may show its start screens before the session is
+/// reported as blocked.
+pub const STARTUP_LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// Result of evaluating the startup screen safety net on one tick.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StartupGateTransition {
-    /// No state change needed.
-    None,
-    /// Readiness was not reported within the limit; enter `StartBlocked` once
+    /// Not decided yet.
+    Wait,
+    /// The start screens are passed; the check ends.
+    Passed,
+    /// A start screen is still shown at the limit; enter `StartBlocked` once
     /// with the redacted terminal lines as explanation.
     EnterBlocked { lines: Vec<String>, reason: String },
-    /// Readiness arrived after `StartBlocked`; return to `Running`.
-    Recovered,
 }
 
-/// Evaluates whether a session's startup should enter or leave `StartBlocked`.
+/// Whether the terminal shows a selection menu: its footer names the keys to
+/// navigate and to select. The cursor sign of the menu is no evidence, the
+/// input line of an idle engine has the same.
+fn shows_selection_menu(screen: &vt100::Parser) -> bool {
+    screen.screen().contents().lines().any(|line| {
+        let line = line.to_lowercase();
+        line.contains("navigate")
+            && ["enter select", "enter to select", "enter to continue"]
+                .iter()
+                .any(|keys| line.contains(keys))
+    })
+}
+
+/// Decides whether a session is past the start screens of its engine.
 ///
-/// Readiness is strictly the supervisor's real per-engine signal
-/// (`engine_ready`), never a glyph heuristic on terminal text. Terminal lines
-/// are attached purely as the human-readable explanation when blocked.
+/// `signal` is the engine's own answer ([`crate::engine::Engine::past_start_screens`]).
+/// Without one, only a selection menu that is still shown at the limit blocks
+/// the session: an engine that merely says nothing is not blocked.
 pub fn evaluate_startup_gate(
-    engine_ready: bool,
+    signal: Option<bool>,
     elapsed: std::time::Duration,
-    limit: std::time::Duration,
     was_blocked: bool,
     screen: &vt100::Parser,
 ) -> StartupGateTransition {
-    if engine_ready {
-        return if was_blocked {
-            StartupGateTransition::Recovered
-        } else {
-            StartupGateTransition::None
-        };
+    let blocked = match signal {
+        Some(true) => return StartupGateTransition::Passed,
+        _ if elapsed < STARTUP_LIMIT => return StartupGateTransition::Wait,
+        Some(false) => true,
+        None => shows_selection_menu(screen),
+    };
+    if !blocked {
+        return StartupGateTransition::Passed;
     }
-    if !was_blocked && elapsed >= limit {
-        let lines = extract_readable_tail(screen, 12);
-        let summary = if lines.is_empty() {
-            "Engine did not report ready before the startup limit.".to_string()
-        } else {
-            lines.join(" | ")
-        };
-        return StartupGateTransition::EnterBlocked {
-            lines,
-            reason: format!("StartBlocked: {summary}"),
-        };
+    if was_blocked {
+        return StartupGateTransition::Wait;
     }
-    StartupGateTransition::None
+    let lines = extract_readable_tail(screen, 12);
+    let summary = if lines.is_empty() {
+        "the engine did not pass its start screens".to_string()
+    } else {
+        lines.join(" | ")
+    };
+    StartupGateTransition::EnterBlocked {
+        lines,
+        reason: format!("StartBlocked: {summary}"),
+    }
 }
 
 /// Extracts the last `max_lines` readable, control-character-free, redacted
@@ -580,7 +597,8 @@ mod tests {
         clear_engine_setup();
         assert!(current_engine_setup().is_none());
 
-        record_engine_setup(
+        record_engine_setup_for(
+            "default",
             EngineSetupState::Required,
             Some("Accept engine terms first.".to_string()),
         );
@@ -623,60 +641,59 @@ mod tests {
         assert!(current_engine_setup().is_none());
     }
 
-    #[test]
-    fn startup_gate_blocks_menus_with_cursor_glyphs_and_allows_ready_engines() {
-        let limit = std::time::Duration::from_secs(1);
+    fn screen(text: &str) -> vt100::Parser {
+        let mut parser = new_startup_parser();
+        parser.process(text.replace('\n', "\r\n").as_bytes());
+        parser
+    }
 
-        // Claude Code theme menu contains '❯' but engine is NOT ready -> StartBlocked.
-        let mut cc_theme = new_startup_parser();
-        cc_theme.process(b"Welcome to Claude Code\r\n\xe2\x9d\xaf \xe2\x9c\x94 Auto (match terminal)\r\n  Dark mode\r\n");
-        match evaluate_startup_gate(false, limit, limit, false, &cc_theme) {
+    /// Screens recorded from the engines with an empty home.
+    const CLAUDE_TRUST: &str = "Trust this folder?\nFiles here can run code without asking.\n❯ No, exit\n  Yes, I trust this folder\nenter to confirm · esc to cancel\n";
+    const ANTIGRAVITY_SIGN_IN: &str = "You are currently not signed in.\nSelect login method:\n> 1. Continue with Google\n  2. Use enterprise SSO\n↑/↓ Navigate · enter Select\n";
+    const ANTIGRAVITY_IDLE: &str = "Antigravity CLI\n────────\n> \n────────\n? for shortcuts\n";
+
+    #[test]
+    fn an_engine_with_a_signal_is_blocked_only_by_the_signal() {
+        let trust = screen(CLAUDE_TRUST);
+        let half = STARTUP_LIMIT / 2;
+        assert_eq!(
+            evaluate_startup_gate(Some(false), half, false, &trust),
+            StartupGateTransition::Wait
+        );
+        match evaluate_startup_gate(Some(false), STARTUP_LIMIT, false, &trust) {
             StartupGateTransition::EnterBlocked { lines, reason } => {
-                assert!(lines.iter().any(|l| l.contains("Welcome to Claude Code")));
+                assert!(lines.iter().any(|l| l.contains("Trust this folder?")));
                 assert!(reason.starts_with("StartBlocked:"));
             }
-            other => panic!("expected EnterBlocked for theme menu, got {other:?}"),
+            other => panic!("expected EnterBlocked, got {other:?}"),
         }
+        // Reported once, and left when the signal comes late.
+        assert_eq!(
+            evaluate_startup_gate(Some(false), STARTUP_LIMIT * 2, true, &trust),
+            StartupGateTransition::Wait
+        );
+        assert_eq!(
+            evaluate_startup_gate(Some(true), STARTUP_LIMIT * 2, true, &trust),
+            StartupGateTransition::Passed
+        );
+    }
 
-        // Claude Code folder trust menu contains '❯' but engine is NOT ready -> StartBlocked.
-        let mut cc_trust = new_startup_parser();
-        cc_trust
-            .process(b"Do you trust the files in this folder?\r\n\xe2\x9d\xaf Yes, proceed\r\n");
+    #[test]
+    fn an_engine_without_a_signal_is_blocked_only_by_a_menu() {
         assert!(matches!(
-            evaluate_startup_gate(false, limit, limit, false, &cc_trust),
+            evaluate_startup_gate(None, STARTUP_LIMIT, false, &screen(ANTIGRAVITY_SIGN_IN)),
             StartupGateTransition::EnterBlocked { .. }
         ));
-
-        // Antigravity terms/login menu contains '>' but engine is NOT ready -> StartBlocked.
-        let mut agy_terms = new_startup_parser();
-        agy_terms.process(b"Terms of Service & Data Use\r\n> 1. Continue with Google\r\n");
-        assert!(matches!(
-            evaluate_startup_gate(false, limit, limit, false, &agy_terms),
-            StartupGateTransition::EnterBlocked { .. }
-        ));
-
-        // Normal OpenCode idle screen has no prompt glyphs, but engine reports ready -> never blocked.
-        let mut oc_idle = new_startup_parser();
-        oc_idle.process(b"OpenCode TUI idle\r\n");
+        for idle in [ANTIGRAVITY_IDLE, "", "OpenCode\n"] {
+            assert_eq!(
+                evaluate_startup_gate(None, STARTUP_LIMIT, false, &screen(idle)),
+                StartupGateTransition::Passed
+            );
+        }
+        // The menu was answered in the terminal.
         assert_eq!(
-            evaluate_startup_gate(true, limit, limit, false, &oc_idle),
-            StartupGateTransition::None
-        );
-
-        // Normal Antigravity and Claude Code starts that report ready -> never blocked.
-        assert_eq!(
-            evaluate_startup_gate(true, limit, limit, false, &agy_terms),
-            StartupGateTransition::None
-        );
-        assert_eq!(
-            evaluate_startup_gate(true, limit, limit, false, &cc_theme),
-            StartupGateTransition::None
-        );
-
-        // Slow start that becomes ready after being blocked -> Recovered.
-        assert_eq!(
-            evaluate_startup_gate(true, limit * 2, limit, true, &oc_idle),
-            StartupGateTransition::Recovered
+            evaluate_startup_gate(None, STARTUP_LIMIT * 2, true, &screen(ANTIGRAVITY_IDLE)),
+            StartupGateTransition::Passed
         );
     }
 }

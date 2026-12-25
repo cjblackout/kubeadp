@@ -114,4 +114,4 @@ When `EngineSetupRequired` is `True`, the console highlights it in the alert ban
 
 ## Unknown startup screens
 
-If a session shows no ready prompt before its startup limit (the session's hang timeout, or 60 seconds when unset), it transitions once to `StartBlocked`. The last readable terminal lines—with control characters removed and common secrets redacted—are recorded in session status, logged once, and reported in `engine_setup` with state `blocked`.
+A session whose engine still shows a start screen 60 seconds after its start changes to `start_blocked`. Claude Code tells itself when it is past its start screens; for Antigravity and OpenCode a selection menu in the terminal counts. The last lines of the terminal, without control characters and secrets, are recorded in the session status, logged once and reported on the Agent (condition `EngineSetupRequired`, reason `SetupBlocked`). The session returns to `running` as soon as the screen is answered.
