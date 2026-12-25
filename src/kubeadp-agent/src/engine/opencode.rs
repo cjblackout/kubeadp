@@ -795,10 +795,6 @@ impl Engine for OpenCodeEngine {
         list_opencode_models(config)
     }
 
-    fn supports_remote_control(&self) -> bool {
-        true
-    }
-
     fn supports_auth(&self) -> bool {
         true
     }
@@ -1196,35 +1192,6 @@ impl Engine for OpenCodeEngine {
                 }
             }
         }
-    }
-
-    fn remote_control_enable(
-        &self,
-        config: &crate::core::config::Config,
-    ) -> Result<crate::core::output::CommandOutput, EngineError> {
-        let program = self.configured_program(config);
-        let pid_path = config.state_root.join("remote-control-opencode.pid");
-        crate::engine::spawn_remote_control_daemon(
-            &program,
-            &["serve", "--hostname", "127.0.0.1", "--port", "0"],
-            &pid_path,
-        )
-    }
-
-    fn remote_control_disable(
-        &self,
-        config: &crate::core::config::Config,
-    ) -> Result<crate::core::output::CommandOutput, EngineError> {
-        let pid_path = config.state_root.join("remote-control-opencode.pid");
-        crate::engine::stop_remote_control_daemon(&pid_path)
-    }
-
-    fn remote_control_status(
-        &self,
-        config: &crate::core::config::Config,
-    ) -> Result<crate::core::output::CommandOutput, EngineError> {
-        let pid_path = config.state_root.join("remote-control-opencode.pid");
-        crate::engine::status_remote_control_daemon(&pid_path)
     }
 
     fn refresh_quota(
@@ -2354,6 +2321,8 @@ mod tests {
             sandbox: true,
             grants: None,
             access: false,
+            remote_control: None,
+            remote_name: None,
             base_backoff_secs: 2.0,
             max_backoff_secs: 60.0,
             healthy_run_secs: 30.0,

@@ -7,7 +7,7 @@ case_parity_01_opencode_endpoints() {
   if [[ ! -f "$routes_file" ]]; then
     return 0
   fi
-  local endpoints=("models" "remote-control/status")
+  local endpoints=("models")
   local ep
   for ep in "${endpoints[@]}"; do
     rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/${ep}"

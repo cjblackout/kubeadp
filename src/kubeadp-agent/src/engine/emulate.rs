@@ -1011,10 +1011,6 @@ impl Engine for EmulatingEngine {
         self.inner.list_models(config)
     }
 
-    fn supports_remote_control(&self) -> bool {
-        self.inner.supports_remote_control()
-    }
-
     fn supports_auth(&self) -> bool {
         self.inner.supports_auth()
     }
@@ -1075,27 +1071,6 @@ impl Engine for EmulatingEngine {
         provider: &str,
     ) -> Result<(), EngineError> {
         self.inner.auth_delete_credentials(config, provider)
-    }
-
-    fn remote_control_enable(
-        &self,
-        config: &crate::core::config::Config,
-    ) -> Result<crate::core::output::CommandOutput, EngineError> {
-        self.inner.remote_control_enable(config)
-    }
-
-    fn remote_control_disable(
-        &self,
-        config: &crate::core::config::Config,
-    ) -> Result<crate::core::output::CommandOutput, EngineError> {
-        self.inner.remote_control_disable(config)
-    }
-
-    fn remote_control_status(
-        &self,
-        config: &crate::core::config::Config,
-    ) -> Result<crate::core::output::CommandOutput, EngineError> {
-        self.inner.remote_control_status(config)
     }
 
     fn refresh_quota(
@@ -1225,6 +1200,18 @@ impl Engine for EmulatingEngine {
     ) -> bool {
         self.inner
             .materialize_instructions(home, workdir, global_text, per_session_text, log)
+    }
+
+    fn supports_remote_control(&self) -> bool {
+        self.inner.supports_remote_control()
+    }
+
+    fn new_remote_control_observer(
+        &self,
+        session: &crate::orchestrate::config::SessionConfig,
+        pid: i32,
+    ) -> Option<Box<dyn crate::engine::RemoteControlObserver>> {
+        self.inner.new_remote_control_observer(session, pid)
     }
 }
 

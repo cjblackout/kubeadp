@@ -254,12 +254,6 @@ class FakeHandler(BaseHTTPRequestHandler):
                 ),
             )
             return
-        if path == "/api/v1/remote-control/status":
-            self._send(200, self._cop(["disabled"]))
-            return
-        if path in ("/api/v1/remote-control/enable", "/api/v1/remote-control/disable"):
-            self._send(200, self._cop(["ok"]))
-            return
         if path == "/api/v1/capabilities":
             self._send(200, json.dumps({"capabilities": []}))
             return
@@ -564,11 +558,6 @@ class WorkerCliTest(unittest.TestCase):
         self.assertEqual(body["job_ids"], ["abcd1234"])
         self.assertEqual(body["any"], True)
         self.assertEqual(body["timeout"], "5s")
-
-    def test_remote_control_status(self):
-        rc, out, err = self.run_cli("remote-control", "status")
-        self.assertEqual(self.last_request()["target"], "/api/v1/remote-control/status")
-        self.assertEqual(rc, 0)
 
     def test_version(self):
         rc, out, err = self.run_cli("--version")

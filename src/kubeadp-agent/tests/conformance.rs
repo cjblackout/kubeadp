@@ -51,7 +51,7 @@ use http_body_util::BodyExt;
 use kubeadp_agent::core::auth::AuthManager;
 use kubeadp_agent::core::config::Config;
 use kubeadp_agent::core::job::{ensure_state_store, JobMetadata};
-use kubeadp_agent::core::server::{obs, RemoteControlState};
+use kubeadp_agent::core::server::obs;
 use kubeadp_agent::engine::capability::{Capability, CapabilityTable};
 use kubeadp_agent::engine::run::{Run, RunKind};
 use kubeadp_agent::engine::{Engine, EngineId, EngineRegistry};
@@ -122,7 +122,6 @@ fn api_app_with_registry_config_and_runs(
         kubeadp_agent::core::server::router_with_engines_and_runs(
             Arc::clone(&config),
             Arc::new(AuthManager::new()),
-            RemoteControlState::default(),
             Arc::new(registry),
             runs,
         ),
@@ -399,7 +398,7 @@ exit 0
 /// (`$(basename "$0") :: $*`) to `record` so a test can assert exactly which
 /// engine binary ran for which endpoint, and (b) dispatches on `$1` to emit
 /// the exact stdout each worker parser expects for `models`, `auth`,
-/// `remote-control status|start|stop`, the antigravity `-p /usage` quota probe, and
+/// the antigravity `-p /usage` quota probe, and
 /// the default job event stream (`job_lines`, which embed a todo tool step so
 /// KA-104's todo extraction sees real items for a finished job).
 fn fake_recording_engine(bin: &Path, record: &Path, job_lines: &[&str]) {
@@ -469,11 +468,6 @@ case "$1" in
       *)
         exit 0 ;;
     esac
-    exit 0 ;;
-  remote-control)
-    printf '%s\n' 'Daemon status: active (background process, PID 12345)'
-    printf '%s\n' 'Instance name: test-server (find it at https://antigravity.google.com)'
-    printf '%s\n' 'Check logs in: /tmp/remote-control.log'
     exit 0 ;;
   *)
 "#);
@@ -597,7 +591,6 @@ fn hermetic_app(cfg: &HermeticConfig) -> Router {
         kubeadp_agent::core::server::router_with_engines(
             Arc::new(cfg.config.clone()),
             Arc::new(AuthManager::new()),
-            RemoteControlState::default(),
             Arc::new(registry),
         ),
         kubeadp_agent::core::server::auth::AuthState::none(),
@@ -2020,7 +2013,7 @@ fn fake_recording_engine_dispatches_and_records() {
 /// currently being served -- the target engine's own binary, never another
 /// engine's. Three fake binaries record every invocation (`basename :: $*`) to
 /// a shared per-engine record file; the test drives models, auth/status,
-/// remote-control enable+status, quota/refresh and a real job through the
+/// quota/refresh and a real job through the
 /// worker, then asserts (a) every endpoint answers the documented 2xx body,
 /// (b) the record for the served engine contains ONLY that engine's binary and
 /// never any other engine's, and (c) the job actually spawned the served
@@ -2077,8 +2070,7 @@ async fn engine_native_endpoints_run_only_the_target_engine_binary() {
             claude_code_path: bin_claude.clone(),
             opencode_path: bin_opencode.clone(),
             sandbox_home: workspace_root.join("sandbox-home"),
-            remote_control: true,
-            // The worker's models/remote-control/auth handlers resolve the
+            // The worker's models/auth handlers resolve the
             // engine from `default_engine`; pin it to the engine under test so
             // they dispatch to THAT engine's binary, never antigravity's.
             default_engine: Some(engine_name.to_string()),
@@ -2105,7 +2097,6 @@ async fn engine_native_endpoints_run_only_the_target_engine_binary() {
             kubeadp_agent::core::server::router_with_engines(
                 Arc::clone(&config),
                 Arc::new(AuthManager::new()),
-                RemoteControlState::default(),
                 Arc::new(registry),
             ),
             kubeadp_agent::core::server::auth::AuthState::none(),
@@ -2264,33 +2255,6 @@ async fn engine_native_endpoints_run_only_the_target_engine_binary() {
         assert_eq!(
             s, expected_no_flow,
             "{engine_name} auth/code with no flow must be {expected_no_flow}: {s}"
-        );
-
-        // remote-control/enable: POST -> 2xx (antigravity spawns its binary; claude /
-        // opencode spawn the daemon helper).
-        let (s, v) = body_json(
-            app.clone()
-                .oneshot(post_json("/api/v1/remote-control/enable", ""))
-                .await
-                .unwrap(),
-        )
-        .await;
-        assert!(
-            s.is_success(),
-            "{engine_name} remote-control/enable must be 2xx: {s} {v}"
-        );
-
-        // remote-control/status: GET -> 2xx.
-        let (s, v) = body_json(
-            app.clone()
-                .oneshot(get("/api/v1/remote-control/status"))
-                .await
-                .unwrap(),
-        )
-        .await;
-        assert!(
-            s.is_success(),
-            "{engine_name} remote-control/status must be 2xx: {s} {v}"
         );
 
         // quota/refresh: POST {"engine":name} -> 200 for every engine. antigravity
@@ -2581,12 +2545,6 @@ const WORKER_ROUTE_CASES: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "GET",
-        "/api/v1/remote-control/status",
-        "/api/v1/remote-control/status",
-        "tests/conformance.rs",
-    ),
-    (
-        "GET",
         "/api/v1/runs/{run_id}/permissions",
         "/api/v1/runs/{run_id}/permissions",
         "tests/conformance.rs",
@@ -2777,18 +2735,6 @@ const WORKER_ROUTE_CASES: &[(&str, &str, &str, &str)] = &[
         "POST",
         "/api/v1/quota/refresh",
         "/api/v1/quota/refresh",
-        "tests/conformance.rs",
-    ),
-    (
-        "POST",
-        "/api/v1/remote-control/disable",
-        "ar remote-control disable",
-        "tests/cli/run-tests.sh",
-    ),
-    (
-        "POST",
-        "/api/v1/remote-control/enable",
-        "/api/v1/remote-control/enable",
         "tests/conformance.rs",
     ),
     (

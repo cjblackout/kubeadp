@@ -24,7 +24,7 @@ For configuration, contexts, authentication, and in-pod automatic discovery (`KU
 | `list` | List cluster resources |
 | `config` | Manage CLI configuration and contexts |
 | `auth` | Authenticate with the kubeadp server |
-| `agent` | Agent operations (including worker info, models, projects, quota, gc, repair, init, auth, remote-control) |
+| `agent` | Agent operations (including worker info, models, projects, quota, gc, repair, init, auth) |
 | `cronjob` | CronJob operations |
 | `session` | AgentSession operations |
 | `team` | Team inspection operations |
@@ -61,7 +61,6 @@ For configuration, contexts, authentication, and in-pod automatic discovery (`KU
 - `agent repair <name> --all` — repair all orphaned git worktrees on an agent
 - `agent auth <name> [status|methods|start|code|cancel] [--code <CODE>]` — manage an agent's engine authentication
 - `agent auth-cancel <name>` — cancel an in-progress engine authentication flow on an agent
-- `agent remote-control <name> <enable|disable|status>` — manage the Antigravity remote-control daemon on an agent
 - `agent attach <name>` — attach to an agent's terminal
 
 ## `kubeadp-cli cronjob`

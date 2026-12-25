@@ -508,6 +508,28 @@ fn usage_ledger_retry_count_v10(conn: &Connection) -> Result<()> {
 
 /// Adds `paused_at` to `run_meta` (migration 14) so resume can exclude the
 /// paused duration from a job's `max_runtime` clock.
+fn session_remote_control_v17(conn: &Connection) -> Result<()> {
+    let columns: Vec<String> = {
+        let mut stmt = conn
+            .prepare("PRAGMA table_info(session_state)")
+            .context("Failed to inspect the session_state table")?;
+        let rows = stmt
+            .query_map([], |row| row.get::<_, String>(1))
+            .context("Failed to read the session_state table columns")?;
+        rows.filter_map(|r| r.ok()).collect()
+    };
+    if !columns.iter().any(|c| c == "remote_control") {
+        if let Err(e) =
+            conn.execute_batch("ALTER TABLE session_state ADD COLUMN remote_control TEXT;")
+        {
+            if !e.to_string().contains("duplicate column") {
+                return Err(e).context("Failed to add session_state.remote_control column");
+            }
+        }
+    }
+    Ok(())
+}
+
 fn run_meta_paused_at_v15(conn: &Connection) -> Result<()> {
     let columns: Vec<String> = {
         let mut stmt = conn
@@ -650,6 +672,11 @@ pub const MIGRATIONS: &[Migration] = &[
         version: 16,
         name: "run_meta compaction status columns",
         apply: run_meta_compact_status_v16,
+    },
+    Migration {
+        version: 17,
+        name: "session_state remote_control column",
+        apply: session_remote_control_v17,
     },
     Migration {
         version: 18,

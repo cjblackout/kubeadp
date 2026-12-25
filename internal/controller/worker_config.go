@@ -128,14 +128,6 @@ func RenderWorkerConfig(
 			Message: "must be at least 1",
 		})
 	}
-	if merged.RemoteControl != nil && merged.RemoteControl.CheckSecs != nil {
-		if *merged.RemoteControl.CheckSecs < 10 {
-			errors = append(errors, WorkerConfigError{
-				Key:     "worker.remote_control_check_secs",
-				Message: "must be at least 10",
-			})
-		}
-	}
 	if merged.A2A != nil {
 		if merged.A2A.InboxTTLDurationSecs != nil && *merged.A2A.InboxTTLDurationSecs < 10 {
 			errors = append(errors, WorkerConfigError{
@@ -258,22 +250,6 @@ func RenderWorkerConfig(
 					SecretKeyRef: merged.Hindsight.APIKeySecretRef,
 				},
 			})
-		}
-	}
-
-	// Remote Control
-	if merged.RemoteControl != nil {
-		if merged.RemoteControl.Enabled != nil {
-			workerKeys["remote_control"] = strconv.FormatBool(*merged.RemoteControl.Enabled)
-		}
-		if merged.RemoteControl.Autostart != nil {
-			workerKeys["remote_control_autostart"] = strconv.FormatBool(*merged.RemoteControl.Autostart)
-		}
-		if merged.RemoteControl.CheckSecs != nil {
-			workerKeys["remote_control_check_secs"] = strconv.FormatInt(int64(*merged.RemoteControl.CheckSecs), 10)
-		}
-		if agent != nil && agent.Name != "" {
-			workerKeys["remote_control_name"] = quoteTOML(agent.Name)
 		}
 	}
 
@@ -628,21 +604,6 @@ func MergeWorkerConfigs(
 			}
 			if c.Hindsight.APIKeySecretRef != nil {
 				merged.Hindsight.APIKeySecretRef = c.Hindsight.APIKeySecretRef
-			}
-		}
-
-		if c.RemoteControl != nil {
-			if merged.RemoteControl == nil {
-				merged.RemoteControl = &kubeadpv1alpha1.WorkerRemoteControlConfig{}
-			}
-			if c.RemoteControl.Enabled != nil {
-				merged.RemoteControl.Enabled = c.RemoteControl.Enabled
-			}
-			if c.RemoteControl.Autostart != nil {
-				merged.RemoteControl.Autostart = c.RemoteControl.Autostart
-			}
-			if c.RemoteControl.CheckSecs != nil {
-				merged.RemoteControl.CheckSecs = c.RemoteControl.CheckSecs
 			}
 		}
 

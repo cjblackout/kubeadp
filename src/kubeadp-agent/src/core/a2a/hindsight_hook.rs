@@ -600,6 +600,7 @@ mod tests {
             true,
             Some(url.to_string()),
             Some("test-key".to_string()),
+            std::sync::Arc::new(crate::orchestrate::session::TurnState::new()),
         ));
         let sock = DeliverySocket::bind(state_root, session_id, None, String::new(), Some(memory))
             .unwrap();
@@ -875,6 +876,7 @@ mod tests {
             true,
             Some(url.clone()),
             Some("test-key".to_string()),
+            std::sync::Arc::new(crate::orchestrate::session::TurnState::new()),
         );
 
         {

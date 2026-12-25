@@ -13,22 +13,33 @@ import (
 
 // Session represents interactive session state.
 type Session struct {
-	Name             string         `json:"name"`
-	Status           string         `json:"status"`
-	PID              *int           `json:"pid,omitempty"`
-	StartTime        string         `json:"start_time,omitempty"`
-	StartTimeEpoch   int64          `json:"start_time_epoch,omitempty"`
-	UptimeSecs       float64        `json:"uptime_secs,omitempty"` // the agent reports fractional seconds
-	RestartCount     int            `json:"restart_count,omitempty"`
-	LastExitReason   string         `json:"last_exit_reason,omitempty"`
-	LastHealthResult string         `json:"last_health_result,omitempty"`
-	Paused           bool           `json:"paused"`
-	Controlled       bool           `json:"controlled"`
-	Engine           *string        `json:"engine,omitempty"`
-	EngineReady      *bool          `json:"engine_ready,omitempty"`
-	ConfigHash       string         `json:"config_hash,omitempty"`
-	Source           string         `json:"source,omitempty"`
-	HindsightMemory  map[string]any `json:"hindsight_memory,omitempty"`
+	Name             string                      `json:"name"`
+	Status           string                      `json:"status"`
+	PID              *int                        `json:"pid,omitempty"`
+	StartTime        string                      `json:"start_time,omitempty"`
+	StartTimeEpoch   int64                       `json:"start_time_epoch,omitempty"`
+	UptimeSecs       float64                     `json:"uptime_secs,omitempty"` // the agent reports fractional seconds
+	RestartCount     int                         `json:"restart_count,omitempty"`
+	LastExitReason   string                      `json:"last_exit_reason,omitempty"`
+	LastHealthResult string                      `json:"last_health_result,omitempty"`
+	Paused           bool                        `json:"paused"`
+	Controlled       bool                        `json:"controlled"`
+	Engine           *string                     `json:"engine,omitempty"`
+	EngineReady      *bool                       `json:"engine_ready,omitempty"`
+	RemoteControl    *SessionRemoteControlStatus `json:"remote_control,omitempty"`
+	ConfigHash       string                      `json:"config_hash,omitempty"`
+	Source           string                      `json:"source,omitempty"`
+	HindsightMemory  map[string]any              `json:"hindsight_memory,omitempty"`
+}
+
+// SessionRemoteControlStatus is the remote-control state the program
+// reports for a session, read from what the engine prints (the state, the
+// name and the URL). Absent on older programs.
+type SessionRemoteControlStatus struct {
+	State   string  `json:"state"`
+	Name    *string `json:"name,omitempty"`
+	URL     *string `json:"url,omitempty"`
+	Message *string `json:"message,omitempty"`
 }
 
 // SessionMessageResponse is the accepted outcome of injecting a message into a session.

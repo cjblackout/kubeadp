@@ -108,9 +108,6 @@ Session names defined in orchestrator session configuration (`config`) are valid
 | `[worker]` | `hindsight_auto_retain` | `AGENT_RUN_HINDSIGHT_AUTO_RETAIN` | Boolean; retain execution summary into memory |
 | `[worker]` | `hindsight_url` | `AGENT_RUN_HINDSIGHT_URL` | Base URL for remote Hindsight API |
 | `[worker]` | `hindsight_profile` | `AGENT_RUN_HINDSIGHT_PROFILE` | Profile name for Hindsight CLI calls |
-| `[worker]` | `remote_control` | `AGENT_RUN_REMOTE_CONTROL` | Boolean; enables remote control supervisor |
-| `[worker]` | `remote_control_autostart` | `AGENT_RUN_REMOTE_CONTROL_AUTOSTART` | Boolean; automatically starts remote control |
-| `[worker]` | `remote_control_check_secs` | `AGENT_RUN_REMOTE_CONTROL_CHECK_SECS` | Health check interval for remote control |
 | `[worker]` | `antigravity_mcp_source` | `AGENT_RUN_ANTIGRAVITY_MCP_SOURCE` | Path to template MCP configuration file |
 | `[worker]` | `a2a_interrupt_min_secs` | `AGENT_RUN_A2A_INTERRUPT_MIN_SECS` | Minimum seconds between incoming A2A job interrupts (default: 20) |
 | `[worker]` | `a2a_mcp_enabled` | `AGENT_RUN_A2A_MCP_ENABLED` | Boolean; injects `mcp-a2a` server into job configuration (default: true) |

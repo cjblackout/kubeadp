@@ -21,8 +21,8 @@ use crate::cli::config::{AuthMethod, CliConfig, ContextEntry};
 use crate::cli::{auth, config};
 use crate::core::args::{
     CatArgs, CleanArgs, CommitArgs, DiffArgs, DiscardArgs, ExportArgs, FilesArgs, GcArgs, InitArgs,
-    JobIdArg, ListArgs, MessageArgs, PauseArgs, RemoteControlArgs, RepairArgs, ResultArgs,
-    RetryArgs, RevertArgs, ReviewArgs, StartArgs, WaitArgs,
+    JobIdArg, ListArgs, MessageArgs, PauseArgs, RepairArgs, ResultArgs, RetryArgs, RevertArgs,
+    ReviewArgs, StartArgs, WaitArgs,
 };
 use crate::core::runner::resolve_prompt;
 
@@ -279,12 +279,6 @@ pub enum AgentCommand {
     },
     /// Cancel an in-progress engine authentication flow on an agent
     AuthCancel { name: String },
-    /// Manage the Antigravity remote-control daemon on an agent
-    RemoteControl {
-        name: String,
-        #[command(flatten)]
-        args: RemoteControlArgs,
-    },
     /// Attach to an agent's terminal
     Attach { name: String },
 }
@@ -829,21 +823,6 @@ fn run_agent_command(
         }
         AgentCommand::AuthCancel { name } => {
             let v = client.post_json(&format!("{}/worker/auth/cancel", base(&name)), None)?;
-            println!("{}", serde_json::to_string_pretty(&v)?);
-        }
-        AgentCommand::RemoteControl { name, args } => {
-            let worker = format!("{}/worker/remote-control", base(&name));
-            let v = match args.action {
-                crate::core::args::RemoteControlAction::Status => {
-                    client.get_json(&format!("{}/status", worker))?
-                }
-                crate::core::args::RemoteControlAction::Enable => {
-                    client.post_json(&format!("{}/enable", worker), None)?
-                }
-                crate::core::args::RemoteControlAction::Disable => {
-                    client.post_json(&format!("{}/disable", worker), None)?
-                }
-            };
             println!("{}", serde_json::to_string_pretty(&v)?);
         }
         AgentCommand::Attach { name } => {
@@ -2199,7 +2178,7 @@ fn print_completion() {
     println!("  local top='{}'", top);
     println!("  case \"$prev\" in");
     println!("    get|describe|list) COMPREPLY=( $(compgen -W 'agents jobs templates sessions projects teams cronjobs' -- \"$cur\") ); return 0 ;;");
-    println!("    agent) COMPREPLY=( $(compgen -W 'suspend resume quota quota-refresh info models projects gc init repair auth auth-cancel remote-control attach' -- \"$cur\") ); return 0 ;;");
+    println!("    agent) COMPREPLY=( $(compgen -W 'suspend resume quota quota-refresh info models projects gc init repair auth auth-cancel attach' -- \"$cur\") ); return 0 ;;");
     println!("    cronjob) COMPREPLY=( $(compgen -W 'trigger suspend resume' -- \"$cur\") ); return 0 ;;");
     println!("    session) COMPREPLY=( $(compgen -W 'ls get apply delete start stop restart logs message attach share unshare' -- \"$cur\") ); return 0 ;;");
     println!("    team) COMPREPLY=( $(compgen -W 'ls describe' -- \"$cur\") ); return 0 ;;");

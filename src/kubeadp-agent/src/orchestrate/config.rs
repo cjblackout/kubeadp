@@ -478,6 +478,17 @@ pub struct SessionConfig {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub access: bool,
 
+    /// Per-session remote control. `None` (absent) means the engine default
+    /// (on for engines that support it); some daemons predate this field and
+    /// ignore it, so it is skipped when absent to keep the config hash stable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_control: Option<bool>,
+
+    /// The wished remote-control name (honoured by Claude Code only;
+    /// Antigravity generates its own). Absent for older daemons.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_name: Option<String>,
+
     #[serde(default = "default_base_backoff")]
     pub base_backoff_secs: f64,
 
@@ -1126,6 +1137,8 @@ session_id = "id-b"
             sandbox: true,
             grants: None,
             access: false,
+            remote_control: None,
+            remote_name: None,
             base_backoff_secs: 2.0,
             max_backoff_secs: 60.0,
             healthy_run_secs: 30.0,
@@ -1187,6 +1200,8 @@ session_id = "id-b"
             sandbox: true,
             grants: None,
             access: false,
+            remote_control: None,
+            remote_name: None,
             base_backoff_secs: 2.0,
             max_backoff_secs: 60.0,
             healthy_run_secs: 30.0,

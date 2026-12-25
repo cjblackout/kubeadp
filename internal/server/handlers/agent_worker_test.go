@@ -61,9 +61,6 @@ func TestAgentWorkerHandler(t *testing.T) {
 	r.Get("/namespaces/{namespace}/agents/{name}/worker/quota", h.Quota)
 	r.Get("/namespaces/{namespace}/agents/{name}/worker/projects", h.Projects)
 	r.Get("/namespaces/{namespace}/agents/{name}/worker/auth/status", h.AuthStatus)
-	r.Get("/namespaces/{namespace}/agents/{name}/worker/remote-control/status", h.RemoteControlStatus)
-	r.Post("/namespaces/{namespace}/agents/{name}/worker/remote-control/enable", h.RemoteControlEnable)
-	r.Post("/namespaces/{namespace}/agents/{name}/worker/remote-control/disable", h.RemoteControlDisable)
 	r.Post("/namespaces/{namespace}/agents/{name}/worker/gc", h.GC)
 	r.Post("/namespaces/{namespace}/agents/{name}/worker/init", h.Init)
 	r.Post("/namespaces/{namespace}/agents/{name}/worker/jobs/repair", h.RepairJobs)
@@ -90,14 +87,6 @@ func TestAgentWorkerHandler(t *testing.T) {
 	r.ServeHTTP(wModels, reqModels)
 	if wModels.Code != http.StatusOK {
 		t.Fatalf("expected 200 from worker models, got %d: %s", wModels.Code, wModels.Body.String())
-	}
-
-	// 4. Remote Control Enable
-	reqRC := httptest.NewRequest(http.MethodPost, "/namespaces/default/agents/test-agent/worker/remote-control/enable", nil)
-	wRC := httptest.NewRecorder()
-	r.ServeHTTP(wRC, reqRC)
-	if wRC.Code != http.StatusOK {
-		t.Fatalf("expected 200 from worker remote-control enable, got %d: %s", wRC.Code, wRC.Body.String())
 	}
 
 	// 5. GC

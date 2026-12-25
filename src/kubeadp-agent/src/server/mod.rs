@@ -49,7 +49,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::io::{Read, Seek};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 /// Response header carrying the offset just past the bytes returned by a
@@ -68,12 +68,6 @@ pub const LOG_LIMIT_MAX: u64 = 4 * 1024 * 1024;
 
 pub(crate) type AppState = Arc<Config>;
 
-/// In-memory state tracking for remote control supervision.
-#[derive(Clone, Default)]
-pub struct RemoteControlState {
-    pub suppressed: Arc<AtomicBool>,
-}
-
 /// Builds the axum router for all authenticated API routes (contract §4.1
 /// endpoint map), gated as one sub-router by
 /// [`auth::BearerAuthLayer`] (see [`obs::add_observability`], which every
@@ -88,7 +82,7 @@ pub struct RemoteControlState {
 /// path) the auth layer passes requests through untouched.
 #[allow(dead_code)]
 pub fn router(state: AppState, auth: Arc<AuthManager>) -> Router {
-    router_with_rc(state, auth, RemoteControlState::default())
+    router_with_rc(state, auth)
 }
 
 /// Builds the router with an explicit remote control supervisor state extension.
@@ -101,11 +95,7 @@ pub fn router(state: AppState, auth: Arc<AuthManager>) -> Router {
 /// [`obs::add_observability`] after the auth layer). With no bearer token
 /// configured (only the explicit `api_allow_unauthenticated` path) the layer
 /// passes requests through untouched.
-pub fn router_with_rc(
-    state: AppState,
-    auth: Arc<AuthManager>,
-    rc_state: RemoteControlState,
-) -> Router {
+pub fn router_with_rc(state: AppState, auth: Arc<AuthManager>) -> Router {
     // E1: the engine registry defaults to empty (no engines registered yet);
     // the role entry points pass their configured registry through
     // `router_with_engines` in E3/E5.
@@ -156,9 +146,6 @@ pub fn router_with_rc(
         .route("/quota", get(quota_cmd))
         .route("/quota/refresh", post(quota_refresh))
         .route("/quota/decisions", get(quota_decisions))
-        .route("/remote-control/enable", post(remote_control_enable))
-        .route("/remote-control/disable", post(remote_control_disable))
-        .route("/remote-control/status", get(remote_control_status))
         .route("/auth", post(start_auth))
         .route("/auth/code", post(submit_auth_code))
         .route("/auth/cancel", post(cancel_auth))
@@ -171,8 +158,7 @@ pub fn router_with_rc(
         .fallback(api_v1_not_found)
         .with_state(state.clone())
         .layer(Extension(state.clone()))
-        .layer(Extension(auth.clone()))
-        .layer(Extension(rc_state));
+        .layer(Extension(auth.clone()));
 
     #[cfg(feature = "engine")]
     let api_v1 = api_v1
@@ -205,11 +191,10 @@ pub fn router_with_rc(
 pub fn router_with_engines(
     state: AppState,
     auth: Arc<AuthManager>,
-    rc_state: RemoteControlState,
     engines: Arc<EngineRegistry>,
 ) -> Router {
     let runs = Arc::new(crate::state::RunRegistry::lazy(&state.state_root));
-    router_with_engines_and_runs(state, auth, rc_state, engines, runs)
+    router_with_engines_and_runs(state, auth, engines, runs)
 }
 
 /// Extends a router with the `/api/v1/sessions` supervisor endpoints when a
@@ -232,7 +217,6 @@ pub fn router_with_sessions(
 pub fn router_with_engines_and_runs(
     state: AppState,
     auth: Arc<AuthManager>,
-    rc_state: RemoteControlState,
     engines: Arc<EngineRegistry>,
     runs: Arc<crate::state::RunRegistry>,
 ) -> Router {
@@ -279,9 +263,6 @@ pub fn router_with_engines_and_runs(
         .route("/quota", get(quota_cmd))
         .route("/quota/refresh", post(quota_refresh))
         .route("/quota/decisions", get(quota_decisions))
-        .route("/remote-control/enable", post(remote_control_enable))
-        .route("/remote-control/disable", post(remote_control_disable))
-        .route("/remote-control/status", get(remote_control_status))
         .route("/auth", post(start_auth))
         .route("/auth/code", post(submit_auth_code))
         .route("/auth/cancel", post(cancel_auth))
@@ -323,7 +304,6 @@ pub fn router_with_engines_and_runs(
         .with_state(state.clone())
         .layer(Extension(state.clone()))
         .layer(Extension(auth))
-        .layer(Extension(rc_state))
         .layer(Extension(engines));
 
     Router::new().nest("/api/v1", api_v1)
@@ -1542,17 +1522,6 @@ fn quota_refresh_sync(
     Ok(snaps)
 }
 
-fn unsupported_remote_control_response(engine_id: &str) -> Response {
-    (
-        StatusCode::NOT_IMPLEMENTED,
-        Json(json!({
-            "error": format!("remote control is not supported by engine {engine_id}"),
-            "code": "unsupported"
-        })),
-    )
-        .into_response()
-}
-
 fn unsupported_auth_response(engine_id: &str) -> Response {
     let msg = if engine_id == "opencode" {
         "OpenCode uses provider API keys in its configuration; interactive login is not supported by this engine".to_string()
@@ -1567,107 +1536,6 @@ fn unsupported_auth_response(engine_id: &str) -> Response {
         })),
     )
         .into_response()
-}
-
-/// `POST /api/v1/remote-control/enable` -- enable and start the remote-control daemon.
-async fn remote_control_enable(
-    State(config): State<AppState>,
-    Extension(rc_state): Extension<RemoteControlState>,
-    Extension(engines): Extension<Arc<EngineRegistry>>,
-) -> Response {
-    let engine_id = config
-        .default_engine
-        .as_deref()
-        .unwrap_or_else(|| engines.default_for(crate::engine::RunKind::Job).as_str());
-    let engine = match engines.engine(engine_id) {
-        Some(e) => e,
-        None => return unsupported_remote_control_response(engine_id),
-    };
-    if !engine.supports_remote_control() {
-        return unsupported_remote_control_response(engine_id);
-    }
-    let rc_enabled = config.remote_control;
-    let config = Arc::clone(&config);
-    match run_blocking(move || {
-        engine
-            .remote_control_enable(&config)
-            .map_err(anyhow::Error::new)
-    })
-    .await
-    {
-        Ok(output) => {
-            rc_state.suppressed.store(false, Ordering::SeqCst);
-            Json(output).into_response()
-        }
-        Err(err) => {
-            if rc_enabled {
-                rc_state.suppressed.store(false, Ordering::SeqCst);
-            }
-            error_to_response(err)
-        }
-    }
-}
-
-/// `POST /api/v1/remote-control/disable` -- stop the remote-control daemon.
-async fn remote_control_disable(
-    State(config): State<AppState>,
-    Extension(rc_state): Extension<RemoteControlState>,
-    Extension(engines): Extension<Arc<EngineRegistry>>,
-) -> Response {
-    let engine_id = config
-        .default_engine
-        .as_deref()
-        .unwrap_or_else(|| engines.default_for(crate::engine::RunKind::Job).as_str());
-    let engine = match engines.engine(engine_id) {
-        Some(e) => e,
-        None => return unsupported_remote_control_response(engine_id),
-    };
-    if !engine.supports_remote_control() {
-        return unsupported_remote_control_response(engine_id);
-    }
-    let config = Arc::clone(&config);
-    match run_blocking(move || {
-        engine
-            .remote_control_disable(&config)
-            .map_err(anyhow::Error::new)
-    })
-    .await
-    {
-        Ok(output) => {
-            rc_state.suppressed.store(true, Ordering::SeqCst);
-            Json(output).into_response()
-        }
-        Err(err) => error_to_response(err),
-    }
-}
-
-/// `GET /api/v1/remote-control/status` -- status of the remote-control daemon.
-async fn remote_control_status(
-    State(config): State<AppState>,
-    Extension(engines): Extension<Arc<EngineRegistry>>,
-) -> Response {
-    let engine_id = config
-        .default_engine
-        .as_deref()
-        .unwrap_or_else(|| engines.default_for(crate::engine::RunKind::Job).as_str());
-    let engine = match engines.engine(engine_id) {
-        Some(e) => e,
-        None => return unsupported_remote_control_response(engine_id),
-    };
-    if !engine.supports_remote_control() {
-        return unsupported_remote_control_response(engine_id);
-    }
-    let config = Arc::clone(&config);
-    match run_blocking(move || {
-        engine
-            .remote_control_status(&config)
-            .map_err(anyhow::Error::new)
-    })
-    .await
-    {
-        Ok(output) => Json(output).into_response(),
-        Err(err) => error_to_response(err),
-    }
 }
 
 /// `GET /api/v1/jobs/{id}` -- status (`{id}` may be a unique prefix).
@@ -3085,40 +2953,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_remote_control_enable_disabled_returns_403() {
-        let res = test_router()
-            .oneshot(post_json_request("/api/v1/remote-control/enable", "{}"))
-            .await
-            .unwrap();
-        assert_eq!(res.status(), StatusCode::FORBIDDEN);
-        let body = body_string(res.into_body()).await;
-        let value: Value = serde_json::from_str(&body).unwrap();
-        assert_eq!(value["code"], "remote_control_disabled");
-        assert!(value["error"]
-            .as_str()
-            .unwrap()
-            .contains("AGENT_RUN_REMOTE_CONTROL"));
-    }
-
-    #[tokio::test]
-    async fn test_remote_control_suppression_flag_toggle() {
-        let rc_state = RemoteControlState::default();
-        assert!(!rc_state.suppressed.load(Ordering::SeqCst));
-
-        let app = router_with_rc(
-            Arc::new(Config::default()),
-            Arc::new(AuthManager::new()),
-            rc_state.clone(),
-        );
-        let res = app
-            .oneshot(post_json_request("/api/v1/remote-control/enable", "{}"))
-            .await
-            .unwrap();
-        assert_eq!(res.status(), StatusCode::FORBIDDEN);
-        assert!(!rc_state.suppressed.load(Ordering::SeqCst));
-    }
-
-    #[tokio::test]
     async fn test_unknown_route_is_404() {
         let res = test_router()
             .oneshot(get_request("/api/v1/nope"))
@@ -3960,13 +3794,6 @@ mod tests {
             "authentication is already in progress on this server",
             409,
         );
-        // ---- 403 (Forbidden) ----
-        assert_typed(
-            "remote_control_disabled",
-            ErrorKind::Forbidden,
-            "remote control is disabled on the server (set AGENT_RUN_REMOTE_CONTROL=1 or true to enable)",
-            403,
-        );
         // ---- 400 (Invalid / validation refusals) ----
         assert_typed(
             "job_id_ambiguous",
@@ -4686,7 +4513,6 @@ mod tests {
             crate::server::router_with_engines(
                 Arc::new(Config::default()),
                 Arc::new(AuthManager::new()),
-                RemoteControlState::default(),
                 engines,
             ),
             auth::AuthState::none(),
@@ -4830,11 +4656,10 @@ mod tests {
 
     #[tokio::test]
     #[cfg(feature = "engine")]
-    async fn test_models_and_remote_control_engine_aware() {
+    async fn test_models_engine_aware() {
         struct FakeEngineWithModels {
             id: &'static str,
             models: Vec<(String, String)>,
-            rc: bool,
         }
         #[async_trait::async_trait]
         impl crate::engine::Engine for FakeEngineWithModels {
@@ -4919,16 +4744,12 @@ mod tests {
             ) -> Result<Vec<(String, String)>, crate::engine::errors::EngineError> {
                 Ok(self.models.clone())
             }
-            fn supports_remote_control(&self) -> bool {
-                self.rc
-            }
         }
 
         let mut reg = crate::engine::EngineRegistry::new();
         reg.register(std::sync::Arc::new(FakeEngineWithModels {
             id: "opencode",
             models: vec![("vllm/qwen-3-8-27b".to_string(), "Qwen 3.8 27B".to_string())],
-            rc: false,
         }));
         let config = Config {
             default_engine: Some("opencode".to_string()),
@@ -4937,7 +4758,6 @@ mod tests {
         let app = crate::server::router_with_engines(
             Arc::new(config),
             Arc::new(AuthManager::new()),
-            RemoteControlState::default(),
             Arc::new(reg),
         );
 
@@ -4951,18 +4771,6 @@ mod tests {
             serde_json::from_str(&body_string(models_res.into_body()).await).unwrap();
         assert_eq!(models_val["data"]["models"][0]["id"], "vllm/qwen-3-8-27b");
         assert_eq!(models_val["data"]["models"][0]["label"], "Qwen 3.8 27B");
-
-        let rc_res = app
-            .oneshot(get_request("/api/v1/remote-control/status"))
-            .await
-            .unwrap();
-        assert_eq!(rc_res.status(), StatusCode::NOT_IMPLEMENTED);
-        let rc_val: Value = serde_json::from_str(&body_string(rc_res.into_body()).await).unwrap();
-        assert_eq!(rc_val["code"], "unsupported");
-        assert_eq!(
-            rc_val["error"],
-            "remote control is not supported by engine opencode"
-        );
     }
 
     #[tokio::test]
@@ -5061,7 +4869,6 @@ mod tests {
         let app = crate::server::router_with_engines(
             Arc::new(config),
             Arc::new(AuthManager::new()),
-            RemoteControlState::default(),
             Arc::new(reg),
         );
 
@@ -5097,7 +4904,6 @@ mod tests {
             crate::server::router_with_engines(
                 Arc::new(Config::default()),
                 Arc::new(AuthManager::new()),
-                RemoteControlState::default(),
                 reg,
             ),
             auth::AuthState::token("sekret-token".to_string()),
@@ -5182,7 +4988,6 @@ printf '%s\n' '{"conversation_id":"","status":"SUCCESS","response":"Gemini Model
         let app = super::router_with_rc(
             Arc::new(cfg),
             Arc::new(crate::core::auth::AuthManager::new()),
-            Default::default(),
         );
 
         // 1. fresh=false never invokes provider -> empty snapshots, refreshed=false
@@ -5444,7 +5249,6 @@ printf '%s\n' '{"conversation_id":"","status":"SUCCESS","response":"Gemini Model
         let app = crate::server::router_with_engines(
             Arc::new(cfg.clone()),
             Arc::new(AuthManager::new()),
-            RemoteControlState::default(),
             Arc::new(reg),
         );
 

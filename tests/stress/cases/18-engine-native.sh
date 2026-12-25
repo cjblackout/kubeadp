@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
-# Area 18: Engine-native endpoint dispatch (models, remote-control, auth, quota, todo).
+# Area 18: Engine-native endpoint dispatch (models, auth, quota, todo).
 
 # The stress worker is built on the opencode engine (ensure_worker_agent
 # defaults to "opencode"), so every endpoint in this area must answer with the
 # opencode engine's native facility, never antigravity's. Models and quota/refresh are
-# engine-dispatched unconditionally; remote-control and auth/status are gated
-# at the worker to the engine's own native surface (supports_remote_control /
-# supports_auth), not to antigravity.
+# engine-dispatched unconditionally; auth/status is gated at the worker to the
+# engine's own native surface (supports_auth), not to antigravity. The
+# worker remote-control routes were removed with the remote-control daemon
+# and answer 404 (the session's remote control is reported in the
+# AgentSession status instead).
 
 # Engine-native models list returns JSON array
 case_engine_native_01_models_list() {
@@ -17,13 +19,13 @@ case_engine_native_01_models_list() {
   assert_jq "${REST_BODY}" 'type == "array"' "models body is a JSON array of models" || return 1
 }
 
-# Engine-native remote-control status returns enabled boolean
-case_engine_native_02_remote_control_status() {
+# The worker remote-control routes were removed with the daemon: the status
+# route answers 404 now
+case_engine_native_02_remote_control_route_removed() {
   require_agent_ready "stress-worker" || return $?
 
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/remote-control/status"
-  assert_http_status 200 "remote-control status returns 200" || return 1
-  assert_jq "${REST_BODY}" '.enabled | type == "boolean"' "remote-control status body carries an enabled boolean" || return 1
+  assert_http_status 404 "removed remote-control/status route answers 404" || return 1
 }
 
 # Engine-native auth status returns authenticated boolean

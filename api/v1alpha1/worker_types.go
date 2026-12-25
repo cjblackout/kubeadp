@@ -131,25 +131,6 @@ type HindsightMemoryStatus struct {
 	LastError string `json:"lastError,omitempty"`
 }
 
-// WorkerRemoteControlConfig defines remote control daemon settings for the worker.
-type WorkerRemoteControlConfig struct {
-	// Enabled enables or disables remote control.
-	// Maps to [worker] remote_control / AGENT_RUN_REMOTE_CONTROL.
-	// +optional
-	Enabled *bool `json:"enabled,omitempty"`
-
-	// Autostart automatically starts the remote control daemon when the worker starts.
-	// Maps to [worker] remote_control_autostart / AGENT_RUN_REMOTE_CONTROL_AUTOSTART.
-	// +optional
-	Autostart *bool `json:"autostart,omitempty"`
-
-	// CheckSecs specifies check interval in seconds (minimum 10).
-	// Maps to [worker] remote_control_check_secs / AGENT_RUN_REMOTE_CONTROL_CHECK_SECS.
-	// +optional
-	// +kubebuilder:validation:Minimum=10
-	CheckSecs *int32 `json:"checkSecs,omitempty"`
-}
-
 // WorkerA2AConfig defines Agent-to-Agent protocol and messaging configuration for the worker.
 type WorkerA2AConfig struct {
 	// Enabled enables or disables A2A messaging.
@@ -282,10 +263,6 @@ type WorkerConfig struct {
 	// Hindsight defines Hindsight memory configuration.
 	// +optional
 	Hindsight *WorkerHindsightConfig `json:"hindsight,omitempty"`
-
-	// RemoteControl defines remote control daemon settings.
-	// +optional
-	RemoteControl *WorkerRemoteControlConfig `json:"remoteControl,omitempty"`
 
 	// A2A defines Agent-to-Agent protocol configuration.
 	// +optional
@@ -449,17 +426,6 @@ type WorkerProjectStatus struct {
 	Jobs int32 `json:"jobs,omitempty"`
 }
 
-// WorkerRemoteControlStatus represents the status of remote control on the worker.
-type WorkerRemoteControlStatus struct {
-	// Enabled indicates whether remote control is enabled.
-	// +optional
-	Enabled bool `json:"enabled,omitempty"`
-
-	// State indicates current remote control daemon state.
-	// +optional
-	State string `json:"state,omitempty"`
-}
-
 // WorkerStatus reflects the live state mirrored from the kubeadp-agent worker daemon.
 type WorkerStatus struct {
 	// Version of kubeadp-agent worker.
@@ -544,10 +510,6 @@ type WorkerStatus struct {
 	// Projects tracked in the worker workspace.
 	// +optional
 	Projects []WorkerProjectStatus `json:"projects,omitempty"`
-
-	// RemoteControl reports status of remote control daemon.
-	// +optional
-	RemoteControl *WorkerRemoteControlStatus `json:"remoteControl,omitempty"`
 
 	// Instructions reports the state of the worker's global instructions file
 	// (state: loaded / not_configured / missing / unreadable), its path and,

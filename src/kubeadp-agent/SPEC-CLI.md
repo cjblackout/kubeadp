@@ -53,7 +53,6 @@ Every feature is reachable through nested sub-menus. No top-level aliases.
 | `repair` | `kubeadp-cli agent repair <agent> --all` | Cluster |
 | `gc` | `kubeadp-cli agent gc <agent>` | Cluster |
 | `auth` | `kubeadp-cli agent auth <agent>` | Cluster |
-| `remote-control` | `kubeadp-cli agent remote-control <agent>` | Cluster |
 | `jobset` | removed | — |
 
 ### 1.2 Former `kubeoc` Verbs -> `kubeadp-cli`
@@ -123,7 +122,7 @@ Every feature is reachable through nested sub-menus. No top-level aliases.
 Checked against `internal/server/authz.go` (`RouteAuthzTable`):
 
 **Already present in `RouteAuthzTable`**:
-- `agents`: list/get/create/delete, `share` (`POST`), `terminal` (`GET`), `quota` (`GET`), `quota/refresh` (`POST`), `worker/{info,capabilities,models,logs,quota,projects,jobs,auth/*,remote-control/*,gc,init,jobs/repair,jobsets/{id}/end}`.
+- `agents`: list/get/create/delete, `share` (`POST`), `terminal` (`GET`), `quota` (`GET`), `quota/refresh` (`POST`), `worker/{info,capabilities,models,logs,quota,projects,jobs,auth/*,gc,init,jobs/repair,jobsets/{id}/end}`.
 - `jobs`: list/create/get/delete, `stop`, `logs`, `job-log`, `events`, `todo`, `diff`, `files`, `cat`, `export`, `retry`, `kill`, `commit`, `discard`, `clean`, `review`, `message`, `interrupt`, `pause`, `resume`, `unrevert`, `compact`, `fork`, `revert`, `quota-override`.
 - `cronjobs`: list/create/get/update/delete, `suspend`, `resume`, `trigger`, `history`.
 - `agenttemplates`: list/create/get/update/delete.
