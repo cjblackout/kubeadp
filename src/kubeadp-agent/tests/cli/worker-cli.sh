@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Lightweight curl + jq helper for the kubeadp-agent black-box test suite.
 # Talks directly to the worker daemon HTTP API (/api/v1/...) with the operator
-# bearer token (AGENT_RUN_TOKEN / KUBEADP_TOKEN) so the suite keeps verifying
+# bearer token (AGENT_RUN_TOKEN) so the suite keeps verifying
 # the worker API after kubeadp-cli became server-only.
 set -uo pipefail
 
 REMOTE="${AGENT_RUN_REMOTE:-}"
-TOKEN="${AGENT_RUN_TOKEN:-${KUBEADP_TOKEN:-}}"
+TOKEN="${AGENT_RUN_TOKEN:-}"
 JSON_MODE=0
 YES_MODE=0
 
@@ -78,7 +78,7 @@ api_call() {
 
   if [ "$code" -ge 400 ]; then
     if [ "${AGENT_RUN_DEBUG:-0}" = "1" ]; then
-      echo "kubeadp-cli: HTTP $code ${method} ${BASE}${path}" >&2
+      echo "worker-cli: HTTP $code ${method} ${BASE}${path}" >&2
     fi
     local msg
     msg=$(jq -r '.error.message // .message // .error // empty' "$tmp_body" 2>/dev/null || true)
@@ -125,7 +125,7 @@ api_raw() {
   }
   if [ "$code" -ge 400 ]; then
     if [ "${AGENT_RUN_DEBUG:-0}" = "1" ]; then
-      echo "kubeadp-cli: HTTP $code GET ${BASE}${path}" >&2
+      echo "worker-cli: HTTP $code GET ${BASE}${path}" >&2
     fi
     cat "$tmp_body" >&2
     rm -f "$tmp_body"

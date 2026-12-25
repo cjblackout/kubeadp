@@ -8,7 +8,7 @@ Scope: Unified CLI (`kubeadp-cli`) in the `kubeadp-agent` Rust crate, replacing 
 1. **C7 Cutover Timing**: Single cutover (remove `agent-run` and `cmd/kubeoc` in the same release and update all instruction ConfigMaps/prompts) vs. one-build overlap with both binaries. Default: single cutover.
 2. **Unshare Endpoint**: `POST /api/v1/namespaces/{namespace}/agents/{name}/share` exists in `internal/server/authz.go`. Should unshare use `DELETE /api/v1/namespaces/{namespace}/agents/{name}/share` or `POST .../unshare`?
 3. **Auth Introspection Routes**: `kubeadp-cli auth whoami` and `auth status` need server endpoints (e.g. `GET /api/v1/auth/whoami` and `POST /api/v1/auth/rules` wrapping `SelfSubjectRulesReview`). Confirm route names.
-4. **Worker-Plane Operator Proxy**: For `kubeadp-cli job <worker-verb>` and `kubeadp-cli worker <verb>`, confirm whether to add generic proxy routes (`/api/v1/namespaces/{ns}/agents/{name}/worker/...`) or explicit per-verb routes in `RouteAuthzTable`.
+4. **Operator Server API**: All `kubeadp-cli` commands now call the kubeadp server REST API directly (`/api/v1/namespaces/{ns}/jobs/...` and `/api/v1/namespaces/{ns}/agents/{name}/...`). See `docs/cli-reference.md` and `website/docs/cli.md` for the current CLI reference.
 
 ---
 
@@ -45,16 +45,16 @@ Every feature is reachable through nested sub-menus. No top-level aliases.
 | `compact` | `kubeadp-cli job compact` | Worker / Bridge |
 | `revert` | `kubeadp-cli job revert` | Worker / Bridge |
 | `todo` | `kubeadp-cli job todo` | Worker / Bridge |
-| `quota` | `kubeadp-cli quota show` | Worker / Cluster |
-| `init` | `kubeadp-cli worker init` | Worker |
-| `projects` | `kubeadp-cli worker projects` | Worker |
-| `info` | `kubeadp-cli worker info` | Worker |
-| `models` | `kubeadp-cli worker models` | Worker |
-| `repair` | `kubeadp-cli worker repair` | Worker |
-| `gc` | `kubeadp-cli worker gc` | Worker |
-| `auth` | `kubeadp-cli worker auth` | Worker |
-| `remote-control` | `kubeadp-cli worker remote-control` | Worker |
-| `jobset` | `kubeadp-cli worker jobset` | Worker |
+| `quota` | `kubeadp-cli agent quota <agent>` | Cluster |
+| `init` | `kubeadp-cli agent init <agent>` | Cluster |
+| `projects` | `kubeadp-cli agent projects <agent>` | Cluster |
+| `info` | `kubeadp-cli agent info <agent>` | Cluster |
+| `models` | `kubeadp-cli agent models <agent>` | Cluster |
+| `repair` | `kubeadp-cli agent repair <agent> --all` | Cluster |
+| `gc` | `kubeadp-cli agent gc <agent>` | Cluster |
+| `auth` | `kubeadp-cli agent auth <agent>` | Cluster |
+| `remote-control` | `kubeadp-cli agent remote-control <agent>` | Cluster |
+| `jobset` | removed | — |
 
 ### 1.2 Former `kubeoc` Verbs -> `kubeadp-cli`
 
@@ -67,7 +67,7 @@ Every feature is reachable through nested sub-menus. No top-level aliases.
 | `cronjob trigger|suspend|resume` | `kubeadp-cli cronjob <verb>` |
 | `team ls|describe` | `kubeadp-cli team <verb>` |
 | `session ls|get|start|stop|restart|logs|attach` | `kubeadp-cli session <verb>` |
-| `quota` | `kubeadp-cli quota show|refresh|override` |
+| `quota` | `kubeadp-cli agent quota|quota-refresh <agent>` |
 
 ### 1.3 New Top-Level Menus
 
@@ -86,7 +86,7 @@ Every feature is reachable through nested sub-menus. No top-level aliases.
   - **Agents / Sessions in pods**: Projected `ServiceAccount` token with audience `kubeadp-server` at `KUBEADP_TOKEN_FILE` (outside job sandbox visibility).
   - **Automation (CI/cron)**: `KUBEADP_TOKEN` from `kubectl create token --audience kubeadp-server`.
   - **Auth disabled (`server.auth.enabled=false`)**: No credential sent; prints a warning on every call.
-  - **Break-glass local (`--remote`)**: Direct worker/orchestrator daemon access using `KUBEADP_API_TOKEN_FILE`.
+  - **Server-only**: `kubeadp-cli` talks exclusively to the kubeadp server REST API using the caller's credentials (`--token`, `KUBEADP_TOKEN`, `KUBEADP_TOKEN_FILE`, or kubeconfig).
 - **Credential resolution order**:
   1. `--token`
   2. `KUBEADP_TOKEN`
@@ -103,7 +103,7 @@ Every feature is reachable through nested sub-menus. No top-level aliases.
 - **Config path**: `~/.config/kubeadp/config.toml` (override via `KUBEADP_CLI_CONFIG`).
 - **Context fields**: `server` (URL), `namespace` (default namespace), `ca_bundle` (path), `auth_method` (`oidc` | `token` | `kubeconfig`).
 - **Environment variables**:
-  - `KUBEADP_SERVER` (replaces `AGENT_RUN_REMOTE` for operator/server URL; `--remote` / `AGENT_RUN_REMOTE` kept for break-glass daemon access).
+  - `KUBEADP_SERVER` (operator/server URL; direct worker access has been removed).
   - `KUBEADP_TOKEN`, `KUBEADP_TOKEN_FILE`, `KUBEADP_API_TOKEN_FILE`, `KUBEADP_KUBECONFIG`.
 
 ---
