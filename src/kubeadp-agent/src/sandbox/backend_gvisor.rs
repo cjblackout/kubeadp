@@ -254,6 +254,11 @@ pub fn execute_gvisor(
     // would pick the built-in default roots instead of the pod's real ones.
     // Any failure aborts the launch (exit 125) -- isolation is never partial.
     let spec = mount_spec;
+    // A root that does not exist yet could appear later and would then be
+    // visible: create it so that the hide has something to cover.
+    for root in [&spec.state_root, &spec.jobs_root, &spec.repos_root] {
+        let _ = fs::create_dir_all(root);
+    }
     let (plan, private_tmp) = plan_mounts(&spec);
     if let Err(e) = apply_mount_plan(&plan) {
         eprintln!("kubeadp-agent sandbox setup error: {e}");
@@ -438,9 +443,6 @@ pub enum MountOp {
     /// Remount every read-write mount of this namespace read-only
     /// (default-deny), one mount at a time. This is the gVisor equivalent of
     TreeReadOnly { writable: Vec<PathBuf> },
-    /// Create the directory `path` (and any missing parents) on the current
-    /// tree. Used for the per-process staging root (before the tree is
-    Mkdir { path: PathBuf },
     /// Mount a private tmpfs over `target` (optionally capped with `size`).
     Tmpfs {
         target: PathBuf,
@@ -575,7 +577,6 @@ pub fn plan_mounts(spec: &MountSpec) -> (Vec<MountOp>, Option<PathBuf>) {
     let norm = |p: &Path| spec.policy.normalize_policy_path(p, private_tmp.as_deref());
 
     let mut next_stage = 0usize;
-    let mut stage_dirs: Vec<PathBuf> = Vec::new();
 
     // ------------------------------------------------------------------
     // Compute (pure): the derived path sets the plan is built from.
@@ -607,7 +608,6 @@ pub fn plan_mounts(spec: &MountSpec) -> (Vec<MountOp>, Option<PathBuf>) {
             }
             let stage = staging_path(next_stage);
             next_stage += 1;
-            stage_dirs.push(stage.clone());
             tmp_preserved.push((p, stage));
         }
     }
@@ -683,7 +683,6 @@ pub fn plan_mounts(spec: &MountSpec) -> (Vec<MountOp>, Option<PathBuf>) {
                 if !rel.as_os_str().is_empty() && seen.insert(real.clone()) {
                     let stage = staging_path(next_stage);
                     next_stage += 1;
-                    stage_dirs.push(stage.clone());
                     preserved.push(Preserved {
                         src: real.clone(),
                         rel: rel.to_path_buf(),
@@ -719,14 +718,11 @@ pub fn plan_mounts(spec: &MountSpec) -> (Vec<MountOp>, Option<PathBuf>) {
     plan.push(MountOp::RootPrivate);
 
     // 2. Mount the staging tmpfs (owner-only) over /var/tmp while the tree
-    //    is still writable, and create every staging mountpoint on it (they
+    //    is still writable. A bind creates its own mountpoint there.
     plan.push(MountOp::Tmpfs {
         target: staging_root_path(),
         size: Some(AGENT_TMP_OPTS.to_string()),
     });
-    for d in &stage_dirs {
-        plan.push(MountOp::Mkdir { path: d.clone() });
-    }
 
     // 3. Bind the /tmp-resident policy paths into the staging root while the
     //    real /tmp is still visible.
@@ -781,7 +777,6 @@ pub fn plan_mounts(spec: &MountSpec) -> (Vec<MountOp>, Option<PathBuf>) {
     // 6. Re-expose the /tmp-resident policy paths on the fresh /tmp (a path
     //    under the private tmp lands on the private tmpfs, which is mounted
     for (p, stage) in &tmp_preserved {
-        plan.push(MountOp::Mkdir { path: p.clone() });
         plan.push(MountOp::BindRec {
             src: stage.clone(),
             target: p.clone(),
@@ -910,6 +905,51 @@ struct MountEntry {
     has_noexec: bool,
 }
 
+impl MountEntry {
+    /// The flags a remount must repeat: a user namespace may not clear them.
+    fn kept_flags(&self) -> libc::c_ulong {
+        let mut flags = 0;
+        if self.has_nosuid {
+            flags |= libc::MS_NOSUID;
+        }
+        if self.has_nodev {
+            flags |= libc::MS_NODEV;
+        }
+        if self.has_noexec {
+            flags |= libc::MS_NOEXEC;
+        }
+        flags
+    }
+}
+
+/// The flags to repeat when the mount at `target` is remounted. The last
+/// entry of a mount point is the topmost mount.
+fn kept_flags(target: &Path) -> Result<libc::c_ulong, String> {
+    let real = fs::canonicalize(target).unwrap_or_else(|_| target.to_path_buf());
+    Ok(read_mountinfo()?
+        .iter()
+        .rev()
+        .find(|m| m.mount_point == real)
+        .map_or(0, MountEntry::kept_flags))
+}
+
+/// Creates the mountpoint for a bind of `src`: a file for a file, a directory
+/// for a directory. An existing target stays as it is.
+fn prepare_mountpoint(src: &Path, target: &Path) -> Result<(), String> {
+    let err = |e: std::io::Error| format!("prepare mountpoint {target:?} for {src:?}: {e}");
+    if target.exists() {
+        return Ok(());
+    }
+    let is_dir = fs::metadata(src).map_err(err)?.is_dir();
+    if is_dir {
+        return fs::create_dir_all(target).map_err(err);
+    }
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent).map_err(err)?;
+    }
+    fs::File::create(target).map(drop).map_err(err)
+}
+
 /// Decodes the octal-escaped mount point of a `/proc/self/mountinfo` line
 /// (`\040` space, `\011` tab, `\012` newline, `\134` backslash). The escapes
 fn decode_mountinfo_path(s: &str) -> Result<String, String> {
@@ -1028,16 +1068,7 @@ fn apply_mount_op(op: &MountOp) -> Result<(), String> {
                 if !m.rw {
                     continue;
                 }
-                let mut flags = libc::MS_REMOUNT | libc::MS_BIND | libc::MS_RDONLY;
-                if m.has_nosuid {
-                    flags |= libc::MS_NOSUID;
-                }
-                if m.has_nodev {
-                    flags |= libc::MS_NODEV;
-                }
-                if m.has_noexec {
-                    flags |= libc::MS_NOEXEC;
-                }
+                let flags = libc::MS_REMOUNT | libc::MS_BIND | libc::MS_RDONLY | m.kept_flags();
                 let mp = cstr(&m.mount_point)?;
                 if libc::mount(
                     std::ptr::null(),
@@ -1076,13 +1107,6 @@ fn apply_mount_op(op: &MountOp) -> Result<(), String> {
                 ));
             }
         },
-        MountOp::Mkdir { path } => {
-            // Create the directory and any missing parents; a path that
-            // already exists as a regular file needs no directory creation
-            if !fs::metadata(path).map(|m| m.is_file()).unwrap_or(false) {
-                fs::create_dir_all(path).map_err(|e| format!("create dir {:?}: {e}", path))?;
-            }
-        }
         MountOp::Tmpfs { target, size } => {
             // Ensure the mountpoint exists on the current tree before
             // mounting (idempotent; the target is created on whatever the
@@ -1112,6 +1136,7 @@ fn apply_mount_op(op: &MountOp) -> Result<(), String> {
             }
         }
         MountOp::BindRec { src, target } => {
+            prepare_mountpoint(src, target)?;
             let src_c = cstr(src)?;
             let target_c = cstr(target)?;
             unsafe {
@@ -1139,7 +1164,7 @@ fn apply_mount_op(op: &MountOp) -> Result<(), String> {
                     std::ptr::null(),
                     target_c.as_ptr(),
                     std::ptr::null(),
-                    libc::MS_REMOUNT | libc::MS_RDONLY,
+                    libc::MS_REMOUNT | libc::MS_BIND | libc::MS_RDONLY | kept_flags(target)?,
                     std::ptr::null(),
                 ) != 0
                 {
@@ -1158,8 +1183,10 @@ fn apply_mount_op(op: &MountOp) -> Result<(), String> {
             // overmount may hide a pre-existing dir -- re-creating it on the
             // ro tree is a no-op that never leaks (and a failure must fail
             // closed, matching every other mount).
-            fs::create_dir_all(target)
-                .map_err(|e| format!("prepare writable mount target {target:?}: {e}"))?;
+            if !target.exists() {
+                fs::create_dir_all(target)
+                    .map_err(|e| format!("prepare writable mount target {target:?}: {e}"))?;
+            }
             let target_c = cstr(target)?;
             // Rebind the path onto itself as its own mount so the read/write
             // remount below only ever touches this mount, never the (ro)
@@ -1187,7 +1214,7 @@ fn apply_mount_op(op: &MountOp) -> Result<(), String> {
                     std::ptr::null(),
                     target_c.as_ptr(),
                     std::ptr::null(),
-                    libc::MS_REMOUNT | libc::MS_BIND,
+                    libc::MS_REMOUNT | libc::MS_BIND | kept_flags(target)?,
                     std::ptr::null(),
                 ) != 0
                 {
@@ -1200,7 +1227,7 @@ fn apply_mount_op(op: &MountOp) -> Result<(), String> {
             }
         }
         MountOp::PreserveBind { src, stage } => {
-            fs::create_dir_all(stage).map_err(|e| format!("create stage dir {stage:?}: {e}"))?;
+            prepare_mountpoint(src, stage)?;
             let src_c = cstr(src)?;
             let stage_c = cstr(stage)?;
             unsafe {
@@ -1254,13 +1281,14 @@ fn apply_mount_op(op: &MountOp) -> Result<(), String> {
                 }
                 return Ok(());
             }
+            if !target.exists() {
+                // Nothing to hide, and the tree is read-only by now. The agent
+                // roots were created before the plan ran.
+                return Ok(());
+            }
             let target_c = cstr(target)?;
             // Mount an empty tmpfs over the hidden dir, hiding its real
-            // contents. (If the hide dir does not exist, `fs::create_dir_all`
-            // on the original tree makes it so the mount has a target; the
-            // mount then hides an empty dir, which is exactly what we want
-            // -- we never silently skip a hide.)
-            fs::create_dir_all(target).map_err(|e| format!("prepare hide dir {target:?}: {e}"))?;
+            // contents.
             unsafe {
                 if libc::mount(
                     c"tmpfs".as_ptr(),
@@ -1278,7 +1306,7 @@ fn apply_mount_op(op: &MountOp) -> Result<(), String> {
             }
             for pre in preserved {
                 let dest = target.join(&pre.rel);
-                fs::create_dir_all(&dest).map_err(|e| format!("recreate {dest:?}: {e}"))?;
+                prepare_mountpoint(&pre.stage, &dest)?;
                 let stage_c = cstr(&pre.stage)?;
                 let dest_c = cstr(&dest)?;
                 unsafe {
@@ -1852,14 +1880,8 @@ mod tests {
             umount_pos > tree_pos,
             "the staging tmpfs must be detached after the tree remount"
         );
-        // The staging root is a tmpfs target (never mkdir'ed) and is detached
+        // The staging root is a tmpfs target and is detached
         // (never hidden): the agent only ever sees the original, read-only
-        assert!(
-            !plan
-                .iter()
-                .any(|op| matches!(op, MountOp::Mkdir { path } if path == &staging)),
-            "the staging root must not be mkdir'ed: {plan:?}"
-        );
         assert!(
             !plan
                 .iter()

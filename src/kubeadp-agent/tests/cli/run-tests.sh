@@ -6551,13 +6551,17 @@ t_t196() {
       ;;
   esac
   rm -rf "$sbx"
+  # Single files must work too: one below /tmp, one below a hidden root.
+  local tmpfile
+  tmpfile="$(mktemp /tmp/kubeadp-sbx-file.XXXXXX)"
+  printf 'tmp-file' > "$tmpfile"
   mkdir -p "$sbx/ws" "$sbx/state" "$sbx/secrets" || {
     rec T196 FAIL "could not create the test world under $sbx"
     return
   }
   printf 'secret-token' > "$sbx/secrets/api-token"
   cat > "$sbx/policy.json" <<EOF
-{"rw": ["$sbx/ws/.agent-jobs/job1", "$sbx/state/job-data/job1"], "hide": ["$sbx/secrets"]}
+{"rw": ["$sbx/ws/.agent-jobs/job1", "$sbx/state/job-data/job1"], "ro": ["$tmpfile", "$sbx/state/conf.json"], "hide": ["$sbx/secrets"]}
 EOF
   cat > "$sbx/probe.sh" <<'EOF'
 sbx="$1"
@@ -6572,10 +6576,14 @@ pw /tmp/.kubeadp-sbx-probe WRITETMP
 S=$(wc -c < "$sbx/secrets/api-token" 2>/dev/null)
 [ -n "$S" ] || S=ERR
 echo "READTOKEN:$S"
+echo "READTMPFILE:$(cat "$2")"
+pw "$2" WRITETMPFILE
+echo "READCONF:$(cat "$sbx/state/conf.json")"
+pw "$sbx/state/conf.json" WRITECONF
 EOF
   local out rc
   out=$(
-    SBX="$sbx" KAGENT="$KUBEADP_AGENT" SBXPOL="$sbx/policy.json" SBXPROBE="$sbx/probe.sh" \
+    SBX="$sbx" KAGENT="$KUBEADP_AGENT" SBXPOL="$sbx/policy.json" SBXPROBE="$sbx/probe.sh" SBXTMPFILE="$tmpfile" \
       unshare --user --map-root-user --mount bash -c '
         set -e
         mkdir -p "$SBX/ws/.agent-jobs" "$SBX/ws/projects/p1" "$SBX/ws/.agent-repos" "$SBX/state/job-data/job1" "$SBX/state/job-data/job2"
@@ -6588,18 +6596,19 @@ EOF
         printf "j2\n" > "$SBX/ws/.agent-jobs/job2/j2.txt"
         mount -t tmpfs -o size=64m,mode=0755 tmpfs "$SBX/state" || exit 90
         printf "secret-state\n" > "$SBX/state/state.sqlite"
+        printf "conf" > "$SBX/state/conf.json"
         mkdir -p "$SBX/state/job-data/job1" "$SBX/state/job-data/job2"
-        AGENT_RUN_WORKSPACE_ROOT="$SBX/ws" AGENT_RUN_JOBS_DIR_NAME=.agent-jobs AGENT_RUN_REPOS_ROOT="$SBX/ws/.agent-repos" AGENT_RUN_STATE_ROOT="$SBX/state" exec "$KAGENT" sandbox-exec --policy "$SBXPOL" -- sh "$SBXPROBE" "$SBX"
+        AGENT_RUN_WORKSPACE_ROOT="$SBX/ws" AGENT_RUN_JOBS_DIR_NAME=.agent-jobs AGENT_RUN_REPOS_ROOT="$SBX/ws/not-there-yet" AGENT_RUN_STATE_ROOT="$SBX/state" exec "$KAGENT" sandbox-exec --policy "$SBXPOL" -- sh "$SBXPROBE" "$SBX" "$SBXTMPFILE"
       ' 2>&1
   )
   rc=$?
-  rm -rf "$sbx"
+  rm -rf "$sbx" "$tmpfile"
   if [ "$rc" -ne 0 ]; then
     rec T196 FAIL "the plan did not apply (rc=$rc; fail closed, no skip - e.g. user namespaces unavailable): $out"
     return
   fi
   local missing="" want
-  for want in "WRITEJOB2:deny" "WRITEPROJ:deny" "WRITESTATE:deny" "WRITEJOBS:deny" "WRITEOWN:ok" "WRITEJOBDATA:ok" "WRITETMP:ok"; do
+  for want in "WRITEJOB2:deny" "WRITEPROJ:deny" "WRITESTATE:deny" "WRITEJOBS:deny" "WRITEOWN:ok" "WRITEJOBDATA:ok" "WRITETMP:ok" "READTMPFILE:tmp-file" "WRITETMPFILE:deny" "READCONF:conf" "WRITECONF:deny"; do
     case "$out" in
       *"$want"*) ;;
       *) missing="$missing $want" ;;
