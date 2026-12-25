@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
+use std::sync::Mutex;
 use std::time::SystemTime;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -156,6 +157,19 @@ fn state_db_path(state_root: &Path) -> std::path::PathBuf {
 pub fn save_supervisor_state(state_root: &Path, state: &SupervisorState) -> Result<(), String> {
     let db = crate::state::StateDb::open(state_root).map_err(|e| e.to_string())?;
     db.sessions().save(state)
+}
+
+/// Order of the writes of [`save_shared_state`].
+static SAVE_ORDER: Mutex<()> = Mutex::new(());
+
+/// Write the current shared state. The copy is taken after the turn to write
+/// is reached: a session thread that copied first and wrote last would put an
+/// old status of another session back into the database. The state itself is
+/// locked only for the copy, never during the write.
+pub fn save_shared_state(state_root: &Path, shared: &Mutex<SupervisorState>) -> Result<(), String> {
+    let _turn = SAVE_ORDER.lock().unwrap_or_else(|e| e.into_inner());
+    let current = shared.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    save_supervisor_state(state_root, &current)
 }
 
 pub fn load_supervisor_state(state_root: &Path) -> Result<Option<SupervisorState>, String> {
@@ -679,6 +693,38 @@ mod tests {
             evaluate_daemon_readiness_at(&stale, 15.0, 1_020_000),
             Err(StatusCheckError::StaleHeartbeat { .. })
         ));
+    }
+
+    /// Threads that change one shared state and save it: after the last save
+    /// the database holds the last status of every session.
+    #[test]
+    fn test_shared_saves_never_restore_an_old_status() {
+        let root = Arc::new(test_state_root("shared-order"));
+        let shared = Arc::new(std::sync::Mutex::new(SupervisorState::new(1)));
+        let handles: Vec<_> = (0..8u32)
+            .map(|i| {
+                let (root, shared) = (Arc::clone(&root), Arc::clone(&shared));
+                thread::spawn(move || {
+                    let name = format!("sess-{i}");
+                    for count in 1..=20u32 {
+                        {
+                            let mut st = shared.lock().unwrap();
+                            let sess = st
+                                .sessions
+                                .entry(name.clone())
+                                .or_insert_with(|| SessionState::new(name.clone()));
+                            sess.restart_count = count;
+                        }
+                        save_shared_state(&root, &shared).unwrap();
+                        let stored = load_supervisor_state(&root).unwrap().unwrap();
+                        assert_eq!(stored.sessions[&name].restart_count, count);
+                    }
+                })
+            })
+            .collect();
+        for handle in handles {
+            handle.join().unwrap();
+        }
     }
 
     /// Concurrent writers (the supervisor's session threads + heartbeat loop)

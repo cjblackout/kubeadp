@@ -9,9 +9,7 @@ use crate::orchestrate::session_file::{
     quarantine_corrupt_session_file, ResumeFailTracker, TranscriptStatus, RESUME_NOT_FOUND_ERROR,
 };
 use crate::orchestrate::session_log::SessionLogs;
-use crate::orchestrate::state::{
-    save_supervisor_state, SessionState, SessionStatus, SupervisorState,
-};
+use crate::orchestrate::state::{save_shared_state, SessionState, SessionStatus, SupervisorState};
 
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
@@ -209,8 +207,8 @@ pub fn run_session_loop(
                     .unwrap_or(0.0);
                 let failed = crash_tracker.record_crash(now_epoch);
 
-                // Clone state, release lock, THEN write (fix #1).
-                let state_snapshot = {
+                // Release the lock before the write.
+                {
                     let mut st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
                     if let Some(sess_st) = st.sessions.get_mut(&session.name) {
                         sess_st.pid = None;
@@ -222,9 +220,8 @@ pub fn run_session_loop(
                             sess_st.status = SessionStatus::Backoff;
                         }
                     }
-                    st.clone()
-                };
-                let _ = save_supervisor_state(&state_root, &state_snapshot);
+                }
+                let _ = save_shared_state(&state_root, &shared_state);
 
                 if failed {
                     // Fix #3: failed cooldown instead of sleeping forever.
@@ -407,15 +404,14 @@ pub fn handle_failed_cooldown_custom<F>(
     crash_tracker.clear();
     *restart_count = 0;
 
-    let state_snapshot = {
+    {
         let mut st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(sess_st) = st.sessions.get_mut(&session.name) {
             sess_st.pid = None;
             sess_st.status = SessionStatus::Starting;
         }
-        st.clone()
-    };
-    let _ = save_supervisor_state(state_root, &state_snapshot);
+    }
+    let _ = save_shared_state(state_root, shared_state);
 }
 
 /// Bounded escalation helper:
@@ -1489,8 +1485,8 @@ fn run_session_iteration(
         (ticks > 0).then_some(ticks)
     };
 
-    // Clone state snapshot before writing (fix #1: release lock before I/O)
-    let state_snapshot = {
+    // Release the lock before the write.
+    {
         let mut st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(sess_st) = st.sessions.get_mut(&session.name) {
             sess_st.pid = Some(child_pid);
@@ -1499,9 +1495,8 @@ fn run_session_iteration(
             sess_st.status = SessionStatus::Running;
             sess_st.restart_count = *restart_count;
         }
-        st.clone()
-    };
-    let _ = save_supervisor_state(state_root, &state_snapshot);
+    }
+    let _ = save_shared_state(state_root, shared_state);
 
     // 6b. Post-spawn hook: a server-backed engine (opencode) starts a
     // background warm-up here. The per-spawn `spawn_stop` flag is set when this
@@ -1972,8 +1967,8 @@ fn run_session_iteration(
         }
     }
 
-    // Fix #1: clone state, release lock, THEN write.
-    let state_snapshot = {
+    // Release the lock before the write.
+    {
         let mut st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(sess_st) = st.sessions.get_mut(&session.name) {
             sess_st.pid = if child_is_unkillable {
@@ -1987,19 +1982,17 @@ fn run_session_iteration(
                 sess_st.status = SessionStatus::Failed;
             }
         }
-        st.clone()
-    };
-    let _ = save_supervisor_state(state_root, &state_snapshot);
+    }
+    let _ = save_shared_state(state_root, shared_state);
 
     if shutdown.load(Ordering::SeqCst) {
-        let state_snapshot = {
+        {
             let mut st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(sess_st) = st.sessions.get_mut(&session.name) {
                 sess_st.status = SessionStatus::Stopped;
             }
-            st.clone()
-        };
-        let _ = save_supervisor_state(state_root, &state_snapshot);
+        }
+        let _ = save_shared_state(state_root, shared_state);
         return false;
     }
 
@@ -2007,15 +2000,14 @@ fn run_session_iteration(
     // deliberately killed, not crashed. Exit without crash accounting so a
     // STOP never trips max_crashes or flips the session to Failed.
     if paused.load(Ordering::SeqCst) || is_desired_stopped(shared_state, &session.name) {
-        let state_snapshot = {
+        {
             let mut st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(sess_st) = st.sessions.get_mut(&session.name) {
                 sess_st.pid = None;
                 sess_st.status = SessionStatus::Stopped;
             }
-            st.clone()
-        };
-        let _ = save_supervisor_state(state_root, &state_snapshot);
+        }
+        let _ = save_shared_state(state_root, shared_state);
         return false;
     }
 
@@ -2068,15 +2060,14 @@ fn run_session_iteration(
         let failed = crash_tracker.record_crash(now_epoch);
 
         if failed {
-            // Fix #1: clone before write.
-            let state_snapshot = {
+            // Release the lock before the write.
+            {
                 let mut st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
                 if let Some(sess_st) = st.sessions.get_mut(&session.name) {
                     sess_st.status = SessionStatus::Failed;
                 }
-                st.clone()
-            };
-            let _ = save_supervisor_state(state_root, &state_snapshot);
+            }
+            let _ = save_shared_state(state_root, shared_state);
 
             // Fix #3: cooldown + resume instead of sleeping forever.
             handle_failed_cooldown(
@@ -2103,15 +2094,14 @@ fn run_session_iteration(
         .unwrap_or(0.0);
     let backoff_duration = swb.record_restart_and_delay(now_epoch);
 
-    // Fix #1: clone before write.
-    let state_snapshot = {
+    // Release the lock before the write.
+    {
         let mut st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(sess_st) = st.sessions.get_mut(&session.name) {
             sess_st.status = SessionStatus::Backoff;
         }
-        st.clone()
-    };
-    let _ = save_supervisor_state(state_root, &state_snapshot);
+    }
+    let _ = save_shared_state(state_root, shared_state);
 
     log_event(
         &session.name,
@@ -2152,8 +2142,8 @@ fn handle_spawn_error(
 
     let failed = crash_tracker.record_crash(now_epoch);
 
-    // Fix #1: clone before write.
-    let state_snapshot = {
+    // Release the lock before the write.
+    {
         let mut st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(sess_st) = st.sessions.get_mut(&session.name) {
             sess_st.restart_count = *restart_count;
@@ -2164,9 +2154,8 @@ fn handle_spawn_error(
                 sess_st.status = SessionStatus::Backoff;
             }
         }
-        st.clone()
-    };
-    let _ = save_supervisor_state(state_root, &state_snapshot);
+    }
+    let _ = save_shared_state(state_root, shared_state);
 
     if failed {
         // Fix #3: cooldown + resume.

@@ -17,7 +17,7 @@ use crate::orchestrate::session::run_session_loop;
 use crate::orchestrate::session_control::{take_restart, SessionControl, SessionControlRegistry};
 use crate::orchestrate::session_log::SessionLogs;
 use crate::orchestrate::state::{
-    check_status, import_legacy_state, load_supervisor_state, save_supervisor_state, SessionState,
+    check_status, import_legacy_state, load_supervisor_state, save_shared_state, SessionState,
     SessionStatus, StatusCheckError, SupervisorState,
 };
 
@@ -708,8 +708,7 @@ fn run_supervisor(config_path: Option<PathBuf>) {
     };
 
     // Write initial state (into the state database)
-    let st_snapshot = state.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    if let Err(e) = save_supervisor_state(&state_root, &st_snapshot) {
+    if let Err(e) = save_shared_state(&state_root, &state) {
         log_event(
             "supervisor",
             &format!("Failed to write initial supervisor state: {}", e),
@@ -918,7 +917,7 @@ fn run_supervisor(config_path: Option<PathBuf>) {
                 .get(&name)
                 .is_some_and(|h| h.is_finished());
             if finished {
-                let st_snapshot = {
+                let changed = {
                     let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
                     if let Some(sess_st) = st.sessions.get_mut(&name) {
                         if sess_st.status != SessionStatus::Stopped
@@ -934,13 +933,13 @@ fn run_supervisor(config_path: Option<PathBuf>) {
                             sess_st.pid = None;
                             sess_st.last_exit_reason = Some("thread-exited".to_string());
                         }
-                        Some(st.clone())
+                        true
                     } else {
-                        None
+                        false
                     }
                 };
-                if let Some(st) = st_snapshot {
-                    let _ = save_supervisor_state(&state_root, &st);
+                if changed {
+                    let _ = save_shared_state(&state_root, &state);
                 }
                 handles.lock().unwrap().remove(&name);
                 control.running.store(false, Ordering::SeqCst);
@@ -972,12 +971,11 @@ fn run_supervisor(config_path: Option<PathBuf>) {
 
         // 2. Periodic heartbeat write + stale-handle sweep.
         if last_heartbeat.elapsed() >= heartbeat_interval {
-            let st_snapshot = {
+            {
                 let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
                 st.update_heartbeat();
-                st.clone()
-            };
-            if let Err(e) = save_supervisor_state(&state_root, &st_snapshot) {
+            }
+            if let Err(e) = save_shared_state(&state_root, &state) {
                 log_event("supervisor", &format!("Failed to write state: {}", e));
             }
             last_heartbeat = Instant::now();
@@ -1094,7 +1092,7 @@ fn run_supervisor(config_path: Option<PathBuf>) {
     }
 
     // Update state to stopped
-    let st_snapshot = {
+    {
         let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
         st.status = "stopped".to_string();
         for sess in st.sessions.values_mut() {
@@ -1104,9 +1102,8 @@ fn run_supervisor(config_path: Option<PathBuf>) {
             sess.pid = None;
         }
         st.update_heartbeat();
-        st.clone()
-    };
-    let _ = save_supervisor_state(&state_root, &st_snapshot);
+    }
+    let _ = save_shared_state(&state_root, &state);
 
     log_event("supervisor", "Shutdown complete. Clean exit.");
     std::process::exit(0);
