@@ -7,6 +7,7 @@ import type {
   AccessRule,
   AccessSpec,
 } from '../api/client';
+import { inputClass, selectClass } from '../lib/formStyles';
 
 export const MAX_ACCESS_ENTRIES = 12;
 
@@ -209,7 +210,7 @@ function ChipMultiSelect({
           }}
           onKeyDown={handleKeyDown}
           placeholder={placeholder}
-          className="w-full min-h-[40px] rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm text-stone-900 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-primary-500"
+          className={inputClass}
         />
 
         {open && (filtered.length > 0 || (allowCustom && search.trim() !== '')) && (
@@ -341,7 +342,7 @@ function ScopeControl({
             value={otherNamespace}
             onChange={(e) => onOtherNamespaceChange(e.target.value)}
             placeholder="Enter namespace name"
-            className="w-full min-h-[40px] rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm text-stone-900 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-primary-500"
+            className={inputClass}
           />
         </div>
       )}
@@ -755,7 +756,7 @@ export function AccessEditor({
                       setRoleScopeMode('this');
                       setRoleOtherNs('');
                     }}
-                    className="w-full h-[38px] rounded-lg border border-stone-300 bg-white pl-3 pr-9 text-sm text-stone-900 focus:outline-none focus:ring-2 focus:ring-primary-500"
+                    className={selectClass}
                   >
                     <option value="">Select role…</option>
                     {roles.map((r) => (
@@ -981,7 +982,7 @@ export function AccessEditor({
                         type="checkbox"
                         checked={checked}
                         onChange={() => toggleVerb(verb)}
-                        className="rounded border-stone-300 text-primary-600 focus:ring-primary-500"
+                       
                       />
                       <span>{verb}</span>
                     </label>
@@ -1003,7 +1004,7 @@ export function AccessEditor({
                 value={ruleResourceNames}
                 onChange={(e) => setRuleResourceNames(e.target.value)}
                 placeholder="Leave empty for all names"
-                className="w-full min-h-[40px] rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm text-stone-900 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-primary-500"
+                className={inputClass}
               />
             </div>
 

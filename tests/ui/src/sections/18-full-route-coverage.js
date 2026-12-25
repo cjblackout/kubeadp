@@ -147,6 +147,11 @@ async function runSection(page, h, ctx) {
             await expandAllSections(page, { timeout: STEP_TIMEOUT }).catch(() => {});
           }
           await assertNoHorizontalOverflow(page, h, route);
+          const plain = await page.evaluate(() =>
+            [...document.querySelectorAll('input[type=checkbox], input[type=radio], select')]
+              .filter((e) => !e.classList.contains('sr-only') && getComputedStyle(e).appearance !== 'none')
+              .map((e) => e.id || e.name || e.outerHTML.slice(0, 80)));
+          h.assert(plain.length === 0, `Controls in the style of the browser on ${route}: ${plain.join(', ')}`);
           await capturePage(page, h, { name: shotName, project });
         });
       });

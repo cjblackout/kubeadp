@@ -1,11 +1,10 @@
 import React from 'react';
 import { RunGrantsInput } from '../api/client';
 import ListEditor from './ListEditor';
+import { labelClass } from '../lib/formStyles';
 
 const ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*\*?$/;
 
-const labelClass =
-  'block text-[11px] font-display font-medium text-stone-500 mb-1.5';
 
 export interface SandboxGrantsEditorProps {
   value: RunGrantsInput;

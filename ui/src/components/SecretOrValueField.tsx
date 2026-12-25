@@ -2,11 +2,8 @@ import { useState } from 'react';
 import Select from './Select';
 import Checkbox from './Checkbox';
 import type { ValueOrSecretRefInput } from '../api/client';
+import { labelClass, monoInputClass as inputClass } from '../lib/formStyles';
 
-const inputClass =
-  'block w-full px-3 py-2 rounded-lg border border-stone-200 bg-white shadow-sm text-sm text-stone-700 focus:outline-none focus:ring-2 focus:ring-primary-500/30 focus:border-primary-500 font-mono';
-const labelClass =
-  'block text-xs font-display font-medium text-stone-500 mb-1.5';
 
 interface Props {
   id: string;

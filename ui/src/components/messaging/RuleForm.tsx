@@ -361,7 +361,7 @@ export default function RuleForm({
           <label className="flex items-center gap-2 text-sm text-stone-700">
             <input
               type="checkbox"
-              className="rounded border-stone-300 text-primary-600 focus:ring-primary-500"
+             
               checked={allChecked}
               onChange={() => setActions([])}
             />
@@ -374,7 +374,7 @@ export default function RuleForm({
               <label key={a.id} className="flex items-center gap-2 text-sm text-stone-700">
                 <input
                   type="checkbox"
-                  className="rounded border-stone-300 text-primary-600 focus:ring-primary-500"
+                 
                   checked={allChecked || actions.includes(a.id)}
                   onChange={() => toggleAction(a.id)}
                 />

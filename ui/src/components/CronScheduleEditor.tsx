@@ -52,7 +52,7 @@ function CronScheduleEditor({ id, value, onChange, timeZone }: CronScheduleEdito
           onChange={(e) => onChange(e.target.value)}
           required
           placeholder="0 9 * * 1-5"
-          className="block w-full px-3 py-2 rounded-lg border border-stone-200 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 font-mono placeholder:text-stone-300 placeholder:font-body"
+          className="block w-full px-3 py-2 rounded-lg border border-stone-200 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 font-mono placeholder:text-stone-400 placeholder:font-body"
         />
         {error ? (
           <p className="mt-1.5 text-xs text-red-500">{error}</p>

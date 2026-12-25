@@ -2,10 +2,8 @@ import React from 'react';
 import { useQuery } from '@tanstack/react-query';
 import api, { type DeletionPolicy, type StorageClassInfo } from '../api/client';
 import Select, { type SelectOption } from './Select';
+import { monoInputClass } from '../lib/formStyles';
 
-const labelClass = 'block text-sm font-medium text-stone-700 mb-1.5';
-const monoInputClass =
-  'w-full px-3 py-2 text-sm border border-stone-200 rounded-md bg-white text-stone-900 placeholder-stone-400 focus:outline-none focus:ring-2 focus:ring-stone-900/10 focus:border-stone-400 font-mono disabled:bg-stone-50 disabled:text-stone-500 disabled:cursor-not-allowed';
 
 const DELETION_POLICY_OPTIONS: SelectOption[] = [
   { value: 'Delete', label: 'Delete' },

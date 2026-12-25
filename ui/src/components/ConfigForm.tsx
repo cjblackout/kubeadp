@@ -21,6 +21,7 @@ import { PodSpecEditor } from './pod';
 import type { AgentPodSpec } from './pod';
 import type { InvalidYaml } from './pod/invalidYaml';
 import { specPatch, text, number, filled } from '../forms/spec';
+import { labelClass, inputClass, monoInputClass } from '../lib/formStyles';
 
 export interface ConfigFormProps {
   initial: ConfigResponse;
@@ -28,11 +29,6 @@ export interface ConfigFormProps {
   onCancel: () => void;
 }
 
-const labelClass =
-  'block text-[11px] font-display font-medium text-stone-500 mb-1.5';
-const inputClass =
-  'block w-full px-3 py-2 rounded-lg border border-stone-200 bg-white shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 placeholder:text-stone-400';
-const monoInputClass = `${inputClass} font-mono placeholder:font-body`;
 const helpClass = 'mt-1 text-xs text-stone-400';
 type Tri = '' | 'true' | 'false';
 

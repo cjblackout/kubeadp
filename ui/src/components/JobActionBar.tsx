@@ -409,7 +409,7 @@ export default function JobActionBar({ namespace, name, agentName, jobId, engine
                   type="checkbox"
                   checked={retryCompact}
                   onChange={(e) => setRetryCompact(e.target.checked)}
-                  className="h-4 w-4 accent-primary-600"
+                 
                 />
                 Compact First
               </label>

@@ -288,7 +288,6 @@ export default function RolesPage() {
             type="checkbox"
             checked={showSystem}
             onChange={(e) => setShowSystem(e.target.checked)}
-            className="rounded border-stone-300"
           />
           System Roles
         </label>

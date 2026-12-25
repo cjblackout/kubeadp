@@ -10,6 +10,7 @@ import { AdvancedPart, countSet } from './FormShell';
 import ItemEditorTable from './ItemEditorTable';
 import Select from './Select';
 import Checkbox from './Checkbox';
+import { labelClass, inputClass } from '../lib/formStyles';
 
 const DNS_LABEL_RE = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/;
 const DURATION_RE = /^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$/;
@@ -18,10 +19,6 @@ const SKILL_NAME_RE = /^[a-zA-Z0-9]([a-zA-Z0-9._-]*[a-zA-Z0-9])?$/;
 
 export type ContextEditorType = ContextItem['type'];
 
-const labelClass =
-  'block text-[11px] font-display font-medium text-stone-500 mb-1.5';
-const inputClass =
-  'block w-full px-3 py-2 rounded-lg border border-stone-200 bg-white shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 placeholder:text-stone-400';
 
 /** Validates a context draft against the CRD constraints for its type. */
 export function validateContextDraft(

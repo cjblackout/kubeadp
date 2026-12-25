@@ -1,6 +1,7 @@
 // Copyright Contributors to the kubeadp project
 import React, { useMemo, useState } from 'react';
 import type { AccessAPIGroup, AccessPolicyRule } from '../api/client';
+import { inputClass } from '../lib/formStyles';
 
 /** The scope of a namespaced rule: this namespace, another namespace, or the whole cluster. */
 export type ScopeMode = 'this' | 'other' | 'cluster';
@@ -149,7 +150,7 @@ export function ChipMultiSelect({
         </div>
       )}
       <div className="relative">
-        <input id={id} type="text" value={search} onFocus={() => setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 150)} onChange={(e) => { setSearch(e.target.value); setOpen(true); }} onKeyDown={handleKeyDown} placeholder={placeholder} className="w-full min-h-[40px] rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm text-stone-900 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-primary-500" />
+        <input id={id} type="text" value={search} onFocus={() => setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 150)} onChange={(e) => { setSearch(e.target.value); setOpen(true); }} onKeyDown={handleKeyDown} placeholder={placeholder} className={inputClass} />
         {open && (filtered.length > 0 || (allowCustom && search.trim() !== '')) && (
           <div role="listbox" aria-label={`${label} options`} className="absolute z-20 mt-1 w-full max-h-48 overflow-y-auto rounded-lg border border-stone-200 bg-white shadow-lg py-1">
             {filtered.slice(0, 50).map((opt) => (
@@ -201,7 +202,7 @@ export function ScopeControl({
       {mode === 'other' && (
         <div>
           <label htmlFor={`${idPrefix}-other-ns`} className="sr-only">Target Namespace</label>
-          <input id={`${idPrefix}-other-ns`} type="text" disabled={disabled} value={otherNamespace} onChange={(e) => onOtherNamespaceChange(e.target.value)} placeholder="Enter namespace name" className="w-full min-h-[40px] rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm text-stone-900 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-primary-500" />
+          <input id={`${idPrefix}-other-ns`} type="text" disabled={disabled} value={otherNamespace} onChange={(e) => onOtherNamespaceChange(e.target.value)} placeholder="Enter namespace name" className={inputClass} />
         </div>
       )}
       {mode === 'cluster' && <p className="text-xs text-amber-700">Applies across every namespace in the cluster.</p>}
@@ -498,7 +499,7 @@ export function RulesEditor({
             <div className="flex flex-wrap gap-2">
               {availableVerbs.map((verb) => (
                 <label key={verb} className={`inline-flex items-center gap-2 min-h-[40px] px-3 py-1.5 rounded-lg border text-sm cursor-pointer select-none transition-colors ${verbs.includes(verb) ? 'border-primary-500 bg-primary-50 text-primary-700' : 'border-stone-300 bg-white text-stone-700 hover:bg-stone-50'}`}>
-                  <input type="checkbox" checked={verbs.includes(verb)} onChange={() => toggleVerb(verb)} className="rounded border-stone-300 text-primary-600 focus:ring-primary-500" />
+                  <input type="checkbox" checked={verbs.includes(verb)} onChange={() => toggleVerb(verb)} />
                   <span>{verb}</span>
                 </label>
               ))}
@@ -506,7 +507,7 @@ export function RulesEditor({
           </fieldset>
           <div>
             <label htmlFor={`${idPrefix}-names`} className="block text-xs font-medium text-stone-700 mb-1">Resource Names (Optional)</label>
-            <input id={`${idPrefix}-names`} type="text" value={resourceNames} onChange={(e) => setResourceNames(e.target.value)} placeholder="Leave empty for all names" className="w-full min-h-[40px] rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm text-stone-900 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-primary-500" />
+            <input id={`${idPrefix}-names`} type="text" value={resourceNames} onChange={(e) => setResourceNames(e.target.value)} placeholder="Leave empty for all names" className={inputClass} />
           </div>
           {scopeBlocker && <p className="text-xs text-amber-700">{scopeBlocker}</p>}
           {error && <p role="alert" className="text-xs text-red-600">{error}</p>}

@@ -7,6 +7,7 @@ import ListEditor from './ListEditor';
 import ProjectPicker from './ProjectPicker';
 import Select from './Select';
 import TriSelect from './TriSelect';
+import { labelClass, monoInputClass as inputClass } from '../lib/formStyles';
 
 /** Worker job options shared by the Job and CronJob forms. */
 export interface JobOptions {
@@ -175,8 +176,6 @@ export function jobOptionsToRequest(o: JobOptions) {
   return req;
 }
 
-const labelClass = 'block text-xs font-display font-medium text-stone-400 mb-1.5';
-const inputClass = 'block w-full px-3 py-2 rounded-lg border border-stone-200 shadow-sm text-sm text-stone-700 font-mono';
 
 interface Props {
   value: JobOptions;

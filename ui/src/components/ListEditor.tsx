@@ -172,7 +172,7 @@ export default function ListEditor<K extends string = string>(props: ListEditorP
     }
   };
 
-  const inputClass = `flex-1 min-w-0 px-3 py-2 rounded-lg border border-stone-200 bg-white shadow-sm focus:outline-none focus:border-primary-500 focus:ring-1 focus:ring-primary-200 text-sm text-stone-700 placeholder:text-stone-300 ${
+  const inputClass = `flex-1 min-w-0 px-3 py-2 rounded-lg border border-stone-200 bg-white shadow-sm focus:outline-none focus:border-primary-500 focus:ring-1 focus:ring-primary-200 text-sm text-stone-700 placeholder:text-stone-400 ${
     mono ? 'font-mono placeholder:font-body' : ''
   }`;
 

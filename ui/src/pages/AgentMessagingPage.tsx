@@ -637,7 +637,7 @@ export default function AgentMessagingPage() {
             )}
             {lineageCount > 0 && (
               <label className="flex items-center gap-1.5 text-sm text-stone-700">
-                <input type="checkbox" className="rounded border-stone-300 text-primary-600 focus:ring-primary-500" checked={showJobRules} onChange={() => setParam('jobrules', showJobRules ? null : '1')} />
+                <input type="checkbox" checked={showJobRules} onChange={() => setParam('jobrules', showJobRules ? null : '1')} />
                 <span>Show Job Rules ({lineageCount})</span>
               </label>
             )}

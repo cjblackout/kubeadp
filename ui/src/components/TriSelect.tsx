@@ -1,6 +1,7 @@
 // Copyright Contributors to the kubeadp project
 import React from 'react';
 import Select from './Select';
+import { labelClass } from '../lib/formStyles';
 
 export type TriValue = '' | 'true' | 'false';
 
@@ -12,8 +13,6 @@ export function triToBool(v: TriValue): boolean | undefined {
   return v === '' ? undefined : v === 'true';
 }
 
-const labelClass =
-  'block text-xs font-display font-medium text-stone-500 mb-1.5';
 const helpClass = 'mt-1 text-xs text-stone-400';
 
 export function triOptions(effectiveDefault?: 'On' | 'Off') {

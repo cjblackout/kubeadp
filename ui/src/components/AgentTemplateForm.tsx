@@ -39,6 +39,7 @@ import {
 import { templateScope } from '../utils/templates';
 import { filled, list, number, specPatch, text } from '../forms/spec';
 import { PodSpecEditor, clonePodSpec, diffPodSpec, invalidYamlError, type AgentPodSpec, type InvalidYaml } from './pod';
+import { labelClass, inputClass, monoInputClass } from '../lib/formStyles';
 
 export interface AgentTemplateFormProps {
   mode: 'create' | 'edit';
@@ -48,11 +49,6 @@ export interface AgentTemplateFormProps {
   onCancel: () => void;
 }
 
-const labelClass =
-  'block text-xs font-display font-medium text-stone-500 mb-1.5';
-const inputClass =
-  'block w-full px-3 py-2 rounded-lg border border-stone-200 bg-white shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 placeholder:text-stone-400';
-const monoInputClass = `${inputClass} font-mono placeholder:font-body`;
 const readOnlyClass =
   'block w-full px-3 py-2 rounded-lg border border-stone-200 bg-stone-50 text-sm text-stone-500 font-mono cursor-not-allowed';
 

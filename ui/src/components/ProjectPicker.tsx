@@ -2,8 +2,8 @@ import React, { useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api/client';
 import Select from './Select';
+import { labelClass } from '../lib/formStyles';
 
-const labelClass = 'block text-xs font-display font-medium text-stone-400 mb-1.5';
 
 interface ProjectPickerProps {
   namespace?: string;

@@ -198,7 +198,7 @@ export default function ReferencePicker({
           onChange={(e) => onChange(e.target.value)}
           placeholder={customPlaceholder ?? `Enter ${kindInfo.singular} name`}
           aria-label={`Custom ${kindInfo.singular}`}
-          className="block w-full px-3 py-2 rounded-lg border border-stone-200 bg-white shadow-sm focus:outline-none focus:border-primary-500 focus:ring-1 focus:ring-primary-200 text-sm font-mono text-stone-700 placeholder:text-stone-300 placeholder:font-body"
+          className="block w-full px-3 py-2 rounded-lg border border-stone-200 bg-white shadow-sm focus:outline-none focus:border-primary-500 focus:ring-1 focus:ring-primary-200 text-sm font-mono text-stone-700 placeholder:text-stone-400 placeholder:font-body"
         />
       )}
       {!isLoading && baseOptions.length === 0 && !isCustomActive && (

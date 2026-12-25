@@ -4,15 +4,11 @@ import ItemEditorTable, { ItemEditorColumn } from './ItemEditorTable';
 import ListEditor from './ListEditor';
 import Checkbox from './Checkbox';
 import { AdvancedPart, countSet } from './FormShell';
+import { labelClass, monoInputClass } from '../lib/formStyles';
 
 const SKILL_NAME_RE = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/;
 const SKILL_DIR_RE = /^[a-zA-Z0-9]([a-zA-Z0-9._-]*[a-zA-Z0-9])?$/;
 
-const labelClass =
-  'block text-[11px] font-display font-medium text-stone-500 mb-1.5';
-const inputClass =
-  'block w-full px-3 py-2 rounded-lg border border-stone-200 bg-white shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 placeholder:text-stone-400';
-const monoInputClass = `${inputClass} font-mono placeholder:font-body`;
 
 /** Serializes a skill draft, dropping empty optional fields. */
 export function cleanSkill(skill: AssemblySkillInput): AssemblySkillInput {
