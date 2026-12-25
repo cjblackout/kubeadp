@@ -45,10 +45,10 @@ export default function MessagingCard({
           <table className="min-w-full divide-y divide-stone-100 text-sm" aria-label="Messaging rules">
             <thead className="bg-stone-50">
               <tr>
-                <th className="px-3 py-1.5 text-left text-[11px] font-display font-medium text-stone-500 uppercase tracking-wider">Direction</th>
-                <th className="px-3 py-1.5 text-left text-[11px] font-display font-medium text-stone-500 uppercase tracking-wider">Peer</th>
-                <th className="px-3 py-1.5 text-left text-[11px] font-display font-medium text-stone-500 uppercase tracking-wider">Actions</th>
-                <th className="px-3 py-1.5 text-left text-[11px] font-display font-medium text-stone-500 uppercase tracking-wider">Effect</th>
+                <th className="px-3 py-1.5 text-left text-[11px] font-display font-medium text-stone-500">Direction</th>
+                <th className="px-3 py-1.5 text-left text-[11px] font-display font-medium text-stone-500">Peer</th>
+                <th className="px-3 py-1.5 text-left text-[11px] font-display font-medium text-stone-500">Actions</th>
+                <th className="px-3 py-1.5 text-left text-[11px] font-display font-medium text-stone-500">Effect</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-stone-100 bg-white">

@@ -215,7 +215,7 @@ func (r *AgentSessionReconciler) reconcileAgentSession(ctx context.Context, req 
 		if err != nil {
 			logger.V(1).Info("Supervisor does not report the session yet", "session", session.Name, "error", err)
 			return pending(SessionConditionSupervised, metav1.ConditionFalse, "NotReported",
-				"The supervisor does not report this session; a new session reaches it when the orchestrator pod restarts with the updated configuration", 10*time.Second)
+				"The agent does not report this session; a new session reaches it when the agent pod restarts with the updated configuration", 10*time.Second)
 		}
 	}
 
@@ -277,7 +277,7 @@ func (r *AgentSessionReconciler) reconcileAgentSession(ctx context.Context, req 
 		logReconcileFailure(logger, suspendErr, "apply the session suspend state", &session, logging.Str("action", suspendAction), logging.Action("retry"), logging.NextRetry(10*time.Second))
 		if r.Recorder != nil {
 			r.Recorder.Eventf(&session, nil, corev1.EventTypeWarning, "Session"+suspendAction+"Failed", suspendAction,
-				"Failed to %s session on supervisor: %v", strings.ToLower(suspendAction), suspendErr)
+				"Failed to %s session on the agent: %v", strings.ToLower(suspendAction), suspendErr)
 		}
 		meta.SetStatusCondition(&session.Status.Conditions, metav1.Condition{
 			Type:               SessionConditionSupervised,

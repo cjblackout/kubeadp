@@ -10,6 +10,7 @@ import JobOptionsForm, { JobOptions, emptyJobOptions, jobOptionsToRequest } from
 import ContextsEditor, { cleanContextItem } from './ContextsEditor';
 import Select from './Select';
 import QuotaCreateWarning from './QuotaCreateWarning';
+import { toTitleCase } from '../lib/conditions';
 
 export interface JobFormProps {
   onSuccess: (job: Job) => void;
@@ -17,7 +18,7 @@ export interface JobFormProps {
 }
 
 const labelClass =
-  'block text-[11px] font-display font-medium text-stone-500 uppercase tracking-wider mb-1.5';
+  'block text-[11px] font-display font-medium text-stone-500 mb-1.5';
 const inputClass =
   'block w-full px-3 py-2 rounded-lg border border-stone-200 bg-white shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 placeholder:text-stone-400';
 const monoInputClass = `${inputClass} font-mono placeholder:font-body`;
@@ -94,9 +95,7 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
     return [
       { value: '', label: 'None (start a new job)' },
       ...jobs.map((j) => {
-        const statusLabel = j.status
-          ? j.status.charAt(0).toUpperCase() + j.status.slice(1).toLowerCase()
-          : 'Unknown';
+        const statusLabel = j.status ? toTitleCase(j.status) : 'Unknown';
         const firstLine = j.prompt?.split('\n')[0]?.trim();
         const label = firstLine
           ? `${j.job_id} — ${statusLabel} — ${firstLine}`
@@ -396,7 +395,7 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
     },
     {
       id: 'section-options',
-      title: 'Worker Options',
+      title: 'Job Options',
       description: 'Project, Git ref, model, effort, sandbox, and Hindsight memory.',
       render: () => (
         <JobOptionsForm value={jobOptions} onChange={setJobOptions} namespace={namespace} agent={selectedAgentObj} />
@@ -437,7 +436,7 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
       sections={sections}
       onSubmit={handleSubmit}
       onCancel={onCancel}
-      submitLabel="Create Job"
+      submitLabel="Create"
       isSubmitting={createMutation.isPending}
       isDirty={isDirty}
       validationSummary={validationSummary}

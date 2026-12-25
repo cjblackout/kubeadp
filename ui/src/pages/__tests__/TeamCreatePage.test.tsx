@@ -61,7 +61,7 @@ describe('TeamCreatePage', () => {
     const cancelButton = screen.getByRole('button', { name: 'Cancel' });
     expect(cancelButton).toBeInTheDocument();
 
-    const submitButton = screen.getByRole('button', { name: 'Create Team' });
+    const submitButton = screen.getByRole('button', { name: 'Create' });
     expect(submitButton).toBeInTheDocument();
   });
 });

@@ -283,7 +283,7 @@ function CronJobDetailPage() {
             {/* Labels */}
             {cronJob.labels && Object.keys(cronJob.labels).length > 0 && (
               <div>
-                <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-3">Labels</h3>
+                <h3 className="text-xs font-display font-semibold text-stone-500 mb-3">Labels</h3>
                 <Labels labels={cronJob.labels} />
               </div>
             )}
@@ -291,7 +291,7 @@ function CronJobDetailPage() {
             {/* Agent */}
             {cronJob.jobTemplate.agentRef && (
               <div>
-                <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-3">Agent</h3>
+                <h3 className="text-xs font-display font-semibold text-stone-500 mb-3">Agent</h3>
                 <Link
                   to={`/agents/${cronJob.namespace}/${cronJob.jobTemplate.agentRef.name}`}
                   className="inline-flex items-center gap-2 bg-violet-50 rounded-lg px-4 py-2.5 border border-violet-200 hover:border-violet-300 transition-colors group"
@@ -312,7 +312,7 @@ function CronJobDetailPage() {
 
             {/* Schedule */}
             <div>
-              <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-4">Schedule</h3>
+              <h3 className="text-xs font-display font-semibold text-stone-500 mb-4">Schedule</h3>
               <div className="grid grid-cols-2 gap-x-6 gap-y-4">
                 <div>
                   <dt className="text-xs text-stone-400">Cron Expression</dt>
@@ -340,7 +340,7 @@ function CronJobDetailPage() {
 
             {/* Execution */}
             <div>
-              <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-4">Execution</h3>
+              <h3 className="text-xs font-display font-semibold text-stone-500 mb-4">Execution</h3>
               <div className="grid grid-cols-2 gap-x-6 gap-y-4">
                 <div>
                   <dt className="text-xs text-stone-400">Total Executions</dt>
@@ -386,7 +386,7 @@ function CronJobDetailPage() {
 
             {cronJob.jobTemplate.description && (
               <div>
-                <dt className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-2">Description</dt>
+                <dt className="text-xs font-display font-semibold text-stone-500 mb-2">Description</dt>
                 <dd className="bg-stone-50 rounded-lg p-4 border border-stone-100">
                   <pre className="text-sm text-stone-700 whitespace-pre-wrap font-body leading-relaxed">{cronJob.jobTemplate.description}</pre>
                 </dd>
@@ -395,7 +395,7 @@ function CronJobDetailPage() {
 
             {cronJob.conditions && cronJob.conditions.length > 0 && (
               <div>
-                <dt className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-2">Conditions</dt>
+                <dt className="text-xs font-display font-semibold text-stone-500 mb-2">Conditions</dt>
                 <dd className="space-y-2">
                   {cronJob.conditions.map((condition, idx) => (
                     <div key={idx} className="bg-stone-50 rounded-lg p-3 border border-stone-100">
@@ -454,19 +454,19 @@ function CronJobDetailPage() {
               <table className="min-w-full divide-y divide-stone-100">
                 <thead className="bg-stone-50/60">
                   <tr>
-                    <th className="px-5 py-3 text-left text-xs font-display font-semibold text-stone-500 uppercase tracking-wider">
+                    <th className="px-5 py-3 text-left text-xs font-display font-semibold text-stone-500">
                       Name
                     </th>
-                    <th className="px-5 py-3 text-left text-xs font-display font-semibold text-stone-500 uppercase tracking-wider">
+                    <th className="px-5 py-3 text-left text-xs font-display font-semibold text-stone-500">
                       Status
                     </th>
-                    <th className="px-5 py-3 text-left text-xs font-display font-semibold text-stone-500 uppercase tracking-wider hidden sm:table-cell">
+                    <th className="px-5 py-3 text-left text-xs font-display font-semibold text-stone-500 hidden sm:table-cell">
                       Duration
                     </th>
-                    <th className="px-5 py-3 text-left text-xs font-display font-semibold text-stone-500 uppercase tracking-wider">
+                    <th className="px-5 py-3 text-left text-xs font-display font-semibold text-stone-500">
                       Created
                     </th>
-                    <th className="px-5 py-3 text-right text-xs font-display font-semibold text-stone-500 uppercase tracking-wider">
+                    <th className="px-5 py-3 text-right text-xs font-display font-semibold text-stone-500">
                       Actions
                     </th>
                   </tr>

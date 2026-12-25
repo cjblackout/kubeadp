@@ -63,7 +63,7 @@ export default function ConditionsSection({ conditions, title = 'Conditions' }: 
         className="w-full px-4 py-3 flex items-center justify-between text-left bg-stone-50 hover:bg-stone-100/80 transition-colors"
       >
         <div className="flex items-center gap-2">
-          <span className="text-xs font-display font-semibold text-stone-700 uppercase tracking-wider">
+          <span className="text-xs font-display font-semibold text-stone-700">
             {title}
           </span>
           <span className="text-xs text-stone-500">({conditions.length})</span>

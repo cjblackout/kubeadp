@@ -84,15 +84,15 @@ async function runSection(page, h, ctx) {
     h.assert((await nameInput.count()) > 0, 'Expected a session name field');
     h.assert((await page.locator('input#session-sandbox').count()) > 0, 'Expected the sandbox toggle');
     h.assert(/Run in Sandbox/i.test(body), 'Expected the sandbox checkbox label');
-    h.assert((await page.getByRole('button', { name: 'Create Session' }).count()) > 0, 'Expected a Create Session button');
+    h.assert((await page.getByRole('button', { name: 'Create' }).count()) > 0, 'Expected a Create button');
     h.assert((await page.getByRole('button', { name: 'Cancel' }).count()) > 0, 'Expected a Cancel button');
 
     // The display name is required; without it nothing is created.
     await nameInput.fill('ui-demo-session');
-    await page.getByRole('button', { name: 'Create Session' }).click();
+    await page.getByRole('button', { name: 'Create' }).click();
     await page.getByText('Display name is required.').first().waitFor({ state: 'visible', timeout: 10000 });
     await page.locator('#session-display-name').fill('UI Demo');
-    await page.getByRole('button', { name: 'Create Session' }).click();
+    await page.getByRole('button', { name: 'Create' }).click();
     await page.getByText(/ui-demo-session/).first().waitFor({ state: 'visible', timeout: 10000 });
     const after = await page.locator('body').innerText();
     h.assert(/ui-demo-session/.test(after) && /created/.test(after), 'Expected a success confirmation for the new session');
@@ -104,20 +104,20 @@ async function runSection(page, h, ctx) {
       await page.getByRole('heading', { name: agent, exact: true }).first().waitFor({ state: 'visible', timeout: 10000 });
     };
     const newSession = page.getByRole('button', { name: 'New Session' });
-    const createJob = page.getByRole('link', { name: 'Create Job' });
+    const createJob = page.getByRole('link', { name: 'New Job' });
 
     await open('worker-claude');
-    h.assert((await createJob.count()) > 0, 'Expected a Create Job action on an agent that hosts jobs');
+    h.assert((await createJob.count()) > 0, 'Expected a New Job action on an agent that hosts jobs');
     h.assert((await newSession.count()) === 0, 'Expected no session action on an agent that hosts only jobs');
     h.assert((await page.locator('[data-testid="session-drawer"]').count()) === 0, 'Expected no session drawer on an agent that hosts only jobs');
 
     await open('worker-opencode');
-    h.assert((await createJob.count()) > 0, 'Expected a Create Job action on an agent that hosts both');
+    h.assert((await createJob.count()) > 0, 'Expected a New Job action on an agent that hosts both');
     h.assert((await newSession.count()) > 0, 'Expected a session action on an agent that hosts both');
 
     await open('orch-antigravity');
     h.assert((await newSession.count()) > 0, 'Expected a session action on an agent that hosts sessions');
-    h.assert((await createJob.count()) === 0, 'Expected no Create Job action on an agent that hosts only sessions');
+    h.assert((await createJob.count()) === 0, 'Expected no New Job action on an agent that hosts only sessions');
   });
 
   await h.step('ui_hindsight_no_bank_field', async () => {
@@ -137,7 +137,7 @@ async function runSection(page, h, ctx) {
     await page.goto(`${ctx.baseUrl}/jobs/create`, { waitUntil: 'domcontentloaded' });
     await page.getByRole('heading', { name: /^New Job$/ }).first().waitFor({ state: 'visible', timeout: 10000 });
     // The form's submit button is only disabled while a create is in flight.
-    const submit = page.locator('form').getByRole('button', { name: 'Create Job' });
+    const submit = page.locator('form').getByRole('button', { name: 'Create' });
     await submit.first().waitFor({ state: 'visible', timeout: 10000 });
     h.assert(await submit.first().isEnabled(), 'Expected the create action to be available');
   });

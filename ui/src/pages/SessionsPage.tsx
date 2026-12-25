@@ -135,7 +135,7 @@ export default function SessionsPage() {
             Sessions
           </h2>
           <p className="mt-1 text-sm text-stone-500">
-            Interactive sessions grouped by orchestrator agent.
+            Interactive sessions grouped by the agent that hosts them.
           </p>
         </div>
         <div className="mt-4 sm:mt-0 flex items-center gap-2">
@@ -159,7 +159,7 @@ export default function SessionsPage() {
         <div className="bg-white rounded-xl border border-stone-200 p-10 text-center shadow-card">
           <p className="text-sm font-medium text-stone-800">No sessions yet</p>
           <p className="mt-1 text-xs text-stone-500">
-            Orchestrator agents with active or saved sessions will appear here.
+            Agents with active or saved sessions will appear here.
           </p>
           <div className="mt-4">
             <Link
@@ -177,7 +177,7 @@ export default function SessionsPage() {
             const badges = (
               <>
                 <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium whitespace-nowrap bg-indigo-50 text-indigo-700 border border-indigo-200/70">
-                  Orchestrator
+                  Session Host
                 </span>
                 <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-mono whitespace-nowrap bg-stone-100 text-stone-700 border border-stone-200/70">
                   {engineDisplayName(agent.engine || 'opencode')}

@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { useParams, Link, useNavigate, useLocation, useSearchParams } from 'react-router-dom';
+import { formatDateTime, formatISODate } from '../utils/time';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api, { Agent, Team, Project, agentHostsJobs, agentHostsSessions, formatHosts, engineDisplayName } from '../api/client';
 import { useToast } from '../contexts/ToastContext';
@@ -552,7 +553,7 @@ function AgentDetailPage() {
                   <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                     <path d="M12 5v14M5 12h14" strokeLinecap="round" />
                   </svg>
-                  Create Job
+                  New Job
                 </Link>
               )}
               <button
@@ -696,7 +697,7 @@ function AgentDetailPage() {
                       {lastAt && (
                         <>
                           {' '}
-                          <span className="text-stone-400">· Last</span> {new Date(lastAt).toLocaleString()}
+                          <span className="text-stone-400">· Last</span> <span title={formatISODate(lastAt)}>{formatDateTime(lastAt)}</span>
                         </>
                       )}
                     </p>
@@ -774,15 +775,15 @@ function AgentDetailPage() {
               </div>
             )}
 
-            {/* Worker Daemon Status */}
+            {/* Agent Runtime Status */}
             {agent.workerStatus && (
               <div>
                 <h3 className="text-xs font-display font-semibold text-stone-500 mb-4">
-                  Daemon Live State
+                  Runtime State
                 </h3>
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                   <div className="bg-stone-50 p-3 rounded-lg border border-stone-100">
-                    <dt className="text-[11px] text-stone-400">Daemon Version</dt>
+                    <dt className="text-[11px] text-stone-400">Version</dt>
                     <dd className="mt-1 text-xs font-mono font-semibold text-stone-800">
                       {agent.workerStatus.version || '-'}
                     </dd>
@@ -880,7 +881,7 @@ function AgentDetailPage() {
                       </div>
                       {gs.lastSynced && (
                         <p className="text-xs text-stone-400 mt-1">
-                          Last synced: {new Date(gs.lastSynced).toLocaleString()}
+                          Last synced: <span title={formatISODate(gs.lastSynced)}>{formatDateTime(gs.lastSynced)}</span>
                         </p>
                       )}
                     </div>

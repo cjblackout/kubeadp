@@ -404,7 +404,7 @@ export default function RuleForm({
             />
             <p className="mt-1 text-xs text-stone-500">CEL expression; the rule applies only when it is true.</p>
             <div className="mt-2 rounded-lg border border-stone-200 bg-stone-50 p-3">
-              <p className="text-[11px] font-display font-medium text-stone-500 uppercase tracking-wider mb-1.5">Variables</p>
+              <p className="text-[11px] font-display font-medium text-stone-500 mb-1.5">Variables</p>
               <div className="grid grid-cols-1 gap-x-6 gap-y-1 sm:grid-cols-2">
                 {CEL_VARIABLES.map((v) => (
                   <span key={v} className="font-mono text-[12px] text-stone-700">

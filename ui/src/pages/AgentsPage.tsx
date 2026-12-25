@@ -260,7 +260,7 @@ function AgentsPage() {
           <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
             <path d="M12 5v14M5 12h14" strokeLinecap="round" />
           </svg>
-          Create Agent
+          New Agent
         </Link>
       </div>
 
@@ -304,7 +304,7 @@ function AgentsPage() {
             icon={<AgentIcon />}
             title="No Agents Found"
             description="Create an agent to run jobs or sessions."
-            action={{ label: 'Create Agent', to: '/agents/create' }}
+            action={{ label: 'New Agent', to: '/agents/create' }}
             secondaryAction={{ label: 'View Templates', to: '/templates' }}
           />
         }

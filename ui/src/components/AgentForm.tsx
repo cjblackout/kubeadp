@@ -919,7 +919,7 @@ export default function AgentForm({
                 setName(e.target.value);
                 markDirty();
               }}
-              placeholder="e.g. code-worker"
+              placeholder="e.g. my-agent"
               className={showValidation && fieldErrors.name ? errorInputClass : monoInputClass}
             />
             {isEdit && (
@@ -1076,7 +1076,7 @@ export default function AgentForm({
     {
       id: 'section-engine',
       title: 'Engine and Model',
-      description: 'Execution engine, workspace directory, and runtime settings.',
+      description: 'Execution engine, workspace directory, and agent settings.',
       hasError: showValidation && !!fieldErrors.workspaceDir,
       render: () => (
         <div className="space-y-4">
@@ -1407,7 +1407,7 @@ export default function AgentForm({
               <p data-testid="agent-team-empty" className="mt-1.5 text-xs text-stone-500">
                 No teams in {effectiveNamespace} yet.{' '}
                 <Link to={createTeamUrl} className="underline font-medium text-primary-600 dark:text-primary-400">
-                  Create Team
+                  New Team
                 </Link>
               </p>
             )}
@@ -1416,7 +1416,7 @@ export default function AgentForm({
                 {fieldErrors.teamName}{' '}
                 {!isEdit && (
                   <Link to={createTeamUrl} className="underline font-medium">
-                    Create Team
+                    New Team
                   </Link>
                 )}
               </p>
@@ -1425,7 +1425,7 @@ export default function AgentForm({
               <p data-testid="agent-team-missing-warning" className="mt-1 text-xs text-amber-700 dark:text-amber-300">
                 Team &ldquo;{teamName.trim()}&rdquo; does not exist in namespace &ldquo;{effectiveNamespace}&rdquo;.{' '}
                 <Link to={createTeamUrl} className="underline font-medium">
-                  Create Team
+                  New Team
                 </Link>{' '}
                 first or pick an existing team.
               </p>
@@ -2367,7 +2367,7 @@ export default function AgentForm({
       sections={sections}
       onSubmit={handleSubmit}
       onCancel={onCancel}
-      submitLabel={isEdit ? 'Save Changes' : 'Create Agent'}
+      submitLabel={isEdit ? 'Save Changes' : 'Create'}
       submitDisabled={effectiveHosts.length === 0}
       isSubmitting={mutation.isPending}
       isDirty={isDirty}

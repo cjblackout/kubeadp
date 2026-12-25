@@ -36,13 +36,13 @@ function SessionSummaryCards({ session }: { session: SessionInfo }) {
     <div className={`grid ${showCost ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-2 sm:grid-cols-3'} gap-3`}>
       {/* Messages */}
       <div className="bg-stone-50 rounded-lg p-3 border border-stone-100">
-        <dt className="text-[10px] font-display font-medium text-stone-400 uppercase tracking-wider">Messages</dt>
+        <dt className="text-[10px] font-display font-medium text-stone-400">Messages</dt>
         <dd className="mt-1 text-lg font-semibold text-stone-800 font-mono">{summary.messageCount || 0}</dd>
       </div>
 
       {/* Input tokens */}
       <div className="bg-stone-50 rounded-lg p-3 border border-stone-100">
-        <dt className="text-[10px] font-display font-medium text-stone-400 uppercase tracking-wider">Input</dt>
+        <dt className="text-[10px] font-display font-medium text-stone-400">Input</dt>
         <dd className="mt-1 text-lg font-semibold text-stone-800 font-mono">{formatTokens(input)}</dd>
         {cached > 0 && (
           <p className="text-[10px] text-stone-400 mt-0.5">+ {formatTokens(cached)} cached</p>
@@ -51,14 +51,14 @@ function SessionSummaryCards({ session }: { session: SessionInfo }) {
 
       {/* Output tokens */}
       <div className="bg-stone-50 rounded-lg p-3 border border-stone-100">
-        <dt className="text-[10px] font-display font-medium text-stone-400 uppercase tracking-wider">Output</dt>
+        <dt className="text-[10px] font-display font-medium text-stone-400">Output</dt>
         <dd className="mt-1 text-lg font-semibold text-stone-800 font-mono">{formatTokens(output)}</dd>
       </div>
 
       {/* Cost - only shown when > 0 */}
       {showCost && (
         <div className="bg-stone-50 rounded-lg p-3 border border-stone-100">
-          <dt className="text-[10px] font-display font-medium text-stone-400 uppercase tracking-wider">Cost</dt>
+          <dt className="text-[10px] font-display font-medium text-stone-400">Cost</dt>
           <dd className="mt-1 text-lg font-semibold text-stone-800 font-mono">{formatCost(summary.cost)}</dd>
         </div>
       )}
@@ -75,7 +75,7 @@ function SessionPanel({ session }: SessionPanelProps) {
 
   return (
     <div>
-      <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-3">
+      <h3 className="text-xs font-display font-semibold text-stone-500 mb-3">
         Session Summary
       </h3>
       <SessionSummaryCards session={session} />

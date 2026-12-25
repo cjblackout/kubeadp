@@ -53,7 +53,7 @@ describe('JobActionBar retry', () => {
     // A lost job shows no error banner here (the lost explanation lives in the
     // Worker Job panel) and must not call any worker endpoint.
     expect(screen.queryByRole('alert')).toBeNull();
-    expect(screen.getByText(/Worker actions are unavailable/i)).toBeInTheDocument();
+    expect(screen.getByText(/Run actions are unavailable/i)).toBeInTheDocument();
     expect(screen.queryByText('Retry')).toBeNull();
   });
 

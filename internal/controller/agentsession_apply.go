@@ -199,7 +199,7 @@ func (r *AgentSessionReconciler) reconcileSessionLiveApply(
 			Type:               SessionConditionApplied,
 			Status:             metav1.ConditionTrue,
 			Reason:             SessionReasonApplied,
-			Message:            "Session configuration is up to date on daemon",
+			Message:            "Session configuration is up to date on the agent",
 			ObservedGeneration: session.Generation,
 		})
 		return wSession, ctrl.Result{}, false, nil
@@ -215,7 +215,7 @@ func (r *AgentSessionReconciler) reconcileSessionLiveApply(
 				Type:               SessionConditionApplied,
 				Status:             metav1.ConditionFalse,
 				Reason:             SessionReasonRequiresPodRoll,
-				Message:            "Waiting for orchestrator pod to roll with session-clone init container",
+				Message:            "Waiting for the agent pod to roll with the session-clone init container",
 				ObservedGeneration: session.Generation,
 			})
 			if err := r.Status().Update(ctx, session); err != nil {
@@ -241,7 +241,7 @@ func (r *AgentSessionReconciler) reconcileSessionLiveApply(
 				Type:               SessionConditionApplied,
 				Status:             metav1.ConditionFalse,
 				Reason:             SessionReasonAppliedPendingRestart,
-				Message:            "Waiting for orchestrator pod restart to remove file-defined session before live apply",
+				Message:            "Waiting for the agent pod restart to remove the file-defined session before live apply",
 				ObservedGeneration: session.Generation,
 			})
 			if err := r.Status().Update(ctx, session); err != nil {
@@ -307,7 +307,7 @@ func (r *AgentSessionReconciler) reconcileSessionLiveApply(
 		Type:               SessionConditionApplied,
 		Status:             metav1.ConditionTrue,
 		Reason:             SessionReasonApplied,
-		Message:            "Session configuration applied live to daemon",
+		Message:            "Session configuration applied live to the agent",
 		ObservedGeneration: session.Generation,
 	})
 	return &res.Session, ctrl.Result{}, false, nil

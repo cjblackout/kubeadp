@@ -204,7 +204,7 @@ function DashboardPage() {
             key={stat.label}
             className={`rounded-xl p-4 border ${stat.color} transition-all hover:shadow-card`}
           >
-            <p className="text-xs font-medium uppercase tracking-wider opacity-70">{stat.label}</p>
+            <p className="text-xs font-medium opacity-70">{stat.label}</p>
             <p className={`text-2xl font-display font-bold mt-1 ${stat.accent}`}>
               {isLoading ? '-' : stat.value}
             </p>
@@ -224,7 +224,7 @@ function DashboardPage() {
                 className={`inline-block w-2.5 h-2.5 rounded-full ${teamsSummary.healthy === teamsSummary.total ? 'bg-emerald-500' : 'bg-amber-500'}`}
                 title={teamsSummary.healthy === teamsSummary.total ? 'All teams ready' : 'Some teams not ready'}
               />
-              <p className="text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider">Teams</p>
+              <p className="text-[11px] font-display font-medium text-stone-400">Teams</p>
             </div>
             <span className="text-xs text-stone-500 hover:text-primary-600 transition-colors font-medium">View all</span>
           </div>
@@ -252,7 +252,7 @@ function DashboardPage() {
         <div className={`grid grid-cols-1 ${aggregateStats.totalCost > 0 ? 'sm:grid-cols-3' : 'sm:grid-cols-2'} gap-3`}>
           {/* Success Rate */}
           <div className="bg-white rounded-xl border-0 shadow-card p-4">
-            <p className="text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider">Success Rate</p>
+            <p className="text-[11px] font-display font-medium text-stone-400">Success Rate</p>
             <div className="mt-2 flex items-end gap-2">
               <span className="text-2xl font-display font-bold text-stone-900">
                 {aggregateStats.finishedJobs > 0 ? `${aggregateStats.successRate}%` : '-'}
@@ -294,7 +294,7 @@ function DashboardPage() {
           {/* Total Cost - only shown when > 0 */}
           {jobStats.total > 0 && aggregateStats.totalCost > 0 && (
             <div className="bg-white rounded-xl border-0 shadow-card p-4">
-              <p className="text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider">Total Cost</p>
+              <p className="text-[11px] font-display font-medium text-stone-400">Total Cost</p>
               <div className="mt-2">
                 <span className="text-2xl font-display font-bold text-stone-900 font-mono">
                   {formatCost(aggregateStats.totalCost.toString())}
@@ -339,7 +339,7 @@ function DashboardPage() {
             return (
               <div className="bg-white rounded-xl border-0 shadow-card p-4">
                 <div className="flex items-baseline justify-between gap-2">
-                  <p className="text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider">
+                  <p className="text-[11px] font-display font-medium text-stone-400">
                     Total Tokens
                   </p>
                   <span className="text-lg font-display font-bold text-stone-900 font-mono">
@@ -476,7 +476,7 @@ function DashboardPage() {
                 <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                   <path d="M12 5v14M5 12h14" strokeLinecap="round" />
                 </svg>
-                Create Agent
+                New Agent
               </Link>
             </div>
           ) : (
