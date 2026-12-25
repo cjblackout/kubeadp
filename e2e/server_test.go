@@ -436,13 +436,6 @@ var _ = Describe("Agent Deployment E2E Tests", Label(LabelServer), func() {
 					KubeadpImage: kubeadpImage,
 					WorkspaceDir: "/workspace",
 					Port:         4096,
-					Contexts: []kubeadpv1alpha1.ContextItem{
-						{
-							Name: "coding-rules",
-							Type: kubeadpv1alpha1.ContextTypeText,
-							Text: "Always write tests for new code.",
-						},
-					},
 				},
 			}
 			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())

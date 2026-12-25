@@ -575,24 +575,44 @@ async fn apply_session(
         }
     }
     if let Some(ctxs) = contexts_payload.as_ref() {
-        if let Ok(core_cfg) = crate::core::config::Config::load() {
-            let ctx_dir = core_cfg.state_root.join("session-data").join(&name);
-            if let Err(e) = std::fs::create_dir_all(&ctx_dir) {
+        // Store contexts.json in the in-memory session access directory (mode
+        // 0600) because URL headers and tokens must never sit on the persistent
+        // volume in session-data. The completion marker stays in state_root.
+        let mem_dir = match crate::core::access_token::session_access_dir(&name) {
+            Ok(d) => d,
+            Err(e) => {
                 return api_error(
                     StatusCode::INTERNAL_SERVER_ERROR,
                     "internal",
-                    format!("cannot create session contexts dir: {}", e),
+                    format!("cannot resolve in-memory session directory: {}", e),
                 );
             }
-            if let Ok(raw) = serde_json::to_vec(ctxs) {
-                if let Err(e) = std::fs::write(ctx_dir.join("contexts.json"), raw) {
-                    return api_error(
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        "internal",
-                        format!("cannot persist session contexts: {}", e),
-                    );
-                }
+        };
+        if let Err(e) = crate::core::access_token::ensure_dir(&mem_dir) {
+            return api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal",
+                format!("cannot create in-memory session contexts dir: {}", e),
+            );
+        }
+        let raw = match serde_json::to_string(ctxs) {
+            Ok(s) => s,
+            Err(e) => {
+                return api_error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "internal",
+                    format!("cannot serialize session contexts: {}", e),
+                );
             }
+        };
+        if let Err(e) =
+            crate::core::access_token::write_file_atomic(&mem_dir, "contexts.json", &raw)
+        {
+            return api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal",
+                format!("cannot persist in-memory session contexts: {}", e),
+            );
         }
     }
 

@@ -1284,27 +1284,53 @@ fn run_session_iteration(
     }
 
     // Apply session contexts on first start of the workspace (without commit,
-    // excluded in info/exclude, completion marker kept in state_root).
+    // excluded in info/exclude). contexts.json lives in the in-memory session
+    // directory (never on the persistent volume); the completion marker stays
+    // in the state directory. Unreadable or invalid contexts stop startup.
     let sess_data_dir = state_root.join("session-data").join(&session.name);
-    let sess_ctx_file = sess_data_dir.join("contexts.json");
-    if sess_ctx_file.is_file() {
-        if let Ok(raw) = std::fs::read_to_string(&sess_ctx_file) {
-            if let Ok(ctxs) = serde_json::from_str::<crate::core::contexts::JobContexts>(&raw) {
-                if !ctxs.is_empty() {
-                    let scratch = sess_data_dir.join("ctx-scratch");
-                    if let Err(e) = crate::core::contexts::write_without_commit(
-                        &session.workdir,
-                        &ctxs,
-                        &scratch,
-                        &sess_data_dir,
-                    ) {
-                        let msg = format!("failed to write session contexts: {e}");
-                        log_event(&session.name, &msg);
-                        handle_spawn_error(&ctx, swb, crash_tracker, restart_count, msg);
-                        return false;
-                    }
+    let sess_ctx_file = crate::core::access_token::session_access_dir(&session.name)
+        .map(|d| d.join("contexts.json"));
+    match sess_ctx_file {
+        Ok(ref ctx_path) if ctx_path.exists() => {
+            let raw = match std::fs::read_to_string(ctx_path) {
+                Ok(s) => s,
+                Err(e) => {
+                    let msg = format!("failed to read session contexts: {e}");
+                    log_event(&session.name, &msg);
+                    handle_spawn_error(&ctx, swb, crash_tracker, restart_count, msg);
+                    return false;
+                }
+            };
+            let ctxs = match serde_json::from_str::<crate::core::contexts::JobContexts>(&raw) {
+                Ok(c) => c,
+                Err(e) => {
+                    let msg = format!("failed to parse session contexts: {e}");
+                    log_event(&session.name, &msg);
+                    handle_spawn_error(&ctx, swb, crash_tracker, restart_count, msg);
+                    return false;
+                }
+            };
+            if !ctxs.is_empty() {
+                let scratch = sess_data_dir.join("ctx-scratch");
+                if let Err(e) = crate::core::contexts::write_without_commit(
+                    &session.workdir,
+                    &ctxs,
+                    &scratch,
+                    &sess_data_dir,
+                ) {
+                    let msg = format!("failed to write session contexts: {e}");
+                    log_event(&session.name, &msg);
+                    handle_spawn_error(&ctx, swb, crash_tracker, restart_count, msg);
+                    return false;
                 }
             }
+        }
+        Ok(_) => {}
+        Err(e) => {
+            let msg = format!("failed to resolve in-memory session contexts dir: {e}");
+            log_event(&session.name, &msg);
+            handle_spawn_error(&ctx, swb, crash_tracker, restart_count, msg);
+            return false;
         }
     }
 

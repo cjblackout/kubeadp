@@ -651,8 +651,16 @@ fn remove_creds_in_dir(base_dir: &Path) {
         let base_home = std::env::var_os("HOME")
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("/home/agent"));
-        let _ =
-            crate::core::antigravity_home::sync_back_antigravity_home(&base_home, &run_agy_home);
+        if let Err(e) =
+            crate::core::antigravity_home::sync_back_antigravity_home(&base_home, &run_agy_home)
+        {
+            tracing::warn!(
+                component = "antigravity-home",
+                error = %e,
+                action = "ignored",
+                "failed to sync back refreshed oauth_creds.json"
+            );
+        }
     }
     let _ = fs::remove_dir_all(base_dir.join(CREDS_SUBDIR));
 }
