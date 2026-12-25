@@ -163,10 +163,9 @@ pub fn begin_conversation_write(
     job_id: &str,
     writer: ConversationWriter,
 ) -> Result<(), ConversationWriter> {
-    let mut map = match CONVERSATION_WRITERS.lock() {
-        Ok(map) => map,
-        Err(_) => return Err(writer),
-    };
+    let mut map = CONVERSATION_WRITERS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     if let Some(existing) = map.get(job_id).copied() {
         return Err(existing);
     }
@@ -176,9 +175,10 @@ pub fn begin_conversation_write(
 
 /// Releases the write mark for `job_id`. Safe to call more than once.
 pub fn end_conversation_write(job_id: &str) {
-    if let Ok(mut map) = CONVERSATION_WRITERS.lock() {
-        map.remove(job_id);
-    }
+    CONVERSATION_WRITERS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(job_id);
 }
 
 /// RAII guard that holds the per-job conversation-write mark for as long as it
@@ -188,7 +188,6 @@ pub fn end_conversation_write(job_id: &str) {
 /// decides, via the error, what conflict text to surface.
 pub struct ConversationWriterGuard {
     job_id: String,
-    held: bool,
 }
 
 impl ConversationWriterGuard {
@@ -198,23 +197,13 @@ impl ConversationWriterGuard {
         begin_conversation_write(job_id, writer)?;
         Ok(Self {
             job_id: job_id.to_string(),
-            held: true,
         })
-    }
-
-    /// Ends the write mark for the job immediately (before `Drop`). The guard
-    /// then releases nothing further.
-    pub fn disengage(&mut self) {
-        if self.held {
-            end_conversation_write(&self.job_id);
-            self.held = false;
-        }
     }
 }
 
 impl Drop for ConversationWriterGuard {
     fn drop(&mut self) {
-        self.disengage();
+        end_conversation_write(&self.job_id);
     }
 }
 

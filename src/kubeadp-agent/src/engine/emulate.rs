@@ -1043,19 +1043,20 @@ impl Engine for EmulatingEngine {
         // names the holder instead of letting two programs write one
         // conversation. Kept here, in the shared emulating surface, so every
         // engine's compaction path is covered regardless of engine.
-        if let Err(existing) = crate::core::job::begin_conversation_write(
+        // The guard also releases the marker when the caller goes away and the
+        // future is dropped in the middle.
+        let _writer = crate::core::job::ConversationWriterGuard::begin(
             run.id.as_str(),
             crate::core::job::ConversationWriter::Compact,
-        ) {
-            return Err(EngineError::Conflict(format!(
+        )
+        .map_err(|existing| {
+            EngineError::Conflict(format!(
                 "job '{}' is already being written by {}; a compaction cannot start while it is in progress",
                 run.id,
                 existing.label()
-            )));
-        }
-        let outcome = self.compact_inner(run, instructions).await;
-        crate::core::job::end_conversation_write(run.id.as_str());
-        outcome
+            ))
+        })?;
+        self.compact_inner(run, instructions).await
     }
 
     async fn revert(&self, run: &Run, commit: &str) -> Result<(), EngineError> {
