@@ -999,12 +999,15 @@ EOF
     local spid2=$!
     ACTIVE_PIDS+=("$spid2")
 
-    for _ in $(seq 1 80); do
-        if state_json "$tdir2" | grep -q '"status": "failed"'; then break; fi
-        sleep 0.05
-    done
+    # Poll the probe itself with a deadline, as above: a loaded machine may
+    # need seconds until the first crash is counted.
     local rc_fail=0
-    HOME="$tdir2/home" "$BIN" status --config "$cfg_file2" >/dev/null 2>&1 || rc_fail=$?
+    for _ in $(seq 1 100); do
+        rc_fail=0
+        HOME="$tdir2/home" "$BIN" status --config "$cfg_file2" >/dev/null 2>&1 || rc_fail=$?
+        if [ "$rc_fail" -eq 2 ]; then break; fi
+        sleep 0.2
+    done
 
     stop_supervisor "$spid2"
 

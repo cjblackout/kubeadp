@@ -40,6 +40,28 @@ jobs:
       - name: Run Rust conformance tests
         run: cargo test --manifest-path src/kubeadp-agent/Cargo.toml --test conformance
 
+  # The unit tests on an ordinary Linux kernel: the gates before a merge run in
+  # gVisor, where sockets and mounts behave differently.
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            src/kubeadp-agent/target/
+          key: ${{ runner.os }}-cargo-unit-${{ hashFiles('src/kubeadp-agent/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-unit-
+      - name: Run the unit tests
+        run: cargo test --manifest-path src/kubeadp-agent/Cargo.toml --locked --lib --features a2a,test-hooks
+
   blackbox-cli:
     runs-on: ubuntu-latest
     timeout-minutes: 30

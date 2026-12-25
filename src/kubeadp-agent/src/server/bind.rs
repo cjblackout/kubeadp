@@ -24,8 +24,9 @@ use tokio::net::{TcpListener, TcpSocket};
 /// When the primary address is `127.0.0.1`, only that address is bound.
 /// Otherwise the following strategies are tried in order:
 ///   (a) IPv4/IPv6 loopback addresses, then the primary address(es);
-///   (b) IPv6 loopback (when available) and the primary address(es), followed
-///       by a trial bind of `127.0.0.1` that must fail;
+///   (b) IPv6 loopback (when available) and the primary address(es), else the
+///       primary address(es) alone, followed by trial binds of the loopback
+///       addresses that must fail;
 ///   (c) IPv4/IPv6 loopback addresses and the pod's own addresses from
 ///       `HOSTNAME`.
 ///
@@ -52,34 +53,22 @@ pub fn bind_listen(listen: &str) -> Result<Vec<TcpListener>> {
         Err(err) => err,
     };
 
-    // (b) IPv6 loopback (when available) plus primary, then prove by a trial
-    // bind of 127.0.0.1 that another process cannot take the IPv4 loopback
-    // (works on ordinary Linux where wildcard blocks 127.0.0.1).
-    let mut attempt_b = Vec::new();
+    // (b) On ordinary Linux a wildcard socket blocks the loopback address of
+    // its own family, and next to it that address cannot be bound at all. Hold
+    // the IPv6 loopback in addition where that is possible (0.0.0.0), else the
+    // primary alone ([::] covers both families), and prove by trial binds that
+    // no other process can take a loopback address.
+    let mut with_v6 = Vec::new();
     if ipv6_available() {
-        attempt_b.push(SocketAddr::from((Ipv6Addr::LOCALHOST, port)));
+        with_v6.push(SocketAddr::from((Ipv6Addr::LOCALHOST, port)));
     }
-    append_unique(&mut attempt_b, &primary);
-    let err_b = match bind_all_same_port(&attempt_b) {
-        Ok(listeners) => {
-            let bound_port = listeners
-                .first()
-                .and_then(|l| l.local_addr().ok())
-                .map(|a| a.port())
-                .ok_or_else(|| anyhow!("bound listener has no local address"))?;
-            let probe = SocketAddr::from((Ipv4Addr::LOCALHOST, bound_port));
-            match bind_one(probe) {
-                Ok(_unexpected) => {
-                    drop(_unexpected);
-                    drop(listeners);
-                    anyhow!(
-                        "trial bind on {probe} succeeded while holding primary listener; kernel does not block loopback takeover"
-                    )
-                }
-                Err(_) => return Ok(listeners),
-            }
-        }
-        Err(err) => err,
+    append_unique(&mut with_v6, &primary);
+    let err_b = match bind_guarded(&with_v6) {
+        Ok(listeners) => return Ok(listeners),
+        Err(first) => match bind_guarded(&primary) {
+            Ok(listeners) => return Ok(listeners),
+            Err(second) => anyhow!("{first:#}; primary alone: {second:#}"),
+        },
     };
 
     // (c) Fallback to loopbacks plus the pod's own addresses from HOSTNAME.
@@ -96,8 +85,28 @@ pub fn bind_listen(listen: &str) -> Result<Vec<TcpListener>> {
     };
 
     Err(anyhow!(
-        "failed to bind loopback-guarded listener on {listen}: (a) loopbacks+primary failed: {err_a:#}; (b) ipv6-loopback+primary with 127.0.0.1 trial bind failed: {err_b:#}; (c) loopbacks+pod addresses failed: {err_c:#}"
+        "failed to bind loopback-guarded listener on {listen}: (a) loopbacks+primary failed: {err_a:#}; (b) primary with trial binds of the loopbacks failed: {err_b:#}; (c) loopbacks+pod addresses failed: {err_c:#}"
     ))
+}
+
+/// Binds `addrs` and proves by trial binds that every loopback address of the
+/// port is then refused to another process.
+fn bind_guarded(addrs: &[SocketAddr]) -> Result<Vec<TcpListener>> {
+    let listeners = bind_all_same_port(addrs)?;
+    let port = listeners
+        .first()
+        .ok_or_else(|| anyhow!("no address to bind"))?
+        .local_addr()
+        .context("read bound local address")?
+        .port();
+    for probe in loopback_addresses(port) {
+        if bind_one(probe).is_ok() {
+            return Err(anyhow!(
+                "trial bind on {probe} succeeded while holding the listener; the kernel does not block a loopback takeover"
+            ));
+        }
+    }
+    Ok(listeners)
 }
 
 /// Binds one address with `SO_REUSEADDR` (`SO_REUSEPORT` stays off) and returns
@@ -315,8 +324,12 @@ mod tests {
         let socket = TcpSocket::new_v6().unwrap();
         socket.set_reuseaddr(true).unwrap();
         assert!(
-            socket.bind(held).is_err(),
+            socket.bind(held).and_then(|()| socket.listen(8)).is_err(),
             "second bind on the guarded IPv6 loopback must fail"
+        );
+        assert!(
+            bind_v4_with_reuse(SocketAddr::from((Ipv4Addr::LOCALHOST, port))).is_err(),
+            "second bind on the guarded IPv4 loopback must fail"
         );
         drop(listeners);
     }
