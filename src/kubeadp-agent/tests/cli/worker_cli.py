@@ -11,11 +11,14 @@
 # The suite invokes it like this:
 #   worker_cli.py --remote <URL> [--json] <verb> [args...]
 
+import http.client
 import json
 import os
+import queue
 import re
 import socket
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -615,12 +618,12 @@ def cmd_watch(job_id, timeout):
     deadline = parse_deadline(timeout)
     url = "%s%s/jobs/%s/events" % (ctx.base, API_PREFIX, urlencode(job_id))
     try:
-        status, headers, raw = raw_request("GET", url)
-    except TransportError as err:
-        transport_error(url, err.args[0], False)
-    if status != 200:
-        http_error(url, status, headers, raw, False)
-    content_type = headers.get("Content-Type") or ""
+        stream = WatchStream(url)
+    except urllib.error.HTTPError as err:
+        http_error(url, err.code, err.headers, err.read(), False)
+    except (urllib.error.URLError, OSError) as err:
+        transport_error(url, reason_text(getattr(err, "reason", err)), False)
+    content_type = stream.resp.headers.get("Content-Type") or ""
     if not content_type.startswith("text/event-stream"):
         sys.stderr.write(
             "watch: the server did not open an events stream for the job "
@@ -628,7 +631,6 @@ def cmd_watch(job_id, timeout):
         )
         sys.exit(1)
 
-    stream = WatchStream(url)
     last_printed = None
     while True:
         if deadline and time.time() >= deadline:
@@ -637,7 +639,10 @@ def cmd_watch(job_id, timeout):
             )
             sys.stderr.flush()
             sys.exit(3)
-        event = stream.next_event()
+        try:
+            event = stream.next_event(deadline)
+        except queue.Empty:
+            continue
         if event is None:
             # stream closed before an `end` event
             sys.stderr.write(
@@ -664,61 +669,42 @@ def cmd_watch(job_id, timeout):
 
 
 class WatchStream:
-    """Reads and parses the SSE body incrementally on one connection."""
+    """Reads the SSE body on one connection; a thread waits for the lines."""
 
     def __init__(self, url):
-        self.req = urllib.request.Request(url, method="GET")
+        req = urllib.request.Request(url, method="GET")
         if ctx.token:
-            self.req.add_header("Authorization", "Bearer %s" % ctx.token)
-        self.resp = urllib.request.urlopen(self.req, timeout=0.5)
-        self.buf = b""
+            req.add_header("Authorization", "Bearer %s" % ctx.token)
+        self.resp = urllib.request.urlopen(req, timeout=60)
+        self.lines = queue.Queue()
+        self.block = []
+        threading.Thread(target=self._read, daemon=True).start()
 
-    def next_event(self):
-        # Returns (name, data) for one complete SSE event, or None on EOF.
+    def _read(self):
+        try:
+            for line in self.resp:
+                self.lines.put(line)
+        except (OSError, http.client.HTTPException):
+            pass  # like a closed stream
+        self.lines.put(None)
+
+    def next_event(self, deadline):
+        # Returns (name, data) for one complete SSE event, or None on EOF;
+        # raises queue.Empty when `deadline` passes first.
         while True:
-            terminator = self.buf.find(b"\n\n")
-            if terminator == -1:
-                line = self._readline()
-                if line is None:
-                    if self.buf.strip() == b"":
-                        return None
-                    # partial trailing data: drop it
-                    return None
-                self.buf += line
+            line = self.lines.get(
+                timeout=deadline and max(deadline - time.time(), 0)
+            )
+            if line is None:
+                return None
+            line = line.decode("utf-8", "replace").rstrip("\r\n")
+            if line:
+                self.block.append(line)
                 continue
-            block = self.buf[:terminator].decode("utf-8", "replace")
-            self.buf = self.buf[terminator + 2:]
-            event = self._parse_block(block)
+            event = self._parse_block("\n".join(self.block))
+            self.block = []
             if event is not None:
                 return event
-            # a keepalive/empty block: keep reading
-
-    def _readline(self):
-        idx = self.buf.find(b"\n")
-        if idx != -1:
-            line = self.buf[: idx + 1]
-            self.buf = self.buf[idx + 1 :]
-            return line
-        try:
-            chunk = self.resp.read(1)
-        except socket.timeout:
-            return b""
-        except Exception:
-            return None
-        if chunk == b"":
-            return None
-        # accumulate until newline
-        while chunk and not chunk.endswith(b"\n"):
-            try:
-                nxt = self.resp.read(256)
-            except socket.timeout:
-                nxt = b""
-            except Exception:
-                nxt = b""
-            if not nxt:
-                break
-            chunk += nxt
-        return chunk
 
     def _parse_block(self, block):
         name = None

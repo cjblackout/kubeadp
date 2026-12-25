@@ -303,6 +303,8 @@ dump_job_diagnostics() {
     else
       ar log "$id" 2>&1 | tail -n 60 || true
     fi
+    echo "--- server log lines of $id ---"
+    grep -F "$id" "$CUR_SERVER_LOG" 2>/dev/null | tail -n 20 || true
     echo "=== end wait_state diagnostic ($id) ==="
   } >&2
 }
