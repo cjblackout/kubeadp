@@ -661,7 +661,7 @@ mod tests {
     use crate::engine::capability::CapabilityTable;
     use crate::engine::run::{RunKind, RunStatus, TodoItem};
     use crate::engine::Engine;
-    use crate::server::{obs, RemoteControlState};
+    use crate::server::obs;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
     use axum::Router;
@@ -778,7 +778,6 @@ mod tests {
             crate::server::router_with_engines_and_runs(
                 std::sync::Arc::new(Config::default()),
                 std::sync::Arc::new(AuthManager::new()),
-                RemoteControlState::default(),
                 registry,
                 runs,
             ),

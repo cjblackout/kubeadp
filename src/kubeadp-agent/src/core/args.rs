@@ -7,7 +7,7 @@
 
 use std::path::PathBuf;
 
-use clap::{builder::PossibleValuesParser, Args, Subcommand};
+use clap::{builder::PossibleValuesParser, Args};
 
 /// Per-job Hindsight memory switch (`--hindsight on|off`).
 ///
@@ -630,13 +630,6 @@ pub struct InfoArgs {}
 #[derive(Debug, Args, Clone, serde::Deserialize)]
 pub struct ProjectsArgs {}
 
-/// Lifecycle management of the Antigravity remote-control daemon.
-#[derive(Debug, Args, Clone, serde::Deserialize)]
-pub struct RemoteControlArgs {
-    #[command(subcommand)]
-    pub action: RemoteControlAction,
-}
-
 /// Pause/resume a job's E4 emulation flag (S2).
 #[derive(Debug, Args, Clone, serde::Deserialize)]
 pub struct PauseArgs {
@@ -675,13 +668,4 @@ pub struct RevertArgs {
     /// empty one -- the default -- unreverts).
     #[arg(long, default_value = "")]
     pub commit: String,
-}
-#[derive(Debug, Subcommand, Clone, PartialEq, Eq, serde::Deserialize)]
-pub enum RemoteControlAction {
-    /// Enable and start the Antigravity remote-control daemon
-    Enable,
-    /// Stop the Antigravity remote-control daemon
-    Disable,
-    /// Show current status of the Antigravity remote-control daemon
-    Status,
 }

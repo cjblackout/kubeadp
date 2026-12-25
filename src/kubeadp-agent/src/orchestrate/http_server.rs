@@ -26,7 +26,6 @@ use axum::Router;
 
 #[cfg(not(feature = "engine"))]
 use crate::orchestrate::server::router_with_rc;
-use crate::orchestrate::server::RemoteControlState;
 use crate::orchestrate::session_control::SessionControlRegistry;
 use crate::orchestrate::session_log::SessionLogs;
 use crate::orchestrate::state::SupervisorState;
@@ -48,13 +47,13 @@ pub fn build_router(
 }
 
 pub fn build_router_with_state(api_state: Arc<SessionsApiState>) -> Result<Router> {
-    let (app, _cfg, _rc_state) = build_router_with_rc(api_state)?;
+    let (app, _cfg) = build_router_with_rc(api_state)?;
     Ok(app)
 }
 
 fn build_router_with_rc(
     api_state: Arc<SessionsApiState>,
-) -> Result<(Router, Arc<crate::core::config::Config>, RemoteControlState)> {
+) -> Result<(Router, Arc<crate::core::config::Config>)> {
     let state = api_state.supervisor_state.clone();
     #[cfg(feature = "a2a")]
     let controls = api_state.controls.clone();
@@ -66,8 +65,6 @@ fn build_router_with_rc(
         crate::core::config::Config::default()
     }));
     let auth = Arc::new(crate::core::auth::AuthManager::new());
-    let rc_state = RemoteControlState::default();
-    let rc_state_ret = rc_state.clone();
     #[cfg(feature = "a2a")]
     let state_root = core_config.state_root.clone();
     // The escalation ladder (design §7.14, phase 2): the session
@@ -81,7 +78,7 @@ fn build_router_with_rc(
         ttl_secs: core_config.a2a_inbox_ttl_secs,
     };
     #[cfg(not(feature = "engine"))]
-    let base = router_with_rc(core_config.clone(), auth.clone(), rc_state.clone());
+    let base = router_with_rc(core_config.clone(), auth.clone());
 
     // Engine-aware base router (E1/E5): the orchestrator merges the
     // same router the worker uses so `/api/v1/capabilities` and the E4
@@ -130,7 +127,6 @@ fn build_router_with_rc(
         crate::core::server::router_with_engines(
             core_config.clone(),
             auth,
-            rc_state,
             std::sync::Arc::new(registry),
         )
     };
@@ -236,7 +232,7 @@ fn build_router_with_rc(
         app.merge(crate::core::a2a::http::inbox_http_router(state))
     };
 
-    Ok((app, core_config, rc_state_ret))
+    Ok((app, core_config))
 }
 
 /// Resolves the operator-token auth state for the supervisor's HTTP API.
@@ -332,46 +328,7 @@ async fn run_server_with_state(
     shutdown: Arc<AtomicBool>,
     listen: &str,
 ) -> Result<()> {
-    let single_session_name = {
-        let st = api_state
-            .supervisor_state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        if st.sessions.len() == 1 {
-            st.sessions.keys().next().cloned()
-        } else {
-            None
-        }
-    };
-    let (app, core_config, rc_state) = build_router_with_rc(api_state)?;
-
-    let effective_engine = core_config
-        .default_session_engine
-        .as_deref()
-        .filter(|s| !s.trim().is_empty())
-        .or_else(|| {
-            core_config
-                .default_engine
-                .as_deref()
-                .filter(|s| !s.trim().is_empty())
-        });
-    let (start_rc_supervisor, warning) = crate::worker::supervisor::should_start_supervisor(
-        core_config.remote_control,
-        core_config.remote_control_autostart,
-        effective_engine,
-    );
-    if let Some(msg) = warning {
-        crate::orchestrate::logging::log_event("supervisor", &format!("remote-control: {msg}"));
-    }
-    let rc_supervisor_handle = if start_rc_supervisor {
-        Some(crate::worker::supervisor::start_supervisor_with_session(
-            core_config,
-            rc_state.suppressed.clone(),
-            single_session_name,
-        ))
-    } else {
-        None
-    };
+    let (app, _core_config) = build_router_with_rc(api_state)?;
 
     let listener = tokio::net::TcpListener::bind(listen)
         .await
@@ -388,10 +345,6 @@ async fn run_server_with_state(
     })
     .await
     .context("sessions HTTP server error");
-
-    if let Some(handle) = rc_supervisor_handle {
-        handle.abort();
-    }
     res
 }
 

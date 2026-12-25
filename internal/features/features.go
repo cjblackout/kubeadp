@@ -76,13 +76,6 @@ func Compute(in ScopeInput) map[string]FeatureState {
 		out["agent.models"] = FeatureState{
 			Enabled: in.Agent.Status.Worker != nil && len(in.Agent.Status.Worker.Models) > 0,
 		}
-		var engine string
-		if in.Agent.Spec.Engine != nil {
-			engine = string(*in.Agent.Spec.Engine)
-		}
-		out["agent.remoteControl"] = FeatureState{
-			Enabled: engine == "claude-code" || engine == "opencode",
-		}
 		out["agent.auth"] = FeatureState{
 			Enabled: isWorker,
 		}

@@ -1,4 +1,5 @@
 use crate::orchestrate::logging::rfc3339_now;
+use crate::orchestrate::remote_control::SessionRemoteControlStatus;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
@@ -64,6 +65,10 @@ pub struct SessionState {
     /// the sessions API; cleared on start, restart, or apply).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub desired_state: Option<String>,
+    /// The session's remote control as reported by the engine's output.
+    /// `None` when the engine does not report it (OpenCode, disabled).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_control: Option<SessionRemoteControlStatus>,
 }
 
 impl SessionState {
@@ -80,6 +85,7 @@ impl SessionState {
             last_health_result: None,
             engine: None,
             desired_state: None,
+            remote_control: None,
         }
     }
 }

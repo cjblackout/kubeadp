@@ -136,8 +136,9 @@ pub struct SessionControl {
     pub config: SessionConfig,
     /// Origin of this session (`file` or `api`).
     pub source: SessionSource,
-    /// Canonical SHA-256 hex digest of `config`.
-    pub config_hash: String,
+    /// Canonical SHA-256 hex digest of the applied config (updated by a live
+    /// remote-control switch).
+    pub config_hash: Mutex<String>,
     /// Pauses the currently running supervision thread (if any). Set by
     /// `stop`; cleared by `start`. Swapped for a fresh flag on respawn.
     pub paused: Arc<AtomicBool>,
@@ -165,6 +166,15 @@ pub struct SessionControl {
     pub rw_attached: Arc<AtomicBool>,
     /// Notifier woken whenever the session's lifecycle state changes.
     pub state_notify: Arc<tokio::sync::Notify>,
+    /// Shared slot for the session config the supervision thread reads at the
+    /// start of every iteration. A live remote-control switch updates it in
+    /// place so the next engine spawn picks up the new setting without
+    /// restarting the session thread.
+    pub config_slot: Arc<Mutex<SessionConfig>>,
+    /// Set by a live remote-control switch; the running session thread
+    /// consumes it, sends the engine's remote-control command (or restarts
+    /// only the engine process after a timeout) and clears it.
+    pub rc_switch: Arc<AtomicBool>,
 }
 
 impl SessionControl {
@@ -180,9 +190,9 @@ impl SessionControl {
         pty_in.set_broadcaster(Arc::clone(&pty_broadcaster));
         pty_in.set_state_notify(Arc::clone(&state_notify));
         Self {
-            config,
+            config: config.clone(),
             source,
-            config_hash,
+            config_hash: Mutex::new(config_hash),
             paused: Arc::new(AtomicBool::new(false)),
             stop_requested: Arc::new(AtomicBool::new(false)),
             running: Arc::new(AtomicBool::new(false)),
@@ -193,6 +203,8 @@ impl SessionControl {
             attach_count: Arc::new(AtomicUsize::new(0)),
             rw_attached: Arc::new(AtomicBool::new(false)),
             state_notify,
+            config_slot: Arc::new(Mutex::new(config.clone())),
+            rc_switch: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -299,6 +311,8 @@ mod tests {
             sandbox: true,
             grants: None,
             access: false,
+            remote_control: None,
+            remote_name: None,
             base_backoff_secs: 1.0,
             max_backoff_secs: 10.0,
             healthy_run_secs: 30.0,

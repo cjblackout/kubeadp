@@ -773,10 +773,40 @@ DELETE /api/v1/sessions/{name}/access-token        (operator: revoke the run's A
 ```
 Session state JSON: `{name,status,pid,start_time,start_time_epoch,uptime_secs,
 restart_count,last_exit_reason,last_health_result,paused,controlled,engine,
-config_hash,source}`; `source` is `"file"` or `"api"`, and `config_hash` is
-the SHA-256 hex digest of the canonicalized (sorted-keys) session config JSON.
+config_hash,source,remote_control}`; `source` is `"file"` or `"api"`, and
+`config_hash` is the SHA-256 hex digest of the canonicalized (sorted-keys)
+session config JSON.
 `engine_ready` (a boolean) is additionally present for engines with a warm-up
-(opencode) and absent otherwise. Unknown session →
+(opencode) and absent otherwise.
+`remote_control` (`{state,name,url,message}`; `name`/`url`/`message` optional)
+is present for sessions whose engine reports its remote control (Claude Code
+and Antigravity, unless switched off): the supervisor reads the state, the
+name and the URL from the engine's terminal output, parsed as a terminal
+stream — only the complete banner lines the engine itself prints are
+believed, and of the links it prints only the ones pointing to the
+engine's own host are read (Claude Code: `claude.ai`, Antigravity: the
+host of its own banner). Conversation text printed by the model never
+changes the state. `state` is `Pending` until the engine reports,
+`On` with `name` and `url` once it does, `Unavailable` with
+the printed reason in `message`, and `Off` when the engine confirms it
+switched off; the values are cleared to `Pending` at every engine restart
+until re-read. The field is absent for OpenCode sessions and switched-off
+sessions (the operator reports `NotSupported`/`Off` itself) and on older
+programs. The `url` is carried only in this status (and the terminal itself);
+it never goes into logs or events. A change of the remote-control
+setting alone is applied to a running session without restarting it: the
+supervisor waits for the end of the engine's turn — observed through the
+engine's turn hooks and result events, with output silence only as the
+fallback where no turn state has been observed — and sends the engine's
+remote-control command as terminal input; while it waits, the state is
+`Pending` with a message. A second change of the setting during a running
+switch wins (the last request is evaluated from the current state). If
+the engine does not report the requested state within 60 seconds of the
+command being sent or reports an error, only the engine process is
+restarted — never in the middle of a turn — with the same conversation
+(Claude Code resumes its transcript, Antigravity resolves its own
+conversation), and the requested setting is re-established from the start
+arguments — on at start and after every restart in the same conversation. Unknown session →
 `404 {"error":"no session named '<name>'","code":"session_not_found"}`.
 
 - `PUT /api/v1/sessions/{name}`: declaratively creates or live hot-replaces a
@@ -846,7 +876,12 @@ the SHA-256 hex digest of the canonicalized (sorted-keys) session config JSON.
 | >30/min per (session,sender) | 429 + Retry-After | `rate_limited` |
 
 ### 4.6 PTY protocol (claude remote control)
-Sessions run with `--remote-control`. The PTY adapter reads the transcript with a
+Sessions run with `--remote-control`. The supervisor also watches the terminal
+output for the remote-control banner — Claude Code prints its own link,
+Antigravity prints the on-phrase, the hostname and the take-over link — and
+reports the state, name and URL in the session state JSON `remote_control`
+(§4.5, where the banner is read only as complete lines of the engine
+itself), redacting the URL from the process-exit log. The PTY adapter reads the transcript with a
 monotone event cursor and injects text via bracketed paste; outcome→error mapping
 follows the sessions table. Transcript at
 `~/.claude/projects/<cwd-slug>/<session-id>.jsonl` (or configured path): a

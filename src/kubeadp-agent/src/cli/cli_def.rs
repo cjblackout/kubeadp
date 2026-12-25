@@ -13,8 +13,7 @@ use clap::{Args, Parser, Subcommand};
 pub use crate::core::args::{
     CatArgs, CleanArgs, CommitArgs, DiffArgs, DiscardArgs, ExportArgs, FilesArgs, GcArgs, InfoArgs,
     InitArgs, JobIdArg, ListArgs, MessageArgs, ModelsArgs, PauseArgs, ProjectsArgs, QuotaArgs,
-    RemoteControlAction, RemoteControlArgs, RepairArgs, ResultArgs, RetryArgs, RevertArgs,
-    ReviewArgs, StartArgs, WaitArgs,
+    RepairArgs, ResultArgs, RetryArgs, RevertArgs, ReviewArgs, StartArgs, WaitArgs,
 };
 
 /// Worker-plane CLI client for the kubeadp worker
@@ -139,9 +138,6 @@ pub enum Commands {
 
     /// Stream a job's log and status changes live (SSE), until it ends
     Watch(WatchOpts),
-
-    /// Manage the Antigravity remote-control daemon on the worker
-    RemoteControl(RemoteControlArgs),
 
     /// Interrupt a running job (emulated: process-group SIGTERM then SIGKILL,
     /// no kill bookkeeping; the job can be resumed with `retry`).

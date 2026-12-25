@@ -145,11 +145,6 @@ func TestAgentWorkerConfigJSONRoundTrip(t *testing.T) {
 						Key:                  "api-key",
 					},
 				},
-				RemoteControl: &WorkerRemoteControlConfig{
-					Enabled:   ptrBool(true),
-					Autostart: ptrBool(true),
-					CheckSecs: ptrInt32(30),
-				},
 				A2A: &WorkerA2AConfig{
 					Enabled:          ptrBool(true),
 					InterruptMinSecs: ptrInt32(15),

@@ -12,8 +12,8 @@ use crate::cli::config::{AuthMethod, CliConfig, ContextEntry};
 use crate::cli::{
     auth, client, config, AuthArgs, CatArgs, CleanArgs, Cli, Commands, CommitArgs, DiffArgs,
     DiscardArgs, ExportArgs, FilesArgs, GcArgs, GlobalOpts, InfoArgs, InitArgs, JobIdArg, ListArgs,
-    MessageArgs, ModelsArgs, PauseArgs, ProjectsArgs, QuotaArgs, RemoteControlArgs, RepairArgs,
-    ResultArgs, RetryArgs, RevertArgs, ReviewArgs, StartArgs, TailOpts, WaitArgs, WatchOpts,
+    MessageArgs, ModelsArgs, PauseArgs, ProjectsArgs, QuotaArgs, RepairArgs, ResultArgs, RetryArgs,
+    RevertArgs, ReviewArgs, StartArgs, TailOpts, WaitArgs, WatchOpts,
 };
 
 /// The build version reported by `kubeadp-cli --version`: baked in from
@@ -397,8 +397,6 @@ pub enum WorkerCommand {
     Gc(GcArgs),
     /// Manage worker authentication
     Auth(AuthArgs),
-    /// Manage worker remote control
-    RemoteControl(RemoteControlArgs),
 }
 
 impl KubeadpCli {
@@ -450,7 +448,6 @@ impl KubeadpCli {
                 WorkerCommand::Repair(a) => Commands::Repair(a),
                 WorkerCommand::Gc(a) => Commands::Gc(a),
                 WorkerCommand::Auth(a) => Commands::Auth(a),
-                WorkerCommand::RemoteControl(a) => Commands::RemoteControl(a),
             },
             TopCommand::Get(_)
             | TopCommand::Describe(_)
@@ -1082,9 +1079,9 @@ fn dispatch_worker_via_operator(
                 let v = client.post_json(&format!("{}/jobs/repair", base), None)?;
                 println!("{}", serde_json::to_string_pretty(&v)?);
             }
-            WorkerCommand::Auth(_) | WorkerCommand::RemoteControl(_) => {
+            WorkerCommand::Auth(_) => {
                 return Err(anyhow::anyhow!(
-                    "use --remote <URL> for interactive worker auth/remote-control commands"
+                    "use --remote <URL> for interactive worker auth commands"
                 ));
             }
         },
@@ -1167,16 +1164,7 @@ fn print_completion() {
     );
     println!(
         "    worker) COMPREPLY=( $(compgen -W '{}' -- \"$cur\") ); return 0 ;;",
-        verbs(&[
-            "init",
-            "projects",
-            "info",
-            "models",
-            "repair",
-            "gc",
-            "auth",
-            "remote-control"
-        ])
+        verbs(&["init", "projects", "info", "models", "repair", "gc", "auth"])
     );
     println!("    config) COMPREPLY=( $(compgen -W 'context view' -- \"$cur\") ); return 0 ;;");
     println!("    auth) COMPREPLY=( $(compgen -W 'login status token whoami logout' -- \"$cur\") ); return 0 ;;");
@@ -1335,13 +1323,8 @@ mod tests {
                 "help for `{path}` uses the forbidden 'agy' shorthand: {s}"
             );
             if lower.contains("antigravity") {
-                // "Antigravity remote-control daemon" is a named Antigravity
-                // feature (a proper noun, not a claim that it is the only
-                // engine); `--engine` docs list engine ids as value examples.
-                let approved =
-                    s.contains("Antigravity remote-control daemon") || lower.contains("engine");
                 assert!(
-                    approved,
+                    lower.contains("engine"),
                     "help for `{path}` names Antigravity as the engine: {s}"
                 );
             }

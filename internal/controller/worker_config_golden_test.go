@@ -51,11 +51,6 @@ func TestRenderWorkerConfigMatchesGolden(t *testing.T) {
 					AutoRecall: boolPtr(true),
 					AutoRetain: boolPtr(true),
 				},
-				RemoteControl: &kubeadpv1alpha1.WorkerRemoteControlConfig{
-					Enabled:   boolPtr(true),
-					Autostart: boolPtr(false),
-					CheckSecs: int32Ptr(30),
-				},
 				A2A: &kubeadpv1alpha1.WorkerA2AConfig{
 					InterruptMinSecs:     int32Ptr(20),
 					LiveStdin:            boolPtr(true),

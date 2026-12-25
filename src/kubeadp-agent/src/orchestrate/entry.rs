@@ -384,37 +384,38 @@ fn print_supervisor_config(config_path: Option<PathBuf>) {
 #[allow(clippy::too_many_arguments)]
 fn spawn_session_thread(
     name: &str,
-    mut session: crate::orchestrate::config::SessionConfig,
     config: &SupervisorConfig,
     state_root: &Path,
     state: &Arc<Mutex<SupervisorState>>,
     _shutdown_flag: &Arc<AtomicBool>,
-    control: &SessionControl,
+    control: &Arc<SessionControl>,
     session_logs: &Arc<SessionLogs>,
 ) -> Option<thread::JoinHandle<()>> {
-    session.use_supervisor_antigravity(config);
+    // The session thread reads its config from the shared slot at the start
+    // of every iteration, so a live remote-control switch (which updates the
+    // slot in place) is picked up by the next engine spawn.
+    control
+        .config_slot
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .use_supervisor_antigravity(config);
     let cfg_clone = config.clone();
     let state_root_clone = state_root.to_path_buf();
     let state_clone = Arc::clone(state);
     let shut_clone = Arc::clone(&control.stop_requested);
-    let paused_flag = control.paused.clone();
-    let pty_input = control.pty_input.clone();
-    let child_start_tracker = control.child_start_tracker.clone();
     control.running.store(true, Ordering::SeqCst);
     let session_logs = session_logs.clone();
+    let control_clone = Arc::clone(control);
 
     let handle = thread::Builder::new()
         .name(format!("session-{name}"))
         .spawn(move || {
             run_session_loop(
-                session,
+                control_clone,
                 cfg_clone,
                 state_root_clone,
                 state_clone,
                 shut_clone,
-                paused_flag,
-                pty_input,
-                child_start_tracker,
                 session_logs,
             );
         });
@@ -466,12 +467,46 @@ impl SupervisorDynamicManager {
     }
 }
 
+/// True when the only difference between the two configs is the remote
+/// control setting and its name. Such a change is applied to a running
+/// session without restarting it (see `SupervisorDynamicManager::apply_session`).
+pub(crate) fn differs_only_in_remote_control(
+    old: &crate::orchestrate::config::SessionConfig,
+    new: &crate::orchestrate::config::SessionConfig,
+) -> bool {
+    if old.remote_control == new.remote_control && old.remote_name == new.remote_name {
+        return false;
+    }
+    let mut probe = old.clone();
+    probe.remote_control = new.remote_control;
+    probe.remote_name = new.remote_name.clone();
+    probe.config_hash().ok() == new.config_hash().ok()
+}
+
 impl crate::server::sessions::DynamicSessionManager for SupervisorDynamicManager {
     fn apply_session(
         &self,
         name: &str,
         session_cfg: crate::orchestrate::config::SessionConfig,
     ) -> Result<(), String> {
+        // A change of the remote-control setting alone must not restart the
+        // session: update the shared config slot and let the running session
+        // thread switch the engine live (the engine's remote-control command
+        // once it is quiet, or an engine process restart after a timeout).
+        if let Some(ctrl) = self.controls.get(name) {
+            if differs_only_in_remote_control(&ctrl.config, &session_cfg) {
+                let mut cfg = session_cfg;
+                cfg.use_supervisor_antigravity(&self.config);
+                {
+                    let mut slot = ctrl.config_slot.lock().unwrap_or_else(|e| e.into_inner());
+                    slot.clone_from(&cfg);
+                }
+                *ctrl.config_hash.lock().unwrap_or_else(|e| e.into_inner()) =
+                    cfg.config_hash().unwrap_or_default();
+                ctrl.rc_switch.store(true, Ordering::SeqCst);
+                return Ok(());
+            }
+        }
         let timeout = Duration::from_secs_f64(
             (session_cfg.kill_wait_secs + session_cfg.kill_grace_secs + 2.0).max(5.0),
         );
@@ -493,7 +528,6 @@ impl crate::server::sessions::DynamicSessionManager for SupervisorDynamicManager
 
         if let Some(h) = spawn_session_thread(
             name,
-            session_cfg,
             &self.config,
             &self.state_root,
             &self.state,
@@ -821,7 +855,6 @@ fn run_supervisor(config_path: Option<PathBuf>) {
         let name = ctrl.config.name.clone();
         let handle = spawn_session_thread(
             &name,
-            ctrl.config.clone(),
             &config,
             &state_root,
             &state,
@@ -951,10 +984,19 @@ fn run_supervisor(config_path: Option<PathBuf>) {
                 log_event(&name, "Restart requested; spawning fresh session thread.");
                 // Fresh control: the paused flag is an Arc that cannot be
                 // swapped in place, so the fresh thread gets its own.
-                let fresh = SessionControl::with_source(control.config.clone(), control.source);
+                // The fresh control starts from the shared slot, so a live
+                // remote-control switch that updated it is kept across the
+                // respawn.
+                let fresh = Arc::new(SessionControl::with_source(
+                    control
+                        .config_slot
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .clone(),
+                    control.source,
+                ));
                 if let Some(h) = spawn_session_thread(
                     &name,
-                    control.config.clone(),
                     &config,
                     &state_root,
                     &state,
@@ -962,7 +1004,7 @@ fn run_supervisor(config_path: Option<PathBuf>) {
                     &fresh,
                     &session_logs,
                 ) {
-                    controls.insert(Arc::new(fresh));
+                    controls.insert(fresh);
                     handles.lock().unwrap().insert(name.clone(), h);
                 } else {
                     log_event(&name, "Failed to spawn fresh session thread (spawn error).");

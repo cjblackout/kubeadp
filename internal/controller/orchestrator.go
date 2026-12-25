@@ -48,6 +48,10 @@ const (
 	instructionsVolume       = "instructions"
 	sessionsDirName          = "sessions"
 	defaultSessionArgs       = "--dangerously-skip-permissions"
+	// sessionRemoteControlFeature is the daemon capability that renders remote
+	// control as its own session fields (remote_control/remote_name); an older
+	// daemon that predates it still receives --remote-control in the args.
+	sessionRemoteControlFeature = "session.remote_control"
 )
 
 // agentRole returns the role of an Agent (worker unless set otherwise).
@@ -127,6 +131,79 @@ func SessionRemoteName(s *kubeadpv1alpha1.AgentSession) string {
 	return s.Spec.AgentRef.Name + "-" + s.Name
 }
 
+// sessionEngine returns the effective engine of the agent a session runs on.
+// The Agent status records the engine the Agent controller resolved with
+// ResolveEffectiveEngine (agent > worker default > template > cluster default),
+// which covers an engine that comes from the AgentTemplate (agent.Spec.Engine
+// is then nil); while the status is not populated yet the spec engine applies.
+func sessionEngine(agent *kubeadpv1alpha1.Agent) kubeadpv1alpha1.AgentEngine {
+	if agent == nil {
+		return ""
+	}
+	if agent.Status.Engine != "" {
+		return agent.Status.Engine
+	}
+	if agent.Spec.Engine != nil {
+		return *agent.Spec.Engine
+	}
+	return ""
+}
+
+// sessionRemoteControlEnabled reports the effective remote-control state of a
+// session: the spec override wins, otherwise it defaults to true for the
+// Claude Code and Antigravity engines and is always off for OpenCode.
+func sessionRemoteControlEnabled(agent *kubeadpv1alpha1.Agent, s *kubeadpv1alpha1.AgentSession) bool {
+	if sessionEngine(agent) == kubeadpv1alpha1.AgentEngineOpenCode {
+		return false
+	}
+	if s.Spec.RemoteControl != nil {
+		return *s.Spec.RemoteControl
+	}
+	return true
+}
+
+// sessionRemoteControlStatus reports the deterministic remote-control state of a
+// session from its spec and the agent's engine: NotSupported when the engine
+// cannot do remote control (OpenCode), Off when it is switched off, and Pending
+// when it is switched on but the daemon has not reported the connection yet.
+// The daemon updates the entry to On or Unavailable and fills in Name and URL.
+func sessionRemoteControlStatus(agent *kubeadpv1alpha1.Agent, s *kubeadpv1alpha1.AgentSession) *kubeadpv1alpha1.AgentSessionRemoteControlStatus {
+	if sessionEngine(agent) == kubeadpv1alpha1.AgentEngineOpenCode {
+		return &kubeadpv1alpha1.AgentSessionRemoteControlStatus{
+			State:   kubeadpv1alpha1.RemoteControlStateNotSupported,
+			Message: "Remote control is not supported by OpenCode",
+		}
+	}
+	if s.Spec.RemoteControl != nil && !*s.Spec.RemoteControl {
+		return &kubeadpv1alpha1.AgentSessionRemoteControlStatus{
+			State: kubeadpv1alpha1.RemoteControlStateOff,
+		}
+	}
+	return &kubeadpv1alpha1.AgentSessionRemoteControlStatus{
+		State: kubeadpv1alpha1.RemoteControlStatePending,
+	}
+}
+
+// stripRemoteControlArgs removes the --remote-control option from a list of
+// session args, in both the two-token form (--remote-control <name>, where the
+// value is removed as well) and the --remote-control=<name> form. A following
+// option (a token starting with "-") is not the value and is kept.
+func stripRemoteControlArgs(args []string) []string {
+	out := make([]string, 0, len(args))
+	for i := 0; i < len(args); i++ {
+		switch {
+		case args[i] == "--remote-control":
+			if i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+				i++ // drop the option's value as well
+			}
+		case strings.HasPrefix(args[i], "--remote-control="):
+		default:
+			out = append(out, args[i])
+		}
+	}
+	return out
+}
+
 type supervisorGrants struct {
 	ServiceAccount bool     `json:"serviceaccount,omitempty"`
 	ROPaths        []string `json:"ro_paths,omitempty"`
@@ -149,6 +226,8 @@ type supervisorSession struct {
 	Sandbox            *bool             `json:"sandbox,omitempty"`
 	Grants             *supervisorGrants `json:"grants,omitempty"`
 	Access             bool              `json:"access,omitempty"`
+	RemoteControl      *bool             `json:"remote_control,omitempty"`
+	RemoteName         string            `json:"remote_name,omitempty"`
 	Env                map[string]string `json:"env,omitempty"`
 }
 
@@ -170,16 +249,41 @@ func renderSupervisorSession(agent *kubeadpv1alpha1.Agent, s *kubeadpv1alpha1.Ag
 
 func renderSupervisorSessionWithHindsight(agent *kubeadpv1alpha1.Agent, s *kubeadpv1alpha1.AgentSession, workspaceDir, hindsightBank string, turnSync bool) supervisorSession {
 	args := s.Spec.ClaudeArgs
-	if len(args) == 0 {
-		args = []string{defaultSessionArgs, "--remote-control", SessionRemoteName(s)}
-	}
 	out := supervisorSession{
-		Name: s.Name, Workdir: SessionWorkDir(workspaceDir, s.Name), SessionID: SessionID(s), ClaudeArgs: args,
+		Name: s.Name, Workdir: SessionWorkDir(workspaceDir, s.Name), SessionID: SessionID(s),
 		ReadinessPollSecs: s.Spec.ReadinessPollSecs, HangTimeoutSecs: s.Spec.HangTimeoutSecs,
 		KillGraceSecs: s.Spec.KillGraceSecs, MaxCrashes: s.Spec.MaxCrashes,
 		CrashWindowSecs: s.Spec.CrashWindowSecs, FailedCooldownSecs: s.Spec.FailedCooldownSecs,
 		Sandbox: s.Spec.Sandbox,
 	}
+	if AgentHasFeature(agent, sessionRemoteControlFeature) {
+		// The daemon understands per-session remote control: it is rendered as
+		// its own session fields and the engine adds its own option, so
+		// --remote-control stays out of the args and the config hash is stable.
+		enabled := sessionRemoteControlEnabled(agent, s)
+		out.RemoteControl = &enabled
+		out.RemoteName = SessionRemoteName(s)
+		if len(args) == 0 {
+			args = []string{defaultSessionArgs}
+		}
+	} else {
+		// Older daemon that predates the feature: the option is rendered into
+		// the args. When enabled (the default for the supported engines) it is
+		// added exactly as before the feature existed, so an existing session's
+		// config hash is unchanged; when switched off it is not added and is
+		// removed from the given claudeArgs, so the option is really off.
+		if sessionRemoteControlEnabled(agent, s) {
+			if len(args) == 0 {
+				args = []string{defaultSessionArgs, "--remote-control", SessionRemoteName(s)}
+			}
+		} else {
+			args = stripRemoteControlArgs(args)
+			if len(args) == 0 {
+				args = []string{defaultSessionArgs}
+			}
+		}
+	}
+	out.ClaudeArgs = args
 	// Access is only advertised when the daemon understands per-run access
 	// tokens (feature `access.token`): an older daemon would otherwise parse
 	// the field away and compute a config hash that never matches the
