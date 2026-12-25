@@ -19,6 +19,7 @@ import { useNamespace } from '../contexts/NamespaceContext';
 import FormShell, { FormSectionConfig } from './FormShell';
 import Checkbox from './Checkbox';
 import Select from './Select';
+import { EngineLogo } from './EngineLabel';
 import { StorageSection } from './StorageSection';
 import { CompactionSection } from './CompactionSection';
 import MultiSelect from './MultiSelect';
@@ -1107,10 +1108,13 @@ export default function AgentForm({
                     label: selectedTemplate
                       ? `From the Template (${engineDisplayName(selectedTemplate.engine ?? 'opencode')})`
                       : 'Default',
+                    icon: selectedTemplate ? (
+                      <EngineLogo engine={selectedTemplate.engine ?? 'opencode'} />
+                    ) : undefined,
                   },
-                  { value: 'opencode', label: engineDisplayName('opencode') },
-                  { value: 'claude-code', label: engineDisplayName('claude-code') },
-                  { value: 'antigravity', label: engineDisplayName('antigravity') },
+                  { value: 'opencode', label: engineDisplayName('opencode'), icon: <EngineLogo engine="opencode" /> },
+                  { value: 'claude-code', label: engineDisplayName('claude-code'), icon: <EngineLogo engine="claude-code" /> },
+                  { value: 'antigravity', label: engineDisplayName('antigravity'), icon: <EngineLogo engine="antigravity" /> },
                 ]}
               />
             </div>

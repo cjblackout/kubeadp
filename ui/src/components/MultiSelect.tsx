@@ -5,6 +5,7 @@ import { useDropdownPosition } from '../hooks/useDropdownPosition';
 interface MultiSelectOption {
   value: string;
   label: string;
+  icon?: React.ReactNode;
   /** Group heading rendered above the first option of the group. */
   group?: string;
 }
@@ -93,10 +94,11 @@ function MultiSelect({
     ? options.filter((o) => o.label.toLowerCase().includes(search.toLowerCase()))
     : options;
 
+  const selectedOption = selected.length === 1 ? options.find((o) => o.value === selected[0]) : undefined;
   const displayText = selected.length === 0
     ? allLabel
     : selected.length === 1
-      ? options.find((o) => o.value === selected[0])?.label || selected[0]
+      ? selectedOption?.label || selected[0]
       : `${selected.length} selected`;
 
   return (
@@ -130,14 +132,16 @@ function MultiSelect({
         }
       >
         {isField ? (
-          <span className={`truncate ${selected.length > 0 ? '' : 'text-stone-400'}`}>
-            {displayText}
+          <span className={`inline-flex items-center gap-1.5 min-w-0 ${selected.length > 0 ? '' : 'text-stone-400'}`}>
+            {selectedOption?.icon}
+            <span className="truncate">{displayText}</span>
           </span>
         ) : (
           <>
             <span className="text-stone-400 font-medium">{label}:</span>
-            <span className={`${selected.length > 0 ? 'font-medium' : ''}`}>
-              {displayText}
+            <span className={`inline-flex items-center gap-1.5 ${selected.length > 0 ? 'font-medium' : ''}`}>
+              {selectedOption?.icon}
+              <span>{displayText}</span>
             </span>
           </>
         )}
@@ -214,7 +218,8 @@ function MultiSelect({
                               </svg>
                             )}
                           </span>
-                          {option.label}
+                          {option.icon}
+                          <span>{option.label}</span>
                         </button>
                       </React.Fragment>
                     );

@@ -294,6 +294,8 @@ The console covers every object (§1.1). Pages:
 
 Form coverage is machine-checked (§12): every CRD field must have a control, be on the list of fields that are not user-configurable, or be on the list of known gaps. A new field that is on none of them fails the coverage test. The known gaps are still most of the fields (`ui/src/forms/COVERAGE.md`); until they are closed, these fields are edited in the raw view.
 
+Wherever the console displays an engine name (`Claude Code`, `Antigravity`, `OpenCode`), it uses `EngineLabel` (or `EngineLogo` inside select/multi-select options) with single-color `1em` `currentColor` marks from `ui/src/assets/engines/paths.ts`.
+
 ## 11. Installation, upgrade, release
 
 ### 11.1 Installation

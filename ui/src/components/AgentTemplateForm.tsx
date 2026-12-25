@@ -16,6 +16,7 @@ import FormShell, { FormSectionConfig } from './FormShell';
 import { CompactionSection } from './CompactionSection';
 import Checkbox from './Checkbox';
 import Select from './Select';
+import { EngineLogo } from './EngineLabel';
 import { StorageSection } from './StorageSection';
 import ReferencePicker from './ReferencePicker';
 import ListEditor from './ListEditor';
@@ -884,6 +885,7 @@ export default function AgentTemplateForm({
                 options={['opencode', 'antigravity', 'claude-code'].map((id) => ({
                   value: id,
                   label: engineDisplayName(id),
+                  icon: <EngineLogo engine={id} />,
                 }))}
               />
             </div>

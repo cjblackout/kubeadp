@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import Select from './Select';
+import { EngineLabel, EngineLogo } from './EngineLabel';
 import AgentJobsTable from './AgentJobsTable';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api, { Agent, Job, WorkerJob, QuotaResponse, AuthStatusResponse, AuthStartResponse, RemoteControlStatusResponse, engineDisplayName } from '../api/client';
@@ -388,9 +389,9 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
               onChange={setJobEngineFilter}
               options={[
                 { value: '', label: 'All Engines' },
-                { value: 'opencode', label: engineDisplayName('opencode') },
-                { value: 'antigravity', label: engineDisplayName('antigravity') },
-                { value: 'claude-code', label: engineDisplayName('claude-code') },
+                { value: 'opencode', label: engineDisplayName('opencode'), icon: <EngineLogo engine="opencode" /> },
+                { value: 'antigravity', label: engineDisplayName('antigravity'), icon: <EngineLogo engine="antigravity" /> },
+                { value: 'claude-code', label: engineDisplayName('claude-code'), icon: <EngineLogo engine="claude-code" /> },
               ]}
             />
             <Select
@@ -615,7 +616,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
                   <div className="space-y-3">
                     {authStartResult.engine && (
                       <p className="text-[11px] text-stone-500">
-                        Engine: <span className="font-mono font-semibold text-stone-700">{engineDisplayName(authStartResult.engine)}</span>
+                        Engine: <EngineLabel engine={authStartResult.engine} className="font-mono font-semibold text-stone-700" />
                       </p>
                     )}
                     {authStartResult.prompt && (
