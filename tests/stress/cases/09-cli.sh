@@ -377,12 +377,17 @@ case_cli_06_single_job_under_controller_restart() {
     fail_case "stress-worker pod" "empty" "get pod"
     return 1
   }
+  local port
+  port="$(pod_port "$worker_pod")"
   worker_job_ids() {
     kctl -n "$STRESS_NS" exec "$worker_pod" -c kubeadp-agent -- bash -c \
-      'curl -fsS -H "Authorization: Bearer $(cat /etc/kubeadp-agent/api-token 2>/dev/null || echo "$KUBEADP_API_TOKEN")" http://127.0.0.1:4096/api/v1/jobs' 2>/dev/null |
+      'curl -fsS -H "Authorization: Bearer $(cat /etc/kubeadp-agent/api-token 2>/dev/null || echo "$KUBEADP_API_TOKEN")" "http://127.0.0.1:$1/api/v1/jobs"' _ "$port" 2>/dev/null |
       jq -r '(.data.jobs // .jobs // [])[] | .id // .job_id // empty' | sort -u
   }
-  before_ids=$(worker_job_ids || true)
+  before_ids=$(set -o pipefail; worker_job_ids) || {
+    fail_case "the job list of the agent" "not readable" "GET /api/v1/jobs in the agent pod"
+    return 1
+  }
 
   # Launch 5 job starts in the background and kill the controller pod mid-burst.
   local i pids=()

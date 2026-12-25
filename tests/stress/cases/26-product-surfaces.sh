@@ -544,11 +544,11 @@ case_surfaces_09_worker_probes_and_remote_control() {
   pod="$(kctl -n "$STRESS_NS" get pods -l "kubeadp.io/agent=stress-worker" -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)"
   if [[ -n "$pod" ]]; then
     local code
-    code="$(kctl -n "$STRESS_NS" exec "$pod" -- curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:4096/healthz 2>/dev/null || echo "000")"
+    code="$(kctl -n "$STRESS_NS" exec "$pod" -- curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$(pod_port "$pod")/healthz" 2>/dev/null || echo "000")"
     assert_eq "200" "$code" "worker /healthz returns 200" || return 1
     cover_surface worker_route "GET /healthz"
 
-    code="$(kctl -n "$STRESS_NS" exec "$pod" -- curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:4096/readyz 2>/dev/null || echo "000")"
+    code="$(kctl -n "$STRESS_NS" exec "$pod" -- curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$(pod_port "$pod")/readyz" 2>/dev/null || echo "000")"
     assert_eq "200" "$code" "worker /readyz returns 200" || return 1
     cover_surface worker_route "GET /readyz"
   fi
@@ -565,39 +565,21 @@ case_surfaces_09_worker_probes_and_remote_control() {
   done
 }
 
-# Daemon-internal A2A peer routes via kubectl exec against stress-worker
+# Routes of the agent port: probes answer without a token; metrics and A2A delivery refuse a call without one
 case_surfaces_10_worker_a2a_peer_routes() {
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
   require_agent_ready "stress-worker" || return $?
 
-  local pod
+  local pod item method path want code
   pod="$(kctl -n "$STRESS_NS" get pods -l "kubeadp.io/agent=stress-worker" -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)"
   [[ -n "$pod" ]] || { fail_case "stress-worker pod found" "empty" "get pod"; return 1; }
 
-  # Unauthenticated calls to A2A peer routes must be rejected (401/403)
-  local code
-  for item in \
-    "GET:/api/v1/a2a/agents" \
-    "GET:/api/v1/a2a/messages" \
-    "POST:/api/v1/a2a/messages" \
-    "POST:/api/v1/a2a/tasks" \
-    "GET:/api/v1/a2a/tasks/nonexistent" \
-    "POST:/api/v1/a2a/tasks/nonexistent/reply"; do
-    local m="${item%%:*}" p="${item#*:}"
-    code="$(kctl -n "$STRESS_NS" exec "$pod" -- curl -s -o /dev/null -w '%{http_code}' -X "$m" "http://127.0.0.1:4096${p}" 2>/dev/null || echo "000")"
-    if [[ "$code" != "401" && "$code" != "403" && "$code" != "404" ]]; then
-      fail_case "worker A2A ${m} ${p} rejects unauth (401/403/404)" "got ${code}" "exec curl"
-      return 1
-    fi
-    cover_surface worker_route "${m} ${p//nonexistent/{id\}}"
+  for item in "GET /healthz 200" "GET /readyz 200" "GET /metrics 401" "POST /api/v1/a2a/deliver 401"; do
+    read -r method path want <<<"$item"
+    code="$(kctl -n "$STRESS_NS" exec "$pod" -c kubeadp-agent -- curl -s -o /dev/null -w '%{http_code}' -X "$method" "http://127.0.0.1:$(pod_port "$pod")${path}" 2>/dev/null || true)"
+    assert_eq "$want" "$code" "${method} ${path} without a token" || return 1
+    cover_surface worker_route "${method} ${path}"
   done
-
-  code="$(kctl -n "$STRESS_NS" exec "$pod" -- curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:4096/api/v1/a2a/jwks 2>/dev/null || echo "000")"
-  if [[ "$code" != "200" && "$code" != "401" && "$code" != "404" ]]; then
-    fail_case "worker /api/v1/a2a/jwks reachable" "got ${code}" "exec curl"
-    return 1
-  fi
-  cover_surface worker_route "GET /api/v1/a2a/jwks"
 }
 
 # Worker Auth routes: GET auth/methods, PUT auth/credentials, DELETE auth/credentials/{provider}
@@ -653,4 +635,40 @@ case_surfaces_11_worker_auth_credentials_lifecycle() {
     logs="$(kctl -n "$STRESS_NS" logs "$pod" --tail=200 2>/dev/null || true)"
     assert_not_contains "$logs" "$test_key" "worker pod logs never contain API key" || return 1
   fi
+}
+
+# Worker sign-in routes: every offered sign-in method is one the opencode program knows; code and cancel need a sign-in in progress
+case_surfaces_12_worker_sign_in_methods_match_program() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+  require_agent_ready "stress-worker" || return $?
+  local base="/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/auth"
+  local offered provider method known count=0
+
+  rest_call viewer POST "${base}/start" '{"provider":"openai","method":"stress-unknown"}'
+  assert_http_status "403" "start a sign-in as viewer" || return 1
+
+  rest_call admin GET "${base}/methods"
+  assert_http_status "200" "list the sign-in methods" || return 1
+  offered="$(jq -r '.providers[] | .id as $p | .methods[] | select(.id != "api") | "\($p) \(.id)"' <<<"$REST_BODY")"
+  assert_ne "" "$offered" "opencode offers a sign-in method besides the API key" || return 1
+
+  # The program answers an unknown method with the list of its own ones, without contacting the provider.
+  while read -r provider method; do
+    rest_call admin POST "${base}/start" "{\"provider\":\"${provider}\",\"method\":\"stress-unknown\"}"
+    assert_http_status "502" "start ${provider} with an unknown method" || return 1
+    assert_contains "$REST_BODY" "Available: " "the answer names the methods of ${provider}" || return 1
+    known="$(jq -r '.message' <<<"$REST_BODY" | sed -n 's/.*Available: //p' | head -1 | tr -d ' ')"
+    assert_contains ",${known}," ",${method}," "the program knows ${provider} method ${method}" || return 1
+    count=$((count + 1))
+  done <<<"$offered"
+  assert_ne "0" "$count" "at least one method was checked" || return 1
+  cover_surface worker_route "POST /api/v1/auth"
+
+  # A refused start leaves no sign-in behind.
+  rest_call admin POST "${base}/code" '{"code":"stress"}'
+  assert_http_status "404" "send a code without a sign-in in progress" || return 1
+  cover_surface worker_route "POST /api/v1/auth/code"
+  rest_call admin POST "${base}/cancel" '{}'
+  assert_http_status "404" "cancel without a sign-in in progress" || return 1
+  cover_surface worker_route "POST /api/v1/auth/cancel"
 }

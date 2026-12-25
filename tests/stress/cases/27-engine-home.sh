@@ -59,7 +59,7 @@ case_engine_home_opencode_startup() {
   # /healthz is available immediately once the worker is Ready (readiness means
   # the worker's HTTP server is bound, so the startup prep has completed).
   local code
-  code="$(kctl -n "$STRESS_NS" exec "$pod" -- curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:4096/healthz 2>/dev/null || echo "000")"
+  code="$(kctl -n "$STRESS_NS" exec "$pod" -- curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$(pod_port "$pod")/healthz" 2>/dev/null || echo "000")"
   assert_eq "200" "$code" "opencode worker /healthz returns 200" || return 1
   cover_surface worker_route "GET /healthz (opencode startup)"
 
@@ -87,7 +87,7 @@ case_engine_home_antigravity_startup() {
   EH_POD="$pod"
 
   local code
-  code="$(kctl -n "$STRESS_NS" exec "$pod" -- curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:4096/healthz 2>/dev/null || echo "000")"
+  code="$(kctl -n "$STRESS_NS" exec "$pod" -- curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$(pod_port "$pod")/healthz" 2>/dev/null || echo "000")"
   assert_eq "200" "$code" "antigravity worker /healthz returns 200" || return 1
   cover_surface worker_route "GET /healthz (antigravity startup)"
 
@@ -114,7 +114,7 @@ case_engine_home_claude_code_startup() {
   EH_POD="$pod"
 
   local code
-  code="$(kctl -n "$STRESS_NS" exec "$pod" -- curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:4096/healthz 2>/dev/null || echo "000")"
+  code="$(kctl -n "$STRESS_NS" exec "$pod" -- curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$(pod_port "$pod")/healthz" 2>/dev/null || echo "000")"
   assert_eq "200" "$code" "claude-code worker /healthz returns 200" || return 1
   cover_surface worker_route "GET /healthz (claude-code startup)"
 

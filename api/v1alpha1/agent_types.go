@@ -493,9 +493,8 @@ type AgentSpec struct {
 	// +optional
 	ImagePullSecrets []corev1.LocalObjectReference `json:"imagePullSecrets,omitempty"`
 
-	// Port is the port OpenCode server listens on inside the Agent's Deployment.
-	// Jobs connect to the Agent via this port using `opencode run --attach`.
-	// Orchestrator Agents ignore this field: their server always listens on 8002.
+	// Port is the listen port of the agent API on an Agent that hosts only jobs.
+	// An Agent that hosts sessions listens on `spec.sessions.a2a.port` instead (default 8002).
 	// Defaults to 4096 if not specified.
 	// +optional
 	// +kubebuilder:default=4096

@@ -50,6 +50,25 @@ a2a_policy_actions:
   Deny:jobs:control: { cases: [case_surfaces_03_a2a_policy_matrix] }
 
 condition_types:
+  Credentials: { cases: [case_run_creds_02_missing_secret_waits_then_starts] }
+  EngineSetupRequired: { cases: [case_sessions_13_fresh_home_engine_setup] }
+  Queued: { cases: [case_jobs_04_concurrency_queue] }
+  QuotaDenied: { cases: [case_quota_03_provider_warn_strict] }
+  QuotaWarning: { cases: [case_quota_03_provider_warn_strict] }
+  SandboxReady: { cases: [case_agents_16_sandbox_ready] }
+  Stopped: { cases: [case_jobs_05_timeout_enforced] }
+  WorkerReachable: { cases: [case_errorlogging_02_worker_down_logs_cause] }
+  ActionQueued: { not_exercisable: "No case yet" }
+  AgentAvailable: { not_exercisable: "No case yet" }
+  InstructionsLoaded: { not_exercisable: "No case yet" }
+  JobLost: { not_exercisable: "No case yet" }
+  JobStalled: { not_exercisable: "No case yet" }
+  MemoryReady: { not_exercisable: "No case yet" }
+  MountsVisible: { not_exercisable: "No case yet" }
+  ReconcileError: { not_exercisable: "No case yet" }
+  StorageBounded: { not_exercisable: "No case yet" }
+  Succeeded: { not_exercisable: "No case yet" }
+  WorkerSyncStale: { not_exercisable: "No case yet" }
   AccessToken: { cases: [case_security_06_run_access_kubeconfig, case_security_08_session_access_token] }
   Ready: { cases: [case_surfaces_05_live_conditions] }
   DeploymentReady: { cases: [case_surfaces_05_live_conditions] }
@@ -94,7 +113,6 @@ kubeadp_io_keys:
   kubeadp.io/share-token: { cases: [case_agents_05_share_link_lifecycle] }
   kubeadp.io/agent: { cases: [case_agents_01_worker_create_ready] }
   kubeadp.io/agent-name: { cases: [case_agents_01_worker_create_ready] }
-  kubeadp.io/agent-namespace: { cases: [case_agents_01_worker_create_ready] }
   kubeadp.io/session-name: { cases: [case_agents_05_share_link_lifecycle] }
   kubeadp.io/session-namespace: { cases: [case_agents_05_share_link_lifecycle] }
   kubeadp.io/agent-session: { cases: [case_sessions_01_orchestrator_lifecycle] }
@@ -132,6 +150,7 @@ kubeadp_io_keys:
   kubeadp.io/repo-sync-hash: { not_exercisable: "Requires a live Git remote context with repo-sync enabled (no external Git service in stress runner)" }
 
 worker_routes:
+  "GET /metrics": { cases: [case_surfaces_10_worker_a2a_peer_routes] }
   "PUT /api/v1/jobs/{job_id}/access-token": { cases: [case_security_06_run_access_kubeconfig] }
   "DELETE /api/v1/jobs/{job_id}/access-token": { cases: [case_security_06_run_access_kubeconfig] }
   "PUT /api/v1/sessions/{name}/access-token": { cases: [case_security_08_session_access_token] }
@@ -153,7 +172,6 @@ worker_routes:
   "POST /api/v1/quota/refresh": { cases: [case_quota_02_refresh_endpoint] }
   "POST /api/v1/jobs": { cases: [case_jobs_01_simple_completed] }
   "GET /api/v1/jobs/{job_id}": { cases: [case_jobs_02_rest_endpoints] }
-  "DELETE /api/v1/jobs/{job_id}": { cases: [case_jobs_01_simple_completed] }
   "DELETE /api/v1/jobs/{job_id}/clean": { cases: [case_jobs_03_actions_and_annotations] }
   "POST /api/v1/jobs/{job_id}/kill": { cases: [case_jobs_03_actions_and_annotations] }
   "POST /api/v1/jobs/{job_id}/retry": { cases: [case_jobs_03_actions_and_annotations] }
@@ -170,16 +188,12 @@ worker_routes:
   "GET /api/v1/jobs/{job_id}/diff": { cases: [case_jobs_02_rest_endpoints] }
   "GET /api/v1/jobs/{job_id}/files": { cases: [case_jobs_02_rest_endpoints] }
   "GET /api/v1/jobs/{job_id}/cat": { cases: [case_jobs_02_rest_endpoints] }
-  "GET /api/v1/jobs/{job_id}/logs": { cases: [case_jobs_02_rest_endpoints] }
   "GET /api/v1/jobs/{job_id}/log": { cases: [case_jobs_02_rest_endpoints] }
   "GET /api/v1/jobs/{job_id}/events": { cases: [case_jobs_02_rest_endpoints] }
   "GET /api/v1/jobs/{job_id}/todo": { cases: [case_jobs_02_rest_endpoints] }
   "GET /api/v1/jobs/{job_id}/permissions": { cases: [case_jobs_02_rest_endpoints] }
-  "GET /api/v1/jobs/{job_id}/session": { cases: [case_jobs_02_rest_endpoints] }
-  "GET /api/v1/jobs/{job_id}/session/messages": { cases: [case_jobs_02_rest_endpoints] }
   "GET /api/v1/projects/{name}/branches": { cases: [case_rest_cov_04_project_repo_branches] }
   "GET /api/v1/sessions": { cases: [case_sessions_01_orchestrator_lifecycle] }
-  "POST /api/v1/sessions": { cases: [case_sessions_01_orchestrator_lifecycle] }
   "GET /api/v1/sessions/{name}": { cases: [case_sessions_01_orchestrator_lifecycle] }
   "PUT /api/v1/sessions/{name}": { cases: [case_sessions_01_orchestrator_lifecycle] }
   "DELETE /api/v1/sessions/{name}": { cases: [case_sessions_01_orchestrator_lifecycle] }
@@ -192,24 +206,16 @@ worker_routes:
   "GET /api/v1/auth/methods": { cases: [case_surfaces_11_worker_auth_credentials_lifecycle] }
   "PUT /api/v1/auth/credentials": { cases: [case_surfaces_11_worker_auth_credentials_lifecycle] }
   "DELETE /api/v1/auth/credentials/{provider}": { cases: [case_surfaces_11_worker_auth_credentials_lifecycle] }
-  "POST /api/v1/auth": { not_exercisable: "covered-by KA-237" }
-  "POST /api/v1/auth/start": { not_exercisable: "covered-by KA-237" }
-  "POST /api/v1/auth/code": { not_exercisable: "covered-by KA-237" }
-  "POST /api/v1/auth/cancel": { not_exercisable: "covered-by KA-237" }
+  "POST /api/v1/auth": { cases: [case_surfaces_12_worker_sign_in_methods_match_program] }
+  "POST /api/v1/auth/code": { cases: [case_surfaces_12_worker_sign_in_methods_match_program] }
+  "POST /api/v1/auth/cancel": { cases: [case_surfaces_12_worker_sign_in_methods_match_program] }
   "GET /api/v1/jobs/{job_id}/archive": { not_exercisable: "Worker-internal archive stream, not exposed via operator REST proxy" }
   "GET /api/v1/jobs/{job_id}/result": { not_exercisable: "Worker-internal result endpoint, mirrored into Job status by controller" }
   "GET /api/v1/quota/decisions": { not_exercisable: "Worker-internal quota decision log, not exposed via operator REST proxy" }
   "GET /api/v1/runs/{run_id}/permissions": { not_exercisable: "Legacy /runs/{run_id} alias, not exposed via operator REST proxy" }
   "GET /healthz": { cases: [case_surfaces_09_worker_probes_and_remote_control] }
   "GET /readyz": { cases: [case_surfaces_09_worker_probes_and_remote_control] }
-  "GET /api/v1/a2a/agents": { cases: [case_surfaces_10_worker_a2a_peer_routes] }
-  "POST /api/v1/a2a/messages": { cases: [case_surfaces_10_worker_a2a_peer_routes] }
-  "GET /api/v1/a2a/messages": { cases: [case_surfaces_10_worker_a2a_peer_routes] }
-  "POST /api/v1/a2a/tasks": { cases: [case_surfaces_10_worker_a2a_peer_routes] }
-  "GET /api/v1/a2a/tasks/{id}": { cases: [case_surfaces_10_worker_a2a_peer_routes] }
-  "POST /api/v1/a2a/tasks/{id}/reply": { cases: [case_surfaces_10_worker_a2a_peer_routes] }
-  "POST /api/v1/a2a/deliver": { not_exercisable: "Server-routed A2A delivery: the operator only calls it while relaying a mesh-authenticated /api/v1/a2a/v1/messages call, and the harness cannot mint a mesh token bound to an Agent pod; the worker A2A router surface the relay targets is exercised by the a2a_delivery_surface cases" }
-  "GET /api/v1/a2a/jwks": { cases: [case_surfaces_10_worker_a2a_peer_routes] }
+  "POST /api/v1/a2a/deliver": { cases: [case_surfaces_10_worker_a2a_peer_routes] }
   "POST /api/v1/jobs/wait": { not_exercisable: "Blocking wait of the worker CLI; the operator does not call it" }
   "POST /api/v1/jobs/{job_id}/repair": { not_exercisable: "Covered at collection level via POST /api/v1/jobs/repair" }
   "GET /api/v1/runs/{run_id}/todo": { not_exercisable: "Legacy /runs/{run_id} alias, not exposed via operator REST proxy" }

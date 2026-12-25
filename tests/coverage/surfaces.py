@@ -213,7 +213,10 @@ def load_worker_routes() -> list[dict[str, str]]:
         return []
     data = json.loads(read_text(path))
     raw = data.get("routes", data) if isinstance(data, dict) else data
-    out: list[dict[str, str]] = []
+    # Probe and metrics routes sit outside the /api/v1 table.
+    out: list[dict[str, str]] = [
+        {"method": "GET", "path": p} for p in ("/healthz", "/readyz", "/metrics")
+    ]
     for r in raw:
         if isinstance(r, dict) and "path" in r:
             out.append(
@@ -247,12 +250,11 @@ def load_helm_values_keys() -> list[str]:
 
 
 def load_condition_types() -> list[str]:
-    """Return status condition types set by internal/controller/*.go."""
+    """Return status condition types from internal/controller and api/v1alpha1."""
     conds: set[str] = set()
-    ctrl_dir = REPO_ROOT / "internal" / "controller"
     ignore = {"Normal", "Warning", "Opaque", "ClusterIP", "Recreate", "RollingUpdate"}
-    if ctrl_dir.exists():
-        for p in sorted(ctrl_dir.glob("*.go")):
+    for src_dir in (REPO_ROOT / "internal" / "controller", REPO_ROOT / "api" / "v1alpha1"):
+        for p in sorted(src_dir.glob("*.go")):
             if p.name.endswith("_test.go"):
                 continue
             txt = read_text(p)

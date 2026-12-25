@@ -424,3 +424,8 @@ require_agent_ready() {
   }
   return 0
 }
+
+# The port the agent API of this pod listens on.
+pod_port() {
+  kctl -n "$STRESS_NS" get pod "$1" -o jsonpath='{.spec.containers[?(@.name=="kubeadp-agent")].readinessProbe.httpGet.port}'
+}

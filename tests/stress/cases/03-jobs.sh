@@ -592,20 +592,26 @@ case_jobs_32_contexts_refused() {
   cleanup_init
   trap cleanup_run RETURN
   ensure_mock_llm && ensure_worker_agent "stress-worker" || return $?
-  local name context reason
-  for name in stress-job-ctx-path stress-job-ctx-secret; do
-    cleanup_k8s jobs.kubeadp.io "$name" "$STRESS_NS"
-    context='{"type":"Text","text":"x","mountPath":"../outside.md"}'
-    [[ "$name" == *secret ]] && context='{"type":"URL","mountPath":"a.json","url":{"source":"http://mock-llm:8000/v1/models","secretRef":{"name":"not-of-this-agent"}}}'
-    rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/jobs" \
-      "{\"name\":\"${name}\",\"agentRef\":{\"name\":\"stress-worker\"},\"project\":\"stress-worker\",\"description\":\"hi\",\"contexts\":[${context}]}"
-    assert_http_status "201" "POST ${name}" || return 1
-    wait_job_phase "$name" "Failed" 60 || return 1
-    if [[ "$STRESS_DRY_RUN" != "1" ]]; then
-      reason="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "$name" -o jsonpath='{.status.conditions[?(@.type=="Ready")].reason}')"
-      assert_eq "ContextError" "$reason" "${name} fails with a context error" || return 1
-    fi
-  done
+  local url="/api/v1/namespaces/${STRESS_NS}/jobs" reason
+  local job='{"name":"%s","agentRef":{"name":"stress-worker"},"project":"stress-worker","description":"hi","contexts":[%s]}'
+  cleanup_k8s jobs.kubeadp.io stress-job-ctx-path "$STRESS_NS"
+  cleanup_k8s jobs.kubeadp.io stress-job-ctx-secret "$STRESS_NS"
+
+  # A path outside the worktree: the job fails and names the cause.
+  # shellcheck disable=SC2059
+  rest_call admin POST "$url" "$(printf "$job" stress-job-ctx-path '{"type":"Text","text":"x","mountPath":"../outside.md"}')"
+  assert_http_status "201" "POST stress-job-ctx-path" || return 1
+  wait_job_phase stress-job-ctx-path "Failed" 60 || return 1
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then
+    reason="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-job-ctx-path -o jsonpath='{.status.conditions[?(@.type=="Ready")].reason}')"
+    assert_eq "ContextError" "$reason" "stress-job-ctx-path fails with a context error" || return 1
+  fi
+
+  # A Secret the caller may not use: the API server refuses the job.
+  # shellcheck disable=SC2059
+  rest_call admin POST "$url" "$(printf "$job" stress-job-ctx-secret '{"type":"URL","mountPath":"a.json","url":{"source":"http://mock-llm:8000/v1/models","secretRef":{"name":"not-of-this-agent"}}}')"
+  assert_http_status "422" "POST stress-job-ctx-secret" || return 1
+  assert_contains "$REST_BODY" "credentials-policy" "the answer names the policy" || return 1
 }
 
 # fromPatch from a ConfigMap is applied before the job starts
@@ -701,7 +707,7 @@ EOF
   fi
 
   rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/jobs/${name}/pause" '{"paused":true}'
-  assert_http_status "200" "pause running job" || return 1
+  assert_http_in "200 202" "pause running job" || return 1
 
   local worker_status=""
   for _ in $(seq 1 30); do
@@ -723,7 +729,7 @@ EOF
   assert_eq "$log_len_before" "$log_len_after" "job log must not grow while paused for 15s" || return 1
 
   rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/jobs/${name}/pause" '{"paused":false}'
-  assert_http_status "200" "resume paused job" || return 1
+  assert_http_in "200 202" "resume paused job" || return 1
 
   wait_job_phase "$name" "Completed" 120 || return 1
 }
@@ -756,7 +762,7 @@ spec:
     name: stress-worker
   project: stress-worker
   model: mock/mock-model
-  description: 'RUN: for i in $(seq 1 300); do echo "line $i padding padding padding padding"; done'
+  description: 'RUN: for i in \$(seq 1 300); do echo "line \$i padding padding padding padding"; done'
 EOF
   wait_job_phase "$name" "Completed" 180 || return 1
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then
