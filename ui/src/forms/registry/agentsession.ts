@@ -31,6 +31,7 @@ const paths = [
   'spec.maxCrashes',
   'spec.project',
   'spec.readinessPollSecs',
+  'spec.remoteControl',
   'spec.remoteName',
   'spec.repo.ref',
   'spec.repo.secretRef.name',
@@ -49,6 +50,7 @@ const paths = [
 const createPaths = [
   'spec.agentRef.name',
   'spec.project',
+  'spec.remoteControl',
   'spec.sandbox',
   'spec.repo.url',
   'spec.repo.ref',

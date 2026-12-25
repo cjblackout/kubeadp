@@ -73,3 +73,16 @@ export function sessionPhaseBadgeClasses(phase: string): string {
   if (phase === 'Failed') return 'bg-rose-100 text-rose-700';
   return 'bg-blue-100 text-blue-700';
 }
+
+/**
+ * Badge classes for a session remote-control state. On is green, Off is
+ * neutral, Pending is amber, Unavailable is red; unknown states fall back
+ * to neutral.
+ */
+export function sessionRemoteControlBadgeClasses(state: string): string {
+  if (state === 'On') return 'bg-emerald-100 text-emerald-700';
+  if (state === 'Off') return 'bg-stone-100 text-stone-600';
+  if (state === 'Pending') return 'bg-amber-100 text-amber-700';
+  if (state === 'Unavailable') return 'bg-rose-100 text-rose-700';
+  return 'bg-stone-100 text-stone-600';
+}

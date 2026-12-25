@@ -4,6 +4,7 @@ package handlers
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -304,5 +305,49 @@ func TestAgentSessionPatchProjectValidation(t *testing.T) {
 
 	if w2.Code != http.StatusOK {
 		t.Fatalf("expected 200 for valid patch, got %d: %s", w2.Code, w2.Body.String())
+	}
+}
+
+// The session's remote-control status (state, name, url, message) is handed
+// through in the answer; a session without one leaves the field out.
+func TestAgentSessionResponseCarriesRemoteControlStatus(t *testing.T) {
+	h := NewAgentSessionHandler(
+		crfake.NewClientBuilder().WithScheme(newTestScheme()).Build(),
+		fake.NewSimpleClientset(), "cluster.local")
+
+	s := &kubeadpv1alpha1.AgentSession{
+		ObjectMeta: metav1.ObjectMeta{Name: "s1", Namespace: "default"},
+		Spec: kubeadpv1alpha1.AgentSessionSpec{
+			AgentRef: kubeadpv1alpha1.LocalAgentReference{Name: "orch"},
+			Project:  "web",
+		},
+		Status: kubeadpv1alpha1.AgentSessionStatus{
+			Phase: kubeadpv1alpha1.AgentSessionPhaseRunning,
+			RemoteControl: &kubeadpv1alpha1.AgentSessionRemoteControlStatus{
+				State:   kubeadpv1alpha1.RemoteControlStateOn,
+				Name:    "my-host",
+				URL:     "https://antigravity.example/r/abc12",
+				Message: "connected",
+			},
+		},
+	}
+
+	out, err := json.Marshal(h.toResponse(s))
+	if err != nil {
+		t.Fatalf("marshal response: %v", err)
+	}
+	want := `"remoteControl":{"state":"On","name":"my-host","url":"https://antigravity.example/r/abc12","message":"connected"}`
+	if !strings.Contains(string(out), want) {
+		t.Fatalf("remote control status not passed through:\nwant %s\n got %s", want, out)
+	}
+
+	// Without a status the field is omitted from the answer.
+	s.Status.RemoteControl = nil
+	out, err = json.Marshal(h.toResponse(s))
+	if err != nil {
+		t.Fatalf("marshal response: %v", err)
+	}
+	if strings.Contains(string(out), "remoteControl") {
+		t.Fatalf("remoteControl must be omitted when unset: %s", out)
 	}
 }

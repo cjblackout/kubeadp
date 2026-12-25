@@ -7,7 +7,6 @@ import {
   WorkerConfigInput,
   WorkerHindsightConfigInput,
   WorkerProxyConfigInput,
-  WorkerRemoteControlInput,
   WorkerStallPolicyInput,
 } from '../api/client';
 import Select from './Select';
@@ -125,7 +124,6 @@ export function advancedWorkerFromSpec(
     stallPolicy: w?.stallPolicy,
     proxy: w?.proxy,
     hindsight: w?.hindsight,
-    remoteControl: w?.remoteControl,
     a2a: w?.a2a,
   };
 }
@@ -142,7 +140,6 @@ export function advancedWorkerToSpec(
     stallPolicy: filledObject(v.stallPolicy),
     proxy: filledObject(v.proxy),
     hindsight: filledObject(v.hindsight),
-    remoteControl: filledObject(v.remoteControl),
     a2a: filledObject(v.a2a),
   };
 }
@@ -311,7 +308,6 @@ export interface AdvancedWorkerValue {
   stallPolicy?: WorkerStallPolicyInput;
   proxy?: WorkerProxyConfigInput;
   hindsight?: WorkerHindsightConfigInput;
-  remoteControl?: WorkerRemoteControlInput;
   a2a?: WorkerA2AInput;
 }
 
@@ -338,8 +334,6 @@ export function AdvancedWorkerFields({ value, onChange }: AdvancedWorkerProps) {
     setHindsight({
       apiKeySecretRef: patch ? { ...value.hindsight?.apiKeySecretRef, ...patch } : undefined,
     });
-  const setRemote = (patch: Partial<WorkerRemoteControlInput>) =>
-    set({ remoteControl: { ...value.remoteControl, ...patch } });
   const setA2A = (patch: Partial<WorkerA2AInput>) =>
     set({ a2a: { ...value.a2a, ...patch } });
 
@@ -464,15 +458,6 @@ export function AdvancedWorkerFields({ value, onChange }: AdvancedWorkerProps) {
               </div>
             )}
           </div>
-        </div>
-      </div>
-
-      <div>
-        <p className={labelClass}>Remote Control</p>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          {triSelect('worker-remote-enabled', 'Remote Control', 'Antigravity engine only.', value.remoteControl?.enabled, (v) => setRemote({ enabled: v }))}
-          {triSelect('worker-remote-autostart', 'Autostart', 'Start with the worker.', value.remoteControl?.autostart, (v) => setRemote({ autostart: v }))}
-          {numberInput('worker-remote-checkSecs', 'Check Interval (s)', 'Minimum 10.', value.remoteControl?.checkSecs, (v) => setRemote({ checkSecs: num(v) }), 10)}
         </div>
       </div>
 

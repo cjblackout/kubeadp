@@ -33,6 +33,12 @@ async function runSection(page, h, ctx) {
     await page.getByRole('heading', { name: /^New Session$/i }).first().waitFor({ state: 'visible', timeout: 10000 });
     const body = await page.locator('body').innerText();
     h.assert(/Agent/i.test(body), 'Expected Agent picker on standalone /sessions/create form');
+
+    // The per-session remote control setting is shown (default On); it is
+    // hidden once an OpenCode agent is picked.
+    const rcLabel = page.getByText('Remote Control', { exact: true });
+    await rcLabel.first().waitFor({ state: 'visible', timeout: 10000 });
+    h.assert((await rcLabel.count()) > 0, 'Session form must offer the remote control setting');
   });
 
   await h.step('ui_forms_collapsible_sections_and_keyboard', async () => {

@@ -42,7 +42,10 @@ type AgentSessionResponse struct {
 	Credentials       []kubeadpv1alpha1.Credential          `json:"credentials,omitempty"`
 	CredentialsStatus []kubeadpv1alpha1.RunCredentialStatus `json:"credentialsStatus,omitempty"`
 	Share             *ShareStatusInfo                      `json:"share,omitempty"`
-	Spec              *AgentSessionSpecResponse             `json:"spec,omitempty"`
+	// RemoteControl is the session's remote-control state (state, name and
+	// URL) as mirrored from the agent program; absent when not set.
+	RemoteControl *kubeadpv1alpha1.AgentSessionRemoteControlStatus `json:"remoteControl,omitempty"`
+	Spec          *AgentSessionSpecResponse                        `json:"spec,omitempty"`
 	// RawSpec is the stored spec so a form can carry along the fields it does not show.
 	RawSpec *kubeadpv1alpha1.AgentSessionSpec `json:"rawSpec,omitempty"`
 }

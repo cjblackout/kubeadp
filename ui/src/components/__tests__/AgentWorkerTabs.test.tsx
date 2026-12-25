@@ -14,7 +14,6 @@ vi.mock('../../api/client', async () => {
     getAgentWorkerModels: vi.fn(),
     getAgentWorkerJobs: vi.fn(),
     listJobs: vi.fn(),
-    getAgentWorkerRemoteControlStatus: vi.fn(),
     getAgentWorkerQuota: vi.fn(),
     getAgentWorkerAuthStatus: vi.fn(),
     getAgentWorkerAuthMethods: vi.fn(),
@@ -79,15 +78,6 @@ describe('AgentWorkerTabs', () => {
     });
     await waitFor(() => {
       expect(api.getAgentWorkerModels).toHaveBeenCalledWith('default', 'qwen-3-8-27b-nested');
-    });
-  });
-
-  it('shows the not-available text when remote-control status returns 501', async () => {
-    const err = Object.assign(new Error('remote control is not supported by engine opencode'), { status: 501 });
-    vi.mocked(api.getAgentWorkerRemoteControlStatus).mockRejectedValue(err);
-    renderWithProviders(<AgentWorkerTabs agent={mockAgent} tab="maintenance" />);
-    await waitFor(() => {
-      expect(screen.getByText('Not available for this engine')).toBeInTheDocument();
     });
   });
 
@@ -256,6 +246,5 @@ describe('AgentWorkerTabs', () => {
     expect(api.getAgentWorkerQuota).not.toHaveBeenCalled();
     expect(api.getAgentWorkerJobs).not.toHaveBeenCalled();
     expect(api.getAgentWorkerAuthStatus).not.toHaveBeenCalled();
-    expect(api.getAgentWorkerRemoteControlStatus).not.toHaveBeenCalled();
   });
 });

@@ -690,9 +690,6 @@ against the dashboard form registry (`ui/src/forms/registry/*.ts`), the not-user
 - `spec.worker.proxy.noProxy.secretKeyRef.name` — Worker configuration field not yet exposed in form UI
 - `spec.worker.proxy.noProxy.secretKeyRef.optional` — Worker configuration field not yet exposed in form UI
 - `spec.worker.proxy.noProxy.value` — Worker configuration field not yet exposed in form UI
-- `spec.worker.remoteControl.autostart` — Worker configuration field not yet exposed in form UI
-- `spec.worker.remoteControl.checkSecs` — Worker configuration field not yet exposed in form UI
-- `spec.worker.remoteControl.enabled` — Worker configuration field not yet exposed in form UI
 - `spec.worker.reposRoot` — Worker configuration field not yet exposed in form UI
 - `spec.worker.shutdownGraceSecs` — Worker configuration field not yet exposed in form UI
 - `spec.worker.stallPolicy.backoff` — Worker configuration field not yet exposed in form UI
@@ -1377,9 +1374,6 @@ against the dashboard form registry (`ui/src/forms/registry/*.ts`), the not-user
 - `spec.worker.proxy.noProxy.secretKeyRef.name` — Worker configuration field not yet exposed in form UI
 - `spec.worker.proxy.noProxy.secretKeyRef.optional` — Worker configuration field not yet exposed in form UI
 - `spec.worker.proxy.noProxy.value` — Worker configuration field not yet exposed in form UI
-- `spec.worker.remoteControl.autostart` — Worker configuration field not yet exposed in form UI
-- `spec.worker.remoteControl.checkSecs` — Worker configuration field not yet exposed in form UI
-- `spec.worker.remoteControl.enabled` — Worker configuration field not yet exposed in form UI
 - `spec.worker.reposRoot` — Worker configuration field not yet exposed in form UI
 - `spec.worker.sandbox.envAllow[]` — Worker configuration field not yet exposed in form UI
 - `spec.worker.sandbox.roPaths[]` — Worker configuration field not yet exposed in form UI
@@ -1571,9 +1565,6 @@ against the dashboard form registry (`ui/src/forms/registry/*.ts`), the not-user
 - `spec.workerDefaults.proxy.noProxy.secretKeyRef.name` — ConfigPage is currently read-only; no KubeadpConfig edit form exists yet
 - `spec.workerDefaults.proxy.noProxy.secretKeyRef.optional` — ConfigPage is currently read-only; no KubeadpConfig edit form exists yet
 - `spec.workerDefaults.proxy.noProxy.value` — ConfigPage is currently read-only; no KubeadpConfig edit form exists yet
-- `spec.workerDefaults.remoteControl.autostart` — ConfigPage is currently read-only; no KubeadpConfig edit form exists yet
-- `spec.workerDefaults.remoteControl.checkSecs` — ConfigPage is currently read-only; no KubeadpConfig edit form exists yet
-- `spec.workerDefaults.remoteControl.enabled` — ConfigPage is currently read-only; no KubeadpConfig edit form exists yet
 - `spec.workerDefaults.reposRoot` — ConfigPage is currently read-only; no KubeadpConfig edit form exists yet
 - `spec.workerDefaults.sandbox.envAllow[]` — ConfigPage is currently read-only; no KubeadpConfig edit form exists yet
 - `spec.workerDefaults.sandbox.roPaths[]` — ConfigPage is currently read-only; no KubeadpConfig edit form exists yet

@@ -4,7 +4,6 @@ import api, {
   ConfigResponse,
   WorkerConfigInput,
   WorkerHindsightConfigInput,
-  WorkerRemoteControlInput,
   WorkerA2AInput,
   WorkerStallPolicyInput,
   ValueOrSecretRefInput,
@@ -187,12 +186,6 @@ export default function ConfigForm({ initial, onSuccess, onCancel }: ConfigFormP
   const [wdHindApiKey, setWdHindApiKey] = useState(wh.apiKeySecretRef?.key ?? '');
   const [wdHindApiOptional, setWdHindApiOptional] = useState<boolean>(!!wh.apiKeySecretRef?.optional);
 
-  // Worker defaults - remote control
-  const wr = (w.remoteControl ?? {}) as WorkerRemoteControlInput;
-  const [wdRcEnabled, setWdRcEnabled] = useState<Tri>(boolToTri(wr.enabled));
-  const [wdRcAutostart, setWdRcAutostart] = useState<Tri>(boolToTri(wr.autostart));
-  const [wdRcCheckSecs, setWdRcCheckSecs] = useState(wr.checkSecs != null ? String(wr.checkSecs) : '');
-
   // Worker defaults - A2A
   const wa = (w.a2a ?? {}) as WorkerA2AInput;
   const [wdA2aEnabled, setWdA2aEnabled] = useState<Tri>(boolToTri(wa.enabled));
@@ -289,7 +282,6 @@ export default function ConfigForm({ initial, onSuccess, onCancel }: ConfigFormP
     setObj(wd, 'stallPolicy', filled({ ...sp, enabled: triToBool(wdStallEnabled), threshold: text(wdStallThreshold), maxRetries: number(wdStallMaxRetries), backoff: text(wdStallBackoff), backoffMax: text(wdStallBackoffMax) }));
     setObj(wd, 'proxy', filled({ http: proxyValObj(wdProxyHttp), https: proxyValObj(wdProxyHttps), noProxy: proxyValObj(wdProxyNoProxy) }));
     setObj(wd, 'hindsight', filled({ ...wh, enabled: triToBool(wdHindEnabled), tag: text(wdHindTag), url: text(wdHindUrl), profile: text(wdHindProfile), autoRecall: triToBool(wdHindAutoRecall), autoRetain: triToBool(wdHindAutoRetain), turnSync: triToBool(wdHindTurnSync), apiKeySecretRef: wdHindApiName.trim() ? filled({ name: wdHindApiName.trim(), key: text(wdHindApiKey), optional: wdHindApiOptional ? true : undefined }) : undefined }));
-    setObj(wd, 'remoteControl', filled({ ...wr, enabled: triToBool(wdRcEnabled), autostart: triToBool(wdRcAutostart), checkSecs: number(wdRcCheckSecs) }));
     setObj(wd, 'a2a', filled({ ...wa, enabled: triToBool(wdA2aEnabled), interruptMinSecs: number(wdA2aInterrupt), liveStdin: triToBool(wdA2aLiveStdin), liveIdleSecs: number(wdA2aLiveIdle), mcpEnabled: triToBool(wdA2aMcp), ackSecs: number(wdA2aAck), forceSecs: number(wdA2aForce), echo: triToBool(wdA2aEcho), inboxTtlSecs: number(wdA2aInboxTtl) }));
     setObj(wd, 'sandbox', filled({ roPaths: list(wdSandboxRoPaths), envAllow: list(wdSandboxEnvAllow) }));
     setObj(spec, 'workerDefaults', filled(wd));
@@ -606,19 +598,6 @@ export default function ConfigForm({ initial, onSuccess, onCancel }: ConfigFormP
                   <input id="cfg-wd-hind-api" type="text" aria-label="API key secret name" placeholder="name" value={wdHindApiName} onChange={(e) => setWdHindApiName(e.target.value)} className={monoInputClass} />
                   <input type="text" aria-label="API key secret key" placeholder="key" value={wdHindApiKey} onChange={(e) => setWdHindApiKey(e.target.value)} className={monoInputClass} />
                 </div>
-              </Field>
-            </div>
-          </div>
-
-          <div className="border border-stone-200 rounded-lg p-4 space-y-3">
-            <h4 className="text-xs font-semibold text-stone-700">Remote Control</h4>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <TriSelect id="cfg-wd-rc-enabled" value={wdRcEnabled} onChange={setWdRcEnabled} label="Enabled" hint="Start the remote control service." effectiveDefault="Off" />
-              <TriSelect id="cfg-wd-rc-autostart" value={wdRcAutostart} onChange={setWdRcAutostart} label="Autostart" hint="Start the service automatically on boot." effectiveDefault="Off" />
-            </div>
-            <div className="max-w-[200px]">
-              <Field label="Check Seconds" help="Remote control check interval (min 10)." htmlFor="cfg-wd-rc-check">
-                <input id="cfg-wd-rc-check" type="number" min={10} value={wdRcCheckSecs} onChange={(e) => setWdRcCheckSecs(e.target.value)} placeholder="30" className={inputClass} />
               </Field>
             </div>
           </div>

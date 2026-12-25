@@ -658,6 +658,7 @@ func (h *AgentSessionHandler) toResponse(s *kubeadpv1alpha1.AgentSession) types.
 		Credentials:       s.Spec.Credentials,
 		CredentialsStatus: s.Status.Credentials,
 		Share:             shareInfo,
+		RemoteControl:     s.Status.RemoteControl,
 		Spec:              specToResponse(s.Spec),
 		RawSpec:           &s.Spec,
 	}

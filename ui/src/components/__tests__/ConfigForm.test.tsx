@@ -80,7 +80,6 @@ const STORED_SPEC: Record<string, unknown> = {
       turnSync: true,
       apiKeySecretRef: { name: 'api-key', key: 'k', optional: true },
     },
-    remoteControl: { enabled: true, autostart: false, checkSecs: 15 },
     a2a: {
       enabled: true,
       interruptMinSecs: 30,

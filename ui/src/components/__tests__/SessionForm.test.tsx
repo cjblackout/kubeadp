@@ -189,6 +189,125 @@ describe('SessionForm', () => {
     expect(patch.spec).not.toHaveProperty('hindsight');
   });
 
+  it('hides the Remote Control control when the agent engine is OpenCode', async () => {
+    vi.mocked(api.getAgent).mockResolvedValueOnce({
+      name: 'orch-oc',
+      namespace: 'default',
+      hosts: ['sessions'],
+      engine: 'opencode',
+      projects: [{ name: 'web-app' }],
+      contextsCount: 0,
+      credentialsCount: 0,
+      skillsCount: 0,
+      pluginsCount: 0,
+      createdAt: '2026-01-01T00:00:00Z',
+    });
+    renderWithProviders(
+      <SessionForm
+        mode="create"
+        agent="orch-oc"
+        namespace="default"
+        onSuccess={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+
+    // The control disappears once the agent's engine has been loaded.
+    await waitFor(() => {
+      expect(screen.queryByLabelText('Remote Control')).not.toBeInTheDocument();
+    });
+  });
+
+  it('writes remoteControl false when Remote Control is switched off on create', async () => {
+    vi.mocked(api.createAgentSession).mockResolvedValue({ ...SAMPLE_SESSION, name: 'new-sess' });
+    renderWithProviders(
+      <SessionForm mode="create" agent="orch-1" namespace="default" onSuccess={vi.fn()} onCancel={vi.fn()} />,
+    );
+    await waitFor(() => {
+      expect(api.getAgent).toHaveBeenCalled();
+    });
+
+    fireEvent.change(screen.getByLabelText(/Display Name/), { target: { value: 'New session' } });
+    fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: 'new-sess' } });
+    fireEvent.click(screen.getByLabelText('Remote Control'));
+    fireEvent.click(screen.getByRole('option', { name: 'Off' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Project' })).toHaveTextContent('web-app'));
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+
+    await waitFor(() => {
+      expect(api.createAgentSession).toHaveBeenCalledWith(
+        'default',
+        expect.objectContaining({
+          agentName: 'orch-1',
+          spec: expect.objectContaining({ remoteControl: false }),
+        }),
+      );
+    });
+  });
+
+  it('patches remoteControl false when Remote Control is switched off in edit mode', async () => {
+    vi.mocked(api.patchAgentSession).mockResolvedValue(SAMPLE_SESSION);
+    renderWithProviders(
+      <SessionForm
+        mode="edit"
+        agent="orch-1"
+        namespace="default"
+        initial={SAMPLE_SESSION}
+        onSuccess={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+    await waitFor(() => {
+      expect(api.getAgent).toHaveBeenCalled();
+    });
+
+    fireEvent.click(screen.getByLabelText('Remote Control'));
+    fireEvent.click(screen.getByRole('option', { name: 'Off' }));
+    fireEvent.click(screen.getByRole('button', { name: /Save Changes/i }));
+
+    await waitFor(() => {
+      expect(api.patchAgentSession).toHaveBeenCalledWith(
+        'default',
+        'my-session',
+        expect.objectContaining({
+          generation: 4,
+          spec: expect.objectContaining({ remoteControl: false }),
+        }),
+      );
+    });
+  });
+
+  it('does not write remoteControl when a session leaves it unset', async () => {
+    vi.mocked(api.patchAgentSession).mockResolvedValue(SAMPLE_SESSION);
+    renderWithProviders(
+      <SessionForm
+        mode="edit"
+        agent="orch-1"
+        namespace="default"
+        initial={SAMPLE_SESSION}
+        onSuccess={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+    await waitFor(() => {
+      expect(api.getAgent).toHaveBeenCalled();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Save Changes/i }));
+
+    await waitFor(() => {
+      expect(api.patchAgentSession).toHaveBeenCalledWith(
+        'default',
+        'my-session',
+        expect.objectContaining({ generation: 4, spec: {} }),
+      );
+    });
+    const patch = vi.mocked(api.patchAgentSession).mock.calls[0][2] as {
+      spec: Record<string, unknown>;
+    };
+    expect(patch.spec).not.toHaveProperty('remoteControl');
+  });
+
   it('patches only the changed field when the remote name changes', async () => {
     vi.mocked(api.patchAgentSession).mockResolvedValue(SAMPLE_SESSION);
     renderWithProviders(

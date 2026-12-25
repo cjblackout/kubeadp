@@ -88,6 +88,10 @@ export default function SessionForm({
   const [sandbox, setSandbox] = useState(stored.sandbox ?? true);
   const [project, setProject] = useState(stored.project ?? '');
 
+  // Remote control: tri-state, so a session that never set it stays unset
+  // when the form is saved without a change.
+  const [remoteControl, setRemoteControl] = useState<TriValue>(boolToTri(stored.remoteControl));
+
   // Identity
   const [remoteName, setRemoteName] = useState(stored.remoteName ?? '');
   const [sessionId, setSessionId] = useState(stored.sessionId ?? '');
@@ -265,6 +269,7 @@ export default function SessionForm({
       project: project.trim(),
       displayName: displayName.trim(),
       sandbox,
+      remoteControl: agentEngine === 'opencode' ? undefined : triToBool(remoteControl),
       remoteName: text(remoteName),
       sessionId: text(sessionId),
       claudeArgs: list(claudeArgs.map((a) => a.trim()).filter(Boolean)),
@@ -544,6 +549,21 @@ export default function SessionForm({
                 label="Run in Sandbox"
               />
             </div>
+
+            {agentEngine !== 'opencode' && (
+              <div>
+                <TriSelect
+                  id="session-remote-control"
+                  value={remoteControl}
+                  onChange={(v) => {
+                    setRemoteControl(v);
+                    markDirty();
+                  }}
+                  label="Remote Control"
+                  effectiveDefault="On"
+                />
+              </div>
+            )}
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
