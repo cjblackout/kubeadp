@@ -255,27 +255,6 @@ pub(crate) fn one_command_git_with_config(
     config: &crate::core::config::Config,
     dir: &Path,
 ) -> Result<Command> {
-    one_command_git_for(config, dir, false)
-}
-
-/// The git command for the post-repair steps of a reattached job worktree
-/// (the re-index `git reset` and the verification `git status`): the
-/// one-command sandbox extended with the worktree's own repository grants
-/// (see [`SandboxPolicy::for_one_command`]) so the index can be rebuilt
-/// inside the sandbox. By the time it is called the reattach has already
-/// swapped the worktree's `.git` file to a fresh worker-created admin dir --
-/// and whatever repository program a run planted that is still reachable
-/// from the config path executes inside this sandbox, without credentials or
-/// network, never at worker privilege.
-pub(crate) fn repair_git(config: &crate::core::config::Config, dir: &Path) -> Result<Command> {
-    one_command_git_for(config, dir, true)
-}
-
-fn one_command_git_for(
-    config: &crate::core::config::Config,
-    dir: &Path,
-    write: bool,
-) -> Result<Command> {
     if !dir_run_writable(config, dir) {
         return hardened_git_with_config(config, dir);
     }
@@ -287,7 +266,7 @@ fn one_command_git_for(
             dir,
         )
     });
-    let policy = crate::sandbox::SandboxPolicy::for_one_command(config, dir, own.as_ref(), write);
+    let policy = crate::sandbox::SandboxPolicy::for_one_command(config, dir, own.as_ref());
     let path = one_command_policy_path(&config.state_root, dir);
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).with_context(|| {
@@ -2722,53 +2701,6 @@ pub(crate) mod test_support {
         crate::sandbox::SandboxPolicy::write_policy_file(&policy, &path)
             .expect("write the fixture policy file");
         path
-    }
-
-    /// Whether this environment can run a `net=relay` sandbox at all: relay
-    /// needs unprivileged user namespaces (`unshare(CLONE_NEWUSER)`), which
-    /// a plain runc container (such as the CI gate) may not provide. The
-    /// probe runs the launcher itself with a minimal relay policy, so the
-    /// answer is exactly what the production path would hit. Cached per
-    /// process: the capability cannot change under a running test binary.
-    /// (Call it after pointing the launcher at the agent binary.)
-    pub fn one_command_relay_available() -> bool {
-        static PROBE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        *PROBE.get_or_init(|| {
-            let Ok(tmp) = tempfile::tempdir() else {
-                return false;
-            };
-            let policy_path = tmp.path().join("relay-probe.policy.json");
-            let mut policy = crate::sandbox::SandboxPolicy {
-                net: "relay".to_string(),
-                ..Default::default()
-            };
-            policy.rw.clear();
-            policy.shared_rw.clear();
-            if crate::sandbox::SandboxPolicy::write_policy_file(&policy, &policy_path).is_err() {
-                return false;
-            }
-            let Ok(launcher) = super::sandbox_exec_binary() else {
-                return false;
-            };
-            let policy_arg = policy_path.to_string_lossy().into_owned();
-            std::process::Command::new(launcher)
-                .args([
-                    "sandbox-exec",
-                    "--policy",
-                    policy_arg.as_str(),
-                    "--",
-                    "/bin/true",
-                ])
-                .output()
-                .map(|o| {
-                    if o.status.success() {
-                        return true;
-                    }
-                    let err = String::from_utf8_lossy(&o.stderr);
-                    !err.contains("user namespaces unavailable")
-                })
-                .unwrap_or(false)
-        })
     }
 }
 

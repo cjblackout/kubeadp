@@ -1913,21 +1913,13 @@ not about the run's lifecycle. The safe forms are the only forms:
   agent credentials stay hidden. A filter, fsmonitor or hook a run planted
   in the repository can then execute -- if at all -- only inside this
   sandbox: no credentials, no network, no writes. It is never at worker
-  privilege. `hardened_git_unguarded` is only for `rev-parse`, which runs no
-  program of the repository.
-- `repair_git` -- the one-command sandbox EXTENDED for the post-repair steps
-  of a reattached job worktree (the re-index `git reset` and the verification
-  `git status`): the worktree and its own admin dir (`worktrees/<id>`) are
-  then readable AND writable, and the private repository gets exactly what a
-  job gets for its own repository -- `objects`, `refs`, `logs` and
-  `packed-refs` writable, `config`, `hooks` and `info` read-only -- with the
-  same no-private-tmp, `PATH`-only, relay-only-network, hidden-roots shape.
-  By the time it runs, the reattach has already swapped the worktree's
-  `.git` file to a fresh worker-created admin dir, so the repository's
-  config path is worker-managed; whatever a run planted that is still
-  reachable from it executes only inside this sandbox. A repair that fails
-  stays a warning with a degraded worktree (best-effort, never a request
-  failure).
+  privilege.
+- The repair of a job worktree runs no git there. A worktree counts as
+  orphaned only when its `.git` file names no directory with a `HEAD`; a git
+  or a sandbox that fails is no reason to repair, because the repair replaces
+  the index and the HEAD of the job. The new admin entry and its index are
+  built in a temporary worktree only the worker writes, then the `.git` file
+  is swapped. A failure leaves the worktree as found.
 
 An external `--from-worktree` worktree may lie in a place a run can write
 only if the run that owns it is FINISHED: `assert_worktree_adoptable`
