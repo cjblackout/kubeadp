@@ -67,7 +67,7 @@ describe('Phase 2 Unified Forms', () => {
     const { unmount } = renderWithProviders(
       <AgentTemplateForm mode="create" onSuccess={vi.fn()} onCancel={vi.fn()} />,
     );
-    expect(screen.getByRole('heading', { name: 'New Agent Template' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'New Template' })).toBeTruthy();
     expect(screen.getByRole('button', { name: /Expand All/i })).toBeTruthy();
     expect((screen.getByPlaceholderText('my-template') as HTMLInputElement).disabled).toBe(false);
     unmount();
@@ -123,7 +123,7 @@ describe('Phase 2 Unified Forms', () => {
     const { unmount } = renderWithProviders(
       <CronJobForm mode="create" onSuccess={vi.fn()} onCancel={vi.fn()} />,
     );
-    expect(screen.getByRole('heading', { name: 'New CronJob' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'New Cron Job' })).toBeTruthy();
     expect((screen.getByPlaceholderText('nightly-review') as HTMLInputElement).disabled).toBe(false);
     unmount();
 

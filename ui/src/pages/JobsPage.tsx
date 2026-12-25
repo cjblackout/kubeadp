@@ -13,7 +13,6 @@ import { DisplayName } from '../components/DisplayName';
 import { formatTokens, formatCost } from '../components/SessionPanel';
 import ResourceFilter from '../components/ResourceFilter';
 import MultiSelect from '../components/MultiSelect';
-import Select from '../components/Select';
 import ConfirmDialog from '../components/ConfirmDialog';
 import EmptyState, { JobIcon } from '../components/EmptyState';
 import ResourceTable, {
@@ -25,7 +24,6 @@ import {
   useFilterState,
   useSortState,
   useListParam,
-  useStringParam,
 } from '../hooks/useFilterState';
 import { useNamespace } from '../contexts/NamespaceContext';
 import { useToast } from '../contexts/ToastContext';
@@ -40,8 +38,6 @@ const PHASE_OPTIONS = [
   { value: 'Failed', label: 'Failed' },
 ];
 
-type SourceFilter = '' | 'agent' | 'template';
-
 function JobsPage() {
   const { namespace, isAllNamespaces } = useNamespace();
   const queryClient = useQueryClient();
@@ -51,7 +47,6 @@ function JobsPage() {
   const [phaseFilter, setPhaseFilter] = useListParam('phase');
   const [agentFilter, setAgentFilter] = useListParam('agent');
   const [cronJobFilter, setCronJobFilter] = useListParam('cronjob');
-  const [sourceFilter, setSourceFilter] = useStringParam('source');
   const [sort, toggleSort] = useSortState('created', 'desc');
   const [filters, setFilters] = useFilterState();
   const [selectedJobs, setSelectedJobs] = useState<Set<string>>(new Set());
@@ -62,7 +57,7 @@ function JobsPage() {
   useEffect(() => {
     setCurrentPage(1);
     setSelectedJobs(new Set());
-  }, [namespace, phaseFilter.join(','), agentFilter.join(','), cronJobFilter.join(','), sourceFilter, filters.name, filters.labelSelector, sort.key, sort.order]);
+  }, [namespace, phaseFilter.join(','), agentFilter.join(','), cronJobFilter.join(','), filters.name, filters.labelSelector, sort.key, sort.order]);
 
   const { data: agentsData } = useQuery({
     queryKey: ['agents-for-filter', namespace],
@@ -95,7 +90,7 @@ function JobsPage() {
   const serverSort = sort.key === 'created';
 
   const { data, isLoading, error, refetch } = useQuery({
-    queryKey: ['jobs', namespace, currentPage, pageSize, phaseFilter.join(','), agentFilter.join(','), cronJobFilter.join(','), sourceFilter, sort.order, filters.name, filters.labelSelector],
+    queryKey: ['jobs', namespace, currentPage, pageSize, phaseFilter.join(','), agentFilter.join(','), cronJobFilter.join(','), sort.order, filters.name, filters.labelSelector],
     queryFn: () => {
       let labelSelector = filters.labelSelector || '';
       if (agentFilter.length === 1) {
@@ -107,11 +102,6 @@ function JobsPage() {
         labelSelector = appendLabelSelector(labelSelector, `${LABEL_CRONJOB}=${cronJobFilter[0]}`);
       } else if (cronJobFilter.length > 1) {
         labelSelector = appendLabelSelector(labelSelector, `${LABEL_CRONJOB} in (${cronJobFilter.join(',')})`);
-      }
-      if (sourceFilter === 'agent') {
-        labelSelector = appendLabelSelector(labelSelector, LABEL_AGENT);
-      } else if (sourceFilter === 'template') {
-        labelSelector = appendLabelSelector(labelSelector, `!${LABEL_AGENT}`);
       }
       const params = {
         limit: pageSize,
@@ -195,6 +185,7 @@ function JobsPage() {
     }
   };
 
+  const hasLabels = currentJobs.some((j) => Object.keys(j.labels ?? {}).length > 0);
   const columns = useMemo<ResourceColumn<Job>[]>(() => {
     const cols: ResourceColumn<Job>[] = [
       {
@@ -210,7 +201,7 @@ function JobsPage() {
             >
               <DisplayName name={job.name} displayName={job.displayName} />
             </Link>
-            <OriginChip job={job} />
+            <OriginChip job={job} hideSubmitted />
           </div>
         ),
       },
@@ -279,7 +270,7 @@ function JobsPage() {
       },
       {
         key: 'worker',
-        label: 'Diff',
+        label: 'Engine',
         hideBelow: 'md',
         mobileRole: 'hidden',
         render: (job) => (
@@ -361,8 +352,9 @@ function JobsPage() {
         render: (job) => <span className="text-xs text-stone-500"><TimeAgo date={job.createdAt} /></span>,
       }
     );
-    return cols;
-  }, [isAllNamespaces]);
+    // Without labels the column would only push the others out of view.
+    return hasLabels ? cols : cols.filter((c) => c.key !== 'labels');
+  }, [isAllNamespaces, hasLabels]);
 
   return (
     <div className="animate-fade-in">
@@ -398,21 +390,6 @@ function JobsPage() {
             onChange={setPhaseFilter}
             label="State"
           />
-          <div className="flex items-center gap-1.5">
-            <span className="text-xs text-stone-400 font-medium">Source:</span>
-            <Select
-              size="sm"
-              aria-label="Filter by source"
-              className="w-32"
-              value={sourceFilter}
-              onChange={(v) => setSourceFilter(v as SourceFilter)}
-              options={[
-                { value: '', label: 'All' },
-                { value: 'agent', label: 'Agent' },
-                { value: 'template', label: 'Template' },
-              ]}
-            />
-          </div>
           {agentOptions.length > 0 && (
             <MultiSelect
               options={agentOptions}

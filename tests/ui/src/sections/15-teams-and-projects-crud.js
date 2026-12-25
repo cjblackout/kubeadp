@@ -131,7 +131,7 @@ async function runSection(page, h, ctx) {
       h.assert((defaultCells[idx('Agents')] || '').trim() === '1', `Expected 1 agent on the default project row, got: ${defaultCells.join(' | ')}`);
       h.assert((webAppCells[idx('State')] || '').includes('Valid'), `Expected the web-app project to be Valid, got: ${webAppCells.join(' | ')}`);
       h.assert((webAppCells[idx('Repositories')] || '').trim() === '1', `Expected 1 repository on the web-app project row, got: ${webAppCells.join(' | ')}`);
-      h.assert((webAppCells[idx('Agents')] || '').trim() === '0', `Expected 0 agents on the web-app project row, got: ${webAppCells.join(' | ')}`);
+      h.assert((webAppCells[idx('Agents')] || '').trim() === '2', `Expected 2 agents on the web-app project row, got: ${webAppCells.join(' | ')}`);
     } else {
       const defaultRow = page.locator('li').filter({ has: page.locator(`a[href$="/projects/${ns}/default"]`) });
       const webAppRow = page.locator('li').filter({ has: page.locator(`a[href$="/projects/${ns}/web-app"]`) });
@@ -141,7 +141,7 @@ async function runSection(page, h, ctx) {
       const webAppText = await webAppRow.first().innerText();
       h.assert(/Valid/.test(defaultText) && /Repos:\s*1/.test(defaultText) && /Agents:\s*1/.test(defaultText),
         `Expected the Valid state and repo/agent counts on the default project row, got: ${defaultText}`);
-      h.assert(/Valid/.test(webAppText) && /Repos:\s*1/.test(webAppText) && /Agents:\s*0/.test(webAppText),
+      h.assert(/Valid/.test(webAppText) && /Repos:\s*1/.test(webAppText) && /Agents:\s*2/.test(webAppText),
         `Expected the Valid state and repo/agent counts on the web-app project row, got: ${webAppText}`);
     }
   });

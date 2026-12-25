@@ -71,7 +71,7 @@ function ConfigPage() {
     const isNotFound = isNotFoundError(error);
     return (
       <div className="animate-fade-in">
-        <Breadcrumbs items={[{ label: 'Config' }]} />
+        <Breadcrumbs items={[{ label: 'Configuration' }]} />
         <div className="bg-amber-50 border border-amber-200 rounded-xl p-6">
           <h3 className="font-display text-base font-semibold text-amber-800 mb-2">
             {isNotFound ? 'No Configuration Found' : 'Error Loading Configuration'}
@@ -102,7 +102,7 @@ function ConfigPage() {
 
   return (
     <div className="animate-fade-in">
-      <Breadcrumbs items={[{ label: 'Config' }]} />
+      <Breadcrumbs items={[{ label: 'Configuration' }]} />
 
       <div className="bg-white rounded-xl border-0 overflow-hidden shadow-card">
         {/* Header */}

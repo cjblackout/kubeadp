@@ -21,7 +21,7 @@ function CronJobEditPage() {
     return (
       <ErrorState
         error={error}
-        resource="CronJob"
+        resource="Cron Job"
         notFoundDetail={`The CronJob "${name}" in namespace "${namespace}" does not exist.`}
         breadcrumbs={[{ label: 'Cron Jobs', to: '/cronjobs' }, { label: name || '' }]}
         backTo="/cronjobs"

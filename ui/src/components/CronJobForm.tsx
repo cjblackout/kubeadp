@@ -249,7 +249,7 @@ export default function CronJobForm({
       onSuccess(cj);
     },
     onError: (err: Error) => {
-      addToast(`Failed to ${isEdit ? 'update' : 'create'} CronJob: ${err.message}`, 'error');
+      addToast(`Failed to ${isEdit ? 'update' : 'create'} cron job: ${err.message}`, 'error');
     },
   });
 
@@ -493,7 +493,8 @@ export default function CronJobForm({
             </div>
           </div>
           <div>
-            <CronScheduleEditor value={schedule} onChange={setSchedule} timeZone={timeZone} />
+            <label htmlFor="schedule" className={`${labelClass} after:content-['_*'] after:text-red-500`}>Schedule</label>
+            <CronScheduleEditor id="schedule" value={schedule} onChange={setSchedule} timeZone={timeZone} />
             {showValidation && errors.schedule && (
               <p className="mt-1 text-xs text-red-600 dark:text-red-400">{errors.schedule}</p>
             )}
@@ -522,7 +523,7 @@ export default function CronJobForm({
               label="Suspend Schedule"
             />
             <p className="mt-1 text-xs text-stone-400">
-              Pause future scheduled executions without deleting this CronJob.
+              Pause future scheduled executions without deleting this cron job.
             </p>
           </div>
         </div>
@@ -624,7 +625,7 @@ export default function CronJobForm({
             />
           </div>
           <div>
-            <label htmlFor="agent" className={labelClass}>
+            <label htmlFor="agent" className={`${labelClass} after:content-['_*'] after:text-red-500`}>
               Agent
             </label>
             <Select
@@ -649,7 +650,7 @@ export default function CronJobForm({
             agent={selectedAgentObj}
           />
           <div>
-            <label htmlFor="description" className={labelClass}>
+            <label htmlFor="description" className={`${labelClass} after:content-['_*'] after:text-red-500`}>
               Description / Prompt
             </label>
             <textarea
@@ -782,14 +783,14 @@ export default function CronJobForm({
   const breadcrumbs =
     isEdit && initial
       ? [
-          { label: 'CronJobs', to: '/cronjobs' },
+          { label: 'Cron Jobs', to: '/cronjobs' },
           { label: initial.namespace, isNamespace: true },
           { label: initial.name, to: `/cronjobs/${initial.namespace}/${initial.name}` },
           { label: 'Edit' },
         ]
       : [
-          { label: 'CronJobs', to: '/cronjobs' },
-          { label: 'New CronJob' },
+          { label: 'Cron Jobs', to: '/cronjobs' },
+          { label: 'New Cron Job' },
         ];
 
   return (
@@ -797,7 +798,7 @@ export default function CronJobForm({
     <FormShell
       kind="cronjob"
       mode={mode}
-      title={isEdit && initial ? `Edit ${initial.name}` : 'New CronJob'}
+      title={isEdit && initial ? `Edit ${initial.name}` : 'New Cron Job'}
       subtitle={
         isEdit
           ? 'Update recurring job schedule and template'

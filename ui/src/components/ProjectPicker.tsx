@@ -63,7 +63,7 @@ export default function ProjectPicker({
   return (
     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
       <div>
-        <label className={labelClass} htmlFor="project">Project</label>
+        <label htmlFor="project" className={`${labelClass} after:content-['_*'] after:text-red-500`}>Project</label>
         <Select
           id="project"
           value={project}

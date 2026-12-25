@@ -21,13 +21,14 @@ const PRESETS: CronPreset[] = [
 const CRON_FIELDS = ['Minute', 'Hour', 'Day (Month)', 'Month', 'Day (Week)'];
 
 interface CronScheduleEditorProps {
+  id?: string;
   value: string;
   onChange: (value: string) => void;
   /** IANA time zone the schedule runs in; UTC when empty (server default). */
   timeZone?: string;
 }
 
-function CronScheduleEditor({ value, onChange, timeZone }: CronScheduleEditorProps) {
+function CronScheduleEditor({ id, value, onChange, timeZone }: CronScheduleEditorProps) {
   const error = useMemo(
     () => (value.trim() ? validateCronExpression(value) : null),
     [value],
@@ -45,6 +46,7 @@ function CronScheduleEditor({ value, onChange, timeZone }: CronScheduleEditorPro
       {/* Input */}
       <div>
         <input
+          id={id}
           type="text"
           value={value}
           onChange={(e) => onChange(e.target.value)}
@@ -56,7 +58,7 @@ function CronScheduleEditor({ value, onChange, timeZone }: CronScheduleEditorPro
           <p className="mt-1.5 text-xs text-red-500">{error}</p>
         ) : (
           description && (
-            <p className="mt-1.5 text-xs text-primary-600 font-medium">{description}</p>
+            <p className="mt-1.5 text-xs text-stone-500">{description}</p>
           )
         )}
       </div>

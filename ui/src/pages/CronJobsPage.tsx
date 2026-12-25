@@ -271,7 +271,7 @@ function CronJobsPage() {
             options={STATUS_OPTIONS}
             selected={statusFilter}
             onChange={setStatusFilter}
-            allLabel="All states"
+            allLabel="All"
           />
         </ResourceFilter>
       </div>

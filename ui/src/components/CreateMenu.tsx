@@ -10,12 +10,13 @@ export interface CreateMenuItem {
 
 export const CREATE_MENU_ITEMS: CreateMenuItem[] = [
   { label: 'Job', to: '/jobs/create' },
-  { label: 'CronJob', to: '/cronjobs/create' },
+  { label: 'Cron Job', to: '/cronjobs/create' },
   { label: 'Agent', to: '/agents/create' },
-  { label: 'Agent Template', to: '/templates/create' },
+  { label: 'Template', to: '/templates/create' },
   { label: 'Project', to: '/projects/create' },
   { label: 'Team', to: '/teams/create' },
   { label: 'Session', to: '/sessions/create' },
+  { label: 'Role', to: '/roles/create' },
 ];
 
 export interface CreateMenuProps {

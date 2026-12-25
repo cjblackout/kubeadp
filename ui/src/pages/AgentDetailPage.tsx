@@ -317,10 +317,7 @@ function TeamPanel({ agent }: { agent: Agent }) {
         <p className="text-sm text-stone-400">Loading team…</p>
       ) : (
         <div className="space-y-3">
-          <div>
-            <dt className="text-xs text-stone-400">Team</dt>
-            <dd className="mt-0.5 text-sm text-stone-700 font-mono">{team.group}</dd>
-          </div>
+          <p className="text-sm text-stone-700 font-mono">{team.group}</p>
           <ul className="space-y-1">
             {team.members.map((m) => (
               <li key={m.name} className="flex items-center gap-2 text-sm">

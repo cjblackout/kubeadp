@@ -19,7 +19,14 @@ const ORIGIN_EXTERNAL = 'external';
  * hover and while the chip (or the session link) has keyboard focus. Chips that
  * are not links are focusable so the tooltip can be reached by keyboard.
  */
-export default function OriginChip({ job }: { job: Job }) {
+export default function OriginChip({
+  job,
+  hideSubmitted = false,
+}: {
+  job: Job;
+  /** Show the chip only for jobs with a special origin. */
+  hideSubmitted?: boolean;
+}) {
   const labels = job.labels || {};
   const origin = labels['kubeadp.io/origin'];
   const originSession = labels['kubeadp.io/origin-session'];
@@ -33,6 +40,8 @@ export default function OriginChip({ job }: { job: Job }) {
   const isFork = Boolean(forkedFrom);
   const isReview = Boolean(reviewedFrom);
   const hasLabel = isSession || isExternal || isFork || isReview;
+
+  if (hideSubmitted && !hasLabel) return null;
 
   const link =
     isReview && job.namespace

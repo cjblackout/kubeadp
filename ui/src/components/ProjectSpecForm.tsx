@@ -708,7 +708,7 @@ export const ProjectSpecForm: React.FC<ProjectSpecFormProps> = ({
                 <div className="space-y-3">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div className="sm:col-span-2">
-                      <label className={labelClass}>Repository URL *</label>
+                      <label className={labelClass}>Repository URL <span className="text-red-500">*</span></label>
                       <input
                         type="text"
                         value={ctx.git?.repository || ''}
@@ -856,7 +856,7 @@ export const ProjectSpecForm: React.FC<ProjectSpecFormProps> = ({
                 <div className="space-y-3">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div className="sm:col-span-2">
-                      <label className={labelClass}>Skill Repository URL *</label>
+                      <label className={labelClass}>Skill Repository URL <span className="text-red-500">*</span></label>
                       <input
                         type="text"
                         value={ctx.skill?.repository || ''}
@@ -966,7 +966,7 @@ export const ProjectSpecForm: React.FC<ProjectSpecFormProps> = ({
 
               {ctx.type === 'Text' && (
                 <div>
-                  <label className={labelClass}>Text Content *</label>
+                  <label className={labelClass}>Text Content <span className="text-red-500">*</span></label>
                   <textarea
                     rows={3}
                     value={ctx.text || ''}
@@ -980,7 +980,7 @@ export const ProjectSpecForm: React.FC<ProjectSpecFormProps> = ({
               {ctx.type === 'ConfigMap' && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className={labelClass}>ConfigMap Name *</label>
+                    <label className={labelClass}>ConfigMap Name <span className="text-red-500">*</span></label>
                     <input
                       type="text"
                       value={ctx.configMap?.name || ''}
@@ -1015,7 +1015,7 @@ export const ProjectSpecForm: React.FC<ProjectSpecFormProps> = ({
               {ctx.type === 'URL' && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div className="sm:col-span-2">
-                    <label className={labelClass}>Source URL *</label>
+                    <label className={labelClass}>Source URL <span className="text-red-500">*</span></label>
                     <input
                       type="text"
                       value={ctx.url?.source || ''}
@@ -1204,7 +1204,7 @@ export const ProjectSpecForm: React.FC<ProjectSpecFormProps> = ({
                   />
                 </div>
                 <div>
-                  <label className={labelClass}>Name *</label>
+                  <label className={labelClass}>Name <span className="text-red-500">*</span></label>
                   <input
                     type="text"
                     value={
@@ -1234,7 +1234,7 @@ export const ProjectSpecForm: React.FC<ProjectSpecFormProps> = ({
               {entry.kind !== 'external' && entry.credential && (
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
-                    <label className={labelClass}>Secret Name *</label>
+                    <label className={labelClass}>Secret Name <span className="text-red-500">*</span></label>
                     <input
                       type="text"
                       value={entry.credential.secretRef.name}
@@ -1273,7 +1273,7 @@ export const ProjectSpecForm: React.FC<ProjectSpecFormProps> = ({
                   </div>
                   {entry.kind === 'env' ? (
                     <div>
-                      <label className={labelClass}>Env Variable *</label>
+                      <label className={labelClass}>Env Variable <span className="text-red-500">*</span></label>
                       <input
                         type="text"
                         value={entry.credential.env || ''}
@@ -1333,7 +1333,7 @@ export const ProjectSpecForm: React.FC<ProjectSpecFormProps> = ({
                       />
                     </div>
                     <div>
-                      <label className={labelClass}>Store Name *</label>
+                      <label className={labelClass}>Store Name <span className="text-red-500">*</span></label>
                       <input
                         type="text"
                         value={entry.externalSecret.storeRef.name}
@@ -1638,7 +1638,7 @@ export const ProjectSpecForm: React.FC<ProjectSpecFormProps> = ({
           {plugins.map((plugin, idx) => (
             <div key={idx} className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
               <div>
-                <label className={labelClass}>Package Name *</label>
+                <label className={labelClass}>Package Name <span className="text-red-500">*</span></label>
                 <input
                   type="text"
                   value={plugin.name}

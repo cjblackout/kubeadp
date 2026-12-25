@@ -333,7 +333,7 @@ export default function ContextsEditor({
 
           {ctx.type === 'Text' && (
             <div>
-              <label className={labelClass}>Text Content *</label>
+              <label className={labelClass}>Text Content <span className="text-red-500">*</span></label>
               <textarea
                 rows={4}
                 value={ctx.text || ''}
@@ -347,7 +347,7 @@ export default function ContextsEditor({
           {ctx.type === 'ConfigMap' && (
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
-                <label className={labelClass}>ConfigMap Name *</label>
+                <label className={labelClass}>ConfigMap Name <span className="text-red-500">*</span></label>
                 <input
                   type="text"
                   value={ctx.configMap?.name || ''}
@@ -405,7 +405,7 @@ export default function ContextsEditor({
             <div className="space-y-3">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="sm:col-span-2">
-                  <label className={labelClass}>Repository URL *</label>
+                  <label className={labelClass}>Repository URL <span className="text-red-500">*</span></label>
                   <input
                     type="text"
                     value={ctx.git?.repository || ''}
@@ -536,7 +536,7 @@ export default function ContextsEditor({
             <div className="space-y-3">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="sm:col-span-2">
-                  <label className={labelClass}>Skill Repository URL *</label>
+                  <label className={labelClass}>Skill Repository URL <span className="text-red-500">*</span></label>
                   <input
                     type="text"
                     value={ctx.skill?.repository || ''}
@@ -669,7 +669,7 @@ export default function ContextsEditor({
             <div className="space-y-3">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="sm:col-span-2">
-                  <label className={labelClass}>URL Source *</label>
+                  <label className={labelClass}>URL Source <span className="text-red-500">*</span></label>
                   <input
                     type="text"
                     value={ctx.url?.source || ''}

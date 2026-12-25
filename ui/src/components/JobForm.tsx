@@ -300,7 +300,7 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
             </div>
           </div>
           <div>
-            <label htmlFor="agent" className={labelClass}>
+            <label htmlFor="agent" className={`${labelClass} after:content-['_*'] after:text-red-500`}>
               Agent
             </label>
             <Select
@@ -342,7 +342,7 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
             agent={selectedAgentObj}
           />
           <div>
-            <label htmlFor="description" className={labelClass}>
+            <label htmlFor="description" className={`${labelClass} after:content-['_*'] after:text-red-500`}>
               Description
             </label>
             <textarea

@@ -316,7 +316,7 @@ export default function JobOptionsForm({ value, onChange, namespace = 'default',
   if (part === 'model') {
     return (
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        {text('model', 'Model Override', 'e.g. claude-3-5-sonnet, gemini-2.0-flash')}
+        {text('model', 'Model Override', 'Default of the agent')}
         {text('effort', 'Effort Level', 'e.g. low, medium, high')}
       </div>
     );

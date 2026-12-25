@@ -1574,21 +1574,21 @@ export default function AgentTemplateForm({
 
   const breadcrumbs = isEdit && initial
     ? [
-        { label: 'Agent Templates', to: '/templates' },
+        { label: 'Templates', to: '/templates' },
         { label: initial.namespace, isNamespace: true },
         { label: initial.name, to: `/templates/${initial.namespace}/${initial.name}` },
         { label: 'Edit' },
       ]
     : [
-        { label: 'Agent Templates', to: '/templates' },
-        { label: 'New Agent Template' },
+        { label: 'Templates', to: '/templates' },
+        { label: 'New Template' },
       ];
 
   return (
     <FormShell
       kind="agenttemplate"
       mode={mode}
-      title={isEdit && initial ? `Edit ${initial.name}` : 'New Agent Template'}
+      title={isEdit && initial ? `Edit ${initial.name}` : 'New Template'}
       subtitle={
         isEdit
           ? 'Update reusable base configuration for Agents'

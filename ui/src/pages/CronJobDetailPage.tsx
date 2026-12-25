@@ -150,7 +150,7 @@ function CronJobDetailPage() {
     return (
       <div className="text-center py-16">
         <div className="inline-block animate-spin rounded-full h-6 w-6 border-2 border-stone-200 border-t-stone-600"></div>
-        <p className="mt-3 text-sm text-stone-400">Deleting CronJob...</p>
+        <p className="mt-3 text-sm text-stone-400">Deleting Cron Job...</p>
       </div>
     );
   }
@@ -159,7 +159,7 @@ function CronJobDetailPage() {
     return (
       <ErrorState
         error={error}
-        resource="CronJob"
+        resource="Cron Job"
         notFoundDetail={`The CronJob "${name}" in namespace "${namespace}" does not exist.`}
         breadcrumbs={[{ label: 'Cron Jobs', to: '/cronjobs' }, { label: name || '' }]}
         backTo="/cronjobs"
@@ -239,7 +239,7 @@ function CronJobDetailPage() {
               <RawButton
                 queryKey={['cronjob', namespace!, name!]}
                 loadYaml={() => api.getCronJobYaml(namespace!, name!)}
-                resource="CronJob"
+                resource="Cron Job"
                 subtitle={`${namespace}/${name}`}
               />
               <EditIconButton to={`/cronjobs/${cronJob.namespace}/${cronJob.name}/edit`} />
@@ -531,7 +531,7 @@ function CronJobDetailPage() {
 
       <ConfirmDialog
         open={showDeleteDialog}
-        title="Delete CronJob"
+        title="Delete Cron Job"
         message={`Are you sure you want to delete CronJob "${name}"? This action cannot be undone.`}
         confirmLabel="Delete"
         variant="danger"

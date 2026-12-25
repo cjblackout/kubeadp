@@ -384,7 +384,7 @@ function createFixtures() {
       displayName: 'Web App',
       description: 'Web application project',
       repos: [{ name: 'web-app', url: 'https://github.com/example/web-app.git', defaultBranch: 'main' }],
-      agents: [],
+      agents: ['orch-antigravity', 'worker-opencode'],
       valid: true,
     },
   ];

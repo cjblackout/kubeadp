@@ -139,7 +139,7 @@ export default function TeamForm({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label htmlFor="name" className={labelClass}>
-                Name {!isEdit && '*'}
+                Name {!isEdit && <span className="text-red-500">*</span>}
               </label>
               {isEdit ? (
                 <>

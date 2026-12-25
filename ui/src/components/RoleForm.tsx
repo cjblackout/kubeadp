@@ -210,7 +210,7 @@ export default function RoleForm({ mode, initial, namespace: propNamespace, onSu
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label htmlFor="role-name" className={labelClass}>
-                Name {!isEdit && '*'}
+                Name {!isEdit && <span className="text-red-500">*</span>}
               </label>
               {isEdit ? (
                 <input type="text" id="role-name" value={name} readOnly disabled className={readOnlyClass} />
@@ -288,7 +288,7 @@ export default function RoleForm({ mode, initial, namespace: propNamespace, onSu
           )}
           <RulesEditor
             idPrefix="role-form-rules"
-            title={isAggregated ? 'Rules (read-only)' : 'Rules'}
+            title={isAggregated ? 'Read-Only Rules' : 'Role Rules'}
             rules={rules}
             onChange={(next) => setRules(next)}
             discoveryGroups={discovery?.groups ?? []}

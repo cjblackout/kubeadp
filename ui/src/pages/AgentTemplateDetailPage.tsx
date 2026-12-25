@@ -89,7 +89,7 @@ function AgentTemplateDetailPage() {
     return (
       <ErrorState
         error={error}
-        resource="Agent Template"
+        resource="Template"
         notFoundDetail={`The agent template "${name}" in namespace "${namespace}" does not exist.`}
         breadcrumbs={[{ label: 'Templates', to: '/templates' }, { label: name || '' }]}
         backTo="/templates"
