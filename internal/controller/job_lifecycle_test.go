@@ -130,6 +130,41 @@ func TestForkCreatesBoundJob(t *testing.T) {
 	}
 }
 
+func TestCreateReviewJob_CreatesJobObjectFirst(t *testing.T) {
+	_, scheme, objs := lifecycleFixture(t)
+	parent := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: "parent", Namespace: "default"},
+		Spec:       kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
+		Status:     kubeadpv1alpha1.JobExecutionStatus{JobID: "parent-worker-1"},
+	}
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(append(objs, parent)...).Build()
+	r := &JobReconciler{Client: cl, Scheme: scheme}
+
+	name, err := r.createReviewJob(context.Background(), parent, "REV001", "rev-model", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if name != "parent-review-rev001" {
+		t.Fatalf("unexpected review name: %q", name)
+	}
+	// Idempotent across retries.
+	if _, err := r.createReviewJob(context.Background(), parent, "REV001", "rev-model", ""); err != nil {
+		t.Fatalf("second create must be a no-op: %v", err)
+	}
+	var review kubeadpv1alpha1.Job
+	if err := cl.Get(context.Background(), types.NamespacedName{Name: name, Namespace: "default"}, &review); err != nil {
+		t.Fatalf("review Job not created: %v", err)
+	}
+	if review.Spec.FromWorktree != "parent-worker-1" ||
+		review.Spec.Model != "rev-model" ||
+		review.Spec.Plan == nil || !*review.Spec.Plan ||
+		review.Labels[kubeadpv1alpha1.LabelReviewedFrom] != "parent" ||
+		review.Spec.AgentRef == nil || review.Spec.AgentRef.Name != "a" ||
+		review.Spec.Description == nil || *review.Spec.Description == "" {
+		t.Fatalf("unexpected review Job: %+v", review)
+	}
+}
+
 func containsString(list []string, s string) bool {
 	for _, v := range list {
 		if v == s {

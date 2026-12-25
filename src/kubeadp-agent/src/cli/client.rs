@@ -3371,7 +3371,7 @@ mod tests {
         );
     }
 
-    /// Subprocess test: running agent-run against a streaming server with closed
+    /// Subprocess test: running kubeadp-cli against a streaming server with closed
     /// stdout pipe exits 0 cleanly without panicking.
     #[test]
     fn raw_to_stdout_closed_pipe_binary_exits_zero() {

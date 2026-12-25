@@ -99,16 +99,17 @@ func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeadpv1a
 		}
 	}
 
-	// A fork creates only a Job object (its own reconcile starts the worker
-	// job), so it does not need the worker; every other action talks to the
-	// worker job directly. Build the client lazily, when the first such action
-	// is executed, so a fork-only set works even if the Agent has no worker URL
-	// (e.g. the agent object in a unit test lacks a status URL).
+	// Fork and review each create only a Job object (its own reconcile starts
+	// the worker job with the object UID as idempotency key), so they do not
+	// need the worker; every other action talks to the worker job directly.
+	// Build the client lazily, when the first such action is executed, so a
+	// fork/review-only set works even if the Agent has no worker URL (e.g. the
+	// agent object in a unit test lacks a status URL).
 	jobID := job.Status.JobID
 	changed := false
 	needsWorker := false
 	for _, req := range pending {
-		if req.Type != "fork" {
+		if req.Type != "fork" && req.Type != "review" {
 			needsWorker = true
 			break
 		}
@@ -233,6 +234,18 @@ func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeadpv1a
 				job.Status.Actions[len(job.Status.Actions)-1].Error = "fork could not be created: " + err.Error()
 			} else {
 				job.Status.Actions[len(job.Status.Actions)-1].Result = "forked: " + name
+			}
+		}
+
+		if actionErr == nil && req.Type == "review" {
+			// A review creates a Job object first, just like fork: its own
+			// reconcile submits the worker job with the object UID as the
+			// idempotency key.
+			if name, err := r.createReviewJob(ctx, job, req.ID, req.Model, req.Prompt); err != nil {
+				logReconcileFailure(logger, err, "create the review job", job, logging.Action("gave-up"), logging.Hint("the review action keeps its error in the job status"))
+				job.Status.Actions[len(job.Status.Actions)-1].Error = "review could not be created: " + err.Error()
+			} else {
+				job.Status.Actions[len(job.Status.Actions)-1].Result = "review: " + name
 			}
 		}
 
@@ -458,7 +471,10 @@ func executeWorkerAction(ctx context.Context, wc *kubeadp.Client, jobID string, 
 	case "discard":
 		return "discarded", wc.Discard(ctx, jobID, req.Files)
 	case "review":
-		return "review requested", wc.Review(ctx, jobID, req.Model)
+		// A review creates a Job object first (createReviewJob); its own
+		// reconcile submits the worker job with the object UID as idempotency
+		// key, so nothing is sent to the worker here.
+		return "review requested", nil
 	case "clean":
 		return "cleaned", wc.Clean(ctx, jobID, req.Force, req.PurgeLog)
 	default:
@@ -466,21 +482,37 @@ func executeWorkerAction(ctx context.Context, wc *kubeadp.Client, jobID string, 
 	}
 }
 
-// createForkedJob creates the Job object for a fork of parent. The Job is
-// created FIRST, before any worker job: its own reconcile submits it to the
+// createForkedJob creates the Job object for a fork of parent.
+func (r *JobReconciler) createForkedJob(ctx context.Context, parent *kubeadpv1alpha1.Job, seed string) (string, error) {
+	return r.createChildJob(ctx, parent, seed, "fork", kubeadpv1alpha1.LabelForkedFrom, "", "", false)
+}
+
+// createReviewJob creates the Job object for a review of parent. The Job runs
+// read-only (plan mode); the controller passes review_of to the worker so it
+// executes the native review flow (diff instruction, read-only over the parent
+// worktree) with this Job's UID as the idempotency key.
+func (r *JobReconciler) createReviewJob(ctx context.Context, parent *kubeadpv1alpha1.Job, seed, model, prompt string) (string, error) {
+	desc := strings.TrimSpace(prompt)
+	if desc == "" {
+		desc = "Review changes from job " + parent.Name
+	}
+	return r.createChildJob(ctx, parent, seed, "review", kubeadpv1alpha1.LabelReviewedFrom, model, desc, true)
+}
+
+// createChildJob creates a Job object derived from parent's worktree. The Job
+// is created FIRST, before any worker job: its own reconcile submits it to the
 // worker as a normal start with its UID as the idempotency key, and
 // spec.fromWorktree (<parent worker job id>) makes the worker branch from the
-// parent job's worktree (BranchFromJob). seed is the fork action id, which
-// makes the fork Job name stable across a retry so the create is idempotent.
-// Returns the fork Job's name.
-func (r *JobReconciler) createForkedJob(ctx context.Context, parent *kubeadpv1alpha1.Job, seed string) (string, error) {
+// parent job's worktree. seed makes the child Job name stable across retries so
+// the create is idempotent.
+func (r *JobReconciler) createChildJob(ctx context.Context, parent *kubeadpv1alpha1.Job, seed, suffix, labelKey, model, description string, plan bool) (string, error) {
 	agentName := jobAgentName(parent)
 	if agentName == "" {
 		return "", fmt.Errorf("parent job has no agentRef")
 	}
 	sourceID := parent.Status.JobID
 	if sourceID == "" {
-		return "", fmt.Errorf("parent job has no worker job id to fork from")
+		return "", fmt.Errorf("parent job has no worker job id to %s from", suffix)
 	}
 	project := parent.Spec.Project
 	if project == "" {
@@ -491,25 +523,33 @@ func (r *JobReconciler) createForkedJob(ctx context.Context, parent *kubeadpv1al
 		}
 		project = mainProject(agent)
 	}
-	name := parent.Name + "-fork-" + strings.ToLower(seed)
+	name := parent.Name + "-" + suffix + "-" + strings.ToLower(seed)
 	if len(name) > 63 {
 		name = name[len(name)-63:]
 		name = strings.TrimLeft(name, "-.")
 	}
-	fork := &kubeadpv1alpha1.Job{
+	child := &kubeadpv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      name,
 			Namespace: parent.Namespace,
-			Labels:    map[string]string{kubeadpv1alpha1.LabelForkedFrom: parent.Name},
+			Labels:    map[string]string{labelKey: parent.Name},
 		},
 		Spec: kubeadpv1alpha1.JobSpec{
 			AgentRef:     &kubeadpv1alpha1.AgentReference{Name: agentName},
 			Project:      project,
 			Repository:   parent.Spec.Repository,
 			FromWorktree: sourceID,
+			Model:        model,
 		},
 	}
-	if err := r.Create(ctx, fork); err != nil && !apierrors.IsAlreadyExists(err) {
+	if plan {
+		p := true
+		child.Spec.Plan = &p
+	}
+	if description != "" {
+		child.Spec.Description = &description
+	}
+	if err := r.Create(ctx, child); err != nil && !apierrors.IsAlreadyExists(err) {
 		return "", err
 	}
 	return name, nil

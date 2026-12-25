@@ -174,6 +174,9 @@ func buildStartRequest(job *kubeadpv1alpha1.Job, cfg agentConfig, repository str
 		FromWorktree:   job.Spec.FromWorktree,
 		Engine:         engine,
 	}
+	if job.Labels[kubeadpv1alpha1.LabelReviewedFrom] != "" && job.Spec.FromWorktree != "" {
+		req.ReviewOf = job.Spec.FromWorktree
+	}
 	if job.Spec.FromPatch != nil && job.Spec.FromPatch.Text != "" {
 		req.FromPatchContent = job.Spec.FromPatch.Text
 	}

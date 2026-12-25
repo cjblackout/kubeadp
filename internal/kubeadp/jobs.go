@@ -92,24 +92,26 @@ func (c *JobContexts) Paths() []string {
 
 // StartRequest is the request body for POST /api/v1/jobs.
 type StartRequest struct {
-	Project          string   `json:"project"`
-	Prompt           string   `json:"prompt"`
-	IdempotencyKey   string   `json:"idempotency_key,omitempty"`
-	GitRef           string   `json:"git_ref,omitempty"`
-	Model            string   `json:"model,omitempty"`
-	Effort           string   `json:"effort,omitempty"`
-	Sandbox          bool     `json:"sandbox,omitempty"`
-	AddDirs          []string `json:"add_dirs,omitempty"`
-	Plan             bool     `json:"plan,omitempty"`
-	PrintTimeout     string   `json:"print_timeout,omitempty"`
-	Hindsight        string   `json:"hindsight,omitempty"`
-	HindsightBank    string   `json:"hindsight_bank,omitempty"`
-	HindsightQuery   string   `json:"hindsight_query,omitempty"`
-	Proxy            string   `json:"proxy,omitempty"`
-	FromWorktree     string   `json:"from_worktree,omitempty"`
-	FromPatchContent string   `json:"from_patch_content,omitempty"`
-	MaxRuntime       string   `json:"max_runtime,omitempty"`
-	Engine           string   `json:"engine,omitempty"`
+	Project        string   `json:"project"`
+	Prompt         string   `json:"prompt"`
+	IdempotencyKey string   `json:"idempotency_key,omitempty"`
+	GitRef         string   `json:"git_ref,omitempty"`
+	Model          string   `json:"model,omitempty"`
+	Effort         string   `json:"effort,omitempty"`
+	Sandbox        bool     `json:"sandbox,omitempty"`
+	AddDirs        []string `json:"add_dirs,omitempty"`
+	Plan           bool     `json:"plan,omitempty"`
+	PrintTimeout   string   `json:"print_timeout,omitempty"`
+	Hindsight      string   `json:"hindsight,omitempty"`
+	HindsightBank  string   `json:"hindsight_bank,omitempty"`
+	HindsightQuery string   `json:"hindsight_query,omitempty"`
+	Proxy          string   `json:"proxy,omitempty"`
+	FromWorktree   string   `json:"from_worktree,omitempty"`
+	// ReviewOf names a worker job id whose diff this job reviews read-only.
+	ReviewOf         string `json:"review_of,omitempty"`
+	FromPatchContent string `json:"from_patch_content,omitempty"`
+	MaxRuntime       string `json:"max_runtime,omitempty"`
+	Engine           string `json:"engine,omitempty"`
 
 	HindsightTurnSync *bool        `json:"hindsight_turn_sync,omitempty"`
 	Contexts          *JobContexts `json:"contexts,omitempty"`

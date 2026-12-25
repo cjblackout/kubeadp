@@ -179,6 +179,7 @@ type CreateAgentSessionRequest struct {
 // ServerAuthInfo describes the authentication mode of the server
 type ServerAuthInfo struct {
 	Mode string `json:"mode"`
+	User string `json:"user,omitempty"`
 }
 
 type ServerInfo struct {

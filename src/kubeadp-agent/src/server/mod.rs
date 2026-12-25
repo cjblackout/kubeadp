@@ -427,6 +427,9 @@ struct StartRequest {
     prompt: String,
     #[serde(default)]
     idempotency_key: Option<String>,
+    /// Worker job id whose diff this start request reviews read-only.
+    #[serde(default)]
+    review_of: Option<String>,
     #[serde(default)]
     git_ref: Option<String>,
     #[serde(default)]
@@ -852,6 +855,35 @@ async fn start_job(
         Err(err) => return crate::engine::errors::to_response(&err),
     };
     let _ = resolved_engine;
+    // Review jobs created by the operator carry `review_of`: delegate to the
+    // native read-only review command with the Job UID as idempotency key so
+    // the diff instruction and plan-mode read-only contract stay intact.
+    if let Some(target_job_id) = req
+        .review_of
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string)
+    {
+        let review_args = ReviewArgs {
+            job_id: target_job_id,
+            reviewer_model: req.model.clone(),
+        };
+        let idempotency_key = req.idempotency_key.clone();
+        let config = Arc::clone(&config);
+        let output = run_blocking(move || {
+            commands::review::run_with_idempotency(
+                &config,
+                &review_args,
+                idempotency_key.as_deref(),
+            )
+        })
+        .await;
+        return match output {
+            Ok(output) => Json(output).into_response(),
+            Err(err) => error_to_response(err),
+        };
+    }
     // Materialize --from-patch content before running (the core applies the
     // patch file path, not content); delete it when run returns, success or
     // error.
