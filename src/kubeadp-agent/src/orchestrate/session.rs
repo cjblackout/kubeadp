@@ -3954,16 +3954,18 @@ exit 0\n"
         })
     }
 
-    #[test]
-    fn test_remote_control_switch_off_while_idle_keeps_the_same_process() {
+    /// Switches remote control off in a running session. Claude Code has no
+    /// command for it, so its process is restarted. Returns what the engine
+    /// reported about its turn when it was ended.
+    fn turn_status_when_switched_off(name: &str, initial_status: &str, end_turn: bool) -> String {
         let it = start_rc_iteration(
-            "rc-idle",
+            name,
             "claude-code",
             |root| {
                 claude_rc_fake_script(
-                    &root.join("transcripts").join("sid-rc-idle.jsonl"),
-                    "idle",
-                    false,
+                    &root.join("transcripts").join(format!("sid-{name}.jsonl")),
+                    initial_status,
+                    end_turn,
                 )
             },
             Some(true),
@@ -3971,144 +3973,51 @@ exit 0\n"
             Some("0.5"),
             Some("10"),
         );
+        poll_for("remote control On", Duration::from_secs(20), || {
+            it.shared
+                .lock()
+                .unwrap()
+                .sessions
+                .get(name)
+                .and_then(|s| s.remote_control.as_ref())
+                .is_some_and(|rc| rc.state == "On")
+        });
+        it.config_slot
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remote_control = Some(false);
+        it.rc_switch.store(true, Ordering::SeqCst);
+        // The iteration ends with the engine process; the session loop then
+        // starts the next one, which resumes the conversation.
+        poll_for("end of the engine process", Duration::from_secs(20), || {
+            it.thread.as_ref().is_some_and(|t| t.is_finished())
+        });
+        let reports = it._dir.path().join("home/.claude/sessions");
+        let report = std::fs::read_dir(reports)
+            .unwrap()
+            .flatten()
+            .find(|e| e.path().extension().is_some_and(|x| x == "json"))
+            .expect("the engine reported its state");
+        let report: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(report.path()).unwrap()).unwrap();
+        report["status"].as_str().unwrap_or_default().to_string()
+    }
 
-        // The engine reports its remote control.
-        poll_for(
-            "remote control On",
-            std::time::Duration::from_secs(20),
-            || {
-                it.shared
-                    .lock()
-                    .unwrap()
-                    .sessions
-                    .get("rc-idle")
-                    .and_then(|s| s.remote_control.as_ref())
-                    .map(|rc| rc.state == "On")
-                    .unwrap_or(false)
-            },
+    #[test]
+    fn test_remote_control_switch_off_restarts_an_idle_engine() {
+        assert_eq!(
+            turn_status_when_switched_off("rc-idle", "idle", false),
+            "idle"
         );
-        let (pid_before, restart_before) = {
-            let st = it.shared.lock().unwrap();
-            let s = st.sessions.get("rc-idle").unwrap();
-            (s.pid, s.restart_count)
-        };
-
-        // Switch the remote control off while the session runs.
-        {
-            let mut cfg = it.config_slot.lock().unwrap_or_else(|e| e.into_inner());
-            cfg.remote_control = Some(false);
-        }
-        it.rc_switch
-            .store(true, std::sync::atomic::Ordering::SeqCst);
-
-        poll_for(
-            "remote control Off",
-            std::time::Duration::from_secs(20),
-            || {
-                it.shared
-                    .lock()
-                    .unwrap()
-                    .sessions
-                    .get("rc-idle")
-                    .and_then(|s| s.remote_control.as_ref())
-                    .map(|rc| rc.state == "Off")
-                    .unwrap_or(false)
-            },
-        );
-        // The engine process is still running: the switch must not have
-        // restarted it.
-        {
-            let st = it.shared.lock().unwrap();
-            let s = st.sessions.get("rc-idle").unwrap();
-            assert_eq!(
-                s.pid, pid_before,
-                "switching the remote control must not restart the engine process"
-            );
-            assert_eq!(
-                s.restart_count, restart_before,
-                "no restart may have happened"
-            );
-            assert_eq!(s.remote_control.as_ref().unwrap().state, "Off");
-        }
-        it.shutdown.store(true, std::sync::atomic::Ordering::SeqCst);
-        it.finish();
     }
 
     #[test]
     fn test_remote_control_switch_waits_for_the_end_of_the_turn_when_busy() {
-        let it = start_rc_iteration(
-            "rc-busy",
-            "claude-code",
-            |root| {
-                claude_rc_fake_script(
-                    &root.join("transcripts").join("sid-rc-busy.jsonl"),
-                    "busy",
-                    true,
-                )
-            },
-            Some(true),
-            Some("rc-name".to_string()),
-            Some("0.2"),
-            Some("10"),
+        assert_eq!(
+            turn_status_when_switched_off("rc-busy", "busy", true),
+            "idle",
+            "the engine must not be ended in the middle of its turn"
         );
-
-        // The engine reports its remote control while it is still producing
-        // output (a busy turn).
-        poll_for(
-            "remote control On",
-            std::time::Duration::from_secs(20),
-            || {
-                it.shared
-                    .lock()
-                    .unwrap()
-                    .sessions
-                    .get("rc-busy")
-                    .and_then(|s| s.remote_control.as_ref())
-                    .map(|rc| rc.state == "On")
-                    .unwrap_or(false)
-            },
-        );
-        let (pid_before, restart_before) = {
-            let st = it.shared.lock().unwrap();
-            let s = st.sessions.get("rc-busy").unwrap();
-            (s.pid, s.restart_count)
-        };
-
-        {
-            let mut cfg = it.config_slot.lock().unwrap_or_else(|e| e.into_inner());
-            cfg.remote_control = Some(false);
-        }
-        it.rc_switch
-            .store(true, std::sync::atomic::Ordering::SeqCst);
-
-        poll_for(
-            "remote control Off",
-            std::time::Duration::from_secs(20),
-            || {
-                it.shared
-                    .lock()
-                    .unwrap()
-                    .sessions
-                    .get("rc-busy")
-                    .and_then(|s| s.remote_control.as_ref())
-                    .map(|rc| rc.state == "Off")
-                    .unwrap_or(false)
-            },
-        );
-        // The engine process is still running: a busy switch must wait for
-        // the end of the turn, not restart.
-        {
-            let st = it.shared.lock().unwrap();
-            let s = st.sessions.get("rc-busy").unwrap();
-            assert_eq!(
-                s.pid, pid_before,
-                "a busy switch must wait for the end of the turn, not restart"
-            );
-            assert_eq!(s.restart_count, restart_before);
-            assert_eq!(s.remote_control.as_ref().unwrap().state, "Off");
-        }
-        it.shutdown.store(true, std::sync::atomic::Ordering::SeqCst);
-        it.finish();
     }
 
     #[test]
