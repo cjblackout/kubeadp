@@ -200,6 +200,10 @@ spec: {teamRef: {name: a}, projectRef: {name: b}}
 " "a template belongs to a team or to a project, not to both"
 }
 
+_share_ready() {
+  [[ "$(kctl -n "$STRESS_NS" get agentsessions.kubeadp.io "$1" -o jsonpath='{.status.conditions[?(@.type=="ShareReady")].status}' 2>/dev/null)" == "True" ]]
+}
+
 _check_share_secret() {
   kctl -n "$STRESS_NS" get secret stress-share-a-share >/dev/null 2>&1
 }
@@ -247,6 +251,9 @@ EOF
       fail_case "session share secret annotations" "name=$ann_name ns=$ann_ns" "expected stress-share-a/$STRESS_NS"
       return 1
     }
+    # The link is active once the session runs.
+    poll_until 120 2 "share link active" _share_ready stress-share-a || return 1
+    poll_until 120 2 "share link active" _share_ready stress-share-b || return 1
     assert_condition_live agentsessions.kubeadp.io stress-share-a "$STRESS_NS" ShareReady True || return 1
 
     tok_a="$(kctl -n "$STRESS_NS" get secret stress-share-a-share -o jsonpath='{.data.token}' | base64 -d)"
@@ -630,7 +637,7 @@ case_agents_14_rest_patch_changes_only_named_fields() {
 }
 
 case_agents_15_update_waits_for_running_jobs() {
-  local agent="stress-update-wait" job="stress-update-wait-job" next="stress-update-wait-next" dep before ann
+  local agent="stress-update-wait" job="stress-update-wait-job" next="stress-update-wait-next" dep before
   dep="${agent}-server"
   cleanup_init
   trap cleanup_run RETURN
@@ -656,16 +663,7 @@ case_agents_15_update_waits_for_running_jobs() {
 
   rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/agents/${agent}/update-now" '{}'
   assert_eq "200" "$REST_STATUS" "update now" || return 1
-  _update_now_recorded() {
-    [[ -n "$(kctl -n "$STRESS_NS" get agents.kubeadp.io "$agent" -o jsonpath='{.metadata.annotations.kubeadp\.io/update-now}' 2>/dev/null || true)" ]]
-  }
-  # The handler writes the request annotation before the 200 response; the
-  # controller removes it only when it consumes it.
-  ann="$(kctl -n "$STRESS_NS" get agents.kubeadp.io "$agent" -o jsonpath='{.metadata.annotations.kubeadp\.io/update-now}' 2>/dev/null || true)"
-  if [[ -z "$ann" ]]; then
-    poll_until 10 1 "the update-now request is recorded on the Agent" _update_now_recorded || return 1
-  fi
-  assert_ne "" "$ann" "the update-now request is recorded on the Agent" || return 1
+  # The controller removes the request when it carries it out, which can be before the next read.
   cover_surface kubeadp_io_key "kubeadp.io/update-now"
   poll_until 60 2 "update applied" _agent_update_pending "$agent" False || return 1
   assert_eq "1" \
