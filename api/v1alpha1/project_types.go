@@ -66,9 +66,9 @@ type ProjectSpec struct {
 	// +optional
 	Plugins []PluginSpec `json:"plugins,omitempty"`
 
-	// Credentials attach Secrets of the namespace (as environment variables or files) to every
-	// attached Agent, before the Agent's own credentials. A credential's env name is passed on to the
-	// job sandbox, like an Agent credential. The Secret can be one of ExternalSecrets below.
+	// Credentials attach Secrets of the namespace to every run (Job or AgentSession)
+	// of this Project over the daemon's private per-run directory. They are not
+	// mounted into attached Agent pods. The Secret can be one of ExternalSecrets below.
 	// +optional
 	Credentials []Credential `json:"credentials,omitempty"`
 
@@ -127,15 +127,13 @@ type SessionHindsight struct {
 	// +kubebuilder:validation:MaxLength=64
 	Tag string `json:"tag,omitempty"`
 
-	// AutoRecall specifies whether Hindsight context should automatically be recalled at session start.
-	// +optional
-	AutoRecall *bool `json:"autoRecall,omitempty"`
-
 	// AutoRetain specifies whether Hindsight memory should automatically retain learnings at session end.
 	// +optional
 	AutoRetain *bool `json:"autoRetain,omitempty"`
 
-	// TurnSync specifies whether per-turn Hindsight recall/retain is enabled (off by default).
+	// TurnSync specifies whether per-turn Hindsight retain is enabled.
+	// It defaults on once memory (Enabled) is switched on; an explicit false
+	// turns it off. Sessions never recall Hindsight context by themselves.
 	// +optional
 	TurnSync *bool `json:"turnSync,omitempty"`
 }

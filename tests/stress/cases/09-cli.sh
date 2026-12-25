@@ -112,11 +112,11 @@ case_cli_03_help_wording() {
     return 1
   fi
 
-  # The shared global --remote flag must say it talks to the kubeadp worker.
-  grep -q 'kubeadp worker' <<<"$all_help" || {
-    fail_case "help mentions 'kubeadp worker'" "missing" "grep 'kubeadp worker' <<<'kubeadp-cli ... --help'"
+  # Legacy --remote flag must not appear in server-only kubeadp-cli help.
+  if grep -q -- '--remote' <<<"$all_help"; then
+    fail_case "no '--remote' in help" "--remote found" "grep -- '--remote' <<<'kubeadp-cli ... --help'"
     return 1
-  }
+  fi
 }
 
 # Deletion confirmation: a deletion command without a terminal (piped stdin)
@@ -194,5 +194,253 @@ case_cli_04_deletion_confirmation() {
     return 1
   fi
   expect_gone "answered yes" || return 1
+  return 0
+}
+
+# Server-only CLI role matrix: verify admin, editor, viewer, and none roles
+# against real server endpoints, and verify 403 errors name the missing right.
+# admin and editor start, stop, and delete a real job; viewer reads logs and
+# is refused on mutating verbs; none is refused on all verbs.
+case_cli_05_server_only_roles() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then
+    return 0
+  fi
+  command -v "$KUBEADP_CLI_BIN" >/dev/null 2>&1 || {
+    fail_case "kubeadp-cli available" "not found ($KUBEADP_CLI_BIN)" "fetch_cli in run.sh"
+    return 1
+  }
+  local srv="http://${STRESS_SERVER_SVC}.${STRESS_OPERATOR_NS}.svc:${STRESS_SERVER_PORT}"
+  local role out rc
+  local viewer_job=""
+  cleanup_init
+  trap cleanup_run RETURN
+
+  for role in admin editor viewer none; do
+    local tok="${ROLE_TOKENS[$role]:-}"
+    # Read verbs: admin/editor/viewer succeed, none is refused with missing right.
+    out=$(KUBEADP_SERVER="$srv" KUBEADP_TOKEN="$tok" "$KUBEADP_CLI_BIN" job list -n "$STRESS_NS" -o name 2>&1); rc=$?
+    if [[ "$role" == "none" ]]; then
+      if [[ "$rc" -eq 0 ]]; then
+        fail_case "none refused on job list" "exit 0" "$KUBEADP_CLI_BIN job list"
+        return 1
+      fi
+      grep -qiE 'forbidden|missing permission' <<<"$out" || {
+        fail_case "403 names missing right" "$out" "$KUBEADP_CLI_BIN job list (role=none)"
+        return 1
+      }
+    else
+      if [[ "$rc" -ne 0 ]]; then
+        fail_case "$role allowed on job list" "rc=$rc: $out" "$KUBEADP_CLI_BIN job list"
+        return 1
+      fi
+    fi
+
+    # Agent info/models/projects/quota checks.
+    local agent_cmd
+    for agent_cmd in "agent quota stress-worker" "agent models stress-worker" "agent info stress-worker" "agent projects stress-worker"; do
+      # shellcheck disable=SC2086
+      out=$(KUBEADP_SERVER="$srv" KUBEADP_TOKEN="$tok" "$KUBEADP_CLI_BIN" $agent_cmd -n "$STRESS_NS" 2>&1); rc=$?
+      if [[ "$role" == "none" ]]; then
+        if [[ "$rc" -eq 0 ]]; then
+          fail_case "none refused on $agent_cmd" "exit 0" "$KUBEADP_CLI_BIN $agent_cmd"
+          return 1
+        fi
+        grep -qiE 'forbidden|missing permission' <<<"$out" || {
+          fail_case "403 names missing right" "$out" "$KUBEADP_CLI_BIN $agent_cmd (role=none)"
+          return 1
+        }
+      fi
+    done
+
+    # Mutating lifecycle: admin and editor start, stop, and delete a real job.
+    if [[ "$role" == "admin" || "$role" == "editor" ]]; then
+      out=$(KUBEADP_SERVER="$srv" KUBEADP_TOKEN="$tok" "$KUBEADP_CLI_BIN" --agent stress-worker job start stress-worker "echo role-$role" -n "$STRESS_NS" -o json 2>&1); rc=$?
+      if [[ "$rc" -ne 0 ]]; then
+        fail_case "$role allowed on job start" "rc=$rc: $out" "$KUBEADP_CLI_BIN job start"
+        return 1
+      fi
+      local jname
+      jname=$(jq -r '.name // .metadata.name // empty' <<<"$out")
+      [[ -n "$jname" ]] || {
+        fail_case "$role job start returned name" "$out" "$KUBEADP_CLI_BIN job start -o json"
+        return 1
+      }
+      cleanup_k8s jobs.kubeadp.io "$jname" "$STRESS_NS"
+      if [[ -z "$viewer_job" ]]; then
+        viewer_job="$jname"
+      fi
+
+      out=$(KUBEADP_SERVER="$srv" KUBEADP_TOKEN="$tok" "$KUBEADP_CLI_BIN" job stop "$jname" -n "$STRESS_NS" 2>&1); rc=$?
+      if [[ "$rc" -ne 0 ]]; then
+        fail_case "$role allowed on job stop" "rc=$rc: $out" "$KUBEADP_CLI_BIN job stop $jname"
+        return 1
+      fi
+
+      # Leave the first admin job until viewer finishes reading its logs.
+      if [[ "$jname" != "$viewer_job" || "$role" == "editor" ]]; then
+        out=$(KUBEADP_SERVER="$srv" KUBEADP_TOKEN="$tok" "$KUBEADP_CLI_BIN" job delete "$jname" -n "$STRESS_NS" -y 2>&1); rc=$?
+        if [[ "$rc" -ne 0 ]]; then
+          fail_case "$role allowed on job delete" "rc=$rc: $out" "$KUBEADP_CLI_BIN job delete $jname"
+          return 1
+        fi
+      fi
+    elif [[ "$role" == "viewer" ]]; then
+      # viewer can read logs, and is refused on start, stop, and delete.
+      if [[ -n "$viewer_job" ]]; then
+        out=$(KUBEADP_SERVER="$srv" KUBEADP_TOKEN="$tok" "$KUBEADP_CLI_BIN" job logs "$viewer_job" -n "$STRESS_NS" 2>&1); rc=$?
+        if [[ "$rc" -ne 0 ]]; then
+          fail_case "viewer allowed on job logs" "rc=$rc: $out" "$KUBEADP_CLI_BIN job logs $viewer_job"
+          return 1
+        fi
+        out=$(KUBEADP_SERVER="$srv" KUBEADP_TOKEN="$tok" "$KUBEADP_CLI_BIN" job stop "$viewer_job" -n "$STRESS_NS" 2>&1); rc=$?
+        if [[ "$rc" -eq 0 ]]; then
+          fail_case "viewer refused on job stop" "exit 0" "$KUBEADP_CLI_BIN job stop $viewer_job"
+          return 1
+        fi
+        grep -qiE 'forbidden|missing permission' <<<"$out" || {
+          fail_case "403 names missing right" "$out" "$KUBEADP_CLI_BIN job stop (role=viewer)"
+          return 1
+        }
+        out=$(KUBEADP_SERVER="$srv" KUBEADP_TOKEN="$tok" "$KUBEADP_CLI_BIN" job delete "$viewer_job" -n "$STRESS_NS" -y 2>&1); rc=$?
+        if [[ "$rc" -eq 0 ]]; then
+          fail_case "viewer refused on job delete" "exit 0" "$KUBEADP_CLI_BIN job delete $viewer_job"
+          return 1
+        fi
+        grep -qiE 'forbidden|missing permission' <<<"$out" || {
+          fail_case "403 names missing right" "$out" "$KUBEADP_CLI_BIN job delete (role=viewer)"
+          return 1
+        }
+      fi
+      out=$(KUBEADP_SERVER="$srv" KUBEADP_TOKEN="$tok" "$KUBEADP_CLI_BIN" --agent stress-worker job start stress-worker "should be refused" -n "$STRESS_NS" 2>&1); rc=$?
+      if [[ "$rc" -eq 0 ]]; then
+        fail_case "viewer refused on job start" "exit 0" "$KUBEADP_CLI_BIN job start"
+        return 1
+      fi
+      grep -qiE 'forbidden|missing permission' <<<"$out" || {
+        fail_case "403 names missing right" "$out" "$KUBEADP_CLI_BIN job start (role=viewer)"
+        return 1
+      }
+    else
+      # none is refused on start, stop, delete, and logs.
+      out=$(KUBEADP_SERVER="$srv" KUBEADP_TOKEN="$tok" "$KUBEADP_CLI_BIN" --agent stress-worker job start stress-worker "should be refused" -n "$STRESS_NS" 2>&1); rc=$?
+      if [[ "$rc" -eq 0 ]]; then
+        fail_case "none refused on job start" "exit 0" "$KUBEADP_CLI_BIN job start"
+        return 1
+      fi
+      grep -qiE 'forbidden|missing permission' <<<"$out" || {
+        fail_case "403 names missing right" "$out" "$KUBEADP_CLI_BIN job start (role=none)"
+        return 1
+      }
+      if [[ -n "$viewer_job" ]]; then
+        out=$(KUBEADP_SERVER="$srv" KUBEADP_TOKEN="$tok" "$KUBEADP_CLI_BIN" job logs "$viewer_job" -n "$STRESS_NS" 2>&1); rc=$?
+        if [[ "$rc" -eq 0 ]]; then
+          fail_case "none refused on job logs" "exit 0" "$KUBEADP_CLI_BIN job logs $viewer_job"
+          return 1
+        fi
+        grep -qiE 'forbidden|missing permission' <<<"$out" || {
+          fail_case "403 names missing right" "$out" "$KUBEADP_CLI_BIN job logs (role=none)"
+          return 1
+        }
+      fi
+    fi
+  done
+
+  if [[ -n "$viewer_job" ]]; then
+    KUBEADP_SERVER="$srv" KUBEADP_TOKEN="${ROLE_TOKENS[admin]}" "$KUBEADP_CLI_BIN" job delete "$viewer_job" -n "$STRESS_NS" -y >/dev/null 2>&1 || true
+  fi
+  return 0
+}
+
+# Verify exactly one Job object and one worker job per start even when the
+# controller pod is killed DURING a burst of 5 concurrent starts. Counts jobs
+# both in Kubernetes and directly on the worker daemon.
+case_cli_06_single_job_under_controller_restart() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then
+    return 0
+  fi
+  command -v "$KUBEADP_CLI_BIN" >/dev/null 2>&1 || {
+    fail_case "kubeadp-cli available" "not found ($KUBEADP_CLI_BIN)" "fetch_cli in run.sh"
+    return 1
+  }
+  local srv="http://${STRESS_SERVER_SVC}.${STRESS_OPERATOR_NS}.svc:${STRESS_SERVER_PORT}"
+  local marker="stress-single-start-$$"
+  local out_dir
+  out_dir=$(mktemp -d)
+  cleanup_init
+  trap 'rm -rf "$out_dir"; cleanup_run' RETURN
+
+  # Snapshot worker job IDs before the burst.
+  local worker_pod before_ids after_ids
+  worker_pod=$(kctl -n "$STRESS_NS" get pods -l kubeadp.io/agent=stress-worker -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)
+  [[ -n "$worker_pod" ]] || {
+    fail_case "stress-worker pod" "empty" "get pod"
+    return 1
+  }
+  worker_job_ids() {
+    kctl -n "$STRESS_NS" exec "$worker_pod" -c kubeadp-agent -- bash -c \
+      'curl -fsS -H "Authorization: Bearer $(cat /etc/kubeadp-agent/api-token 2>/dev/null || echo "$KUBEADP_API_TOKEN")" http://127.0.0.1:4096/api/v1/jobs' 2>/dev/null |
+      jq -r '(.data.jobs // .jobs // [])[] | .id // .job_id // empty' | sort -u
+  }
+  before_ids=$(worker_job_ids || true)
+
+  # Launch 5 job starts in the background and kill the controller pod mid-burst.
+  local i pids=()
+  for i in 1 2 3 4 5; do
+    (
+      KUBEADP_SERVER="$srv" KUBEADP_TOKEN="${ROLE_TOKENS[admin]}" \
+        "$KUBEADP_CLI_BIN" --agent stress-worker job start stress-worker "echo ${marker}-${i}" -n "$STRESS_NS" -o json \
+        >"$out_dir/job-${i}.json" 2>"$out_dir/job-${i}.err"
+    ) &
+    pids+=("$!")
+    if [[ "$i" -eq 2 ]]; then
+      kctl -n "$STRESS_OPERATOR_NS" delete pod -l app.kubernetes.io/component=controller --grace-period=0 --force >/dev/null 2>&1 || \
+        kctl -n "$STRESS_OPERATOR_NS" delete pod -l control-plane=controller-manager --grace-period=0 --force >/dev/null 2>&1 || true
+    fi
+  done
+
+  local job_names=()
+  for i in "${!pids[@]}"; do
+    wait "${pids[$i]}" || {
+      fail_case "job start $((i+1)) exit 0" "$(cat "$out_dir/job-$((i+1)).err")" "kubeadp-cli job start"
+      return 1
+    }
+    local jname
+    jname=$(jq -r '.name // .metadata.name // empty' "$out_dir/job-$((i+1)).json")
+    [[ -n "$jname" ]] || {
+      fail_case "created job name returned for #$((i+1))" "$(cat "$out_dir/job-$((i+1)).json")" "kubeadp-cli job start -o json"
+      return 1
+    }
+    job_names+=("$jname")
+    cleanup_k8s jobs.kubeadp.io "$jname" "$STRESS_NS"
+  done
+
+  # Wait for controller to come back and assign status.jobId to all 5 Jobs.
+  kctl -n "$STRESS_OPERATOR_NS" rollout status deployment/kubeadp-controller --timeout=120s >/dev/null 2>&1 || true
+  local jname worker_ids=()
+  for jname in "${job_names[@]}"; do
+    wait_until 90 2 "job $jname gets status.jobId" \
+      bash -c "test -n \"\$(kctl -n '$STRESS_NS' get jobs.kubeadp.io '$jname' -o jsonpath='{.status.jobId}' 2>/dev/null)\"" || return 1
+    local wid
+    wid=$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "$jname" -o jsonpath='{.status.jobId}')
+    worker_ids+=("$wid")
+  done
+
+  # Verify exactly 5 unique Job objects and 5 unique worker job IDs.
+  local uniq_k8s uniq_wid
+  uniq_k8s=$(printf '%s\n' "${job_names[@]}" | sort -u | wc -l | tr -d ' ')
+  uniq_wid=$(printf '%s\n' "${worker_ids[@]}" | sort -u | wc -l | tr -d ' ')
+  if [[ "$uniq_k8s" != "5" || "$uniq_wid" != "5" ]]; then
+    fail_case "5 unique Job objects and 5 unique worker IDs" "k8s=$uniq_k8s wid=$uniq_wid" "burst start with controller kill"
+    return 1
+  fi
+
+  # Count newly created jobs directly on the worker daemon.
+  after_ids=$(worker_job_ids || true)
+  local new_worker_jobs
+  new_worker_jobs=$(comm -13 <(printf '%s\n' "$before_ids" | sed '/^$/d') <(printf '%s\n' "$after_ids" | sed '/^$/d') | wc -l | tr -d ' ')
+  if [[ "$new_worker_jobs" != "5" ]]; then
+    fail_case "exactly 5 new worker jobs on worker daemon" "got $new_worker_jobs" "worker /api/v1/jobs"
+    return 1
+  fi
   return 0
 }

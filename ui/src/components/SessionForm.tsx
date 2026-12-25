@@ -109,9 +109,10 @@ export default function SessionForm({
   // Hindsight
   const [hindsightEnabled, setHindsightEnabled] = useState<TriValue>(boolToTri(storedHindsight.enabled));
   const [hindsightTag, setHindsightTag] = useState(storedHindsight.tag ?? '');
-  const [hindsightAutoRecall, setHindsightAutoRecall] = useState<TriValue>(boolToTri(storedHindsight.autoRecall));
   const [hindsightAutoRetain, setHindsightAutoRetain] = useState<TriValue>(boolToTri(storedHindsight.autoRetain));
-  const [hindsightTurnSync, setHindsightTurnSync] = useState<TriValue>(boolToTri(storedHindsight.turnSync));
+  const [hindsightTurnSync, setHindsightTurnSync] = useState<TriValue>(
+    storedHindsight.turnSync != null ? boolToTri(storedHindsight.turnSync) : '',
+  );
 
   // Lifecycle & Health
   const [readinessPollSecs, setReadinessPollSecs] = useState(
@@ -223,10 +224,10 @@ export default function SessionForm({
   const fieldErrors = useMemo(() => {
     const errs: Record<string, string> = {};
     if (!fixedAgent && !targetAgent.trim()) {
-      errs.agent = 'Orchestrator agent is required.';
+      errs.agent = 'An agent that hosts sessions is required.';
     }
     if (!isOrchestrator) {
-      errs.agent = 'Sessions can only be created on orchestrator agents.';
+      errs.agent = 'Sessions can only be created on agents that host sessions.';
     }
     if (!isEdit) {
       if (!displayName.trim()) {
@@ -256,7 +257,6 @@ export default function SessionForm({
     const hasHindsight =
       triToBool(hindsightEnabled) !== undefined ||
       hindsightTag.trim() ||
-      triToBool(hindsightAutoRecall) !== undefined ||
       triToBool(hindsightAutoRetain) !== undefined ||
       triToBool(hindsightTurnSync) !== undefined;
     return {
@@ -293,7 +293,6 @@ export default function SessionForm({
             ...storedHindsight,
             enabled: triToBool(hindsightEnabled),
             tag: text(hindsightTag),
-            autoRecall: triToBool(hindsightAutoRecall),
             autoRetain: triToBool(hindsightAutoRetain),
             turnSync: triToBool(hindsightTurnSync),
           }
@@ -385,7 +384,7 @@ export default function SessionForm({
     {
       id: 'section-session',
       title: 'Session',
-      description: 'Target orchestrator agent, session name, engine, and sandbox containment.',
+      description: 'Target agent, session name, engine, and sandbox containment.',
       hasError: showValidation && (!!fieldErrors.name || !!fieldErrors.agent),
       render: () => (
         <div className="space-y-4">
@@ -394,7 +393,7 @@ export default function SessionForm({
               role="alert"
               className="rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/20 px-3 py-2 text-xs text-amber-800 dark:text-amber-200"
             >
-              Sessions are only supported on orchestrator agents.
+              Sessions are only supported on agents that host sessions.
             </div>
           )}
 
@@ -402,7 +401,7 @@ export default function SessionForm({
             {!fixedAgent && (
               <div>
                 <label htmlFor="session-agent" className={labelClass}>
-                  Orchestrator Agent <span className="text-red-500">*</span>
+                  Host Agent <span className="text-red-500">*</span>
                 </label>
                 {isEdit ? (
                   <div>
@@ -429,8 +428,8 @@ export default function SessionForm({
                       markDirty();
                     }}
                     options={orchestratorOptions}
-                    placeholder="Select orchestrator agent..."
-                    emptyHint={`No orchestrator agents in ${effectiveNamespace}. Create one first.`}
+                    placeholder="Select agent..."
+                    emptyHint={`No agents that host sessions in ${effectiveNamespace}. Create one first.`}
                     required
                   />
                 )}
@@ -530,7 +529,7 @@ export default function SessionForm({
                 className={inputClass}
               />
               <p className="mt-1 text-xs text-stone-400">
-                Sessions always run the engine configured on their orchestrator agent.
+                Sessions always run the engine configured on their agent.
               </p>
             </div>
 
@@ -785,16 +784,6 @@ export default function SessionForm({
               hint="Overrides the inherited hindsight setting for this session."
             />
             <TriSelect
-              id="session-hindsight-autorecall"
-              value={hindsightAutoRecall}
-              onChange={(v) => {
-                setHindsightAutoRecall(v);
-                markDirty();
-              }}
-              label="Auto Recall"
-              hint="Recall related memories into the prompt automatically."
-            />
-            <TriSelect
               id="session-hindsight-autoretain"
               value={hindsightAutoRetain}
               onChange={(v) => {
@@ -811,8 +800,9 @@ export default function SessionForm({
                 setHindsightTurnSync(v);
                 markDirty();
               }}
-              label="Sync Each Turn"
-              hint="Flush the memory bank after every conversation turn."
+              label="Save After Every Turn"
+              hint="On by default when the project has memory."
+              effectiveDefault="On"
             />
           </div>
         </div>
@@ -821,7 +811,7 @@ export default function SessionForm({
     {
       id: 'section-lifecycle',
       title: 'Lifecycle and Health',
-      description: 'Supervisor polling, timeouts, restart thresholds, and suspension.',
+      description: 'Polling, timeouts, restart thresholds, and suspension.',
       render: () => (
         <div className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -960,14 +950,14 @@ export default function SessionForm({
       title={isEdit ? `Edit Session: ${initial?.name ?? ''}` : 'New Session'}
       subtitle={
         fixedAgent
-          ? `Create an interactive session on orchestrator agent ${fixedAgent}.`
-          : 'Create an interactive session on an orchestrator agent.'
+          ? `Create an interactive session on agent ${fixedAgent}, which hosts sessions.`
+          : 'Create an interactive session on an agent that hosts sessions.'
       }
       breadcrumbs={breadcrumbs}
       sections={sections}
       onSubmit={handleSubmit}
       onCancel={onCancel}
-      submitLabel={isEdit ? 'Save Changes' : 'Create Session'}
+      submitLabel={isEdit ? 'Save Changes' : 'Create'}
       isSubmitting={isSubmitting}
       submitDisabled={!isOrchestrator}
       isDirty={isEdit ? changes.length > 0 : isDirty}

@@ -30,7 +30,7 @@ describe('CronJobCreatePage', () => {
   it('shows inline validation when submitting with missing required fields', () => {
     renderWithProviders(<CronJobCreatePage />, { initialEntries: ['/cronjobs/create'] });
 
-    const submitButton = screen.getByRole('button', { name: 'Create CronJob' });
+    const submitButton = screen.getByRole('button', { name: 'Create' });
     fireEvent.click(submitButton);
 
     expect(screen.getAllByText(/Select an Agent/i).length).toBeGreaterThan(0);
@@ -53,7 +53,7 @@ describe('CronJobCreatePage', () => {
     const cancelButton = screen.getByRole('button', { name: 'Cancel' });
     expect(cancelButton).toBeInTheDocument();
 
-    const submitButton = screen.getByRole('button', { name: 'Create CronJob' });
+    const submitButton = screen.getByRole('button', { name: 'Create' });
     expect(submitButton).toBeInTheDocument();
   });
 });

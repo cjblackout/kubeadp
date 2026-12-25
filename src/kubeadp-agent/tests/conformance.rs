@@ -2503,18 +2503,18 @@ const WORKER_ROUTE_CASES: &[(&str, &str, &str, &str)] = &[
         "/api/v1/sessions/sess56/log",
         "tests/orchestrate/run-tests.sh",
     ),
-    ("POST", "/api/v1/auth", "/auth\"", "src/cli/client.rs"),
+    ("POST", "/api/v1/auth", "/auth\"", "tests/cli/worker-cli.sh"),
     (
         "POST",
         "/api/v1/auth/cancel",
         "/auth/cancel",
-        "src/cli/client.rs",
+        "tests/cli/worker-cli.sh",
     ),
     (
         "POST",
         "/api/v1/auth/code",
         "/auth/code",
-        "src/cli/client.rs",
+        "../../internal/kubeadp/auth.go",
     ),
     (
         "GET",
@@ -2551,7 +2551,7 @@ const WORKER_ROUTE_CASES: &[(&str, &str, &str, &str)] = &[
         "POST",
         "/api/v1/jobs/repair",
         "/jobs/repair",
-        "src/cli/client.rs",
+        "tests/cli/worker-cli.sh",
     ),
     (
         "POST",
@@ -2605,6 +2605,18 @@ const WORKER_ROUTE_CASES: &[(&str, &str, &str, &str)] = &[
         "PUT",
         "/api/v1/jobs/{job_id}/access-token",
         "job_access_token_put",
+        "src/server/mod.rs",
+    ),
+    (
+        "DELETE",
+        "/api/v1/jobs/{job_id}/credentials",
+        "job_run_creds_delete",
+        "src/server/mod.rs",
+    ),
+    (
+        "PUT",
+        "/api/v1/jobs/{job_id}/credentials",
+        "job_run_creds_put",
         "src/server/mod.rs",
     ),
     (
@@ -2719,6 +2731,18 @@ const WORKER_ROUTE_CASES: &[(&str, &str, &str, &str)] = &[
         "PUT",
         "/api/v1/sessions/{name}/access-token",
         "put_session_access_token",
+        "src/server/sessions.rs",
+    ),
+    (
+        "DELETE",
+        "/api/v1/sessions/{name}/credentials",
+        "delete_session_run_creds",
+        "src/server/sessions.rs",
+    ),
+    (
+        "PUT",
+        "/api/v1/sessions/{name}/credentials",
+        "put_session_run_creds",
         "src/server/sessions.rs",
     ),
 ];

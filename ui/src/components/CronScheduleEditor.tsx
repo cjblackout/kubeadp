@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react';
 import { describeCronExpression, nextCronRuns, validateCronExpression } from '../utils/cron';
+import { formatDateInTimeZone, formatTimeInTimeZone } from '../utils/time';
 
 interface CronPreset {
   label: string;
@@ -66,7 +67,7 @@ function CronScheduleEditor({ value, onChange, timeZone }: CronScheduleEditorPro
           {parts.map((part, idx) => (
             <div key={idx} className="flex-1 text-center">
               <div className="bg-stone-100 rounded px-2 py-1 text-xs font-mono text-stone-700">{part}</div>
-              <div className="text-[9px] text-stone-400 mt-0.5 uppercase tracking-wider">{CRON_FIELDS[idx]}</div>
+              <div className="text-[9px] text-stone-400 mt-0.5">{CRON_FIELDS[idx]}</div>
             </div>
           ))}
         </div>
@@ -74,7 +75,7 @@ function CronScheduleEditor({ value, onChange, timeZone }: CronScheduleEditorPro
 
       {/* Presets */}
       <div>
-        <p className="text-[10px] font-display font-medium text-stone-400 uppercase tracking-wider mb-1.5">Quick Presets</p>
+        <p className="text-[10px] font-display font-medium text-stone-400 mb-1.5">Quick Presets</p>
         <div className="flex flex-wrap gap-1.5">
           {PRESETS.map((preset) => (
             <button
@@ -96,27 +97,17 @@ function CronScheduleEditor({ value, onChange, timeZone }: CronScheduleEditorPro
       {/* Next runs preview */}
       {!error && nextRuns.length > 0 && (
         <div className="bg-stone-50 rounded-lg border border-stone-100 p-3">
-          <p className="text-[10px] font-display font-medium text-stone-400 uppercase tracking-wider mb-2">
+          <p className="text-[10px] font-display font-medium text-stone-400 mb-2">
             Next {nextRuns.length} Executions ({timeZone || 'UTC'})
           </p>
           <div className="space-y-1">
             {nextRuns.map((date, idx) => (
               <div key={idx} className="flex items-center justify-between gap-3 text-xs">
                 <span className="text-stone-500 font-mono text-[11px]">
-                  {date.toLocaleDateString('en-GB', {
-                    timeZone: timeZone || 'UTC',
-                    weekday: 'short',
-                    month: 'short',
-                    day: 'numeric',
-                  })}
+                  {formatDateInTimeZone(date, timeZone)}
                 </span>
                 <span className="text-stone-700 font-mono text-[11px]">
-                  {date.toLocaleTimeString('en-GB', {
-                    timeZone: timeZone || 'UTC',
-                    hour: '2-digit',
-                    minute: '2-digit',
-                    hour12: false,
-                  })}
+                  {formatTimeInTimeZone(date, timeZone)}
                 </span>
               </div>
             ))}

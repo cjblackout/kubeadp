@@ -181,10 +181,12 @@ function isRealUserMessage(msg) {
 // opencode 2.x plugin definition: a default export with an id and a setup
 // function. The `context` session hook runs before every model request of a
 // session (every step of a turn) and may edit the request messages. Drained
-// A2A text and recalled session memory are kept per session in memory and
-// appended to the last user message of every following request of that session.
-// Synthetic A2A messages (metadata.source === "a2a") are never treated as user
-// text. `experimental.idle` saves the final assistant answer for the turn.
+// A2A text is kept per session in memory and appended to the last user message
+// of every following request of that session. Sessions never recall memory; the
+// `turn-start` hook only records the real user text so the end-of-turn save can
+// pair it with the assistant answer. Synthetic A2A messages (metadata.source ===
+// "a2a") are never treated as user text. `experimental.idle` saves the final
+// assistant answer for the turn.
 export default {
   id: "kubeadp-a2a",
   setup: async (ctx) => {
@@ -227,16 +229,12 @@ export default {
           if (lastUserKey.get(sid) !== key) {
             lastUserKey.set(sid, key);
             turnUserKey.set(sid, key);
-            const recalled = callMemoryHook("turn-start", {
+            // Only record the real user text; sessions never recall memory.
+            callMemoryHook("turn-start", {
               session_id: sid,
               message_id: key,
               text,
             });
-            if (recalled) {
-              const list = delivered.get(sid) || [];
-              list.push(recalled);
-              delivered.set(sid, list);
-            }
           }
         }
       }
@@ -680,7 +678,7 @@ pub fn prepare_opencode_home(home: &Path) -> Result<(), String> {
             component = "opencode-config",
             "no prebaked opencode dependency tree found (checked KUBEADP_OPENCODE_DEPS_DIR and /opt/opencode-deps); opencode will install @opencode/plugin at first start"
         ),
-        Err(e) => tracing::warn!(component = "opencode-config", error = %e, "dependency seeding failed (continuing)"),
+        Err(e) => tracing::warn!(component = "opencode-config", error = %e, action = "degraded", "dependency seeding failed (continuing)"),
         Ok(true) => {}
     }
     write_plugin(home)?;
@@ -1224,8 +1222,8 @@ if (childLookups !== 1) {{
   throw new Error(`expected 1 get call for ses_child (cached), got ${{childLookups}}`);
 }}
 const rootText = JSON.stringify(rootInput.messages);
-if (!rootText.includes("mem-1")) {{
-  throw new Error(`recalled text missing from root message: ${{rootText}}`);
+if (rootText.includes("mem-1")) {{
+  throw new Error(`session memory must NOT be injected into the turn: ${{rootText}}`);
 }}
 "#,
             plugin_url =

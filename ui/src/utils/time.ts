@@ -76,9 +76,72 @@ export function formatRelativeTime(date: string | Date): string {
 }
 
 /**
- * Format a date as a full locale string for tooltips.
+ * Format a date as a full date and time string in the browser's time zone.
  */
 export function formatFullTime(date: string | Date): string {
+  return formatDateTime(date);
+}
+
+const pad2 = (n: number) => String(n).padStart(2, '0');
+
+/** Local calendar day of a date as `YYYY-MM-DD`. */
+export function localDayKey(d: Date): string {
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+}
+
+/** `HH:mm:ss` in the browser's time zone. */
+export function formatTimeOfDay(d: Date): string {
+  return `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
+}
+
+/** `YYYY-MM-DD HH:mm:ss` in the browser's time zone. */
+export function formatDateAndTime(d: Date): string {
+  return `${localDayKey(d)} ${formatTimeOfDay(d)}`;
+}
+
+/**
+ * Date and time text for the console, shown in the browser's time zone with a
+ * 24-hour clock.
+ */
+export function formatDateTime(date: string | Date): string {
   const d = typeof date === 'string' ? new Date(date) : date;
-  return d.toLocaleString();
+  if (Number.isNaN(d.getTime())) return '';
+  return formatDateAndTime(d);
+}
+
+/** Whether two dates fall on the same local calendar day. */
+export function sameLocalDay(a: Date, b: Date): boolean {
+  return localDayKey(a) === localDayKey(b);
+}
+
+/** Full ISO 8601 timestamp, for tooltips. */
+export function formatISODate(date: string | Date): string {
+  const d = typeof date === 'string' ? new Date(date) : date;
+  return Number.isNaN(d.getTime()) ? '' : d.toISOString();
+}
+
+/**
+ * Calendar date text (e.g. "Mon, 5 Jan") in a given time zone, for schedule
+ * previews. Keeps the zone-aware formatting in the shared date utilities.
+ */
+export function formatDateInTimeZone(date: Date, timeZone?: string): string {
+  return date.toLocaleDateString('en-GB', {
+    timeZone: timeZone || 'UTC',
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+  });
+}
+
+/**
+ * Clock time text (24 hour, e.g. "09:05") in a given time zone, for schedule
+ * previews. Keeps the zone-aware formatting in the shared date utilities.
+ */
+export function formatTimeInTimeZone(date: Date, timeZone?: string): string {
+  return date.toLocaleTimeString('en-GB', {
+    timeZone: timeZone || 'UTC',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
 }

@@ -24,8 +24,8 @@ async function runSection(page, h, ctx) {
     h.assert(/core-team/.test((await row.first().textContent()) || ''), 'Expected the team group name on the row');
     if ((await page.locator('table').count()) > 0) {
       const headers = (await page.locator('table thead th').allTextContents()).join(' ');
-      h.assert(/Name/.test(headers) && /State/.test(headers) && /Members/.test(headers) && /Orchestrators/.test(headers),
-        `Expected Name/State/Members/Orchestrators columns in the teams table, got: ${headers}`);
+      h.assert(/Name/.test(headers) && /State/.test(headers) && /Members/.test(headers) && /Session Hosts/.test(headers),
+        `Expected Name/State/Members/Session Hosts columns in the teams table, got: ${headers}`);
     } else {
       h.assert(/Members/.test(body) && /Healthy/.test(body),
         'Expected the members count and the health state on the mobile team row');
@@ -43,8 +43,8 @@ async function runSection(page, h, ctx) {
     await table.waitFor({ state: 'visible', timeout: 10000 });
     const headers = await table.locator('thead th').allTextContents();
     const headerText = headers.join(' ');
-    h.assert(/Name/i.test(headerText) && /Role/i.test(headerText) && /Status/i.test(headerText) && /Engine/i.test(headerText),
-      `Expected Name/Role/Status/Engine columns in Agents table, got: ${headerText}`);
+    h.assert(/Name/i.test(headerText) && /Hosts/i.test(headerText) && /Status/i.test(headerText) && /Engine/i.test(headerText),
+      `Expected Name/Hosts/Status/Engine columns in Agents table, got: ${headerText}`);
     const rows = table.locator('tbody tr');
     h.assert((await rows.count()) >= 3, 'Expected at least 3 member rows in the Agents table');
     for (const member of ['orch-antigravity', 'worker-opencode', 'worker-claude']) {
@@ -52,8 +52,8 @@ async function runSection(page, h, ctx) {
       h.assert((await link.count()) > 0, `Expected a link to member ${member}`);
     }
     const tableText = await table.innerText();
-    h.assert(/\borchestrator\b/i.test(tableText) && /\bworker\b/i.test(tableText),
-      'Expected both orchestrator and worker roles in the Agents table');
+    h.assert(/\bSessions\b/.test(tableText) && /\bJobs\b/.test(tableText),
+      'Expected what each agent hosts (Jobs, Sessions) in the Agents table');
     const sessionLink = page.locator(`a[href*="?session=session-orch-01"]`);
     h.assert((await sessionLink.count()) > 0, 'Expected the orchestrator session link in the topology');
     h.assert(/job-running-01/.test(body), 'Expected the session job listed under the session node');
@@ -72,7 +72,7 @@ async function runSection(page, h, ctx) {
     // Teams are computed from Agents; the dashboard has no team create form.
     await page.goto(`${ctx.baseUrl}/teams`, { waitUntil: 'domcontentloaded' });
     await page.getByRole('heading', { name: /^Teams$/ }).first().waitFor({ state: 'visible', timeout: 10000 });
-    const createBtn = page.getByRole('button', { name: /New Team|Create Team/i });
+    const createBtn = page.getByRole('button', { name: /New Team/i });
     h.assert((await createBtn.count()) === 0, 'Expected no team create form (teams are computed from Agents)');
   });
 
@@ -116,7 +116,7 @@ async function runSection(page, h, ctx) {
   await h.step('ui_projects_create_form', async () => {
     await page.goto(`${ctx.baseUrl}/projects`, { waitUntil: 'domcontentloaded' });
     await page.getByRole('heading', { name: /^Projects$/ }).first().waitFor({ state: 'visible', timeout: 10000 });
-    await page.getByRole('link', { name: 'Create Project' }).click();
+    await page.getByRole('link', { name: 'New Project' }).click();
     await page.waitForURL(`${ctx.baseUrl}/projects/create`, { timeout: 10000 });
     await page.getByRole('heading', { name: /^New Project$/ }).first().waitFor({ state: 'visible', timeout: 10000 });
     await expandAllSections(page);
@@ -132,10 +132,10 @@ async function runSection(page, h, ctx) {
     h.assert((await nameInput.count()) > 0, 'Expected the project name field');
     h.assert((await displayInput.count()) > 0, 'Expected the display name field');
     h.assert((await page.getByRole('button', { name: 'Cancel' }).count()) > 0 || (await page.getByRole('link', { name: 'Cancel' }).count()) > 0, 'Expected a Cancel action');
-    h.assert((await page.getByRole('button', { name: 'Create Project', exact: true }).count()) > 0, 'Expected a Create Project button');
+    h.assert((await page.getByRole('button', { name: 'Create', exact: true }).count()) > 0, 'Expected a Create button');
     await nameInput.fill('ui-demo');
     await displayInput.fill('UI Demo');
-    await page.getByRole('button', { name: 'Create Project', exact: true }).click();
+    await page.getByRole('button', { name: 'Create', exact: true }).click();
     await page.waitForURL(`${ctx.baseUrl}/projects/${ns}/ui-demo`, { timeout: 10000 });
     await page.getByRole('heading', { name: /^UI Demo$/ }).first().waitFor({ state: 'visible', timeout: 10000 });
     await page.goto(`${ctx.baseUrl}/projects`, { waitUntil: 'domcontentloaded' });

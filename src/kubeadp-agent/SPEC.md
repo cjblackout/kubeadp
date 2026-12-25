@@ -1358,13 +1358,13 @@ not given, the CLI prints `{question} [y/N]` to **stderr** and defaults to
 either stdin or stderr is not a terminal (scripts, agents, CI), no question is
 asked and the command proceeds exactly as before. The global `--yes`/`-y`
 flag skips the question regardless of terminal state.
-With `--remote <url>` every command goes over HTTP to the worker. Output
+All `kubeadp-cli` commands go over HTTP to the kubeadp server using object names and the caller's own rights. Output
 formats include `json` (keys incl. `elapsed_seconds`,
 `last_activity_seconds`, `possibly_stalled` for `list`) and
 `stream-json`. `GET /api/v1/quota` (`?fresh=false` default: cached snapshots only; `?fresh=true`:
 runs the same rate-limited 1/5s provider refresh as `POST /api/v1/quota/refresh`
 and returns the refreshed snapshots with `decision.refreshed: true`).
-`kubeadp-cli quota show` parses the unified `GET /api/v1/quota`
+`kubeadp-cli agent quota <agent>` reads the agent's quota from the kubeadp server (`GET /api/v1/namespaces/{ns}/agents/{agent}/quota`)
 snapshot/decision JSON (rendering the `GROUP / LIMIT / REMAINING / RESETS (UTC) / IN`
 table, `pacing:`/`warning:` lines, and `decision:` summary, or passing the raw JSON
 through with `--json`), falling back to legacy `CommandOutput` for older workers.
@@ -1478,7 +1478,7 @@ Admission is evaluated by `core/quota/policy.rs::admit` before `start` and `retr
   `stale_after_secs` (`21600`), `opencode_tap` (`true`),
   `probe_opencode` (`true`), and `budgets.{five_hour_tokens, five_hour_cost_usd,
   weekly_tokens, weekly_cost_usd}`.
-- **CLI (`kubeadp-cli quota show`)**: renders the `GROUP / LIMIT / REMAINING / RESETS (UTC) / IN`
+- **CLI (`kubeadp-cli agent quota <agent>`)**: renders the agent quota from the kubeadp server
   table, `pacing:` / `warning:` lines, `source:` notes, and
   `decision: mode=<mode>, can_use=<x.x>%, allowed=<bool> [(<reasons>)]`, or
   raw JSON with `--json` (falling back to legacy `CommandOutput` for older
@@ -1503,7 +1503,7 @@ auto-detected; no configured priority list.
 
 | Backend | Enforcement | Failure action |
 |---|---|---|
-| `gvisor` | unprivileged namespaces (user/PID/mount/IPC/UTS), fresh procfs, private tmpfs on private tmp and `/dev/shm`; grants never supported | fail closed (exit 125) on any setup failure |
+| `gvisor` | unprivileged namespaces (user/PID/mount/IPC/UTS), fresh procfs, per-mount read-only remount of the whole tree (default-deny; a recursive `MS_REMOUNT` is a no-op beyond the root, so every mount from `/proc/self/mountinfo` is remounted individually), fresh tmpfs over the shared `/tmp`, private tmpfs on private tmp and `/dev/shm`; session grants applied as mounts | fail closed (exit 125) on any setup failure |
 | `kata` | requires Landlock ABI ≥ 6 (first with `LANDLOCK_SCOPE_SIGNAL` + `LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET`); Landlock allow-list (default-deny), net scoping, private tmpfs on `/dev/shm` (best effort, a failure only warns and leaves `/dev/shm` read-only), subreaper supervision | fail closed (125) if ABI < 6 or setup fails |
 | `runc` | single primitive, probe-driven: userns+fresh-procfs → gvisor-style namespaces (no Landlock); else Landlock ABI>0 → Landlock+subreaper (no namespaces). Namespaces win when both available | fail closed (125) if neither supported |
 | `native` | no confinement (tests only) | only via explicit override |
@@ -1561,11 +1561,27 @@ keep the default allowlist. The value never enters argv, the policy file or any
 log line.
 
 ### 6.5 Path hiding and secret channel
-Every sandboxed policy (job, session, hand-run) must hide the API bearer
-file (`KUBEADP_API_TOKEN_FILE`) and the agent's mesh token
-(`KUBEADP_A2A_SA_TOKEN_FILE`, the pod-projected SA token):
-- Path hiding expands across symlinks and Kubernetes projected secret volumes
-  (lexical path, canonical path, and parent `..data` / timestamp directories `..*`).
+Every sandboxed policy (job, session, hand-run) must hide every credential of
+the pod. One builder, `hide_agent_credentials`, is the single hide point;
+every launcher (the job runner, the session supervisor, the engine job start
+and `sandbox-exec`) calls it, and it hides:
+- the API bearer file (`KUBEADP_API_TOKEN_FILE`), the credential that guards
+  the host's `/api/v1` and A2A surface;
+- the jobset root key file (`KUBEADP_JOBSET_ROOT_KEY_FILE`), the root of
+  trust that derives every jobset secret (a run only ever sees its derived
+  per-jobset secret through the `secret` channel);
+- the DIRECTORY containing the A2A mesh service account token file
+  (`KUBEADP_A2A_SA_TOKEN_FILE`) and the DIRECTORY containing the operator
+  server token file (`KUBEADP_TOKEN_FILE`). The two mesh files share one
+  projected secret mount, so the directories - not just the files - are
+  hidden, which also closes the sibling-file exposure inside that mount.
+A run never reads these files: it authenticates with its own per-run
+credentials (its access kubeconfig/token, and the A2A delivery socket, which
+the host stamps and authenticates host-side). Each part is a no-op when the
+corresponding file is not configured, and the builder is idempotent (the
+shared mesh directory is added once):
+- Hidden paths are recorded as configured (the lexical path); the backends
+  hide the file or directory the path resolves to at mount time.
 - Hidden **directories** are overmounted with an empty tmpfs (gvisor), then
   preserved `rw`/`shared_rw`/`ro` subpaths bind-backed; a `ro` ancestor of an
   `rw` path is not remounted RO. Derived roots (`~/.agent-run`, `.agent-jobs`,
@@ -1624,9 +1640,11 @@ no HMAC tuples; the pre-mesh `jobset-credentials.json` shape no longer exists.
   is dropped with a warning (session starts with less access); a real policy
   violation aborts. A granted path that does not exist at session start is
   dropped with a `sandbox grant dropped` warning, never fatal.
-- Worker grants are impossible: policy validation rejects worker+grants, and the
-  gvisor backend refuses grants outright. The only grant-capable path is a
-  session policy on kata or runc-Landlock.
+- Worker grants are impossible: policy validation rejects worker+grants.
+  Session grants are supported on every backend: kata and runc-Landlock
+  enforce them with Landlock, and gvisor applies them as mounts (`ro_paths`
+  stay read-only, `rw_paths` are re-opened writable, `serviceaccount` lifts
+  the pod's ServiceAccount directory read-only).
 - **Grants versus harness mounts**: a *grant* is access requested by
   configuration (the `grants` object) and exists for session policies only. A
   *harness mount* is a path the launcher itself adds to `rw`/`ro`/`shared_rw`
@@ -1667,6 +1685,11 @@ no HMAC tuples; the pre-mesh `jobset-credentials.json` shape no longer exists.
   never logged, and the redactor masks ServiceAccount JWTs (`eyJ…`).
 
 ### 6.7 Network modes
+The sandbox does not isolate the network by default: `host`/`shared` (the
+default) retains the pod's network namespace, so a run's egress is whatever
+the cluster allows. Network access limits come from the cluster's
+NetworkPolicies (pod level), not from the sandbox; the only sandbox-level
+network restriction is the opt-in `relay` mode.
 - `host`/`shared`: agent retains the pod netns.
 - `relay`: loopback-only netns; no direct external/pod-local connectivity.
   - Outer proxy runs in the pod netns before fork, on a per-agent Unix socket dir
@@ -2720,7 +2743,8 @@ repository reaches it.
 2. Fail-closed: any isolation setup failure exits 125 and never runs the target;
    `verify_hidden_paths` aborts with exit 125 if any hidden file is readable
    with > 0 bytes immediately before `exec`; worker policies with grants fail
-   closed; gVisor refuses grants.
+   closed; a session grant path that fails validation fails the launch on
+   every backend.
 3. The secret fd is closed before exec; fds above 2 never leak; the launcher's
    copy of the credential is zeroized after use.
 4. Every engine process of every role is launched through `sandbox-exec`; the
@@ -2919,11 +2943,23 @@ covered without a new test.
 ## 13. Hindsight Per-Turn Sync
 
 - **Durable Retain Queue** (`core::hindsight_queue`): Turn documents are keyed as `<session_id>:turn:<turn_index>` (`--document-id`) so resends replace the existing document. `<recalled-context>` blocks are stripped and common secret patterns are redacted before queuing. Unsent turns are persisted under `<state_root>/hindsight/retain_queue.json` and drained within the 10 requests/minute backend rate limit.
-- **Per-Turn Recall & Session Lifecycle** (`core::hindsight_session`): Tracks injected memory IDs per session under `<state_root>/hindsight/sessions/<session_id>.json` so only new memories are injected per turn. Compaction clears the injected ID list; revert deletes reverted turn documents (`hindsight memory delete`) and removes unsent turns from the queue; fork initializes the child session from the parent's turn cursor and injected memory list.
-- **Config Switches**: Per-turn sync is off by default unless Hindsight is enabled (`resolve_turn_sync_enabled`), with per-session/per-job overrides over per-agent settings.
+- **Per-Turn Lifecycle** (`core::hindsight_session`): Sessions never recall Hindsight memory for themselves — the turn-start hook only records the real user text so the end-of-turn save can pair it with the assistant answer, it never returns or injects recalled memories. Compaction clears the turn cursor; revert deletes reverted turn documents (`hindsight memory delete`) and removes unsent turns from the queue; fork initializes the child session from the parent's turn cursor.
+- **Config Switches**: For sessions, per-turn save is on by default once Hindsight (memory) is switched on (`resolve_turn_sync_enabled`), and an explicit `turnSync: false` switches it off; per-session, per-project and per-worker overrides take precedence in that order. Jobs are unchanged: they still recall Hindsight memory at start and on retry and save at the end.
 - **Persistence Requirement**: The Hindsight cursor (`retained_log_offset`, `retained_prefix_hash`, `current_turn`) and retain queue live under `<state_root>/hindsight/` (`AGENT_RUN_STATE_ROOT`). Enable Agent persistence to keep the cursor and unsent queue across pod restarts; without persistence, deterministic document IDs (`<session_id>:turn:<offset>:<hash>`) still prevent duplicate documents on resend.
   - Specifically, persistence only changes whether **unsent** turns in the retain queue survive a pod restart; deduplication/no-duplicate correctness never depends on local state because document IDs are derived deterministically from `<session_id>:turn:<offset>:<fnv1a_64>`.
-- **Toggle (`hindsight_turn_sync` / `AGENT_RUN_HINDSIGHT_TURN_SYNC` / `spec.worker.hindsight.turnSync`)**: Off by default, independent of `hindsight_auto_recall` and `hindsight_auto_retain`. The orchestrator role applies `hindsight_*` keys from `[worker]` (and no other `[worker]` keys); environment variables still win. All three engines share the same delivery-socket path (`memory_turn_start` / `memory_turn_end` over `KUBEADP_A2A_LOCAL_SOCKET`) via `core::a2a::hindsight_hook`, for both sandboxed and non-sandboxed sessions. The hook only parses engine payloads and sends optional `turn_key` and bounded text; the supervisor supplies run identity, bank and turn-sync from `session.env`, and URL/API key/state root from its own resolved config, calling `on_session_turn_once` (default 3 s timeout, overridable via `AGENT_RUN_HINDSIGHT_RECALL_TIMEOUT_MS`) and `on_session_turn_end_once` off the async runtime threads. `AGENT_RUN_HINDSIGHT_API_KEY`, `AGENT_RUN_HINDSIGHT_URL`, and `AGENT_RUN_STATE_ROOT` never enter a session sandbox, and requests cannot choose a bank. Missing bank or socket with turn sync enabled logs a warning.
-  - **Claude Code**: `UserPromptSubmit` (`{"prompt": ...}`) recalls and `Stop` (`{"last_assistant_message": ...}`) saves.
-  - **OpenCode**: the harness plugin (`worker::opencode_config::plugin_js`) ignores child sub-agent sessions (`parentID` set via `ctx.session.get`, cached per `sessionID`, lookup failures non-blocking), sends the newest real user message from `ctx.session.hook("context")` (ignoring synthetic messages where `metadata.source === "a2a"` and A2A frames) once per message id to `a2a-hook turn-start`, appending recalled text through the same `delivered` list; `ctx.session.hook("experimental.idle")` reads the latest assistant answer via `ctx.session.context({ sessionID })` and sends it to `a2a-hook turn-end` only when the root session's turn had a real user message. Both `turn-start` and `turn-end` bypass `a2a_synthetic_enabled()` and do not touch the A2A inbox.
-  - **Antigravity**: `a2a-hook pre-invocation` reads the newest `USER_EXPLICIT`/`USER_INPUT` step (`<USER_REQUEST>`) from `$HOME/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript.jsonl` (only when identified by `conversationId`/`conversation_id`, `transcriptPath`/`transcript_path` confined under `brain/`, or `KUBEADP_CONVERSATION_ID`; no newest-file fallback), recalls once per `agy:<conv_id>:step:<step_index>`, and returns the recalled text alongside any A2A messages in `injectSteps`; `a2a-hook stop` saves the final `MODEL`/`PLANNER_RESPONSE` text (or `last_assistant_message` if present) once per conversation step. Recalled `<recalled-context>` blocks are stripped before querying or saving on all three engines.
+- **Toggle (`hindsight_turn_sync` / `AGENT_RUN_HINDSIGHT_TURN_SYNC` / `spec.worker.hindsight.turnSync`)**: For jobs turn sync is off by default; for sessions it defaults on once memory is switched on (see above). It is independent of `hindsight_auto_recall` and `hindsight_auto_retain`. The orchestrator role applies `hindsight_*` keys from `[worker]` (and no other `[worker]` keys); environment variables still win. All three engines share the same delivery-socket path (`memory_turn_start` / `memory_turn_end` over `KUBEADP_A2A_LOCAL_SOCKET`) via `core::a2a::hindsight_hook`, for both sandboxed and non-sandboxed sessions. The hook only parses engine payloads and sends optional `turn_key` and bounded text; the supervisor supplies run identity, bank and turn-sync from `session.env`, and URL/API key/state root from its own resolved config, calling `on_session_turn_once` (records the user text only) and `on_session_turn_end_once` off the async runtime threads. `AGENT_RUN_HINDSIGHT_API_KEY`, `AGENT_RUN_HINDSIGHT_URL`, and `AGENT_RUN_STATE_ROOT` never enter a session sandbox, and requests cannot choose a bank. Missing bank or socket with turn sync enabled logs a warning.
+  - **Claude Code**: `UserPromptSubmit` (`{"prompt": ...}`) records the real user prompt (sessions never recall) and `Stop` (`{"last_assistant_message": ...}`) saves.
+  - **OpenCode**: the harness plugin (`worker::opencode_config::plugin_js`) ignores child sub-agent sessions (`parentID` set via `ctx.session.get`, cached per `sessionID`, lookup failures non-blocking), records the newest real user message from `ctx.session.hook("context")` (ignoring synthetic messages where `metadata.source === "a2a"` and A2A frames) once per message id to `a2a-hook turn-start`; `ctx.session.hook("experimental.idle")` reads the latest assistant answer via `ctx.session.context({ sessionID })` and sends it to `a2a-hook turn-end` only when the root session's turn had a real user message. Both `turn-start` and `turn-end` bypass `a2a_synthetic_enabled()` and do not touch the A2A inbox.
+  - **Antigravity**: `a2a-hook pre-invocation` reads the newest `USER_EXPLICIT`/`USER_INPUT` step (`<USER_REQUEST>`) from `$HOME/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript.jsonl` (only when identified by `conversationId`/`conversation_id`, `transcriptPath`/`transcript_path` confined under `brain/`, or `KUBEADP_CONVERSATION_ID`; no newest-file fallback), records it once per `agy:<conv_id>:step:<step_index>` (sessions never recall); `a2a-hook stop` saves the final `MODEL`/`PLANNER_RESPONSE` text (or `last_assistant_message` if present) once per conversation step. Recalled `<recalled-context>` blocks are stripped before recording or saving on all three engines.
+
+## 14. Logging
+
+Daemon processes (`worker`, `orchestrator`, `repo-sync`) emit one JSON object per line on stderr via `src/logging.rs`, using the same field names as the Go server and controller (`internal/logging`):
+
+- **Fields**: `time` (RFC 3339 UTC millis), `level` (`trace`|`debug`|`info`|`warn`|`error`), `component`, `message` (fixed operation text), `error` (full cause chain, up to 4 KiB, masked, line breaks escaped), `action` (`retry`|`gave-up`|`degraded`|`ignored`), `attempt`, `nextRetry`, `hint`, `job`, `session`, `engine`, `project`, `objectKind`, `namespace`, `objectName`, `method`, `route`, `status`, `user`, `requestId`, `stack` (up to 8 KiB).
+- **Levels**: set explicitly by the caller, never derived from message wording. `error` = lost or needs a person; `warn` = degraded or retried; `info` = state change or 4xx (except 409/429); `debug` = detail and 409 conflicts.
+- **Masking and bounds**: performed once in `logging::JsonLines` / `logging::mask_secrets` for every line and field (`error_value`, `stack_value`). Masks JSON tokens, escaped JSON tokens, query parameters, `Basic`/`Bearer`, `ghp_`/`github_pat_`/`glpat-`/`sk-`/`AKIA`/JWT, URL credentials, `key: value`/`key=value` assignments, and non-certificate PEM blocks while keeping missing Secret names readable.
+- **Request ID**: `server::obs` accepts or generates `X-Request-Id`, echoes it on every response, and propagates it through a task-local to `error_to_response` and access logs. `kubeadp-cli` and the console display the `requestId` on failed calls (the console with a Copy button).
+- **Repetition control**: `logging::rate_check` / `logging::succeeded` log the first failure immediately, log changed normalized causes immediately, cap repeats at one per 10 minutes with `suppressed`, and emit a closing `info` line (`failureEnded: true`, `total`, `failedFor`) when the operation succeeds.
+- **Panics**: `logging::install_panic_hook` emits panics as one JSON error line with `error`, `stack`, and `action: "gave-up"`.
+- **Guard tests**: `tests/logging_guard.rs` rejects `eprintln!` in daemon runtime code, discarded `save_supervisor_state` results, wording-based level derivation in `orchestrate/logging.rs`, and `tracing::error!` calls in `src/server/` missing `error =` or `action =`.

@@ -43,7 +43,7 @@ function selfProofAgentCR(ns, name) {
     apiVersion: 'kubeadp.io/v1',
     kind: 'Agent',
     metadata: { name, namespace: ns },
-    spec: { engine: 'stub-engine', role: 'worker' },
+    spec: { engine: 'stub-engine', hosts: ['jobs'] },
   };
 }
 

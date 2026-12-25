@@ -237,7 +237,7 @@ pub(crate) enum ClaimOutcome {
 
 /// The job id and worktree path of the row that holds `key`, if any. Only a
 /// clean "no rows" means the key is free; every other failure is an error.
-fn find_key_holder(config: &Config, key: &str) -> Result<Option<(String, String)>> {
+pub(crate) fn find_key_holder(config: &Config, key: &str) -> Result<Option<(String, String)>> {
     let conn = crate::core::job::open_state_db(&config.state_root)?;
     match conn.query_row(
         "SELECT job_id, worktree_path FROM jobs WHERE idempotency_key = ?1",
@@ -1020,6 +1020,16 @@ pub fn run(config: &Config, args: &StartArgs) -> Result<CommandOutput> {
             },
         )?;
     }
+    if let Some(creds) = args.credentials.as_ref() {
+        crate::core::run_creds::install_job_creds(&config.state_root, &job_id, creds).map_err(
+            |e| {
+                crate::core::error::AgentRunError::invalid(
+                    "run_creds_install_failed",
+                    format!("cannot write the run's credentials: {e}"),
+                )
+            },
+        )?;
+    }
 
     // 6b. Now that the row is claimed, create the worktree (the slow part:
     //     `ensure_private_repo` may clone/fetch the private repository). On any
@@ -1049,9 +1059,30 @@ pub fn run(config: &Config, args: &StartArgs) -> Result<CommandOutput> {
     // parallel slot. Once it returns the launch is confirmed (the row now has
     // a pid): disarm the guard so the row is a normal running job that must
     // not be removed.
-    let pid = launch_background_job(config, &mut meta)?;
+    // Hold the per-job conversation-writer marker for the launching window so a
+    // compaction of this same job cannot rewrite the conversation while this
+    // start's program writes it (and vice versa). Released once the launch is
+    // confirmed (the job is Running) or on error.
+    let _writer_guard = match crate::core::job::ConversationWriterGuard::begin(
+        &job_id,
+        crate::core::job::ConversationWriter::Start,
+    ) {
+        Ok(guard) => guard,
+        Err(existing) => {
+            return Err(crate::core::error::AgentRunError::conflict(
+                "conversation_writer_busy",
+                format!(
+                    "job '{}' is already being written by {}; wait for it to finish before starting",
+                    job_id,
+                    existing.label()
+                ),
+            )
+            .into());
+        }
+    };
+    let launch = launch_background_job(config, &mut meta);
+    let pid = launch?;
     guard.disarm();
-
     output.push_out(format!(
         "Memory: {}",
         if hindsight_enabled {

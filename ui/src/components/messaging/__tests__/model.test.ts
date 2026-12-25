@@ -76,7 +76,7 @@ describe('selector model', () => {
   });
 
   it('renders selector values as chips', () => {
-    expect(selectorValues({ team: 'platform', role: 'worker' })).toEqual(['team: platform', 'role: worker']);
+    expect(selectorValues({ team: 'platform', role: 'worker' })).toEqual(['team: platform', 'role: Jobs']);
   });
 });
 

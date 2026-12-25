@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { useParams, Link, useNavigate, useLocation, useSearchParams } from 'react-router-dom';
+import { formatDateTime, formatISODate } from '../utils/time';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api, { Agent, Team, Project, agentHostsJobs, agentHostsSessions, formatHosts, engineDisplayName } from '../api/client';
 import { useToast } from '../contexts/ToastContext';
@@ -134,7 +135,7 @@ function ServerConnectCommands({ namespace, agentName }: { namespace: string; ag
 
   return (
     <div>
-      <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-3">Quick Connect</h3>
+      <h3 className="text-xs font-display font-semibold text-stone-500 mb-3">Quick Connect</h3>
       <div className="space-y-3">
         <div>
           <p className="text-xs text-stone-500 mb-1.5">
@@ -304,7 +305,7 @@ function TeamPanel({ agent }: { agent: Agent }) {
   return (
     <div className="rounded-lg border border-stone-200 p-4">
       <div className="flex items-center justify-between mb-2">
-        <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider">Team</h3>
+        <h3 className="text-xs font-display font-semibold text-stone-500">Team</h3>
         <Link
           to={`/teams/${agent.namespace}/${team.group}`}
           className="text-xs text-primary-600 hover:text-primary-700 hover:underline focus:outline-none focus:ring-2 focus:ring-primary-500 rounded"
@@ -410,6 +411,16 @@ function AgentDetailPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // If a link targets a tab this Agent does not host (jobs or sessions), fall back to overview.
+  useEffect(() => {
+    if (!agent) return;
+    if (activeTab === 'jobs' && !agentHostsJobs(agent)) {
+      setActiveTab('overview');
+    } else if (activeTab === 'sessions' && !agentHostsSessions(agent)) {
+      setActiveTab('overview');
+    }
+  }, [agent, activeTab]);
+
   if (isLoading) {
     return <DetailSkeleton />;
   }
@@ -428,7 +439,6 @@ function AgentDetailPage() {
     );
   }
 
-  const isOrchestrator = agentHostsSessions(agent);
   const terminalReady = !!(agent.serverStatus && agent.serverStatus.ready);
   const updatePending = (agent.conditions ?? []).find(
     (c) => c.type === 'UpdatePending' && c.status === 'True'
@@ -543,7 +553,7 @@ function AgentDetailPage() {
                   <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                     <path d="M12 5v14M5 12h14" strokeLinecap="round" />
                   </svg>
-                  Create Job
+                  New Job
                 </Link>
               )}
               <button
@@ -567,8 +577,8 @@ function AgentDetailPage() {
         <div className="tabbar">
           <nav className="tabbar-nav" aria-label="Tabs">
             {TABS.filter((tab) => {
-            if (tab.id === 'jobs' && isOrchestrator) return false;
-            if (tab.id === 'sessions' && !isOrchestrator) return false;
+            if (tab.id === 'jobs' && !agentHostsJobs(agent)) return false;
+            if (tab.id === 'sessions' && !agentHostsSessions(agent)) return false;
             return true;
           }).map((tab) => {
               const isActive = activeTab === tab.id;
@@ -598,7 +608,7 @@ function AgentDetailPage() {
             {/* Labels */}
             {agent.labels && Object.keys(agent.labels).length > 0 && (
               <div>
-                <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-3">Labels</h3>
+                <h3 className="text-xs font-display font-semibold text-stone-500 mb-3">Labels</h3>
                 <Labels labels={agent.labels} />
               </div>
             )}
@@ -636,7 +646,7 @@ function AgentDetailPage() {
               ];
               return (
                 <div>
-                  <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-4">Storage</h3>
+                  <h3 className="text-xs font-display font-semibold text-stone-500 mb-4">Storage</h3>
                   {volumes.length > 0 ? (
                     <div className="space-y-2">
                       {volumes.map((vol) => (
@@ -680,14 +690,14 @@ function AgentDetailPage() {
               const lastAt = agent.workerStatus?.lastOOMKillAt;
               return (
                 <div>
-                  <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-4">Memory</h3>
+                  <h3 className="text-xs font-display font-semibold text-stone-500 mb-4">Memory</h3>
                   <div className="bg-stone-50 rounded-lg p-3 border border-stone-100">
                     <p className="text-xs text-stone-700">
                       <span className="text-stone-400">OOM Kills</span> {oomKills}
                       {lastAt && (
                         <>
                           {' '}
-                          <span className="text-stone-400">· Last</span> {new Date(lastAt).toLocaleString()}
+                          <span className="text-stone-400">· Last</span> <span title={formatISODate(lastAt)}>{formatDateTime(lastAt)}</span>
                         </>
                       )}
                     </p>
@@ -699,7 +709,7 @@ function AgentDetailPage() {
             {/* Runtime */}
             {agent.workspaceDir && (
               <div>
-                <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-4">Runtime</h3>
+                <h3 className="text-xs font-display font-semibold text-stone-500 mb-4">Runtime</h3>
                 <div className="grid grid-cols-2 gap-x-6 gap-y-4">
                   {agent.workspaceDir && (
                     <div>
@@ -709,7 +719,7 @@ function AgentDetailPage() {
                   )}
                   {agent.worker && Object.keys(agent.worker).length > 0 && (
                     <div className="col-span-2">
-                      <dt className="text-xs text-stone-400">Worker Settings</dt>
+                      <dt className="text-xs text-stone-400">Job Settings</dt>
                       <dd className="mt-1 text-xs text-stone-700 font-mono bg-stone-50 px-3 py-2 rounded-lg border border-stone-100 whitespace-pre-wrap">
                         {JSON.stringify(agent.worker, null, 2)}
                       </dd>
@@ -723,17 +733,17 @@ function AgentDetailPage() {
             )}
 
             {/* Job Management */}
-            {((!isOrchestrator && (agent.maxConcurrentJobs || agent.quota)) || agent.quotaStatus || agent.standby) && (
+            {((agentHostsJobs(agent) && (agent.maxConcurrentJobs || agent.quota)) || agent.quotaStatus || agent.standby) && (
               <div>
-                <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-4">{isOrchestrator ? 'Limits' : 'Job Limits'}</h3>
+                <h3 className="text-xs font-display font-semibold text-stone-500 mb-4">{agentHostsJobs(agent) ? 'Job Limits' : 'Limits'}</h3>
                 <div className="grid grid-cols-2 gap-x-6 gap-y-4">
-                  {!isOrchestrator && agent.maxConcurrentJobs && (
+                  {agentHostsJobs(agent) && agent.maxConcurrentJobs && (
                     <div>
                       <dt className="text-xs text-stone-400">Max Concurrent Jobs</dt>
                       <dd className="mt-1 text-sm text-stone-700 font-mono">{agent.maxConcurrentJobs}</dd>
                     </div>
                   )}
-                  {!isOrchestrator && agent.quota && (
+                  {agentHostsJobs(agent) && agent.quota && (
                     <div>
                       <dt className="text-xs text-stone-400">Quota</dt>
                       <dd className="mt-1 text-sm text-stone-700">
@@ -765,15 +775,15 @@ function AgentDetailPage() {
               </div>
             )}
 
-            {/* Worker Daemon Status */}
+            {/* Agent Runtime Status */}
             {agent.workerStatus && (
               <div>
-                <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-4">
-                  Worker Live State
+                <h3 className="text-xs font-display font-semibold text-stone-500 mb-4">
+                  Runtime State
                 </h3>
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                   <div className="bg-stone-50 p-3 rounded-lg border border-stone-100">
-                    <dt className="text-[11px] text-stone-400">Worker Version</dt>
+                    <dt className="text-[11px] text-stone-400">Version</dt>
                     <dd className="mt-1 text-xs font-mono font-semibold text-stone-800">
                       {agent.workerStatus.version || '-'}
                     </dd>
@@ -788,7 +798,7 @@ function AgentDetailPage() {
                       )}
                     </dd>
                   </div>
-                  {!isOrchestrator && (
+                  {agentHostsJobs(agent) && (
                     <div className="bg-stone-50 p-3 rounded-lg border border-stone-100">
                       <dt className="text-[11px] text-stone-400">Job Capacity</dt>
                       <dd className="mt-1 text-xs font-mono text-stone-800">
@@ -810,7 +820,7 @@ function AgentDetailPage() {
 
             {/* Server Status */}
             <div>
-              <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-3">Server Status</h3>
+              <h3 className="text-xs font-display font-semibold text-stone-500 mb-3">Server Status</h3>
               {agent.serverStatus ? (
                 <div className="grid grid-cols-2 gap-x-6 gap-y-4">
                   <div>
@@ -857,7 +867,7 @@ function AgentDetailPage() {
             {/* Git Sync Status */}
             {agent.serverStatus?.gitSyncStatuses && agent.serverStatus.gitSyncStatuses.length > 0 && (
               <div>
-                <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-3">Git Sync</h3>
+                <h3 className="text-xs font-display font-semibold text-stone-500 mb-3">Git Sync</h3>
                 <div className="space-y-2">
                   {agent.serverStatus.gitSyncStatuses.map((gs, idx) => (
                     <div key={idx} className="bg-stone-50 rounded-lg p-3 border border-stone-100">
@@ -871,7 +881,7 @@ function AgentDetailPage() {
                       </div>
                       {gs.lastSynced && (
                         <p className="text-xs text-stone-400 mt-1">
-                          Last synced: {new Date(gs.lastSynced).toLocaleString()}
+                          Last synced: <span title={formatISODate(gs.lastSynced)}>{formatDateTime(gs.lastSynced)}</span>
                         </p>
                       )}
                     </div>
@@ -905,7 +915,7 @@ function AgentDetailPage() {
             {/* Credentials */}
             {hasCredentials && (
               <div>
-                <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-3">
+                <h3 className="text-xs font-display font-semibold text-stone-500 mb-3">
                   Credentials ({agent.credentials!.length})
                 </h3>
                 <div className="space-y-2">
@@ -930,7 +940,7 @@ function AgentDetailPage() {
             {/* Skills */}
             {hasSkills && (
               <div>
-                <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-3">
+                <h3 className="text-xs font-display font-semibold text-stone-500 mb-3">
                   Skills ({agent.skills!.length})
                 </h3>
                 <div className="space-y-2">
@@ -978,7 +988,7 @@ function AgentDetailPage() {
             {/* Plugins */}
             {hasPlugins && (
               <div>
-                <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-3">
+                <h3 className="text-xs font-display font-semibold text-stone-500 mb-3">
                   Plugins ({agent.plugins!.length})
                 </h3>
                 <div className="space-y-2">
@@ -1012,7 +1022,7 @@ function AgentDetailPage() {
             {/* OpenCode Config */}
             {hasConfig && (
               <div>
-                <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-3">
+                <h3 className="text-xs font-display font-semibold text-stone-500 mb-3">
                   OpenCode Config
                 </h3>
                 <pre className="text-xs text-stone-600 font-mono bg-stone-50 rounded-lg p-4 border border-stone-100 overflow-x-auto">
@@ -1185,7 +1195,7 @@ const AgentProjectsPanel: React.FC<{ agent: Agent }> = ({ agent }) => {
   return (
     <div data-testid="agent-projects-panel">
       <div className="flex items-center justify-between gap-2 mb-3">
-        <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider">Projects</h3>
+        <h3 className="text-xs font-display font-semibold text-stone-500">Projects</h3>
         {!editing && (
           <button
             type="button"
@@ -1199,7 +1209,7 @@ const AgentProjectsPanel: React.FC<{ agent: Agent }> = ({ agent }) => {
       {!editing ? (
         <div className="overflow-x-auto rounded-lg border border-stone-200 bg-white">
           <table className="min-w-full divide-y divide-stone-200 text-sm">
-            <thead className="bg-stone-50 text-left text-[11px] font-display font-medium text-stone-500 uppercase tracking-wider">
+            <thead className="bg-stone-50 text-left text-[11px] font-display font-medium text-stone-500">
               <tr>
                 <th className="px-4 py-2.5">Project</th>
                 <th className="px-4 py-2.5">Display Name</th>

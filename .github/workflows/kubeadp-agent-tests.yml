@@ -40,6 +40,19 @@ jobs:
       - name: Run Rust conformance tests
         run: cargo test --manifest-path src/kubeadp-agent/Cargo.toml --test conformance
 
+  # The check stage of the agent image (fmt, clippy, tests) on an ordinary Linux
+  # kernel: the gates before a merge run in gVisor, where sockets and mounts
+  # behave differently.
+  image-checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Free disk space
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
+      - name: Run the check stage of the image
+        run: docker build --progress=plain --network=host --target check -f docker/kubeadp-agent/Dockerfile .
+
   blackbox-cli:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -59,12 +72,17 @@ jobs:
             ${{ runner.os }}-cargo-blackbox-
       - name: Build release binaries
         run: cargo build --release --manifest-path src/kubeadp-agent/Cargo.toml
+      # The sandbox test applies the real mount plan in a user namespace.
+      - name: Allow user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Run CLI black-box suite
         env:
           BIN_DIR: ${{ github.workspace }}/src/kubeadp-agent/target/release
           CLI_BIN: kubeadp-cli
         run: |
           ln -sf fake-claude-code.sh src/kubeadp-agent/tests/cli/fake-claude.sh
+          # One job and the real sandbox first: without them every other test waits for its timeout.
+          ONLY="T02 T196" bash src/kubeadp-agent/tests/cli/run-tests.sh
           bash src/kubeadp-agent/tests/cli/run-tests.sh
 
   blackbox-orchestrate:

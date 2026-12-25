@@ -184,6 +184,16 @@ Existing `Team` objects that still carry the removed fields keep working: the st
   - `--hindsight-bank` CLI flag, `[worker] hindsight_bank` config key, and `AGENT_RUN_HINDSIGHT_BANK` as a global worker fallback
   Existing objects keep working after the CRD update: removed fields are silently dropped by the schema. Move any custom bank name to `Project.spec.hindsight.bank`. Every `AgentSession` needs `spec.project` set so its memory bank can be resolved.
 
+## Breaking Change: Sessions No Longer Recall Memory
+
+Sessions no longer recall Hindsight memory for themselves; at the end of every turn they save the real user text with the final assistant answer. This is on by default once the Project has memory enabled.
+
+- `AgentSession.spec.hindsight.autoRecall` is removed (silently dropped, no longer does anything).
+- Turn saving off with `AgentSession.spec.hindsight.turnSync: false` (or the Project/worker `turnSync`).
+- Jobs are unchanged: they still recall at the start and on retry, and save at the end.
+
+No migration is needed beyond the CRD update. Remove `autoRecall` from console- or API-created `AgentSession` manifests so strict clients such as `kubectl apply` do not refuse the unknown field.
+
 ## Breaking Change: The Registry Resource Is Removed
 
 In `2026.12.2`, the `Registry` resource (`registries.kubeadp.io`, the catalog of images, skills and plugins) has been removed. After the update, delete the CRD definition:
@@ -371,3 +381,24 @@ The `kubeadp-agent` image now bundles OpenCode 2.6.7 (previously 2.5.1). No conf
 `Agent` and `AgentTemplate` now support setting the deletion policy per volume via `spec.persistence.sessions.deletionPolicy` and `spec.persistence.workspace.deletionPolicy` (`Delete` or `Retain`). The existing top-level `spec.persistence.deletionPolicy` is deprecated but remains valid as a fallback for any volume that does not set its own value, so existing resources keep their behavior across the upgrade.
 
 Effective precedence is: `agent.<volume>.deletionPolicy`, then `agent.deletionPolicy`, then `template.<volume>.deletionPolicy`, then `template.deletionPolicy`, then `Delete`. Saving the Agent or Agent Template form writes the per-volume fields instead of the deprecated top-level field (leaving them omitted when inherited from a template).
+
+## `kubeadp-cli` Server-Only Commands
+
+`kubeadp-cli` now talks to the kubeadp server REST API using object names and the caller's own rights. Direct calls against an Agent pod (`127.0.0.1:4096` / `8002`) with worker job IDs are replaced by the corresponding operator server commands:
+
+| Old command (direct Agent worker) | New command (through kubeadp server) |
+|---|---|
+| `kubeadp-cli --remote http://127.0.0.1:4096 job start <project> <prompt>` | `kubeadp-cli --agent <agent> job start <project> <prompt>` |
+| `kubeadp-cli --remote http://127.0.0.1:4096 job status <job-id>` | `kubeadp-cli get job <job-name>` |
+| `kubeadp-cli --remote http://127.0.0.1:4096 job log <job-id>` | `kubeadp-cli job logs <job-name>` |
+| `kubeadp-cli --remote http://127.0.0.1:4096 job diff <job-id>` | `kubeadp-cli job diff <job-name>` |
+| `kubeadp-cli --remote http://127.0.0.1:4096 job result <job-id>` | `kubeadp-cli job result <job-name>` |
+| `kubeadp-cli --remote http://127.0.0.1:4096 job files <job-id>` | `kubeadp-cli job files <job-name>` |
+| `kubeadp-cli --remote http://127.0.0.1:4096 job cat <job-id> <path>` | `kubeadp-cli job cat <job-name> <path>` |
+| `kubeadp-cli --remote http://127.0.0.1:4096 job wait <job-id>` | `kubeadp-cli job wait <job-name>` |
+| `kubeadp-cli --remote http://127.0.0.1:4096 job retry <job-id>` | `kubeadp-cli job retry <job-name>` |
+| `kubeadp-cli --remote http://127.0.0.1:4096 job review <job-id>` | `kubeadp-cli job review <job-name>` |
+| `kubeadp-cli --remote http://127.0.0.1:4096 quota show` | `kubeadp-cli agent quota <agent>` |
+| `kubeadp-cli --remote http://127.0.0.1:4096 worker models` | `kubeadp-cli agent models <agent>` |
+
+Inside an Agent, session, or job pod, `kubeadp-cli` automatically reads `KUBEADP_SERVER`, `KUBEADP_SERVER_CA_FILE`, and `KUBEADP_TOKEN_FILE`; no `auth login` is needed.

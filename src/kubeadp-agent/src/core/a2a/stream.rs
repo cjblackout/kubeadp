@@ -187,13 +187,29 @@ pub fn start_audit_stream_task(state_root: PathBuf) {
     let spawned = std::thread::Builder::new()
         .name("a2a-audit-stream".to_string())
         .spawn(move || loop {
-            if let Err(err) = stream_once(&state_root) {
-                tracing::error!(component = "a2a", error = %err, "a2a audit stream error");
+            match stream_once(&state_root) {
+                Ok(_) => crate::logging::succeeded("a2a:audit-stream"),
+                Err(err) => crate::logging::fail_event(
+                    tracing::Level::ERROR,
+                    "a2a:audit-stream",
+                    &crate::logging::FailureContext {
+                        component: "a2a",
+                        msg: "a2a audit stream error",
+                        ..Default::default()
+                    },
+                    "retry",
+                    &err.to_string(),
+                ),
             }
             std::thread::sleep(Duration::from_secs(AUDIT_STREAM_INTERVAL_SECS));
         });
     if let Err(err) = spawned {
-        tracing::error!(component = "a2a", error = %err, "failed to spawn a2a audit streamer thread");
+        tracing::error!(
+            component = "a2a",
+            error = %err,
+            action = "degraded",
+            "failed to spawn a2a audit streamer thread"
+        );
     }
 }
 
@@ -277,7 +293,12 @@ fn http_client() -> Option<&'static reqwest::blocking::Client> {
                         // reading/configuring the CA failed, so it would only fail
                         // the handshake. Log the reason once (the client is built
                         // once per process).
-                        tracing::warn!(component = "a2a", error = %e, "operator server CA unusable; audit stream disabled");
+                        tracing::warn!(
+                            component = "a2a",
+                            error = %e,
+                            action = "degraded",
+                            "operator server CA unusable; audit stream disabled"
+                        );
                         return None;
                     }
                 }

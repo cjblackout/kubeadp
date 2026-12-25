@@ -69,6 +69,7 @@ async function runSection(page, h, ctx) {
       ['ui_route_templates_list', '/templates', 'templates'],
       ['ui_route_logs', '/logs', 'logs'],
       ['ui_route_config', '/config', 'config'],
+      ['ui_route_roles_list', '/roles', 'roles'],
     ];
     for (const [id, route, shotName] of listRoutes) {
       await h.step(id, async () => {
@@ -98,6 +99,7 @@ async function runSection(page, h, ctx) {
       ['ui_route_projects_create', '/projects/create', /Project/i, 'projects-create'],
       ['ui_route_templates_create', '/templates/create', /Template/i, 'templates-create'],
       ['ui_route_sessions_create', '/sessions/create', /Session/i, 'sessions-create'],
+      ['ui_route_roles_create', '/roles/create', /Role/i, 'roles-create'],
     ];
     for (const [id, route, headingRe, shotName] of createRoutes) {
       await h.step(id, async () => {
@@ -132,6 +134,10 @@ async function runSection(page, h, ctx) {
       ['ui_route_project_edit', `/projects/${ns}/default/edit`, 'project-edit', true],
       ['ui_route_team_detail', `/teams/${ns}/core-team`, 'team-detail', false],
       ['ui_route_team_edit', `/teams/${ns}/core-team/edit`, 'team-edit', true],
+      ['ui_route_role_detail', `/roles/${ns}/configmap-reader`, 'role-detail', false],
+      ['ui_route_role_edit', `/roles/${ns}/configmap-reader/edit`, 'role-edit', true],
+      ['ui_route_cluster_role_detail', '/roles/cluster/view', 'cluster-role-detail', false],
+      ['ui_route_cluster_role_edit', '/roles/cluster/view/edit', 'cluster-role-edit', true],
     ];
     for (const [id, route, shotName, isForm] of detailRoutes) {
       await h.step(id, async () => {

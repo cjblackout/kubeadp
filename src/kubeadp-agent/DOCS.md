@@ -741,11 +741,11 @@ When a launcher exits `125` for a supervised session, the supervisor records the
 
 If repository checkout updates detach worktree references, Git commands inside the worktree fail. Resolve via the CLI:
 ```bash
-kubeadp-cli worker --remote http://<worker-api>:8002 repair <job-id>
+kubeadp-cli agent repair <agent> --all
 ```
 To sweep and repair all orphaned worktrees across the host:
 ```bash
-kubeadp-cli worker --remote http://<worker-api>:8002 repair --all
+kubeadp-cli agent repair <agent> --all
 ```
 
 ---
@@ -846,22 +846,25 @@ still exists before being sent.
 
 ### Interactive session memory
 
-Sessions (all engines: Claude Code, OpenCode, Antigravity) recall at the start of a turn with the
-real user text, delivering only memories not yet given in the session, and record the real user text
-plus the final assistant text at the end of a turn. At most one document per session is saved every
-10 minutes (document id `<session>:<segment>`), and the open segment is replaced rather than
-multiplied; it is also saved on compaction, stop and session end. Messages from other agents (A2A)
-are never treated as user text and a turn made only of such a message triggers no recall.
+Sessions (all engines: Claude Code, OpenCode, Antigravity) never recall Hindsight memory for
+themselves. At the start of a turn they only record the real user text, and at the end of a turn
+they save the real user text plus the final assistant text. Saving is on by default once the
+session has Hindsight memory switched on, and `turnSync: false` turns it off. At most one document
+per session is saved every 10 minutes (document id `<session>:<segment>`), and the open segment is
+replaced rather than multiplied; it is also saved on compaction, stop and session end. Messages
+from other agents (A2A) are never treated as user text and a turn made only of such a message
+neither records nor saves a turn.
 
-All three engines share one bounded recall and one save path (`core::a2a::hindsight_hook`):
-- **Claude Code**: `UserPromptSubmit` recalls with the real user prompt and `Stop` saves the final assistant message.
-- **OpenCode**: the harness plugin's `context` hook ignores child sub-agent sessions (`parentID` set via `ctx.session.get`, cached per session), invokes `a2a-hook turn-start` once per real user message on the root session (skipping synthetic messages with `metadata.source === "a2a"` and framed A2A messages), and appends the recalled block through the same `delivered` list; `experimental.idle` reads the final assistant answer via `ctx.session.context({ sessionID })` and invokes `a2a-hook turn-end` when the root session turn had a real user message.
-- **Antigravity**: `a2a-hook pre-invocation` reads the latest real `USER_EXPLICIT`/`USER_INPUT` prompt (`<USER_REQUEST>`) from the conversation's `transcript.jsonl` under `$HOME/.gemini/antigravity-cli/brain/` (named only by the hook payload or `KUBEADP_CONVERSATION_ID`, never by newest file), recalls once per `agy:<conv_id>:step:<step_index>`, and returns it in `injectSteps` alongside any A2A messages; `a2a-hook stop` saves the final `MODEL`/`PLANNER_RESPONSE` text (or `last_assistant_message` when supplied) once per conversation step.
+All three engines share one bounded record path and one save path (`core::a2a::hindsight_hook`):
+- **Claude Code**: `UserPromptSubmit` records the real user prompt and `Stop` saves the final assistant message.
+- **OpenCode**: the harness plugin's `context` hook ignores child sub-agent sessions (`parentID` set via `ctx.session.get`, cached per session), invokes `a2a-hook turn-start` once per real user message on the root session (skipping synthetic messages with `metadata.source === "a2a"` and framed A2A messages) to record it; `experimental.idle` reads the final assistant answer via `ctx.session.context({ sessionID })` and invokes `a2a-hook turn-end` when the root session turn had a real user message.
+- **Antigravity**: `a2a-hook pre-invocation` reads the latest real `USER_EXPLICIT`/`USER_INPUT` prompt (`<USER_REQUEST>`) from the conversation's `transcript.jsonl` under `$HOME/.gemini/antigravity-cli/brain/` (named only by the hook payload or `KUBEADP_CONVERSATION_ID`, never by newest file) and records it once per `agy:<conv_id>:step:<step_index>`; `a2a-hook stop` saves the final `MODEL`/`PLANNER_RESPONSE` text (or `last_assistant_message` when supplied) once per conversation step.
 
-Recalled `<recalled-context>` blocks are stripped before querying or saving so recalled text is never saved again as user text. Recall uses a short timeout (3 s by default) so a slow or hanging memory server never delays or breaks a turn. The open memory segment rolls over into a new one when its content would exceed 64 KiB, keeping a long session's memory bounded.
+Recalled `<recalled-context>` blocks are stripped before recording or saving so recalled text is never saved again as user text. The open memory segment rolls over into a new one when its content would exceed 64 KiB, keeping a long session's memory bounded.
 
-Memory is on by default when the session has a bank and can be switched off with
-`hindsight.enabled`/`autoRecall`/`autoRetain`/`turnSync`.
+Memory saving is on by default once the session has a bank and Hindsight enabled, and can be switched
+off with `hindsight.enabled`/`turnSync`; `autoRetain` controls saving on end. Jobs, by contrast,
+still recall memory at the start and on retry.
 
 ### Status
 

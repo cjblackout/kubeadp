@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"runtime/debug"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -22,6 +23,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/logging"
 )
 
 const (
@@ -173,7 +175,9 @@ func recoverReconcile(
 		if r := recover(); r != nil {
 			logger := log.FromContext(ctx)
 			panicErr := fmt.Errorf("panic reconciling %s %s: %v", kind, req.NamespacedName, r)
-			logger.Error(panicErr, "recovered from reconcile panic")
+			logging.Fail(logger, logging.LevelError, "reconcile-panic:"+req.NamespacedName.String(), "reconcile the "+kind, panicErr,
+				logging.Object(kind, req.Namespace, req.Name), logging.Stack(string(debug.Stack())), logging.Action("degraded"), logging.NextRetry(10*time.Second),
+				logging.Hint("the controller recovered from a bug; the reconcile is retried and the object reports the panic in its condition"))
 			if c != nil && obj != nil && setErrCond != nil {
 				if getErr := c.Get(ctx, req.NamespacedName, obj); getErr == nil {
 					base, ok := obj.DeepCopyObject().(client.Object)
@@ -196,5 +200,21 @@ func recoverReconcile(
 			err = panicErr
 		}
 	}()
-	return fn()
+	res, err = fn()
+	// A conflict or a namespace-deleting refusal is expected churn, not a
+	// failure: the handling point logged it at debug, so the reconcile is not
+	// retried through the error path (which would log the same failure a
+	// second time at error level).
+	if isWriteConflict(err) {
+		return ctrl.Result{Requeue: true}, nil
+	}
+	if isNamespaceTerminatingRefusal(err) {
+		return ctrl.Result{}, nil
+	}
+	// A reconcile that came through without an error succeeded: the open
+	// failure episode of this object is closed with one closing line.
+	if err == nil {
+		logging.Succeeded("reconcile:" + req.NamespacedName.String())
+	}
+	return res, err
 }

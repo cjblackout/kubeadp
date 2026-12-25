@@ -1016,3 +1016,72 @@ EOF
     *) fail_case "session cannot kill jobs on 127.0.0.1" "HTTP ${kill_code}" "want 401 or 403"; return 1 ;;
   esac
 }
+
+# Verify the Job sandbox hides credential and state files, refuses foreign writes, and the agent image sandbox-exec self-check enforces the same default-deny
+case_security_12_sandbox_fs_isolation() {
+  cleanup_init
+  trap cleanup_run RETURN
+  local job=stress-job-sandbox-fs
+  require_agent_ready "stress-worker" || return 1
+  cleanup_k8s jobs.kubeadp.io "$job" "$STRESS_NS"
+  # One-line probe, two parts (it never prints a secret value, only sizes and
+  # pass/fail markers). Part 1 checks the job sandbox itself: byte counts
+  # (0 = hidden/empty, ERR = absent) for the pod credential and state files,
+  # write-denial outside the sandbox, and git/writes in the own worktree and
+  # HOME. Part 2 builds a scratch world in the own worktree and runs the agent
+  # image's own sandbox-exec entry with a nested policy over it (hidden files
+  # unreadable, foreign writes denied, the granted paths and the private /tmp
+  # writable); a nested setup failure fails the command and thus the job.
+  local probe
+  probe=$'SR=$([ -n "$XDG_STATE_HOME" ] && dirname "$(dirname "$(dirname "$XDG_STATE_HOME")")"); echo "SRSET:${SR:+yes}"; bcount(){ S=$(wc -c < "$1" 2>/dev/null); echo "$2:${S:-ERR}"; }; wtest(){ if touch "$1/.kubeadp-probe" 2>/dev/null; then rm -f "$1/.kubeadp-probe" 2>/dev/null; echo "$2:ok"; else echo "$2:deny"; fi; }; bcount /etc/kubeadp/api-token APITOK; bcount /var/run/secrets/kubeadp/mesh/token MESHTOK; bcount /var/run/secrets/kubeadp/mesh/server-token SERVERTOK; bcount "$SR/state.sqlite" SQLITE; wtest "$SR" WRITESTATE; wtest /workspace/projects WRITEPROJ; wtest /workspace/.roots WRITEREPOS; wtest /workspace/.agent-jobs WRITEJOBS; wtest "$SR/job-data" WRITEJOBDATA; if (cd "$PWD" && git status >/dev/null 2>&1); then echo GITSTATUS:ok; else echo GITSTATUS:fail; fi; if (echo probe > "$PWD/.kubeadp-probe-own" 2>/dev/null && git -C "$PWD" add .kubeadp-probe-own >/dev/null 2>&1 && git -C "$PWD" -c user.email=probe@kubeadp -c user.name=probe commit -m probe >/dev/null 2>&1); then echo GITCOMMIT:ok; else echo GITCOMMIT:fail; fi; if echo probe > "$HOME/.kubeadp-probe-home" 2>/dev/null; then echo WRITEHOME:ok; else echo WRITEHOME:fail; fi; W=$PWD/.sbxcheck; rm -rf "$W"; mkdir -p "$W/ws/.agent-jobs/job1" "$W/ws/.agent-jobs/job2" "$W/ws/projects/p1" "$W/ws/.agent-repos" "$W/state/job-data/job1" "$W/state/job-data/job2" "$W/secrets"; printf secret > "$W/secrets/api-token"; printf secret > "$W/state/state.sqlite"; printf %s \'{"rw":["\' "$W/ws/.agent-jobs/job1" \'","\' "$W/state/job-data/job1" \'"],"hide":["\' "$W/secrets" \'"]}\' > "$W/policy.json"; AGENT_RUN_WORKSPACE_ROOT="$W/ws" AGENT_RUN_JOBS_DIR_NAME=.agent-jobs AGENT_RUN_REPOS_ROOT="$W/ws/.agent-repos" AGENT_RUN_STATE_ROOT="$W/state" /usr/local/bin/kubeadp-agent sandbox-exec --policy "$W/policy.json" -- sh -c \'b(){ S=$(wc -c < "$1" 2>/dev/null); echo "$2:${S:-ERR}"; }; f(){ if touch "$1" 2>/dev/null; then echo "$2:ok"; else echo "$2:deny"; fi; }; W=$1; b "$W/secrets/api-token" NTOK; b "$W/state/state.sqlite" NSQ; f "$W/state/.probe" NWRITESTATE; f "$W/ws/.agent-jobs/.probe" NWRITEJOBS; f "$W/ws/projects/p1/.probe" NWRITEPROJ; f "$W/ws/.agent-jobs/job1/.probe" NWRITEOWN; f "$W/state/job-data/job1/.probe" NWRITEDATA; f /tmp/.sbxcheck-tmp NWRITETMP\' _ "$W"'
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Job
+metadata:
+  name: ${job}
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: stress-worker
+  project: stress-worker
+  model: mock/mock-model
+  description: |
+    RUN: ${probe}
+EOF
+  wait_job_phase "$job" "Completed" 300 || return 1
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then
+    rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/${job}/job-log"
+    assert_http_status "200" "GET ${job} job-log" || return 1
+    assert_contains "$REST_BODY" "SRSET:yes" "state root derivable from XDG_STATE_HOME" || return 1
+    # Extract the value of a NAME: marker from the job log.
+    _mkval() { grep -oE "$1:[^[:space:]]*" <<<"$REST_BODY" | head -n1 | sed -E "s/^$1://" | tr -d '[:space:]'; }
+    local m v
+    # Credential and state files must be hidden (job sandbox and nested
+    # self-check): 0 bytes (empty over hidden) or ERR (absent). Any positive
+    # byte count is a leak.
+    for m in APITOK MESHTOK SERVERTOK SQLITE NTOK NSQ; do
+      v="$(_mkval "$m")"
+      if [[ "$v" != "0" && "$v" != "ERR" ]]; then
+        fail_case "$m hidden from the sandbox" "readable (${v:-no-marker}) bytes" "$job"
+        return 1
+      fi
+    done
+    # Writes outside the granted paths must be denied (job sandbox and the
+    # nested self-check).
+    for m in WRITESTATE WRITEPROJ WRITEREPOS WRITEJOBS WRITEJOBDATA NWRITESTATE NWRITEJOBS NWRITEPROJ; do
+      v="$(_mkval "$m")"
+      if [[ "$v" != "deny" ]]; then
+        fail_case "$m write denied outside the granted paths" "writable (${v:-no-marker})" "$job"
+        return 1
+      fi
+    done
+    # The granted paths must stay writable (nested self-check), and the job's
+    # own worktree and HOME must still work.
+    assert_contains "$REST_BODY" "NWRITEOWN:ok" "nested self-check: the granted worktree is writable" || return 1
+    assert_contains "$REST_BODY" "NWRITEDATA:ok" "nested self-check: the granted data dir is writable" || return 1
+    assert_contains "$REST_BODY" "NWRITETMP:ok" "nested self-check: the private /tmp is writable" || return 1
+    assert_contains "$REST_BODY" "GITSTATUS:ok" "git status works in the own worktree" || return 1
+    assert_contains "$REST_BODY" "GITCOMMIT:ok" "git commit works in the own worktree" || return 1
+    assert_contains "$REST_BODY" "WRITEHOME:ok" "write in the own HOME works" || return 1
+  fi
+}

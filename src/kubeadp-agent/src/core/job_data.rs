@@ -219,6 +219,8 @@ pub fn check_shared_opencode_db(sandbox_home: &Path) {
                 component = "worker",
                 bytes = meta.len(),
                 path = %db_path.display(),
+                error = "shared opencode database exceeds 1 GiB",
+                action = "degraded",
                 "shared opencode database is large; per-job data dirs are used from now on"
             );
         }

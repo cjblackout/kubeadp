@@ -15,6 +15,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 
+	"github.com/cjblackout/kubeadp/internal/logging"
 	"github.com/cjblackout/kubeadp/internal/server"
 	"github.com/cjblackout/kubeadp/internal/server/handlers"
 	"github.com/cjblackout/kubeadp/internal/server/oidc"
@@ -111,7 +112,13 @@ func init() {
 }
 
 func runServer(cmd *cobra.Command, args []string) error {
-	ctrl.SetLogger(zap.New(zap.UseFlagOptions(structuredLogOptions())))
+	// One JSON logger for everything: cap the logr verbosity at debug so no
+	// line is printed with an unnamed level, install it as the root logger,
+	// and route the klog output of the libraries through the same logger.
+	jsonLogger := logging.CapLevels(zap.New(zap.UseFlagOptions(structuredLogOptions())))
+	ctrl.SetLogger(jsonLogger)
+	logging.SetBase(jsonLogger)
+	logging.BridgeKlog(jsonLogger)
 	log := ctrl.Log.WithName("server")
 
 	// Pass version from ldflags to server handlers
@@ -179,7 +186,7 @@ func runServer(cmd *cobra.Command, args []string) error {
 	// Create the server
 	srv, err := server.New(serverOpts)
 	if err != nil {
-		log.Error(err, "Failed to create server")
+		logging.Log(log, logging.LevelError, "run the server", err, logging.Object("Command", "", "server"), logging.Action("gave-up"))
 		return err
 	}
 
@@ -198,7 +205,7 @@ func runServer(cmd *cobra.Command, args []string) error {
 
 	// Run the server
 	if err := srv.Run(ctx); err != nil {
-		log.Error(err, "Server error")
+		logging.Log(log, logging.LevelError, "serve requests", err, logging.Object("Command", "", "server"), logging.Action("gave-up"))
 		return err
 	}
 

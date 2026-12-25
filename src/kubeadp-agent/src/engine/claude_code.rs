@@ -294,8 +294,12 @@ fn spawn_job(
     std::fs::create_dir_all(&state_root)
         .map_err(|e| EngineError::Internal(format!("failed to create job state root: {e}")))?;
     let policy_path = state_root.join(format!("{run_id}.claude.policy.json"));
+    // Every pod credential (operator token, jobset root key, the mesh token
+    // directory) is hidden from the engine run; the run authenticates with
+    // its own per-run credentials only.
     let base_policy =
-        crate::sandbox::SandboxPolicy::for_job(&run_id, &workdir, None, Some(binary), None);
+        crate::sandbox::SandboxPolicy::for_job(&run_id, &workdir, None, Some(binary), None)
+            .hide_agent_credentials();
     crate::sandbox::SandboxPolicy::write_policy_file(&base_policy, &policy_path)
         .map_err(|e| EngineError::Internal(format!("failed to write sandbox policy: {e}")))?;
 

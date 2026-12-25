@@ -301,7 +301,14 @@ async fn proxy_inner(state: TapState, provider_id: String, rest: String, req: Re
             now,
         );
         if let Ok(conn) = open_state_db(&state.state_root) {
-            let _ = upsert_snapshot(&conn, &snap, now.timestamp());
+            if let Err(e) = upsert_snapshot(&conn, &snap, now.timestamp()) {
+                tracing::warn!(
+                    component = "quota",
+                    error = %e,
+                    action = "degraded",
+                    "failed to persist quota snapshot"
+                );
+            }
         }
     }
 
@@ -353,14 +360,24 @@ pub async fn spawn_tap(state: TapState) -> Option<u16> {
     let listener = match TcpListener::bind(addr).await {
         Ok(l) => l,
         Err(e) => {
-            tracing::error!(component = "quota", error = %e, "quota tap failed to bind loopback listener");
+            tracing::error!(
+                component = "quota",
+                error = %e,
+                action = "degraded",
+                "quota tap failed to bind loopback listener"
+            );
             return None;
         }
     };
     let port = match listener.local_addr() {
         Ok(a) => a.port(),
         Err(e) => {
-            tracing::error!(component = "quota", error = %e, "quota tap failed to read local_addr");
+            tracing::error!(
+                component = "quota",
+                error = %e,
+                action = "degraded",
+                "quota tap failed to read local_addr"
+            );
             return None;
         }
     };
@@ -369,7 +386,12 @@ pub async fn spawn_tap(state: TapState) -> Option<u16> {
     let app = tap_router(state);
     tokio::spawn(async move {
         if let Err(e) = axum::serve(listener, app).await {
-            tracing::error!(component = "quota", error = %e, "quota tap server exited");
+            tracing::error!(
+                component = "quota",
+                error = %e,
+                action = "degraded",
+                "quota tap server exited"
+            );
         }
     });
     Some(port)

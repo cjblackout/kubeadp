@@ -42,7 +42,7 @@ describe('AgentsPage', () => {
     });
 
     const table = screen.getByRole('table', { name: 'Agents' });
-    for (const col of ['Name', 'State', 'Engine', 'Hosts', 'Team', 'Projects', 'Sessions / Jobs', 'Age']) {
+    for (const col of ['Name', 'State', 'Engine', 'Jobs', 'Sessions', 'Team', 'Projects', 'Age']) {
       expect(within(table).getByRole('columnheader', { name: col })).toBeInTheDocument();
     }
   });

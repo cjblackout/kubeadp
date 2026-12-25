@@ -23,36 +23,56 @@ export default function OriginChip({ job }: { job: Job }) {
   const labels = job.labels || {};
   const origin = labels['kubeadp.io/origin'];
   const originSession = labels['kubeadp.io/origin-session'];
+  const forkedFrom = labels['kubeadp.io/forked-from'];
+  const reviewedFrom = labels['kubeadp.io/reviewed-from'];
   const tooltipId = useId();
   const [visible, setVisible] = useState(false);
 
   const isSession = origin === ORIGIN_SESSION;
   const isExternal = origin === ORIGIN_EXTERNAL;
-  const hasLabel = isSession || isExternal;
+  const isFork = Boolean(forkedFrom);
+  const isReview = Boolean(reviewedFrom);
+  const hasLabel = isSession || isExternal || isFork || isReview;
 
   const link =
-    hasLabel && originSession && job.namespace && job.agentRef?.name
-      ? `/agents/${job.namespace}/${job.agentRef.name}?session=${originSession}`
-      : null;
+    isReview && job.namespace
+      ? `/jobs/${job.namespace}/${reviewedFrom}`
+      : isFork && job.namespace
+        ? `/jobs/${job.namespace}/${forkedFrom}`
+        : (isSession || isExternal) && originSession && job.namespace && job.agentRef?.name
+          ? `/agents/${job.namespace}/${job.agentRef.name}?session=${originSession}`
+          : null;
 
   const cls = !hasLabel
     ? 'bg-stone-100 text-stone-500'
-    : isSession
-      ? 'bg-indigo-50 text-indigo-700 border border-indigo-200 hover:border-indigo-300'
-      : 'bg-amber-50 text-amber-700 border border-amber-200 hover:border-amber-300';
+    : isReview
+      ? 'bg-sky-50 text-sky-700 border border-sky-200 hover:border-sky-300'
+      : isFork
+        ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 hover:border-emerald-300'
+        : isSession
+          ? 'bg-indigo-50 text-indigo-700 border border-indigo-200 hover:border-indigo-300'
+          : 'bg-amber-50 text-amber-700 border border-amber-200 hover:border-amber-300';
 
   const label = !hasLabel
     ? 'Submitted'
-    : isSession
-      ? originSession
-        ? `Started by session ${originSession}`
-        : 'Started by a session'
-      : 'Started by another job';
+    : isReview
+      ? `Review of ${reviewedFrom}`
+      : isFork
+        ? `Fork of ${forkedFrom}`
+        : isSession
+          ? originSession
+            ? `Started by session ${originSession}`
+            : 'Started by a session'
+          : 'Started by another job';
   const tooltip = !hasLabel
     ? 'Submitted as a kubeadp Job by a user or by the controller.'
-    : isSession
-      ? 'A session started this job on the agent.'
-      : 'Another job started this job on the agent.';
+    : isReview
+      ? 'This read-only job reviews the diff of another job.'
+      : isFork
+        ? 'This job was forked from another job.'
+        : isSession
+          ? 'A session started this job on the agent.'
+          : 'Another job started this job on the agent.';
 
   const chip = (
     <span

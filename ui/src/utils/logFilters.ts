@@ -1,5 +1,6 @@
 import { lineSource, type LogLine } from './logTypes';
 import { LEVEL_ORDER } from './parseLogLine';
+import { formatDateAndTime, formatTimeOfDay, sameLocalDay } from './time';
 
 // Time ranges offered by the filter bar; "all" sends no sinceSeconds.
 export type LogTimeRange = 'all' | '5m' | '15m' | '1h' | '6h' | '24h';
@@ -177,8 +178,15 @@ export function formatLineTime(ts?: string): string {
   if (!ts) return '';
   const d = new Date(ts);
   if (Number.isNaN(d.getTime())) return ts;
-  const hms = d.toLocaleTimeString('en-GB', { hour12: false });
-  return `${hms}.${String(d.getMilliseconds()).padStart(3, '0')}`;
+  const ms = `.${String(d.getMilliseconds()).padStart(3, '0')}`;
+  return sameLocalDay(d, new Date()) ? `${formatTimeOfDay(d)}${ms}` : `${formatDateAndTime(d)}${ms}`;
+}
+
+/** Local calendar day key of a log line's timestamp, or null if unparseable. */
+export function lineDayKey(ts?: string): string | null {
+  if (!ts) return null;
+  const d = new Date(ts);
+  return Number.isNaN(d.getTime()) ? null : d.toISOString().slice(0, 10);
 }
 
 /**

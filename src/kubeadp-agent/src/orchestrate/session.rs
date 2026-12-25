@@ -1,6 +1,6 @@
 use crate::orchestrate::backoff::{BackoffManager, CrashWindowTracker, SlideWindowBackoff};
 use crate::orchestrate::config::{warn_if_symlink_workdir, SessionConfig, SupervisorConfig};
-use crate::orchestrate::logging::log_event;
+use crate::orchestrate::logging::{log_error, log_event};
 use crate::orchestrate::pty::{
     kill_process_group_with_grace, poll_and_read_pty, spawn_in_pty, KillResult, Pty,
 };
@@ -9,9 +9,7 @@ use crate::orchestrate::session_file::{
     quarantine_corrupt_session_file, ResumeFailTracker, TranscriptStatus, RESUME_NOT_FOUND_ERROR,
 };
 use crate::orchestrate::session_log::SessionLogs;
-use crate::orchestrate::state::{
-    save_supervisor_state, SessionState, SessionStatus, SupervisorState,
-};
+use crate::orchestrate::state::{save_shared_state, SessionState, SessionStatus, SupervisorState};
 
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
@@ -223,8 +221,8 @@ pub fn run_session_loop(
                     .unwrap_or(0.0);
                 let failed = crash_tracker.record_crash(now_epoch);
 
-                // Clone state, release lock, THEN write (fix #1).
-                let state_snapshot = {
+                // Release the lock before the write.
+                {
                     let mut st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
                     if let Some(sess_st) = st.sessions.get_mut(&session.name) {
                         sess_st.pid = None;
@@ -236,9 +234,8 @@ pub fn run_session_loop(
                             sess_st.status = SessionStatus::Backoff;
                         }
                     }
-                    st.clone()
-                };
-                let _ = save_supervisor_state(&state_root, &state_snapshot);
+                }
+                save_shared_state(&state_root, &shared_state);
 
                 if failed {
                     // Fix #3: failed cooldown instead of sleeping forever.
@@ -280,6 +277,13 @@ pub fn run_session_loop(
     }
 
     // On shutdown exit
+    // Finalise session memory: save any still-open interrupted turn as a turn
+    // of its own (disk-only, then a detached HTTP flush) before leaving. This
+    // covers a stop, a deletion, a suspension and a SIGTERM within the grace
+    // period. Idempotent with the delete-session and compaction paths.
+    #[cfg(feature = "a2a")]
+    SessionMemorySink::from_session(&state_root, &session).session_end();
+
     let mut st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(sess_st) = st.sessions.get_mut(&initial.name) {
         if sess_st.status != SessionStatus::Failed {
@@ -353,26 +357,27 @@ pub fn handle_failed_cooldown_custom<F>(
 {
     let cooldown = Duration::from_secs_f64(session.failed_cooldown_secs.max(0.01));
 
-    if let Some(pid) = stuck_pid {
-        log_event(
-            &session.name,
-            &format!(
-                "Session marked failed (unkillable child pid {}). Entering cooldown for {:.0}s before checking for pid disappearance.",
-                pid,
-                cooldown.as_secs_f64()
-            ),
-        );
+    let crash_key = format!("session:crash:{}", session.name);
+    let err_msg = if let Some(pid) = stuck_pid {
+        format!("unkillable child pid {pid}")
     } else {
-        log_event(
-            &session.name,
-            &format!(
-                "Session marked failed after {} crashes within {:.1}s. Entering cooldown for {:.0}s before retrying.",
-                session.max_crashes,
-                session.crash_window_secs,
-                cooldown.as_secs_f64()
-            ),
-        );
-    }
+        format!(
+            "exceeded {} crashes within {:.1}s",
+            session.max_crashes, session.crash_window_secs
+        )
+    };
+    crate::logging::fail_event(
+        tracing::Level::ERROR,
+        &crash_key,
+        &crate::logging::FailureContext {
+            component: "supervisor",
+            session: Some(&session.name),
+            msg: "session marked failed",
+            ..Default::default()
+        },
+        "retry",
+        &err_msg,
+    );
 
     let cooldown_start = Instant::now();
     while cooldown_start.elapsed() < cooldown {
@@ -421,15 +426,14 @@ pub fn handle_failed_cooldown_custom<F>(
     crash_tracker.clear();
     *restart_count = 0;
 
-    let state_snapshot = {
+    {
         let mut st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(sess_st) = st.sessions.get_mut(&session.name) {
             sess_st.pid = None;
             sess_st.status = SessionStatus::Starting;
         }
-        st.clone()
-    };
-    let _ = save_supervisor_state(state_root, &state_snapshot);
+    }
+    save_shared_state(state_root, shared_state);
 }
 
 /// Bounded escalation helper:
@@ -618,6 +622,8 @@ impl SessionMemorySink {
             tracing::warn!(
                 component = "hindsight",
                 session = %session.name,
+                error = "no bank configured",
+                action = "ignored",
                 "per-turn session memory is enabled but no bank is configured; skipping session memory"
             );
         }
@@ -656,21 +662,17 @@ impl SessionMemorySink {
 
 #[cfg(feature = "a2a")]
 impl crate::core::a2a::local_api::LocalMemorySink for SessionMemorySink {
-    fn turn_start(
-        &self,
-        turn_key: Option<&str>,
-        user_text: &str,
-    ) -> Result<Option<String>, String> {
+    fn turn_start(&self, turn_key: Option<&str>, user_text: &str) -> Result<(), String> {
         // The turn start is noted regardless of the memory sync: the live
         // remote-control switch reads it.
         self.turn_state.note_turn_start();
         if !self.turn_sync_enabled {
-            return Ok(None);
+            return Ok(());
         }
         let Some(bank) = self.bank.as_deref() else {
-            return Ok(None);
+            return Ok(());
         };
-        match crate::orchestrate::hindsight::on_session_turn_once(
+        match crate::orchestrate::hindsight::on_session_turn_start(
             &self.state_root,
             &self.session_id,
             bank,
@@ -679,20 +681,17 @@ impl crate::core::a2a::local_api::LocalMemorySink for SessionMemorySink {
             Some(true),
             turn_key,
             user_text,
-            None,
-            self.url.as_deref(),
-            self.api_key.as_deref(),
         ) {
-            Ok(recalled) => Ok(recalled),
+            Ok(()) => Ok(()),
             Err(err) => {
                 tracing::warn!(
                     component = "hindsight",
                     session = %self.session_id,
                     bank = %bank,
                     error = %err,
-                    "failed to recall session memory (continuing)"
+                    "failed to record session turn (continuing)"
                 );
-                Ok(None)
+                Ok(())
             }
         }
     }
@@ -881,6 +880,88 @@ fn rc_switch_decide(cur: &str, target_on: bool, detector_present: bool) -> RcSwi
         };
     }
     RcSwitchPhase::SendWhenQuiet { target_on }
+}
+
+#[cfg(feature = "a2a")]
+impl SessionMemorySink {
+    /// Finalises session memory when the session ends (stopped, deleted,
+    /// suspended, or the daemon is SIGTERM'd within its grace period). The
+    /// still-open interrupted turn is saved to the on-disk retain queue
+    /// synchronously (fast, no network) so it survives the stop even if the
+    /// process exits immediately after; the actual HTTP flush runs on a
+    /// detached thread so a memory service that does not answer never delays
+    /// the stop. Exactly once across stop/delete/suspend/end.
+    pub fn session_end(&self) {
+        if !self.turn_sync_enabled {
+            return;
+        }
+        let Some(bank) = self.bank.as_deref() else {
+            return;
+        };
+        if let Err(err) = crate::orchestrate::hindsight::on_session_end_save_open(
+            &self.state_root,
+            &self.session_id,
+            bank,
+        ) {
+            tracing::warn!(
+                component = "hindsight",
+                session = %self.session_id,
+                bank = %bank,
+                error = %err,
+                "failed to save interrupted session turn at end (continuing)"
+            );
+        }
+        let state_root = self.state_root.clone();
+        let url = self.url.clone();
+        let api_key = self.api_key.clone();
+        let session_id = self.session_id.clone();
+        let _ = std::thread::Builder::new()
+            .name(format!("hindsight-endflush-{session_id}"))
+            .spawn(move || {
+                if let Err(err) = crate::orchestrate::hindsight::flush_retain_queue_on_startup(
+                    &state_root,
+                    url.as_deref(),
+                    api_key.as_deref(),
+                ) {
+                    tracing::warn!(
+                        component = "hindsight",
+                        session = %session_id,
+                        error = %err,
+                        "failed to flush retained session item at end (will be sent at next start)"
+                    );
+                }
+            });
+    }
+
+    /// Finalises session memory on a native session compaction: enqueues and
+    /// closes the open segment under the stable `<session>:<segment>` document
+    /// id and clears the injected-memory IDs. Calls [`crate::orchestrate::hindsight::on_session_compaction`].
+    ///
+    /// This is the single call the native session-compaction path needs. It is
+    /// currently only reachable from the compaction code (job 3f1b8ee7), which
+    /// is not yet landed, so the method is temporarily unreachable in this tree.
+    #[allow(dead_code)]
+    pub fn session_compaction(&self) {
+        if !self.turn_sync_enabled {
+            return;
+        }
+        let Some(bank) = self.bank.as_deref() else {
+            return;
+        };
+        if let Err(err) = crate::orchestrate::hindsight::on_session_compaction(
+            &self.state_root,
+            &self.session_id,
+            bank,
+        ) {
+            tracing::warn!(
+                component = "hindsight",
+                session = %self.session_id,
+                bank = %bank,
+                error = %err,
+                "failed to finalise session memory on compaction (continuing)"
+            );
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1310,11 +1391,22 @@ fn run_session_iteration(
             Some(memory),
         );
         match bound {
-            Ok(sock) => sock,
+            Ok(sock) => {
+                crate::logging::succeeded(&format!("delivery-sock:{}", session.name));
+                sock
+            }
             Err(e) => {
-                log_event(
-                    &session.name,
-                    &format!("cannot bind the delivery socket: {}", e),
+                crate::logging::fail_event(
+                    tracing::Level::ERROR,
+                    &format!("delivery-sock:{}", session.name),
+                    &crate::logging::FailureContext {
+                        component: "supervisor",
+                        session: Some(&session.name),
+                        msg: "cannot bind the delivery socket",
+                        ..Default::default()
+                    },
+                    "retry",
+                    &e.to_string(),
                 );
                 handle_spawn_error(
                     &ctx,
@@ -1339,6 +1431,22 @@ fn run_session_iteration(
             true
         }
     };
+    // Never spawn a session without its expected per-run credentials
+    // (for example right after a daemon restart wiped the tmpfs).
+    if crate::core::run_creds::has_session_creds_expected(state_root, &session.name)
+        && !crate::core::run_creds::has_session_creds(&session.name)
+    {
+        log_event(&session.name, "waiting for credentials");
+        while crate::core::run_creds::has_session_creds_expected(state_root, &session.name)
+            && !crate::core::run_creds::has_session_creds(&session.name)
+        {
+            if shutdown.load(Ordering::SeqCst) || paused.load(Ordering::SeqCst) {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+    }
+
     if wrap_in_sandbox {
         let mut grants_cfg =
             session
@@ -1417,13 +1525,36 @@ fn run_session_iteration(
                     }
                 }
             }
+            let sess_creds_dir = crate::core::run_creds::session_creds_dir(&session.name);
+            let sess_cred_env = crate::core::run_creds::load_session_env(&session.name);
+            if let Some(dir) = sess_creds_dir {
+                if !bp.ro.contains(&dir) {
+                    bp.ro.push(dir);
+                }
+            }
+            for (source, dest) in crate::core::run_creds::session_ro_binds(&session.name) {
+                let home = std::env::var_os("HOME")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| PathBuf::from("/home/agent"));
+                let expanded = crate::core::run_creds::expand_cred_mount_dest(&dest, &home);
+                bp.ro_binds.push(crate::sandbox::policy::RoBind {
+                    source,
+                    dest: expanded,
+                });
+            }
+            for (k, _) in &sess_cred_env {
+                if !bp.env_allow.contains(k) {
+                    bp.env_allow.push(k.clone());
+                }
+            }
             bp
         };
-        // The operator token file (config `api_token_file`) is hidden so a
-        // sandboxed session can never read the credential that guards the host's
-        // /api/v1 and A2A surface. No-op when the host has no token file.
+        // Every pod credential (operator token, jobset root key, the mesh
+        // token directory) is hidden so a sandboxed session can never read
+        // the credentials that guard the host's /api/v1, A2A and jobset
+        // surfaces. Each part is a no-op when the host has no such file.
         let policy = base_policy
-            .hide_operator_token_file()
+            .hide_agent_credentials()
             // The access directories of all runs; the session's own one,
             // granted read-only above, stays visible.
             .with_hidden_path(Some(&crate::core::access_token::access_root()));
@@ -1510,6 +1641,9 @@ fn run_session_iteration(
             );
         }
     }
+    for (k, v) in crate::core::run_creds::load_session_env(&session.name) {
+        cmd.env(k, v);
+    }
 
     // phase 1 (a2a builds): name the session's durable A2A inbox for
     // the injecting processes (the `mcp-a2a` receive side and the `a2a-hook`
@@ -1567,7 +1701,7 @@ fn run_session_iteration(
     let mut pty = match Pty::open() {
         Ok(p) => p,
         Err(e) => {
-            log_event(&session.name, &format!("Failed to open PTY: {}", e));
+            log_error(&session.name, "retry", &e.to_string(), "failed to open PTY");
             handle_spawn_error(
                 &ctx,
                 swb,
@@ -1667,14 +1801,15 @@ fn run_session_iteration(
     let mut rc_observer: Option<Box<dyn crate::engine::RemoteControlObserver>> =
         eng.new_remote_control_observer(session, child_pid as i32);
 
-    // Clone state snapshot before writing (fix #1: release lock before I/O)
-    let state_snapshot = {
+    // Release the lock before the write.
+    {
         let mut st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(sess_st) = st.sessions.get_mut(&session.name) {
             sess_st.pid = Some(child_pid);
             sess_st.start_time = Some(start_rfc3339);
             sess_st.start_time_epoch = Some(start_epoch);
             sess_st.status = SessionStatus::Running;
+            crate::logging::succeeded(&format!("session:crash:{}", session.name));
             sess_st.restart_count = *restart_count;
             // Every spawn starts with a fresh pending state: the old
             // name/url are cleared until the engine reports them again.
@@ -1682,9 +1817,8 @@ fn run_session_iteration(
                 .as_ref()
                 .map(|_| crate::orchestrate::remote_control::SessionRemoteControlStatus::pending());
         }
-        st.clone()
-    };
-    let _ = save_supervisor_state(state_root, &state_snapshot);
+    }
+    save_shared_state(state_root, shared_state);
 
     // 6b. Post-spawn hook: a server-backed engine (opencode) starts a
     // background warm-up here. The per-spawn `spawn_stop` flag is set when this
@@ -2065,7 +2199,12 @@ fn run_session_iteration(
                 }
             }
             Err(e) => {
-                log_event(&session.name, &format!("PTY forwarder error: {}", e));
+                log_error(
+                    &session.name,
+                    "degraded",
+                    &e.to_string(),
+                    "PTY forwarder error",
+                );
                 break;
             }
         }
@@ -2382,8 +2521,8 @@ fn run_session_iteration(
         }
     }
 
-    // Fix #1: clone state, release lock, THEN write.
-    let state_snapshot = {
+    // Release the lock before the write.
+    {
         let mut st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(sess_st) = st.sessions.get_mut(&session.name) {
             sess_st.pid = if child_is_unkillable {
@@ -2397,19 +2536,17 @@ fn run_session_iteration(
                 sess_st.status = SessionStatus::Failed;
             }
         }
-        st.clone()
-    };
-    let _ = save_supervisor_state(state_root, &state_snapshot);
+    }
+    save_shared_state(state_root, shared_state);
 
     if shutdown.load(Ordering::SeqCst) {
-        let state_snapshot = {
+        {
             let mut st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(sess_st) = st.sessions.get_mut(&session.name) {
                 sess_st.status = SessionStatus::Stopped;
             }
-            st.clone()
-        };
-        let _ = save_supervisor_state(state_root, &state_snapshot);
+        }
+        save_shared_state(state_root, shared_state);
         return false;
     }
 
@@ -2417,15 +2554,14 @@ fn run_session_iteration(
     // deliberately killed, not crashed. Exit without crash accounting so a
     // STOP never trips max_crashes or flips the session to Failed.
     if paused.load(Ordering::SeqCst) || is_desired_stopped(shared_state, &session.name) {
-        let state_snapshot = {
+        {
             let mut st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(sess_st) = st.sessions.get_mut(&session.name) {
                 sess_st.pid = None;
                 sess_st.status = SessionStatus::Stopped;
             }
-            st.clone()
-        };
-        let _ = save_supervisor_state(state_root, &state_snapshot);
+        }
+        save_shared_state(state_root, shared_state);
         return false;
     }
 
@@ -2478,15 +2614,14 @@ fn run_session_iteration(
         let failed = crash_tracker.record_crash(now_epoch);
 
         if failed {
-            // Fix #1: clone before write.
-            let state_snapshot = {
+            // Release the lock before the write.
+            {
                 let mut st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
                 if let Some(sess_st) = st.sessions.get_mut(&session.name) {
                     sess_st.status = SessionStatus::Failed;
                 }
-                st.clone()
-            };
-            let _ = save_supervisor_state(state_root, &state_snapshot);
+            }
+            save_shared_state(state_root, shared_state);
 
             // Fix #3: cooldown + resume instead of sleeping forever.
             handle_failed_cooldown(
@@ -2513,15 +2648,14 @@ fn run_session_iteration(
         .unwrap_or(0.0);
     let backoff_duration = swb.record_restart_and_delay(now_epoch);
 
-    // Fix #1: clone before write.
-    let state_snapshot = {
+    // Release the lock before the write.
+    {
         let mut st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(sess_st) = st.sessions.get_mut(&session.name) {
             sess_st.status = SessionStatus::Backoff;
         }
-        st.clone()
-    };
-    let _ = save_supervisor_state(state_root, &state_snapshot);
+    }
+    save_shared_state(state_root, shared_state);
 
     log_event(
         &session.name,
@@ -2562,8 +2696,8 @@ fn handle_spawn_error(
 
     let failed = crash_tracker.record_crash(now_epoch);
 
-    // Fix #1: clone before write.
-    let state_snapshot = {
+    // Release the lock before the write.
+    {
         let mut st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(sess_st) = st.sessions.get_mut(&session.name) {
             sess_st.restart_count = *restart_count;
@@ -2574,9 +2708,8 @@ fn handle_spawn_error(
                 sess_st.status = SessionStatus::Backoff;
             }
         }
-        st.clone()
-    };
-    let _ = save_supervisor_state(state_root, &state_snapshot);
+    }
+    save_shared_state(state_root, shared_state);
 
     if failed {
         // Fix #3: cooldown + resume.

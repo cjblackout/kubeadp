@@ -1186,7 +1186,6 @@ export interface AgentSessionRawSpec {
     enabled?: boolean;
     bank?: string;
     tag?: string;
-    autoRecall?: boolean;
     autoRetain?: boolean;
     turnSync?: boolean;
   };
@@ -1460,14 +1459,16 @@ export interface LogEvent {
 export class ApiError extends Error {
   readonly status: number;
   readonly code?: string;
+  readonly requestId?: string;
   /** Seconds from a Retry-After response header, when present. */
   retryAfter?: number;
 
-  constructor(status: number, message: string, code?: string) {
+  constructor(status: number, message: string, code?: string, requestId?: string) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.code = code;
+    this.requestId = requestId;
   }
 }
 
@@ -1481,10 +1482,16 @@ export function isForbiddenError(error: unknown): boolean {
   return (error as { status?: number })?.status === 403;
 }
 
+export function isConflictError(error: unknown): boolean {
+  if (error instanceof ApiError) return error.status === 409;
+  return (error as { status?: number })?.status === 409;
+}
+
 /** Builds a typed ApiError from a failed response, preferring the server's message. */
 async function httpError(res: Response): Promise<ApiError> {
   // The server answers with JSON ({message|error, code}) or, for authorization refusals, plain text.
   const raw = await res.text().catch(() => '');
+  const requestId = res.headers?.get('X-Request-Id')?.trim() || undefined;
   let message = '';
   let code: string | undefined;
   try {
@@ -1494,7 +1501,7 @@ async function httpError(res: Response): Promise<ApiError> {
   } catch {
     message = raw.trim().slice(0, 300);
   }
-  return new ApiError(res.status, message || `HTTP ${res.status}`, code);
+  return new ApiError(res.status, message || `HTTP ${res.status}`, code, requestId);
 }
 
 /** react-query retry policy: never retry a 4xx answer or 501 Not Implemented (nothing will change), retry others twice. */
@@ -2342,6 +2349,32 @@ export const api = {
 
   getSchema: (kind: string) =>
     request<{ kind: string; version?: string; schema?: OpenAPISchemaNode }>(`/schemas/${kind}`),
+
+  listRoles: (namespace: string) => request<ListRolesResponse>(`/namespaces/${namespace}/roles`),
+  createRole: (namespace: string, body: RoleRequest) =>
+    request<RoleWriteResponse>(`/namespaces/${namespace}/roles`, { method: 'POST', body: JSON.stringify(body) }),
+  getRole: (namespace: string, name: string) => request<RoleItem>(`/namespaces/${namespace}/roles/${name}`),
+  updateRole: (namespace: string, name: string, body: RoleRequest) =>
+    request<RoleWriteResponse>(`/namespaces/${namespace}/roles/${name}`, { method: 'PUT', body: JSON.stringify(body) }),
+  deleteRole: (namespace: string, name: string) => request<void>(`/namespaces/${namespace}/roles/${name}`, { method: 'DELETE' }),
+  setRoleAvailable: (namespace: string, name: string, available: boolean) =>
+    request<SetRoleAvailableRequest>(`/namespaces/${namespace}/roles/${name}/available`, { method: 'POST', body: JSON.stringify({ available }) }),
+
+  listClusterRoles: (namespace?: string) => {
+    const q = namespace ? `?namespace=${encodeURIComponent(namespace)}` : '';
+    return request<ListRolesResponse>(`/clusterroles${q}`);
+  },
+  createClusterRole: (body: RoleRequest) =>
+    request<RoleWriteResponse>(`/clusterroles`, { method: 'POST', body: JSON.stringify(body) }),
+  getClusterRole: (name: string, namespace?: string) => {
+    const q = namespace ? `?namespace=${encodeURIComponent(namespace)}` : '';
+    return request<RoleItem>(`/clusterroles/${name}${q}`);
+  },
+  updateClusterRole: (name: string, body: RoleRequest) =>
+    request<RoleWriteResponse>(`/clusterroles/${name}`, { method: 'PUT', body: JSON.stringify(body) }),
+  deleteClusterRole: (name: string) => request<void>(`/clusterroles/${name}`, { method: 'DELETE' }),
+  setClusterRoleAvailable: (name: string, available: boolean) =>
+    request<SetRoleAvailableRequest>(`/clusterroles/${name}/available`, { method: 'POST', body: JSON.stringify({ available }) }),
 };
 
 export type AccessRoleKind = 'Role' | 'ClusterRole';
@@ -2415,6 +2448,62 @@ export interface AccessAPIGroup {
 
 export interface AccessDiscoveryResponse {
   groups: AccessAPIGroup[];
+}
+
+export type RoleScope = 'namespace' | 'cluster';
+
+export interface RoleUser {
+  kind: 'Job' | 'AgentSession' | 'CronJob';
+  name: string;
+  namespace: string;
+}
+
+/** A policy rule of a native Role/ClusterRole, including nonResourceURLs. */
+export interface RolePolicyRule {
+  apiGroups?: string[];
+  resources?: string[];
+  resourceNames?: string[];
+  verbs?: string[];
+  nonResourceURLs?: string[];
+}
+
+export interface RoleItem {
+  kind: AccessRoleKind;
+  name: string;
+  namespace?: string;
+  scope: RoleScope;
+  system: boolean;
+  availableForAccess: boolean | null;
+  availableError?: string;
+  releasedHere: boolean;
+  usedBy: RoleUser[];
+  usedByIncomplete?: boolean;
+  creationTimestamp: string;
+  resourceVersion: string;
+  /** Parsed policy rules, including nonResourceURLs. */
+  rules: RolePolicyRule[];
+  /** Raw full role object as served, for the Raw view. */
+  object?: unknown;
+}
+
+export interface ListRolesResponse {
+  items: RoleItem[];
+}
+
+export interface RoleRequest {
+  name: string;
+  rules: RolePolicyRule[];
+  availableForAccess?: boolean | null;
+  resourceVersion: string;
+}
+
+export interface RoleWriteResponse {
+  item: RoleItem;
+  warning?: string;
+}
+
+export interface SetRoleAvailableRequest {
+  available: boolean;
 }
 
 export interface ProjectRepo {

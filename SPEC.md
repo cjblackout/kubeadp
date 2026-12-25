@@ -44,11 +44,11 @@ kubeadp runs AI coding agents as Kubernetes workloads. The Kubernetes API is the
 - The console uses established technical terms, labels, values and tables. It never paraphrases configuration as prose.
 - Help text is at most one short line and states a fact the label does not. No paragraphs, no explanation of how the product works; that belongs into the documentation.
 - Empty states: a title and at most one short line.
-- An agent has **Sessions** (orchestrator) or **Jobs** (worker), without a prefix. A page shows only what applies to the role of the agent.
+- An agent hosts jobs, sessions or both; the console shows what the agent hosts without a "worker" or "orchestrator" prefix. A page shows only what applies to what the agent hosts.
 
 ### 1.6 Lists and navigation
 
-- **Lists instead of cards.** Every resource list page (Jobs, Cron Jobs, Agents, Templates, Projects, Teams) uses one shared table component (`ResourceTable`): one row per object, the name links to the detail page, sortable columns, filter, state, age, and icon row actions on the right (deletions use the shared `ConfirmDialog`). A Namespace column is shown only when all namespaces are selected. Filters and sort state persist in URL search parameters. On phones each row becomes a compact two-line entry (name and state, then key values) without horizontal scrolling. Sessions remain grouped by orchestrator agent using the same compact flat row style.
+- **Lists instead of cards.** Every resource list page (Jobs, Cron Jobs, Agents, Templates, Projects, Teams) uses one shared table component (`ResourceTable`): one row per object, the name links to the detail page, sortable columns, filter, state, age, and icon row actions on the right (deletions use the shared `ConfirmDialog`). A Namespace column is shown only when all namespaces are selected. Filters and sort state persist in URL search parameters. On phones each row becomes a compact two-line entry (name and state, then key values) without horizontal scrolling. Sessions remain grouped by the agent that hosts them, using the same compact flat row style.
 - **Sidebar with collapsible sections.** Navigation is generated from one configuration list (`NAV_SECTIONS` in `Layout.tsx`): Dashboard alone at the top, then **Work** (Jobs, Cron Jobs, Sessions), **Agents** (Agents, Templates, Messaging), **Organisation** (Projects, Teams), and **System** at the bottom (Logs, Configuration). Sections can be collapsed with the choice remembered in `localStorage`; the section containing the open page is always expanded. The collapsed icon rail displays the same groups with dividers and tooltips. Page addresses stay unchanged, and page titles and breadcrumbs match the sidebar labels.
 
 ## 2. Objects and how they relate
@@ -116,6 +116,7 @@ An AgentSession is a supervised interactive session on an **orchestrator** Agent
 - `start`, `stop`, `restart`, log, message and the terminal subresource follow the daemon's session API (see [src/kubeadp-agent/SPEC.md](src/kubeadp-agent/SPEC.md) §4, §5.4).
 - A session always runs the engine of its Agent.
 - The memory bank of a job or session is always the bank of its Project (`Project.spec.hindsight.bank`, or the Project name when empty). There are no default banks and no overrides. A running job or session keeps its bank until it ends or is retried. Status reports `hindsightBank` and the session's own observed `hindsightMemory` (bank, last successful save, waiting items, last error) mirrored from the sessions API.
+- Sessions never recall Hindsight memory for themselves: a turn's start only records the real user text, and the end of the turn saves that text with the final assistant answer. Saving is on by default once the Project has memory enabled (`turnSync` can switch it off). Jobs, by contrast, still recall at the start (and on retry) and save at the end; see [src/kubeadp-agent/SPEC.md](src/kubeadp-agent/SPEC.md) §13.
 
 ### 2.6 A2APolicy
 
@@ -286,6 +287,7 @@ The console covers every object (§1.1). Pages:
 | Messaging | Access policies for traffic between agents, sessions and jobs: the rule table (with the fixed default deny row), the principal directory, the audit log, Test Access and the rule form. |
 | Logs | Control-plane logs for this release. Sources: the Controller, Server and Tracker of this release, and the agents of the namespace (all together or one). One read-only terminal screen for the selected sources (several at once): one log in a single time order across all sources (unstructured lines stay with the entry that started them; reconnecting a stream never shows a line twice), in-screen search, Follow (keeps the screen at the end of the log; scrolling up pauses the view and new lines arrive without moving it, and Jump to End resumes following), Copy and Download of the shown lines, and Job and Session links in the text. Filters kept in the link and combined with AND: Source (multi-select), Level (minimum), Object, Job, Session, Time Range, Text (plain or regular expression) and Field (key=value); active filters show as removable chips and a counter shows the shown of the loaded lines. A Previous Container toggle appears for a single selected pod that has restarted. The entry is shown only to callers that may read at least one source; the release pods stay for administrators. |
 | Config | KubeadpConfig view/edit (cluster singleton). |
+| Roles | Native Kubernetes Role and ClusterRole objects: list with a scope filter and a *System Roles* toggle; detail showing the rules, who uses the role, and the raw object; create/edit forms with the shared rule editor and the *Available for Access* switch. |
 | Service Accounts | List/create/delete service accounts for agents. |
 | Share Terminal | Standalone terminal page for share links (no login). |
 

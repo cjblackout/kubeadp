@@ -22,6 +22,7 @@ import (
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	"github.com/cjblackout/kubeadp/internal/a2a"
 	"github.com/cjblackout/kubeadp/internal/kubeadp"
+	"github.com/cjblackout/kubeadp/internal/logging"
 )
 
 const (
@@ -60,8 +61,9 @@ func (r *AgentSessionReconciler) removeSessionFinalizer(ctx context.Context, ses
 }
 
 func (r *AgentSessionReconciler) reconcileSessionDeletion(ctx context.Context, session *kubeadpv1alpha1.AgentSession) (ctrl.Result, error) {
-	// The token of a deleted run is removed with the access bindings.
+	// The token and per-run credentials of a deleted run are removed with the access bindings.
 	clearRunAccessToken(ctx, r.Client, sessionAccessTokenRun(session))
+	clearRunCreds(ctx, r.Client, sessionRunCredsRun(session))
 	// Clean up all access bindings and owned roles labeled for this session
 	// before removing the access finalizer.
 	if controllerutil.ContainsFinalizer(session, AccessFinalizer) {
@@ -197,7 +199,7 @@ func (r *AgentSessionReconciler) reconcileSessionLiveApply(
 			Type:               SessionConditionApplied,
 			Status:             metav1.ConditionTrue,
 			Reason:             SessionReasonApplied,
-			Message:            "Session configuration is up to date on daemon",
+			Message:            "Session configuration is up to date on the agent",
 			ObservedGeneration: session.Generation,
 		})
 		return wSession, ctrl.Result{}, false, nil
@@ -213,7 +215,7 @@ func (r *AgentSessionReconciler) reconcileSessionLiveApply(
 				Type:               SessionConditionApplied,
 				Status:             metav1.ConditionFalse,
 				Reason:             SessionReasonRequiresPodRoll,
-				Message:            "Waiting for orchestrator pod to roll with session-clone init container",
+				Message:            "Waiting for the agent pod to roll with the session-clone init container",
 				ObservedGeneration: session.Generation,
 			})
 			if err := r.Status().Update(ctx, session); err != nil {
@@ -225,7 +227,7 @@ func (r *AgentSessionReconciler) reconcileSessionLiveApply(
 
 	applyBody, tokenErr := r.sessionApplyBody(ctx, session, agent, workspaceDir, hindsightResolved.Bank, hindsightResolved.TurnSync)
 	if tokenErr != nil {
-		log.FromContext(ctx).Error(tokenErr, "requesting the access token of the session failed")
+		logReconcileFailureFrom(ctx, tokenErr, "request the access token of the session", session, logging.Action("retry"), logging.NextRetry(accessTokenRetryBackoff))
 		if err := r.Status().Update(ctx, session); err != nil {
 			return nil, ctrl.Result{}, true, err
 		}
@@ -239,7 +241,7 @@ func (r *AgentSessionReconciler) reconcileSessionLiveApply(
 				Type:               SessionConditionApplied,
 				Status:             metav1.ConditionFalse,
 				Reason:             SessionReasonAppliedPendingRestart,
-				Message:            "Waiting for orchestrator pod restart to remove file-defined session before live apply",
+				Message:            "Waiting for the agent pod restart to remove the file-defined session before live apply",
 				ObservedGeneration: session.Generation,
 			})
 			if err := r.Status().Update(ctx, session); err != nil {
@@ -294,11 +296,18 @@ func (r *AgentSessionReconciler) reconcileSessionLiveApply(
 			log.FromContext(ctx).V(1).Info("recording the access token annotations failed", "error", err)
 		}
 	}
+	if applyBody.Credentials != nil {
+		run := sessionRunCredsRun(session)
+		run.setCondition(metav1.ConditionTrue, runCredsReasonDelivered, "Per-run credentials were delivered")
+		if err := run.record(ctx, r.Client, applyBody.credsHash, agentBootID(agent)); err != nil {
+			log.FromContext(ctx).V(1).Info("recording the per-run credential annotations failed", "error", err)
+		}
+	}
 	meta.SetStatusCondition(&session.Status.Conditions, metav1.Condition{
 		Type:               SessionConditionApplied,
 		Status:             metav1.ConditionTrue,
 		Reason:             SessionReasonApplied,
-		Message:            "Session configuration applied live to daemon",
+		Message:            "Session configuration applied live to the agent",
 		ObservedGeneration: session.Generation,
 	})
 	return &res.Session, ctrl.Result{}, false, nil

@@ -5,10 +5,9 @@ package main
 import (
 	"context"
 	"fmt"
-	"io"
-	"os"
 	"strings"
 
+	"github.com/go-logr/logr"
 	"github.com/spf13/cobra"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -19,6 +18,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/logging"
 )
 
 var preflightScheme = runtime.NewScheme()
@@ -38,15 +38,19 @@ var preflightCmd = &cobra.Command{
 Agents specify a valid spec.teamRef pointing to an existing Team.
 On a fresh install where no kubeadp CRDs exist yet, preflight succeeds.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		logger := initLogger("preflight")
 		cfg, err := ctrl.GetConfig()
 		if err != nil {
-			return fmt.Errorf("load kubeconfig: %w", err)
+			initFail(logger, "load the kubeconfig", err)
 		}
 		c, err := client.New(cfg, client.Options{Scheme: preflightScheme})
 		if err != nil {
-			return fmt.Errorf("create kubernetes client: %w", err)
+			initFail(logger, "create the kubernetes client", err)
 		}
-		return runPreflight(cmd.Context(), c, os.Stdout)
+		if err := runPreflight(cmd.Context(), c, logger); err != nil {
+			initFail(logger, "run the preflight checks", err)
+		}
+		return nil
 	},
 }
 
@@ -55,11 +59,11 @@ var requiredNewCRDs = []string{
 	"a2apolicies.kubeadp.io",
 }
 
-func runPreflight(ctx context.Context, c client.Client, out io.Writer) error {
+func runPreflight(ctx context.Context, c client.Client, logger logr.Logger) error {
 	var agentsCRD apiextensionsv1.CustomResourceDefinition
 	err := c.Get(ctx, client.ObjectKey{Name: "agents.kubeadp.io"}, &agentsCRD)
 	if apierrors.IsNotFound(err) {
-		fmt.Fprintln(out, "preflight: agents.kubeadp.io CRD not found (fresh install) — OK")
+		logging.Log(logger, logging.LevelInfo, "the agents.kubeadp.io CRD is not installed (fresh install) — OK", nil)
 		return nil
 	}
 	if err != nil {
@@ -111,7 +115,7 @@ func runPreflight(ctx context.Context, c client.Client, out io.Writer) error {
 		return fmt.Errorf("preflight Agent check failed:\n  - %s", strings.Join(agentIssues, "\n  - "))
 	}
 
-	fmt.Fprintf(out, "preflight: %d Agent(s) verified, CRDs current — OK\n", len(agents.Items))
+	logging.Log(logger, logging.LevelInfo, "the agents are verified and the CRDs are current — OK", nil, logging.Int("agents", len(agents.Items)))
 	return nil
 }
 

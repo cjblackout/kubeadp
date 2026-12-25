@@ -306,9 +306,31 @@ pub fn sandboxed(
             .env_allow
             .push(crate::core::access_token::KUBECONFIG_ENV.to_string());
     }
+    let creds_dir = crate::core::run_creds::job_creds_dir(&meta.job_id);
+    if let Some(ref dir) = creds_dir {
+        if !base_policy.ro.contains(dir) {
+            base_policy.ro.push(dir.clone());
+        }
+    }
+    for (source, dest) in crate::core::run_creds::job_ro_binds(&meta.job_id) {
+        let expanded = crate::core::run_creds::expand_cred_mount_dest(&dest, &config.sandbox_home);
+        base_policy.ro_binds.push(crate::sandbox::policy::RoBind {
+            source,
+            dest: expanded,
+        });
+    }
+    let run_cred_env = crate::core::run_creds::load_job_env(&meta.job_id);
+    for (k, _) in &run_cred_env {
+        if !base_policy.env_allow.contains(k) {
+            base_policy.env_allow.push(k.clone());
+        }
+    }
 
     let mut policy = base_policy
-        .hide_operator_token_file()
+        // Every pod credential (operator token, jobset root key, the mesh
+        // token directory) is hidden; runs authenticate with their own
+        // per-run credentials only.
+        .hide_agent_credentials()
         // Every run hides the access directories of all runs; its own one,
         // granted read-only above, stays visible.
         .with_hidden_path(Some(&crate::core::access_token::access_root()))
@@ -364,6 +386,9 @@ pub fn sandboxed(
             crate::core::access_token::KUBECONFIG_ENV,
             dir.join(crate::core::access_token::KUBECONFIG_FILE),
         );
+    }
+    for (k, v) in run_cred_env {
+        cmd.env(k, v);
     }
 
     apply_a2a_self_name(&mut cmd, &meta.job_id);
@@ -669,6 +694,7 @@ pub fn mark_child_subreaper() {
         tracing::warn!(
             component = "runner",
             error = %std::io::Error::last_os_error(),
+            action = "degraded",
             "prctl(PR_SET_CHILD_SUBREAPER, 1) failed; orphaned descendants will reparent to PID 1"
         );
     }
@@ -858,7 +884,8 @@ pub fn launch_background_job_with_timeout(
                 tracing::error!(
                     component = "runner",
                     job = %thread_job_id,
-                    error = %crate::logging::error_reason(&e.to_string()),
+                    error = %crate::logging::error_value(&format!("{e:#}")),
+                    action = "gave-up",
                     "job monitor exited with error"
                 );
             }

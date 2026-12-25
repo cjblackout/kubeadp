@@ -22,6 +22,7 @@ import (
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	"github.com/cjblackout/kubeadp/internal/kubeadp"
+	"github.com/cjblackout/kubeadp/internal/logging"
 )
 
 // syncAgentWorker reads info, capabilities, models, quota, projects, auth status,
@@ -43,7 +44,8 @@ func (r *AgentReconciler) syncAgentWorker(ctx context.Context, agent *kubeadpv1a
 	cancelSec()
 	if err != nil {
 		if apierrors.IsNotFound(err) {
-			logger.V(1).Info("worker token secret not found yet, waiting", "secret", secretKey.Name)
+			logging.Log(logger, logging.LevelInfo, "read the worker token secret", err, logging.Object("Agent", agent.Namespace, agent.Name),
+				logging.Str("secret", secretKey.Name), logging.Action("retry"), logging.NextRetry(5*time.Second))
 			return 5 * time.Second, nil
 		}
 		return 0, fmt.Errorf("reading worker token secret %s: %w", secretKey.Name, err)
@@ -52,7 +54,9 @@ func (r *AgentReconciler) syncAgentWorker(ctx context.Context, agent *kubeadpv1a
 
 	wclient, err := kubeadp.New(agent.Status.URL, token)
 	if err != nil {
-		logger.Error(err, "invalid worker client URL", "url", agent.Status.URL)
+		logging.Fail(logger, logging.LevelError, "agent-worker-client:"+agent.Namespace+"/"+agent.Name, "build the worker client", err,
+			logging.Object("Agent", agent.Namespace, agent.Name), logging.Str("url", agent.Status.URL), logging.Action("retry"), logging.NextRetry(30*time.Second),
+			logging.Hint("check the worker URL the agent reports in status"))
 		return 30 * time.Second, nil
 	}
 
@@ -78,7 +82,6 @@ func (r *AgentReconciler) syncAgentWorker(ctx context.Context, agent *kubeadpv1a
 
 	if err != nil {
 		// Worker is unreachable
-		logger.V(1).Info("worker unreachable during sync", "agent", agent.Name, "error", err)
 		dec := decideAgentState(AgentStateInput{
 			Now:              nowTime,
 			Suspended:        agent.Spec.Suspend,
@@ -88,6 +91,8 @@ func (r *AgentReconciler) syncAgentWorker(ctx context.Context, agent *kubeadpv1a
 			LastSyncTime:     lastSync,
 			UnreachableSince: unreachableSince,
 		})
+		logging.Fail(logger, logging.LevelWarn, "agent-worker-unreachable:"+agent.Namespace+"/"+agent.Name, "read the worker info", err,
+			logging.Object("Agent", agent.Namespace, agent.Name), logging.Target(agent.Status.URL, 0), logging.Action("retry"), logging.NextRetry(dec.RequeueAfter))
 		meta.SetStatusCondition(&agent.Status.Conditions, metav1.Condition{
 			Type:    kubeadpv1alpha1.ConditionTypeWorkerReachable,
 			Status:  metav1.ConditionFalse,
@@ -99,7 +104,7 @@ func (r *AgentReconciler) syncAgentWorker(ctx context.Context, agent *kubeadpv1a
 				Type:    kubeadpv1alpha1.ConditionTypeWorkerSyncStale,
 				Status:  metav1.ConditionTrue,
 				Reason:  kubeadpv1alpha1.ReasonWorkerSyncStale,
-				Message: "Worker sync is stale while worker is unreachable",
+				Message: "Status is stale while the agent is unreachable",
 			})
 		}
 		if agent.Status.Worker == nil {
@@ -113,13 +118,13 @@ func (r *AgentReconciler) syncAgentWorker(ctx context.Context, agent *kubeadpv1a
 		Type:    kubeadpv1alpha1.ConditionTypeWorkerReachable,
 		Status:  metav1.ConditionTrue,
 		Reason:  "WorkerReachable",
-		Message: "Worker responded to /api/v1/info",
+		Message: "The agent responded to /api/v1/info",
 	})
 	meta.SetStatusCondition(&agent.Status.Conditions, metav1.Condition{
 		Type:    kubeadpv1alpha1.ConditionTypeWorkerSyncStale,
 		Status:  metav1.ConditionFalse,
 		Reason:  kubeadpv1alpha1.ReasonWorkerSyncFresh,
-		Message: "Worker sync is fresh",
+		Message: "Status is fresh",
 	})
 
 	if agent.Status.Worker == nil {
@@ -202,14 +207,14 @@ func (r *AgentReconciler) syncAgentWorker(ctx context.Context, agent *kubeadpv1a
 			Type:    "A2AReady",
 			Status:  metav1.ConditionTrue,
 			Reason:  "MeshReady",
-			Message: "Daemon advertises a2a.mesh",
+			Message: "The agent advertises a2a.mesh",
 		})
 	} else {
 		meta.SetStatusCondition(&agent.Status.Conditions, metav1.Condition{
 			Type:    "A2AReady",
 			Status:  metav1.ConditionFalse,
 			Reason:  "DaemonTooOld",
-			Message: "Daemon does not advertise a2a.mesh; upgrade daemon image",
+			Message: "The agent does not advertise a2a.mesh; upgrade the agent image",
 		})
 	}
 
@@ -481,7 +486,7 @@ func (r *AgentReconciler) syncStorageCondition(agent *kubeadpv1alpha1.Agent, sto
 			Type:    kubeadpv1alpha1.ConditionTypeStorageBounded,
 			Status:  metav1.ConditionUnknown,
 			Reason:  "NotReported",
-			Message: "Worker does not report volume storage usage",
+			Message: "The agent does not report volume storage usage",
 		})
 		return
 	}
@@ -652,7 +657,7 @@ func syncInstructionsCondition(r *AgentReconciler, agent *kubeadpv1alpha1.Agent,
 		}
 		cond.Status = metav1.ConditionTrue
 		cond.Reason = kubeadpv1alpha1.ReasonInstructionsLoaded
-		cond.Message = fmt.Sprintf("Worker loaded global instructions from %s (%d bytes)", path, size)
+		cond.Message = fmt.Sprintf("The agent loaded global instructions from %s (%d bytes)", path, size)
 	case "", "not_configured":
 		cond.Status = metav1.ConditionFalse
 		cond.Reason = kubeadpv1alpha1.ReasonInstructionsNotConfigured
@@ -687,7 +692,7 @@ func (r *AgentReconciler) syncMountVisibilityCondition(ctx context.Context, agen
 	logger := log.FromContext(ctx)
 	cfg, err := ResolveAgentConfigFromTemplate(ctx, r.Client, agent)
 	if err != nil {
-		logger.Error(err, "unable to resolve agent config for mount visibility check", "agent", agent.Name)
+		logReconcileFailure(logger, err, "resolve the agent config for the mount visibility check", agent, logging.Action("retry"))
 		return
 	}
 	findings := detectMountVisibility(cfg)

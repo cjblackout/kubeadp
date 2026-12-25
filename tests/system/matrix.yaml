@@ -1249,8 +1249,8 @@ rows:
     - J9-06
     note: spec.quota.provider budget + enforcement: strict over-budget is Failed (QuotaDenied), warn holds (QuotaWarning) until override, audit runs and stamps the would-deny reasons; the ledger counts input+output only
   - kind: crd
-    surface: Agent.spec.role
-    capability: unproven.role
+    surface: Agent.spec.hosts
+    capability: unproven.hosts
     status: deferred
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: crd
@@ -1490,8 +1490,8 @@ rows:
     status: deferred
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: crd
-    surface: AgentTemplate.spec.role
-    capability: unproven.role
+    surface: AgentTemplate.spec.hosts
+    capability: unproven.hosts
     status: deferred
     note: KA-106 phase 2 (journeys J2-J11 / dashboard suite)
   - kind: crd

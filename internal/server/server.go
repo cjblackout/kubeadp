@@ -36,6 +36,7 @@ import (
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	"github.com/cjblackout/kubeadp/internal/a2a"
+	"github.com/cjblackout/kubeadp/internal/logging"
 	"github.com/cjblackout/kubeadp/internal/server/handlers"
 	authmiddleware "github.com/cjblackout/kubeadp/internal/server/middleware"
 	"github.com/cjblackout/kubeadp/internal/server/oidc"
@@ -224,9 +225,12 @@ func New(opts Options) (*Server, error) {
 
 	if err := k8sClient.Get(context.Background(), configKey, config); err != nil {
 		if apierrors.IsNotFound(err) {
-			log.Error(err, "unable to get KubeadpConfig for server, using default cluster domain")
+			logging.Log(log, logging.LevelWarn, "read the system configuration", err,
+				logging.Object("KubeadpConfig", "", "cluster"), logging.Action("degraded"),
+				logging.Hint("the server continues with the default cluster domain"))
 		} else {
-			log.Error(err, "failed to get KubeadpConfig")
+			logging.Log(log, logging.LevelError, "read the system configuration", err,
+				logging.Object("KubeadpConfig", "", "cluster"), logging.Action("degraded"))
 		}
 	} else {
 		if config.Spec.ClusterDomain != "" {
@@ -285,7 +289,9 @@ func (s *Server) Run(ctx context.Context) error {
 			// the latest cached certificate on every handshake.
 			go func() {
 				if err := cw.Start(ctx); err != nil {
-					log.Error(err, "certificate watcher stopped")
+					logging.Log(log, logging.LevelError, "serve the TLS certificate", err,
+						logging.Object("Server", "", s.opts.Address), logging.Action("gave-up"),
+						logging.Hint("the TLS certificate watcher stopped; restart the server pod"))
 				}
 			}()
 			log.Info("Starting HTTPS server", "address", s.opts.Address, "cert", s.opts.TLSCertPath)
@@ -366,7 +372,7 @@ func (s *Server) setupRoutes() *chi.Mux {
 	r.Use(chimiddleware.RequestID)
 	r.Use(trustedRealIPMiddleware(parseTrustedProxyCIDRs(s.opts.TrustedProxyCIDRs)))
 	r.Use(structuredLogger)
-	r.Use(chimiddleware.Recoverer)
+	r.Use(logging.Recoverer)
 	r.Use(timeoutUnlessStreaming(60 * time.Second))
 
 	// CORS middleware
@@ -886,7 +892,8 @@ func (s *Server) impersonationMiddleware(next http.Handler) http.Handler {
 
 		impersonatedClient, impersonatedClientset, err := s.buildImpersonatedClients(userInfo.Username, userInfo.UID, userInfo.Groups)
 		if err != nil {
-			log.Error(err, "Failed to create impersonated client", "user", userInfo.Username)
+			logging.RequestFail(r, logging.LevelError, "build the client of the caller:"+userInfo.Username,
+				"create the impersonated client", err, logging.Int("status", http.StatusInternalServerError), logging.Action("gave-up"))
 			http.Error(w, "Failed to create client", http.StatusInternalServerError)
 			return
 		}
@@ -911,7 +918,8 @@ func (s *Server) runAwareJobCreate(jobHandler *handlers.JobHandler, authConfig a
 		if token != "" {
 			run, status, err := jobHandler.ResolveMeshRun(r.Context(), token)
 			if err != nil {
-				log.Error(err, "Failed to authenticate mesh token")
+				logging.RequestFail(r, logging.LevelError, "authenticate the token of a run",
+					"authenticate the token of a run", err, logging.Int("status", http.StatusInternalServerError), logging.Action("gave-up"))
 				http.Error(w, "Failed to authenticate mesh token", http.StatusInternalServerError)
 				return
 			}
@@ -931,7 +939,8 @@ func (s *Server) runAwareJobCreate(jobHandler *handlers.JobHandler, authConfig a
 				}
 				impersonatedClient, impersonatedClientset, err := s.buildImpersonatedClients(run.Subject(), "", groups)
 				if err != nil {
-					log.Error(err, "Failed to create impersonated client for run", "user", run.Subject())
+					logging.RequestFail(r, logging.LevelError, "build the client of the run:"+run.Subject(),
+						"create the impersonated client", err, logging.Int("status", http.StatusInternalServerError), logging.Action("gave-up"), logging.Str("user", run.Subject()))
 					http.Error(w, "Failed to create client", http.StatusInternalServerError)
 					return
 				}
@@ -957,39 +966,54 @@ func (s *Server) runAwareJobCreate(jobHandler *handlers.JobHandler, authConfig a
 func structuredLogger(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
+		requestId := chimiddleware.GetReqID(r.Context())
+		// The request id travels back to the caller in the response header
+		// and forward to the worker in the request context, so a line of
+		// the server, the caller and the daemon can be joined by it.
+		w.Header().Set("X-Request-Id", requestId)
+		ctx := logging.WithRequestID(r.Context(), requestId)
+		// The state of the failure line is registered on the response writer
+		// itself and released when the request ends: handlers receive the
+		// writer unchanged, so http.Flusher and http.Hijacker keep working
+		// for event streams and terminal WebSockets.
 		ww := chimiddleware.NewWrapResponseWriter(w, r.ProtoMajor)
+		state := logging.WrapRequestResponse(ww, r)
+		defer logging.ReleaseRequestResponse(ww)
 		defer func() {
-			// The path is logged, never the raw query: tokens are not passed
-			// as query parameters here, and logSafePath redacts the share
-			// token that travels in the path.
-			log.V(1).Info("http request",
+			// The route pattern names the path parameters but never their
+			// values, so it is safe for a share link's token route; the
+			// parameter values other than the token name the object. The
+			// raw query string is never logged.
+			access := []any{
 				"method", r.Method,
-				"path", logSafePath(r.URL.Path),
+				"route", logging.Route(r),
 				"status", ww.Status(),
 				"bytes", ww.BytesWritten(),
 				"duration", time.Since(start).String(),
-				"requestId", chimiddleware.GetReqID(r.Context()),
-			)
+				"requestId", requestId,
+			}
+			if params := logging.RouteParams(r, "token"); len(params) > 0 {
+				access = append(access, "params", params)
+			}
+			log.V(1).Info("http request", access...)
+			// Every 5xx answer must have had its cause logged at the
+			// handling point; when it did not, the failure is recorded
+			// here rather than being lost.
+			if ww.Status() >= 500 && !state.HasFailureLogged() {
+				logging.RequestLog(r, logging.LevelError,
+					"request answered with a server error without a recorded cause",
+					nil, logging.Int("status", ww.Status()), logging.Action("gave-up"))
+			}
 		}()
-		next.ServeHTTP(ww, r)
+		next.ServeHTTP(ww, r.WithContext(ctx))
 	})
 }
 
-// logSafePath returns a request path that is safe to write to the log. A
-// share link's credential is the token in its URL path (/s/{token}/...), so
-// that first segment is redacted; every other path is returned verbatim. The
-// raw query string is never logged, so tokens passed as query parameters do
-// not reach the log either.
+// logSafePath is kept as the server's name for the shared SafePath helper:
+// a share link's credential is the token in its URL path (/s/{token}/...),
+// so that first segment is redacted; the raw query string is never logged.
 func logSafePath(path string) string {
-	const prefix = "/s/"
-	if !strings.HasPrefix(path, prefix) {
-		return path
-	}
-	rest := strings.TrimPrefix(path, prefix)
-	if i := strings.IndexByte(rest, '/'); i >= 0 {
-		return prefix + "[redacted]" + rest[i:]
-	}
-	return prefix + "[redacted]"
+	return logging.SafePath(path)
 }
 
 // corsMiddleware returns a middleware that handles CORS headers for the given allowed origins.

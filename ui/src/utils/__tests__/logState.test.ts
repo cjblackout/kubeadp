@@ -37,7 +37,7 @@ describe('resolveLogViewState', () => {
       name: 'Running without jobId waits for worker submission',
       job: { phase: 'Running' },
       expectedConnect: false,
-      expectedStatus: 'Submitting the job to the worker',
+      expectedStatus: 'Submitting the job',
     },
     {
       name: 'Running with jobId connects to stream',

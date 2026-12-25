@@ -2,202 +2,153 @@
 //!
 //! Handles:
 //! - PID 1 reaping of adopted child processes.
-//! - Signal forwarding (SIGTERM, SIGINT) to child process group / child tree.
+//! - Passing SIGTERM and SIGINT to the program, each exactly once.
 //! - Propagating exit status (exit code or 128 + signal).
 //! - Clean termination of remaining processes in the sandbox before exit.
 
-use std::sync::atomic::{AtomicI32, Ordering};
-
-static FORWARD_SIG: AtomicI32 = AtomicI32::new(0);
-
-extern "C" fn sig_handler(sig: libc::c_int) {
-    FORWARD_SIG.store(sig, Ordering::SeqCst);
-}
-
-extern "C" fn sigchld_noop(_sig: libc::c_int) {}
-
-/// Slow re-send interval while a forwarded signal is pending (keeps the
-/// documented retry behaviour for the PID 1 startup race without busy-polling).
-const PENDING_SIGNAL_RETRY_NS: libc::c_long = 250_000_000; // 250 ms
-/// Safety wakeup interval when idle and no signal is pending (0% CPU).
+/// Safety wakeup while waiting for a signal (0% CPU).
 const IDLE_SIGNAL_WAIT_SECS: libc::time_t = 60;
 
-/// Installs the SIGTERM/SIGINT handlers that record the signal for forwarding,
-/// plus a no-op SIGCHLD handler so SIGCHLD is queued for `sigtimedwait`.
-///
-/// The gVisor-style launcher's shim runs as PID 1 of a fresh PID namespace; the
-/// kernel does not deliver a signal with default disposition to a namespace
-/// init, so a SIGTERM aimed at the shim before these handlers exist is silently
-/// dropped. The shim therefore installs them as its very first action. Calling
-/// it again later (from [`run_init_shim`]) re-installs the same handler and is
-/// harmless.
-pub fn install_shim_signal_handlers() {
-    unsafe {
-        let mut sa: libc::sigaction = std::mem::zeroed();
-        sa.sa_sigaction = sig_handler as *const () as usize;
-        sa.sa_flags = libc::SA_RESTART;
-        libc::sigemptyset(&mut sa.sa_mask);
-        libc::sigaction(libc::SIGTERM, &sa, std::ptr::null_mut());
-        libc::sigaction(libc::SIGINT, &sa, std::ptr::null_mut());
+/// The signals that end or interrupt the program in the sandbox.
+const FORWARDED: [libc::c_int; 2] = [libc::SIGTERM, libc::SIGINT];
 
-        let mut chld_sa: libc::sigaction = std::mem::zeroed();
-        chld_sa.sa_sigaction = sigchld_noop as *const () as usize;
-        chld_sa.sa_flags = libc::SA_RESTART;
-        libc::sigemptyset(&mut chld_sa.sa_mask);
-        libc::sigaction(libc::SIGCHLD, &chld_sa, std::ptr::null_mut());
+/// The signal that the launcher sends to the shim for `sig`. The daemon
+/// signals the whole process group, so launcher, shim and program get `sig`
+/// at the same time. A channel of its own lets the shim see whether the
+/// program already has it. Real-time signals are delivered after the standard
+/// ones, so the shim always reads the direct signal first.
+fn relayed(sig: libc::c_int) -> libc::c_int {
+    let offset = if sig == libc::SIGTERM { 1 } else { 2 };
+    libc::SIGRTMIN() + offset
+}
+
+extern "C" fn noop(_sig: libc::c_int) {}
+
+fn shim_signals() -> [libc::c_int; 5] {
+    [
+        libc::SIGCHLD,
+        libc::SIGTERM,
+        libc::SIGINT,
+        relayed(libc::SIGTERM),
+        relayed(libc::SIGINT),
+    ]
+}
+
+fn shim_mask() -> libc::sigset_t {
+    unsafe {
+        let mut mask: libc::sigset_t = std::mem::zeroed();
+        libc::sigemptyset(&mut mask);
+        for sig in shim_signals() {
+            libc::sigaddset(&mut mask, sig);
+        }
+        mask
     }
 }
 
-/// Blocks `SIGCHLD`, `SIGTERM`, and `SIGINT` so `sigtimedwait` can wait on them
-/// without polling, returning the blocked mask and the previous signal mask.
-unsafe fn block_shim_signals() -> (libc::sigset_t, libc::sigset_t) {
-    let mut mask: libc::sigset_t = std::mem::zeroed();
-    let mut old_mask: libc::sigset_t = std::mem::zeroed();
-    libc::sigemptyset(&mut mask);
-    libc::sigaddset(&mut mask, libc::SIGCHLD);
-    libc::sigaddset(&mut mask, libc::SIGTERM);
-    libc::sigaddset(&mut mask, libc::SIGINT);
-    libc::sigprocmask(libc::SIG_BLOCK, &mask, &mut old_mask);
-    (mask, old_mask)
+/// Blocks the signals that launcher and shim wait for. Called in the launcher
+/// before it starts a thread or forks the shim: the shim inherits mask and
+/// handlers, so no signal is lost or kills one of them before it waits. (The
+/// kernel drops a signal with default disposition for the init of a PID
+/// namespace.)
+pub fn block_shim_signals() {
+    unsafe {
+        for sig in shim_signals() {
+            let mut sa: libc::sigaction = std::mem::zeroed();
+            sa.sa_sigaction = noop as *const () as usize;
+            sa.sa_flags = libc::SA_RESTART;
+            libc::sigemptyset(&mut sa.sa_mask);
+            libc::sigaction(sig, &sa, std::ptr::null_mut());
+        }
+        libc::pthread_sigmask(libc::SIG_BLOCK, &shim_mask(), std::ptr::null_mut());
+    }
 }
 
-/// Waits for `SIGCHLD`, `SIGTERM`, or `SIGINT` via `sigtimedwait`.
-/// Uses a slow retry timeout when a signal is pending to be re-sent, and a long
-/// idle timeout otherwise (0% CPU). Returns any received `SIGTERM`/`SIGINT` (or 0).
-unsafe fn wait_for_shim_signal(mask: &libc::sigset_t, signal_pending: bool) -> libc::c_int {
-    let ts = if signal_pending {
-        libc::timespec {
-            tv_sec: 0,
-            tv_nsec: PENDING_SIGNAL_RETRY_NS,
+/// Gives a child of the shim the normal signal state before its program starts.
+pub fn reset_child_signals() {
+    unsafe {
+        for sig in shim_signals() {
+            libc::signal(sig, libc::SIG_DFL);
         }
-    } else {
-        libc::timespec {
-            tv_sec: IDLE_SIGNAL_WAIT_SECS,
-            tv_nsec: 0,
-        }
+        libc::pthread_sigmask(libc::SIG_UNBLOCK, &shim_mask(), std::ptr::null_mut());
+    }
+}
+
+/// The signal that already asked the sandbox to end, if any.
+pub fn pending_end_signal() -> Option<libc::c_int> {
+    unsafe {
+        let mut set: libc::sigset_t = std::mem::zeroed();
+        libc::sigpending(&mut set);
+        FORWARDED.into_iter().find(|sig| {
+            libc::sigismember(&set, *sig) == 1 || libc::sigismember(&set, relayed(*sig)) == 1
+        })
+    }
+}
+
+/// Waits for one of the blocked signals. 0 after the safety wakeup.
+fn wait_for_shim_signal() -> libc::c_int {
+    let ts = libc::timespec {
+        tv_sec: IDLE_SIGNAL_WAIT_SECS,
+        tv_nsec: 0,
     };
-    let sig = libc::sigtimedwait(mask, std::ptr::null_mut(), &ts);
-    if sig == libc::SIGTERM || sig == libc::SIGINT {
-        sig
-    } else {
-        0
-    }
+    unsafe { libc::sigtimedwait(&shim_mask(), std::ptr::null_mut(), &ts) }.max(0)
 }
 
-/// Waits for a child process while forwarding SIGTERM and SIGINT to it,
-/// returning the child's exit code once it finishes.
-pub fn wait_with_signal_forwarding(child_pid: libc::pid_t) -> i32 {
-    install_shim_signal_handlers();
-    let (mask, old_mask) = unsafe { block_shim_signals() };
-
-    let mut exit_code = 1;
+/// The launcher outside of the PID namespace: waits for the shim and passes
+/// every SIGTERM and SIGINT on to it once. Returns the exit code of the shim.
+pub fn wait_with_signal_forwarding(shim_pid: libc::pid_t) -> i32 {
     loop {
-        // Read (do not clear) the recorded signal and re-send it on every pass
-        // until the child exits. A forward that lands in the window before the
-        // namespace's PID 1 has installed its handler is dropped by the kernel;
-        // retrying -- standard signals coalesce while pending -- makes the
-        // forward survive that window instead of being given up after one shot.
-        let sig = FORWARD_SIG.load(Ordering::SeqCst);
-        if sig != 0 {
-            unsafe {
-                libc::kill(child_pid, sig);
-            }
-        }
-
         let mut status: libc::c_int = 0;
-        let reaped = unsafe { libc::waitpid(child_pid, &mut status, libc::WNOHANG) };
+        let reaped = unsafe { libc::waitpid(shim_pid, &mut status, libc::WNOHANG) };
         if reaped > 0 {
-            exit_code = status_to_exit_code(status);
-            break;
-        } else if reaped == 0 {
-            let received = unsafe { wait_for_shim_signal(&mask, sig != 0) };
-            if received != 0 {
-                FORWARD_SIG.store(received, Ordering::SeqCst);
+            return status_to_exit_code(status);
+        }
+        if reaped < 0 && std::io::Error::last_os_error().raw_os_error() != Some(libc::EINTR) {
+            return 1;
+        }
+        let received = wait_for_shim_signal();
+        if FORWARDED.contains(&received) {
+            unsafe {
+                libc::kill(shim_pid, relayed(received));
             }
-        } else {
-            let err = std::io::Error::last_os_error();
-            if err.raw_os_error() == Some(libc::EINTR) {
-                continue;
-            }
-            break;
         }
     }
-
-    unsafe {
-        libc::sigprocmask(libc::SIG_SETMASK, &old_mask, std::ptr::null_mut());
-    }
-    exit_code
 }
 
-/// Runs the init shim loop around `target_pid`.
-/// Reaps any adopted zombies, forwards signals to `target_pid`,
-/// and when `target_pid` exits, kills all remaining processes (SIGTERM, then SIGKILL if needed)
-/// and returns the exit status code (standard Unix: 0-255 or 128 + sig).
+/// The shim loop around the program `target_pid`: reaps adopted processes,
+/// hands a signal of the launcher to the program unless the program got it
+/// itself, and ends every process that is left when the program has exited.
+/// Returns its exit code (0-255 or 128 + signal).
+///
+/// Exactly one delivery matters: an engine ends its turn cleanly on the first
+/// SIGTERM and quits at once on the second.
 pub fn run_init_shim(target_pid: libc::pid_t) -> i32 {
-    // Install the signal handler for SIGTERM and SIGINT (idempotent with the
-    // early install the shim performs for the namespace-init case).
-    install_shim_signal_handlers();
-    let (mask, old_mask) = unsafe { block_shim_signals() };
-
-    let mut target_exit_code = None;
-    let mut pending_sig: libc::c_int = 0;
-
-    loop {
-        // Check if we received a signal to forward
-        let sig = FORWARD_SIG.swap(0, Ordering::SeqCst);
-        if sig != 0 {
-            pending_sig = sig;
-        }
-        if pending_sig != 0 && target_exit_code.is_none() {
-            unsafe {
-                // Forward signal to target process
-                libc::kill(target_pid, pending_sig);
-            }
-        }
-
-        // Wait for any child
+    // Signals of FORWARDED that reached this process, and so the program, directly.
+    let mut direct = [false; FORWARDED.len()];
+    let exit_code = loop {
         let mut status: libc::c_int = 0;
         let reaped = unsafe { libc::waitpid(-1, &mut status, libc::WNOHANG) };
-
-        if reaped > 0 {
-            if reaped == target_pid {
-                let code = status_to_exit_code(status);
-                target_exit_code = Some(code);
-                // Target has exited! Now break and clean up any remaining children
-                break;
-            }
-            // An adopted child was reaped; continue loop
-            continue;
-        } else if reaped == 0 {
-            // Block until SIGCHLD / SIGTERM / SIGINT (or slow retry if a signal is pending)
-            let received = unsafe { wait_for_shim_signal(&mask, pending_sig != 0) };
-            if received != 0 {
-                pending_sig = received;
-            }
-        } else {
-            let err = std::io::Error::last_os_error();
-            if err.raw_os_error() == Some(libc::ECHILD) {
-                // No more children at all
-                break;
-            }
-            if err.raw_os_error() == Some(libc::EINTR) {
-                continue;
-            }
-            // Other error
-            break;
+        if reaped == target_pid {
+            break status_to_exit_code(status);
         }
-    }
-
-    unsafe {
-        libc::sigprocmask(libc::SIG_SETMASK, &old_mask, std::ptr::null_mut());
-    }
-
-    let final_code = target_exit_code.unwrap_or(1);
-
-    // Tree cleanup: kill all remaining processes in this namespace/tree
+        if reaped > 0 {
+            continue;
+        }
+        if reaped < 0 && std::io::Error::last_os_error().raw_os_error() != Some(libc::EINTR) {
+            break 1;
+        }
+        let received = wait_for_shim_signal();
+        for (i, sig) in FORWARDED.into_iter().enumerate() {
+            if received == sig {
+                direct[i] = true;
+            } else if received == relayed(sig) && !std::mem::take(&mut direct[i]) {
+                unsafe {
+                    libc::kill(target_pid, sig);
+                }
+            }
+        }
+    };
     kill_tree_and_reap();
-
-    final_code
+    exit_code
 }
 
 /// Maps raw libc waitpid status to exit code (0-255 or 128 + signal).
@@ -699,82 +650,71 @@ mod tests {
         assert_eq!(status_to_exit_code(status_sig_9), 137);
     }
 
-    #[test]
-    fn test_wait_forwards_term_to_child_handler() {
-        // Mirrors R08.sigterm_launcher in-process (no PID namespace): a child
-        // ("launcher") waits on a grandchild ("agent") via
-        // `wait_with_signal_forwarding`; the launcher child installs the
-        // SIGTERM handler itself. The test parent then SIGTERMs the launcher
-        // child, exactly like the orchestrator does. The wait loop must
-        // forward the TERM to the agent, the agent's own handler must run, and
-        // the launcher must report the agent's clean exit (0). Everything
-        // happens inside forked children so the test runner's signal state is
-        // never touched.
+    /// Runs launcher, shim and program (three forks, no namespaces) in a
+    /// process group of their own, sends SIGTERM and returns the exit code of
+    /// the launcher. The program exits with the number of SIGTERMs it got.
+    fn term_count_of_the_program(whole_group: bool) -> i32 {
+        use std::sync::atomic::{AtomicI32, Ordering};
+        static COUNT: AtomicI32 = AtomicI32::new(0);
+        extern "C" fn count(_: libc::c_int) {
+            COUNT.fetch_add(1, Ordering::SeqCst);
+        }
+        let mut ready = [0; 2];
+        assert_eq!(unsafe { libc::pipe(ready.as_mut_ptr()) }, 0);
         let launcher = unsafe { libc::fork() };
-        assert!(launcher >= 0, "fork launcher child");
+        assert!(launcher >= 0, "fork launcher");
         if launcher == 0 {
-            let agent = unsafe { libc::fork() };
-            if agent == 0 {
-                // Agent: install a SIGTERM handler that exits 0, mark that we
-                // got the signal on a fd the launcher watches, then idle.
-                extern "C" fn onterm(_: libc::c_int) {
-                    unsafe {
-                        libc::_exit(0);
-                    }
-                }
-                let mut sa: libc::sigaction = unsafe { std::mem::zeroed() };
-                sa.sa_sigaction = onterm as *const () as usize;
-                unsafe {
-                    libc::sigemptyset(&mut sa.sa_mask);
-                    libc::sigaction(libc::SIGTERM, &sa, std::ptr::null_mut());
-                }
-                loop {
-                    raw_nanosleep(100);
-                }
+            unsafe { libc::setpgid(0, 0) };
+            block_shim_signals();
+            let shim = unsafe { libc::fork() };
+            if shim > 0 {
+                let code = wait_with_signal_forwarding(shim);
+                unsafe { libc::_exit(code) };
             }
-            // Launcher: wait on the agent with signal forwarding. The SIGTERM
-            // the test parent sends to THIS process is recorded by the handler
-            // this function installs, forwarded to the agent, and the agent's
-            // exit (0) is returned.
-            let code = wait_with_signal_forwarding(agent);
-            unsafe { libc::_exit(code) };
+            let program = unsafe { libc::fork() };
+            if program > 0 {
+                let code = run_init_shim(program);
+                unsafe { libc::_exit(code) };
+            }
+            reset_child_signals();
+            unsafe {
+                libc::signal(libc::SIGTERM, count as *const () as usize);
+                libc::write(ready[1], b"r".as_ptr().cast(), 1);
+            }
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while COUNT.load(Ordering::SeqCst) == 0 && std::time::Instant::now() < end {
+                raw_nanosleep(10);
+            }
+            // Time for a second delivery, which must not come.
+            for _ in 0..60 {
+                raw_nanosleep(10);
+            }
+            unsafe { libc::_exit(COUNT.load(Ordering::SeqCst)) };
         }
-
-        // Give the launcher time to fork the agent and install its handler,
-        // then signal the launcher exactly like `case_R8_term` does. The wait
-        // is bounded so a regression (no forward -> agent never exits -> the
-        // launcher never exits) fails the test cleanly instead of hanging the
-        // whole suite.
-        std::thread::sleep(std::time::Duration::from_millis(100));
+        let mut byte = 0u8;
+        let got = unsafe { libc::read(ready[0], (&mut byte as *mut u8).cast(), 1) };
+        assert_eq!(got, 1, "the program did not start");
         unsafe {
-            libc::kill(launcher, libc::SIGTERM);
-        }
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        loop {
-            let mut st = 0;
-            let r = unsafe { libc::waitpid(launcher, &mut st, libc::WNOHANG) };
-            if r == launcher {
-                assert_eq!(
-                    status_to_exit_code(st),
-                    0,
-                    "launcher must exit 0 after forwarding SIGTERM to the agent"
-                );
-                break;
-            }
-            if r < 0 {
-                let e = std::io::Error::last_os_error();
-                assert_eq!(
-                    e.raw_os_error(),
-                    Some(libc::EINTR),
-                    "waitpid(launcher): {e}"
-                );
-            }
-            assert!(
-                std::time::Instant::now() < deadline,
-                "launcher did not forward SIGTERM to the agent and exit within 5s"
+            libc::close(ready[0]);
+            libc::close(ready[1]);
+            libc::kill(
+                if whole_group { -launcher } else { launcher },
+                libc::SIGTERM,
             );
-            std::thread::sleep(std::time::Duration::from_millis(20));
         }
+        let mut status = 0;
+        while unsafe { libc::waitpid(launcher, &mut status, 0) } != launcher {}
+        status_to_exit_code(status)
+    }
+
+    #[test]
+    fn the_program_gets_a_sigterm_exactly_once() {
+        assert_eq!(
+            term_count_of_the_program(false),
+            1,
+            "signal to the launcher"
+        );
+        assert_eq!(term_count_of_the_program(true), 1, "signal to the group");
     }
 
     #[test]

@@ -1324,7 +1324,7 @@ class FakeREST(RESTMixin):
             "name": meta.get("name", ""),
             "namespace": meta.get("namespace", ""),
             "engine": spec.get("engine") or "antigravity",
-            "role": spec.get("role") or "worker",
+            "hosts": spec.get("hosts") or ["jobs", "sessions"],
             "createdAt": "2026-01-01T00:00:00Z",
         }
         if share is not None:

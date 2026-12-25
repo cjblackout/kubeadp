@@ -72,6 +72,8 @@ type Worker struct {
 	authStart           *kubeadp.AuthStartResponse
 	jobAccessTokens     map[string]kubeadp.AccessTokenSpec
 	sessionAccessTokens map[string]kubeadp.AccessTokenSpec
+	jobRunCreds         map[string]kubeadp.RunCredsPayload
+	sessionRunCreds     map[string]kubeadp.RunCredsPayload
 }
 
 // kubeadpQuotaState holds the quota.v2 snapshot/decision/decisions for the fake worker.
@@ -100,6 +102,8 @@ func New(token string) *Worker {
 		sessionLogs:         make(map[string]string),
 		jobAccessTokens:     make(map[string]kubeadp.AccessTokenSpec),
 		sessionAccessTokens: make(map[string]kubeadp.AccessTokenSpec),
+		jobRunCreds:         make(map[string]kubeadp.RunCredsPayload),
+		sessionRunCreds:     make(map[string]kubeadp.RunCredsPayload),
 		authStatus: kubeadp.AuthStatusResponse{
 			Authenticated: true,
 		},
@@ -501,6 +505,9 @@ func (w *Worker) handleJobStart(rw http.ResponseWriter, body []byte) {
 	if req.Access != nil {
 		w.jobAccessTokens[id] = *req.Access
 	}
+	if req.Credentials != nil {
+		w.jobRunCreds[id] = *req.Credentials
+	}
 	w.jobLogs[id] = []byte("starting job...\n")
 	w.jobResults[id] = &kubeadp.JobResult{
 		JobID:    id,
@@ -630,14 +637,47 @@ func (w *Worker) handleJobSubroute(rw http.ResponseWriter, req *http.Request, p,
 		delete(w.jobAccessTokens, jobID)
 		w.mu.Unlock()
 		rw.WriteHeader(http.StatusNoContent)
+	case m == http.MethodPut && action == "credentials":
+		w.mu.RLock()
+		st := job.Status
+		w.mu.RUnlock()
+		if st == "done" || st == "completed" || st == "failed" || st == "killed" || st == "self-terminated" || st == "incomplete" {
+			w.writeError(rw, http.StatusConflict, "job_finished", "cannot deliver credentials to a finished job")
+			return
+		}
+		var payload kubeadp.RunCredsPayload
+		if err := json.Unmarshal(body, &payload); err != nil {
+			w.writeError(rw, http.StatusBadRequest, "invalid_body", "failed to parse request")
+			return
+		}
+		w.mu.Lock()
+		w.jobRunCreds[jobID] = payload
+		w.mu.Unlock()
+		w.writeJSON(rw, http.StatusOK, map[string]any{"data": map[string]any{"installed": true}})
+	case m == http.MethodDelete && action == "credentials":
+		w.mu.Lock()
+		delete(w.jobRunCreds, jobID)
+		w.mu.Unlock()
+		rw.WriteHeader(http.StatusNoContent)
 	case m == http.MethodPost && action == "kill":
 		w.mu.Lock()
 		job.Status = "killed"
 		w.mu.Unlock()
 		w.writeJSON(rw, http.StatusOK, map[string]any{"data": map[string]any{"killed": true}})
 	case m == http.MethodPost && action == "retry":
+		var retryReq struct {
+			Credentials *kubeadp.RunCredsPayload `json:"credentials"`
+		}
+		_ = json.Unmarshal(body, &retryReq)
 		w.mu.Lock()
 		job.Status = "running"
+		if retryReq.Credentials != nil {
+			if len(retryReq.Credentials.Items) == 0 {
+				delete(w.jobRunCreds, jobID)
+			} else {
+				w.jobRunCreds[jobID] = *retryReq.Credentials
+			}
+		}
 		w.mu.Unlock()
 		w.writeJSON(rw, http.StatusOK, map[string]any{"data": map[string]any{"retried": true}})
 	case m == http.MethodPost && action == "repair":
@@ -950,6 +990,21 @@ func (w *Worker) handleSessionRoutes(rw http.ResponseWriter, req *http.Request, 
 		delete(w.sessionAccessTokens, name)
 		w.mu.Unlock()
 		rw.WriteHeader(http.StatusNoContent)
+	case m == http.MethodPut && action == "credentials":
+		var payload kubeadp.RunCredsPayload
+		if err := json.Unmarshal(body, &payload); err != nil {
+			w.writeError(rw, http.StatusBadRequest, "invalid_body", "failed to parse request")
+			return
+		}
+		w.mu.Lock()
+		w.sessionRunCreds[name] = payload
+		w.mu.Unlock()
+		w.writeJSON(rw, http.StatusOK, map[string]any{"data": map[string]any{"installed": true}})
+	case m == http.MethodDelete && action == "credentials":
+		w.mu.Lock()
+		delete(w.sessionRunCreds, name)
+		w.mu.Unlock()
+		rw.WriteHeader(http.StatusNoContent)
 	case m == http.MethodPost && action == "start":
 		sess.Status = "running"
 		sess.Paused = false
@@ -1048,6 +1103,22 @@ func (w *Worker) SessionAccessToken(name string) (kubeadp.AccessTokenSpec, bool)
 	defer w.mu.RUnlock()
 	spec, ok := w.sessionAccessTokens[name]
 	return spec, ok
+}
+
+// JobRunCreds returns the last per-run credentials payload delivered for a job.
+func (w *Worker) JobRunCreds(jobID string) (kubeadp.RunCredsPayload, bool) {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	p, ok := w.jobRunCreds[jobID]
+	return p, ok
+}
+
+// SessionRunCreds returns the last per-run credentials payload delivered for a session.
+func (w *Worker) SessionRunCreds(name string) (kubeadp.RunCredsPayload, bool) {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	p, ok := w.sessionRunCreds[name]
+	return p, ok
 }
 
 // SetFeatures sets the feature flags returned by GET /api/v1/capabilities.

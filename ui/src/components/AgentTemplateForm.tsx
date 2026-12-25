@@ -253,20 +253,20 @@ export default function AgentTemplateForm({
 
   // Orchestrator advanced
   const [advOrchestrator, setAdvOrchestrator] = useState(() =>
-    advancedOrchestratorFromSpec(stored.orchestrator),
+    advancedOrchestratorFromSpec(stored.sessions ?? stored.orchestrator),
   );
   const [previewPortStart, setPreviewPortStart] = useState(
-    stored.orchestrator?.preview?.portStart != null
-      ? String(stored.orchestrator.preview.portStart)
+    (stored.sessions ?? stored.orchestrator)?.preview?.portStart != null
+      ? String((stored.sessions ?? stored.orchestrator)?.preview?.portStart)
       : '',
   );
   const [previewPortEnd, setPreviewPortEnd] = useState(
-    stored.orchestrator?.preview?.portEnd != null
-      ? String(stored.orchestrator.preview.portEnd)
+    (stored.sessions ?? stored.orchestrator)?.preview?.portEnd != null
+      ? String((stored.sessions ?? stored.orchestrator)?.preview?.portEnd)
       : '',
   );
   const [a2aLabels, setA2aLabels] = useState<string[]>(() =>
-    Object.entries(stored.orchestrator?.a2a?.labels ?? {}).map(([k, v]) => `${k}=${v}`),
+    Object.entries((stored.sessions ?? stored.orchestrator)?.a2a?.labels ?? {}).map(([k, v]) => `${k}=${v}`),
   );
 
   // Config ref + inline config
@@ -614,10 +614,9 @@ export default function AgentTemplateForm({
         (!stored.worker && nextWorker)) {
       list.push('worker settings changed');
     }
-    const nextOrch = spec.orchestrator;
-    if ((stored.orchestrator && JSON.stringify(stored.orchestrator) !== JSON.stringify(nextOrch)) ||
-        (!stored.orchestrator && nextOrch)) {
-      list.push('orchestrator settings changed');
+    const storedSessions = stored.sessions ?? stored.orchestrator;
+    if (JSON.stringify(storedSessions) !== JSON.stringify(spec.sessions)) {
+      list.push('session settings changed');
     }
     if ((stored.persistence && JSON.stringify(stored.persistence) !== JSON.stringify(spec.persistence)) ||
         (!stored.persistence && spec.persistence)) {
@@ -829,7 +828,7 @@ export default function AgentTemplateForm({
                 <p data-testid="template-team-empty" className="text-xs text-stone-500">
                   No teams in {effectiveNamespace} yet.{' '}
                   <Link to={createTeamUrl} className="underline font-medium text-primary-600">
-                    Create Team
+                    New Team
                   </Link>
                 </p>
               )}
@@ -1558,8 +1557,8 @@ export default function AgentTemplateForm({
     },
     {
       id: 'section-worker',
-      title: 'Worker & Concurrency',
-      description: 'Default model and concurrency limits for worker Agents.',
+      title: 'Job & Concurrency',
+      description: 'Default model and concurrency limits for agents that host jobs.',
       hidden: !hostsJobs,
       render: () => (
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -1672,7 +1671,7 @@ export default function AgentTemplateForm({
 
           {hostsJobs && (
             <div className="pt-3 border-t border-stone-100">
-              <p className={labelClass}>Worker Tuning</p>
+              <p className={labelClass}>Job Tuning</p>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div>
                   <label htmlFor="worker-gc-max-age" className={labelClass}>
@@ -1758,7 +1757,7 @@ export default function AgentTemplateForm({
 
           {hostsSessions && (
             <div className="pt-3 border-t border-stone-100">
-              <p className={labelClass}>Orchestrator Tuning</p>
+              <p className={labelClass}>Session Tuning</p>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div>
                   <label htmlFor="orch-preview-start" className={labelClass}>
@@ -1867,7 +1866,7 @@ export default function AgentTemplateForm({
       sections={sections}
       onSubmit={handleSubmit}
       onCancel={onCancel}
-      submitLabel={isEdit ? 'Save Changes' : 'Create Template'}
+      submitLabel={isEdit ? 'Save Changes' : 'Create'}
       isSubmitting={mutation.isPending}
       isDirty={isDirty}
       changes={changes}

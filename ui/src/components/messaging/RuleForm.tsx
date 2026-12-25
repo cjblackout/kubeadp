@@ -98,10 +98,10 @@ function AttributeRow({
           size="sm"
           aria-label={`${side}: role ${index + 1}`}
           options={[
-            { value: 'worker', label: 'worker' },
-            { value: 'orchestrator', label: 'orchestrator' },
+            { value: 'jobs', label: 'Jobs' },
+            { value: 'sessions', label: 'Sessions' },
           ]}
-          value={value.value}
+          value={value.value === 'worker' ? 'jobs' : value.value === 'orchestrator' ? 'sessions' : value.value}
           onChange={(v) => onValue(index, v)}
           placeholder="Choose a role"
           className="flex-1 min-w-[140px]"
@@ -404,7 +404,7 @@ export default function RuleForm({
             />
             <p className="mt-1 text-xs text-stone-500">CEL expression; the rule applies only when it is true.</p>
             <div className="mt-2 rounded-lg border border-stone-200 bg-stone-50 p-3">
-              <p className="text-[11px] font-display font-medium text-stone-500 uppercase tracking-wider mb-1.5">Variables</p>
+              <p className="text-[11px] font-display font-medium text-stone-500 mb-1.5">Variables</p>
               <div className="grid grid-cols-1 gap-x-6 gap-y-1 sm:grid-cols-2">
                 {CEL_VARIABLES.map((v) => (
                   <span key={v} className="font-mono text-[12px] text-stone-700">

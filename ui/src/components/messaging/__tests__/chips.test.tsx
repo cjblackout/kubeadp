@@ -46,7 +46,7 @@ describe('chips', () => {
     wrap(<SelectorChips selector={sel} />);
     expect(screen.getByText('team: platform')).toBeInTheDocument();
     expect(screen.getByText('agent: reviewer')).toBeInTheDocument();
-    expect(screen.getByText('role: worker')).toBeInTheDocument();
+    expect(screen.getByText('role: Jobs')).toBeInTheDocument();
   });
 
   it('shows All for an empty action list and collapses long lists', () => {

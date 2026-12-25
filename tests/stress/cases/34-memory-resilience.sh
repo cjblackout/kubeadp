@@ -134,6 +134,96 @@ EOF
   local count
   count="$(_memres_doc_count_for_marker "$proj" "$marker")"
   assert_eq "1" "$count" "session turn saved exactly once after memory service returns" || return 1
+
+  # Sessions never recall Hindsight memory for themselves, and the memory
+  # service must have seen exactly one retain for the turn. The request log was
+  # reset at the start of this case, so the requests observed are only those of
+  # this case. Failing to read the log is a hard failure, never a silent
+  # "[]" that would prove nothing.
+  local reqs
+  if ! reqs="$(memory_mock_requests)"; then
+    fail_case "sessions never recall" "(mock request log unreadable)" "memory_mock_requests"
+    return 1
+  fi
+  local recall_count save_count
+  recall_count="$(printf '%s' "$reqs" | jq '[.[] | select(.path | endswith("/memories/recall"))] | length' 2>/dev/null || echo 'NaN')"
+  save_count="$(printf '%s' "$reqs" | jq '[.[] | select(.path | endswith("/memories"))] | length' 2>/dev/null || echo 'NaN')"
+  assert_eq "0" "$recall_count" "sessions never send a memory recall request" || return 1
+  assert_eq "1" "$save_count" "exactly one save (retain) request for the session turn" || return 1
+}
+
+# An interrupted session turn (a user message that never gets an assistant
+# answer) is retained exactly once when the session is deleted: the
+# orchestrator finalises the still-open segment into a memory document as the
+# session stops.
+# Red if the deleted session's last open turn is dropped (no retain) or saved
+# more than once.
+case_memres_03_interrupted_turn_retained_once_on_session_delete() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+  local proj="stress-memres-p3" orch="stress-memres-o3" sess="stress-memres-s3"
+  local marker="memres-delete-turn-${RANDOM}"
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_k8s agentsessions.kubeadp.io "$sess" "$STRESS_NS"
+  cleanup_k8s agents.kubeadp.io "$orch" "$STRESS_NS"
+  cleanup_k8s projects.kubeadp.io "$proj" "$STRESS_NS"
+
+  _memres_ensure_orch "$orch" "$proj" || return 1
+  memory_mock_reset || return 1
+
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: AgentSession
+metadata:
+  name: ${sess}
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: ${orch}
+  project: ${proj}
+  hindsight:
+    enabled: true
+    turnSync: true
+EOF
+  _memres_wait_session_running "$sess" || return 1
+
+  # One user turn, never ended by an assistant answer (interrupted turn).
+  local body
+  body="$(jq -cn --arg t "$marker" '{text: $t}')"
+  if ! rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/agentsessions/${sess}/message" "$body"; then
+    fail_case "session accepts an interrupted turn" "request failed" "rest_call POST .../message"
+    return 1
+  fi
+  if [[ "$REST_STATUS" != "200" && "$REST_STATUS" != "202" ]]; then
+    fail_case "session accepts an interrupted turn" "status ${REST_STATUS}" "POST .../message"
+    return 1
+  fi
+
+  # Delete the running session: the supervisor finalises the open segment.
+  kctl -n "$STRESS_NS" delete agentsessions.kubeadp.io "$sess" --wait=true >/dev/null 2>&1 || true
+
+  # The interrupted turn must be retained exactly once.
+  _memres_turn_saved() {
+    local n
+    n="$(_memres_doc_count_for_marker "$proj" "$marker")"
+    [[ "$n" -ge 1 ]]
+  }
+  poll_until 90 2 "interrupted turn delivered to bank ${proj} after session delete" _memres_turn_saved || return 1
+
+  local count
+  count="$(_memres_doc_count_for_marker "$proj" "$marker")"
+  assert_eq "1" "$count" "interrupted turn retained exactly once on session delete" || return 1
+
+  local reqs
+  if ! reqs="$(memory_mock_requests)"; then
+    fail_case "sessions never recall" "(mock request log unreadable)" "memory_mock_requests"
+    return 1
+  fi
+  local recall_count save_count
+  recall_count="$(printf '%s' "$reqs" | jq '[.[] | select(.path | endswith("/memories/recall"))] | length' 2>/dev/null || echo 'NaN')"
+  save_count="$(printf '%s' "$reqs" | jq '[.[] | select(.path | endswith("/memories"))] | length' 2>/dev/null || echo 'NaN')"
+  assert_eq "0" "$recall_count" "sessions never send a memory recall request" || return 1
+  assert_eq "1" "$save_count" "exactly one save (retain) request after session delete" || return 1
 }
 
 # Both Job and Session use the Project's configured bank, and changing the

@@ -638,7 +638,7 @@ const SPA_HTML = `<!doctype html>
     root.appendChild(el('h2', { text: 'New Job' }));
     var form = el('form');
     var state = { ns: '', agent: '', desc: '' };
-    var submitBtn = el('button', { type: 'submit', text: 'Create Job', disabled: 'disabled' });
+    var submitBtn = el('button', { type: 'submit', text: 'Create', disabled: 'disabled' });
     function updateSubmit() {
       if (state.ns && state.agent && state.desc) submitBtn.removeAttribute('disabled');
       else submitBtn.setAttribute('disabled', 'disabled');
@@ -1049,7 +1049,7 @@ const SPA_HTML = `<!doctype html>
 
   function authPane(ns, name) {
     var p = el('div', { class: 'px-6 py-5 space-y-5' });
-    p.appendChild(el('h3', { class: 'text-xs font-display font-semibold text-stone-500 uppercase tracking-wider', text: 'Worker Authentication & OAuth' }));
+    p.appendChild(el('h3', { class: 'text-xs font-display font-semibold text-stone-500 uppercase tracking-wider', text: 'Authentication & OAuth' }));
     var statusWrap = el('div');
     p.appendChild(statusWrap);
     api('/api/v1/namespaces/' + enc(ns) + '/agents/' + enc(name) + '/worker/auth/status')
@@ -1175,7 +1175,7 @@ const SPA_HTML = `<!doctype html>
       root.innerHTML = '';
       var head = el('div', { class: 'flex items-center gap-2' });
       head.appendChild(el('h2', { class: 'font-display', text: agent.name }));
-      head.appendChild(el('span', { text: agent.role || '' }));
+      head.appendChild(el('span', { text: (agent.hosts || []).join(', ') }));
       root.appendChild(head);
       root.appendChild(el('p', { class: 'font-mono', text: agent.namespace }));
       var nav = el('nav', { 'aria-label': 'Tabs' });
@@ -1283,7 +1283,7 @@ function sseEvents(res) {
 }
 
 function agentList(ns) {
-  return { agents: [{ name: 'j1-agent', namespace: ns, role: 'orchestrator', engine: 'stub-engine' }] };
+  return { agents: [{ name: 'j1-agent', namespace: ns, hosts: ['sessions'], engine: 'stub-engine' }] };
 }
 
 const server = http.createServer((req, res) => {
@@ -1459,7 +1459,7 @@ const server = http.createServer((req, res) => {
       return json(res, 200, {
         name: r[2],
         namespace: r[1],
-        role: 'orchestrator',
+        hosts: ['sessions'],
         engine: 'stub-engine',
         workerStatus: {
           version: 'stub-1.0.0',

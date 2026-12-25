@@ -34,7 +34,6 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::orchestrate::config::SupervisorConfig;
-use crate::orchestrate::logging::log_event;
 use crate::orchestrate::session_control::{set_paused, SessionControl, SessionControlRegistry};
 use crate::orchestrate::session_log::SessionLogs;
 use crate::orchestrate::state::{SessionStatus, SupervisorState};
@@ -134,7 +133,12 @@ pub fn router(state: Arc<SessionsApiState>) -> Router<()> {
         .route("/api/v1/sessions", get(list_sessions))
         .route(
             "/api/v1/sessions/{name}",
-            get(get_session).put(apply_session).delete(delete_session),
+            get(get_session)
+                .put(apply_session)
+                .delete(delete_session)
+                .layer(axum::extract::DefaultBodyLimit::max(
+                    crate::core::run_creds::MAX_CREDS_BODY_BYTES,
+                )),
         )
         .route("/api/v1/sessions/{name}/start", post(start_session))
         .route("/api/v1/sessions/{name}/stop", post(stop_session))
@@ -148,6 +152,14 @@ pub fn router(state: Arc<SessionsApiState>) -> Router<()> {
         .route(
             "/api/v1/sessions/{name}/access-token",
             put(put_session_access_token).delete(delete_session_access_token),
+        )
+        .route(
+            "/api/v1/sessions/{name}/credentials",
+            put(put_session_run_creds)
+                .delete(delete_session_run_creds)
+                .layer(axum::extract::DefaultBodyLimit::max(
+                    crate::core::run_creds::MAX_CREDS_BODY_BYTES,
+                )),
         )
         .with_state(())
         .layer(Extension(state))
@@ -410,11 +422,14 @@ async fn apply_session(
         return api_error(StatusCode::BAD_REQUEST, "invalid_name", msg);
     }
 
-    if body.len() > APPLY_MAX_BODY_BYTES {
+    if body.len() > crate::core::run_creds::MAX_CREDS_BODY_BYTES {
         return api_error(
             StatusCode::PAYLOAD_TOO_LARGE,
             "too_large",
-            format!("request body exceeds {} bytes", APPLY_MAX_BODY_BYTES),
+            format!(
+                "session apply body exceeds {} bytes (credentials limit)",
+                crate::core::run_creds::MAX_CREDS_BODY_BYTES
+            ),
         );
     }
 
@@ -424,6 +439,7 @@ async fn apply_session(
     // carries a top-level "engine" key (checked before SessionConfig is parsed,
     // since that field no longer exists).
     let mut access_payload: Option<crate::core::access_token::AccessTokenPayload> = None;
+    let mut creds_payload: Option<crate::core::run_creds::RunCredsPayload> = None;
     if let Ok(Value::Object(fields)) = serde_json::from_slice::<Value>(&body) {
         if fields.contains_key("engine") {
             return api_error(
@@ -444,6 +460,18 @@ async fn apply_session(
                         StatusCode::BAD_REQUEST,
                         "invalid_body",
                         format!("invalid access_token payload: {}", e),
+                    );
+                }
+            }
+        }
+        if let Some(v) = fields.get("credentials") {
+            match serde_json::from_value::<crate::core::run_creds::RunCredsPayload>(v.clone()) {
+                Ok(p) => creds_payload = Some(p),
+                Err(e) => {
+                    return api_error(
+                        StatusCode::BAD_REQUEST,
+                        "invalid_body",
+                        format!("invalid credentials payload: {}", e),
                     );
                 }
             }
@@ -479,7 +507,13 @@ async fn apply_session(
         // Dropped grants (sandbox-isolation-relevant) must stay auditable on
         // the API path too, not only on the config-file load path.
         for warning in grants.sanitize(&name) {
-            log_event(&name, &warning);
+            tracing::warn!(
+                component = "supervisor",
+                session = %name,
+                error = %warning,
+                action = "ignored",
+                "session grant sanitized"
+            );
         }
     }
 
@@ -509,6 +543,25 @@ async fn apply_session(
                 "internal",
                 format!("cannot write the session's access credentials: {}", e),
             );
+        }
+    }
+    if let Some(creds) = creds_payload.as_ref() {
+        if creds.items.is_empty() {
+            crate::core::run_creds::remove_session_creds(&name);
+            if let Ok(core_cfg) = crate::core::config::Config::load() {
+                crate::core::run_creds::clear_session_creds_expected(&core_cfg.state_root, &name);
+            }
+        } else {
+            if let Ok(core_cfg) = crate::core::config::Config::load() {
+                crate::core::run_creds::set_session_creds_expected(&core_cfg.state_root, &name);
+            }
+            if let Err(e) = crate::core::run_creds::install_session_creds(&name, creds) {
+                return api_error(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_credentials",
+                    format!("cannot write the session's credentials: {}", e),
+                );
+            }
         }
     }
 
@@ -722,6 +775,73 @@ async fn delete_session_access_token(
     Extension(_state): Extension<Arc<SessionsApiState>>,
 ) -> Response {
     crate::core::access_token::remove_session(&name);
+    StatusCode::NO_CONTENT.into_response()
+}
+
+/// `PUT /api/v1/sessions/{name}/credentials` -- the operator delivers or
+/// renews the per-run credentials of one session.
+async fn put_session_run_creds(
+    ApiPath(name): ApiPath<String>,
+    Extension(state): Extension<Arc<SessionsApiState>>,
+    body: Bytes,
+) -> Response {
+    if state.controls.get(&name).is_none() {
+        return api_error(
+            StatusCode::NOT_FOUND,
+            "session_not_found",
+            format!("no session named '{}'", name),
+        );
+    }
+    if body.len() > crate::core::run_creds::MAX_CREDS_BODY_BYTES {
+        return api_error(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "too_large",
+            format!(
+                "credentials body exceeds {} bytes",
+                crate::core::run_creds::MAX_CREDS_BODY_BYTES
+            ),
+        );
+    }
+    let payload: crate::core::run_creds::RunCredsPayload = match serde_json::from_slice(&body) {
+        Ok(p) => p,
+        Err(e) => {
+            return api_error(
+                StatusCode::BAD_REQUEST,
+                "invalid_body",
+                format!("invalid credentials payload: {}", e),
+            );
+        }
+    };
+    if payload.items.is_empty() {
+        crate::core::run_creds::remove_session_creds(&name);
+        if let Ok(core_cfg) = crate::core::config::Config::load() {
+            crate::core::run_creds::clear_session_creds_expected(&core_cfg.state_root, &name);
+        }
+    } else {
+        if let Ok(core_cfg) = crate::core::config::Config::load() {
+            crate::core::run_creds::set_session_creds_expected(&core_cfg.state_root, &name);
+        }
+        if let Err(e) = crate::core::run_creds::install_session_creds(&name, &payload) {
+            return api_error(
+                StatusCode::BAD_REQUEST,
+                "invalid_credentials",
+                format!("cannot write the session's credentials: {}", e),
+            );
+        }
+    }
+    (StatusCode::OK, Json(json!({ "status": "ok" }))).into_response()
+}
+
+/// `DELETE /api/v1/sessions/{name}/credentials` -- removes per-run credential
+/// files for a session (idempotent).
+async fn delete_session_run_creds(
+    ApiPath(name): ApiPath<String>,
+    Extension(_state): Extension<Arc<SessionsApiState>>,
+) -> Response {
+    crate::core::run_creds::remove_session_creds(&name);
+    if let Ok(core_cfg) = crate::core::config::Config::load() {
+        crate::core::run_creds::clear_session_creds_expected(&core_cfg.state_root, &name);
+    }
     StatusCode::NO_CONTENT.into_response()
 }
 
@@ -1307,15 +1427,24 @@ pub fn deliver_message(
                 match delivery {
                     crate::engine::ServerDelivery::Ok => true,
                     crate::engine::ServerDelivery::NotReady(e) => {
-                        log_event(
-                            name,
-                            &format!("server-backed message delivery not ready (retryable): {e}"),
+                        tracing::warn!(
+                            component = "supervisor",
+                            session = %name,
+                            error = %e,
+                            action = "retry",
+                            "server-backed message delivery not ready"
                         );
                         server_not_ready = true;
                         false
                     }
                     crate::engine::ServerDelivery::Err(e) => {
-                        log_event(name, &format!("server-backed message delivery failed: {e}"));
+                        tracing::error!(
+                            component = "supervisor",
+                            session = %name,
+                            error = %e,
+                            action = "gave-up",
+                            "server-backed message delivery failed"
+                        );
                         false
                     }
                 }
@@ -1365,12 +1494,12 @@ pub fn deliver_message(
 
     // Audit line: session, byte count and a hash prefix, never the message
     // text itself (the session log ring is never touched).
-    log_event(
-        name,
-        &format!(
-            "message injected bytes={n} sha={}",
-            message_hash_prefix(&payload, 12)
-        ),
+    tracing::info!(
+        component = "supervisor",
+        session = %name,
+        bytes = n,
+        sha = %message_hash_prefix(&payload, 12),
+        "message injected"
     );
     DeliverOutcome::Accepted { bytes: n }
 }
@@ -1475,17 +1604,23 @@ pub fn deliver_synthetic_message(
                 match delivery {
                     crate::engine::ServerDelivery::Ok => true,
                     crate::engine::ServerDelivery::NotReady(e) => {
-                        log_event(
-                            name,
-                            &format!("server-backed synthetic delivery not ready (retryable): {e}"),
+                        tracing::warn!(
+                            component = "supervisor",
+                            session = %name,
+                            error = %e,
+                            action = "retry",
+                            "server-backed synthetic delivery not ready"
                         );
                         server_not_ready = true;
                         false
                     }
                     crate::engine::ServerDelivery::Err(e) => {
-                        log_event(
-                            name,
-                            &format!("server-backed synthetic delivery failed: {e}"),
+                        tracing::error!(
+                            component = "supervisor",
+                            session = %name,
+                            error = %e,
+                            action = "gave-up",
+                            "server-backed synthetic delivery failed"
                         );
                         false
                     }
@@ -1540,12 +1675,13 @@ pub fn deliver_synthetic_message(
 
     // Audit line: session, byte count and a hash prefix, never the message
     // text itself (the session log ring is never touched).
-    log_event(
-        name,
-        &format!(
-            "synthetic message injected id={id} bytes={n} sha={}",
-            message_hash_prefix(&delivered, 12)
-        ),
+    tracing::info!(
+        component = "supervisor",
+        session = %name,
+        id = %id,
+        bytes = n,
+        sha = %message_hash_prefix(&delivered, 12),
+        "synthetic message injected"
     );
     DeliverOutcome::Accepted { bytes: n }
 }

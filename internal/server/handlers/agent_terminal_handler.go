@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+
 	"github.com/gorilla/websocket"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/client-go/kubernetes"
@@ -25,6 +26,8 @@ import (
 
 	"github.com/cjblackout/kubeadp/internal/controller"
 	authmiddleware "github.com/cjblackout/kubeadp/internal/server/middleware"
+
+	"github.com/cjblackout/kubeadp/internal/logging"
 )
 
 // terminalIdleTimeout is the duration after which an idle terminal session is closed.
@@ -109,7 +112,8 @@ func (h *AgentTerminalHandler) ServeTerminal(w http.ResponseWriter, r *http.Requ
 	// Resolve the agent's server pod
 	ref, err := controller.ResolveAgentServerPod(r.Context(), k8sClient, namespace, agentName)
 	if err != nil {
-		termLog.Error(err, "failed to resolve agent server pod", "agent", agentName, "namespace", namespace)
+		logging.RequestFail(r, logging.LevelError, "resolve the server pod of the agent:"+namespace+"/"+agentName,
+			"resolve the agent server pod", err, logging.Object("Agent", namespace, agentName), logging.Action("gave-up"))
 		writeError(w, http.StatusBadRequest, "Cannot resolve agent server pod", err.Error())
 		return
 	}
@@ -133,7 +137,8 @@ func (h *AgentTerminalHandler) ServeTerminal(w http.ResponseWriter, r *http.Requ
 	// Upgrade to WebSocket
 	ws, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
-		termLog.Error(err, "websocket upgrade failed")
+		logging.RequestFail(r, logging.LevelError, "upgrade the terminal to a websocket:"+namespace+"/"+agentName,
+			"upgrade the terminal to a websocket", err, logging.Object("Agent", namespace, agentName), logging.Action("gave-up"))
 		return
 	}
 	ws.SetReadLimit(sessionTerminalFrameLimit)
@@ -151,13 +156,16 @@ func (h *AgentTerminalHandler) ServeTerminal(w http.ResponseWriter, r *http.Requ
 	// Start connection heartbeat to prevent standby auto-suspend while terminal is active.
 	// Uses the server's service account (defaultClient), not the impersonated user client.
 	go controller.RunConnectionHeartbeat(sessionCtx, h.defaultClient, namespace, agentName, func(err error) {
-		termLog.Error(err, "heartbeat: failed to patch annotation", "agent", agentName)
+		logging.Fail(termLog, logging.LevelWarn, "record the terminal heartbeat:"+namespace+"/"+agentName,
+			"record the terminal heartbeat", err, logging.Object("Agent", namespace, agentName), logging.Action("retry"),
+			logging.Hint("the connection heartbeat keeps an active terminal from auto-suspending; the next beat retries"))
 	})
 
 	// Build the exec clientset using impersonated config
 	execClientset, err := kubernetes.NewForConfig(execConfig)
 	if err != nil {
-		termLog.Error(err, "failed to create impersonated clientset")
+		logging.RequestFail(r, logging.LevelError, "build the terminal client:"+namespace+"/"+agentName,
+			"create the impersonated clientset", err, logging.Object("Agent", namespace, agentName), logging.Action("gave-up"))
 		wsMu.Lock()
 		_ = ws.WriteMessage(websocket.CloseMessage,
 			websocket.FormatCloseMessage(websocket.CloseInternalServerErr, "auth failed"))
@@ -231,7 +239,8 @@ func (h *AgentTerminalHandler) ServeTerminal(w http.ResponseWriter, r *http.Requ
 
 		executor, err := remotecommand.NewSPDYExecutor(execConfig, "POST", execReq.URL())
 		if err != nil {
-			termLog.Error(err, "failed to create SPDY executor")
+			logging.RequestFail(r, logging.LevelError, "exec into the agent server pod:"+namespace+"/"+agentName,
+				"create the SPDY executor", err, logging.Object("Agent", namespace, agentName), logging.Action("gave-up"))
 			lastErr = err
 			break
 		}

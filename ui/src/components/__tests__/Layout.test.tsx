@@ -80,4 +80,12 @@ describe('Layout sidebar sections and collapsed navigation', () => {
     expect(screen.getByTitle('Configuration')).toBeInTheDocument();
     expect(screen.getAllByRole('separator').length).toBe(4);
   });
+
+  it('renders the Roles entry in the System section, unfolded on a roles route', () => {
+    localStorage.setItem('kubeadp:sidebar-collapsed-sections', JSON.stringify({ system: true }));
+    renderLayout('/roles');
+    const systemBtn = screen.getByRole('button', { name: 'System', expanded: true });
+    expect(systemBtn).toHaveAttribute('aria-controls', 'sidebar-section-system');
+    expect(screen.getByRole('link', { name: 'Roles' })).toBeInTheDocument();
+  });
 });

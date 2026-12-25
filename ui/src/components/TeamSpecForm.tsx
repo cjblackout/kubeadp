@@ -78,7 +78,7 @@ export const TeamSpecForm: React.FC<TeamSpecFormProps> = ({
             checked={a2a.enabled !== false}
             onChange={(checked) => onChange({ ...value, a2a: { ...a2a, enabled: checked } })}
             label="Enable A2A communication within this team"
-            hint="When disabled, members of this team cannot message, reply to or see each other in the directory; an allow rule cannot override this."
+            hint="Members cannot message or see each other in the directory."
           />
         </div>
       </CollapsibleSection>

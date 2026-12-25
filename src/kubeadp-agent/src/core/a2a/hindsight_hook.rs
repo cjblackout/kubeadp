@@ -2,9 +2,10 @@
 
 //! Per-turn Hindsight session memory driven by the engine hooks.
 //!
-//! All three engines share the same recall and save functions
-//! ([`recall_for_turn_once`] and [`save_turn_end_once`]); only reading the
-//! real user prompt and final assistant answer differs per engine:
+//! Sessions never recall Hindsight memory by themselves. All three engines
+//! share the same record and save functions ([`record_turn_start_once`] and
+//! [`save_turn_end_once`]); only reading the real user prompt and final
+//! assistant answer differs per engine:
 //! - Claude Code: `UserPromptSubmit` (`{"prompt": ...}`) and `Stop`
 //!   (`{"last_assistant_message": ...}`) on stdin.
 //! - OpenCode: the harness plugin's `context` hook sends the newest real user
@@ -18,9 +19,9 @@
 //!   `type: "PLANNER_RESPONSE"` with non-null string `content`).
 //!
 //! A turn that holds only messages from other agents (an A2A frame or a
-//! synthetic message with `metadata.source == "a2a"`) neither recalls memory
-//! nor saves a turn. Recalled `<recalled-context>` blocks are stripped before
-//! querying or saving so recalled text is never saved again as user text.
+//! synthetic message with `metadata.source == "a2a"`) neither records a turn
+//! nor saves one. Recalled `<recalled-context>` blocks are stripped before
+//! recording or saving so recalled text is never saved again as user text.
 
 use std::fs;
 use std::io::Read;
@@ -131,6 +132,8 @@ fn memory_socket() -> Option<SocketInbox> {
             if !WARNED_MISSING_SOCKET.swap(true, std::sync::atomic::Ordering::Relaxed) {
                 tracing::warn!(
                     component = "hindsight-hook",
+                    error = "KUBEADP_A2A_LOCAL_SOCKET not set",
+                    action = "ignored",
                     "per-turn session memory is enabled but KUBEADP_A2A_LOCAL_SOCKET is not set; skipping session memory"
                 );
             }
@@ -161,29 +164,30 @@ fn truncate_chars(text: &str) -> String {
     text.chars().take(MAX_HOOK_TEXT_CHARS).collect()
 }
 
-/// Shared recall entry point for all engines. Strips `<recalled-context>`
-/// blocks, rejects empty or A2A-framed text, sends the turn to the host
-/// supervisor over the session's delivery socket, and never blocks or fails
-/// the hook on memory errors.
-pub fn recall_for_turn_once(turn_key: Option<&str>, raw_user_text: &str) -> Option<String> {
+/// Shared turn-start entry point for all engines. Sessions never recall
+/// Hindsight memory by themselves; this only records the real user text so the
+/// end-of-turn save can pair it with the assistant answer. Strips
+/// `<recalled-context>` blocks, rejects empty or A2A-framed text, sends the
+/// turn to the host supervisor over the session's delivery socket, and never
+/// blocks or fails the hook on memory errors.
+pub fn record_turn_start_once(turn_key: Option<&str>, raw_user_text: &str) {
     if !turn_sync_enabled() {
-        return None;
+        return;
     }
     let cleaned = truncate_chars(&strip_recalled_context(raw_user_text));
     if !is_user_text(&cleaned) {
-        return None;
+        return;
     }
-    let sock = memory_socket()?;
-    match sock.memory_turn_start(turn_key, &cleaned) {
-        Ok(recalled) => recalled,
-        Err(err) => {
-            tracing::warn!(
-                component = "hindsight-hook",
-                error = %err,
-                "failed to recall session memory over delivery socket (continuing)"
-            );
-            None
-        }
+    let Some(sock) = memory_socket() else {
+        return;
+    };
+    if let Err(err) = sock.memory_turn_start(turn_key, &cleaned) {
+        tracing::warn!(
+            component = "hindsight-hook",
+            error = %err,
+            action = "degraded",
+            "failed to record session turn start over delivery socket (continuing)"
+        );
     }
 }
 
@@ -205,28 +209,27 @@ pub fn save_turn_end_once(turn_key: Option<&str>, raw_assistant_text: &str) {
         tracing::warn!(
             component = "hindsight-hook",
             error = %err,
+            action = "degraded",
             "failed to save session turn memory over delivery socket (continuing)"
         );
     }
 }
 
 /// Handles the Claude Code `UserPromptSubmit` hook. Reads the real user prompt
-/// from the given reader, recalls Hindsight memory for it and returns the
-/// `hookSpecificOutput` JSON to print (or None when nothing should be printed).
-pub fn handle_user_prompt_submit<R: Read>(reader: R) -> Option<serde_json::Value> {
+/// from the given reader and only records it for the end-of-turn save. It no
+/// longer recalls or injects any memory into the turn.
+pub fn handle_user_prompt_submit<R: Read>(reader: R) {
     if !turn_sync_enabled() {
-        return None;
+        return;
     }
-    let payload = read_payload(reader)?;
-    let parsed: UserPromptSubmitPayload = serde_json::from_str(&payload).ok()?;
+    let Some(payload) = read_payload(reader) else {
+        return;
+    };
+    let Ok(parsed) = serde_json::from_str::<UserPromptSubmitPayload>(&payload) else {
+        return;
+    };
     let prompt = parsed.prompt.unwrap_or_default();
-    let recalled = recall_for_turn_once(None, &prompt)?;
-    Some(serde_json::json!({
-        "hookSpecificOutput": {
-            "hookEventName": "UserPromptSubmit",
-            "additionalContext": recalled,
-        }
-    }))
+    record_turn_start_once(None, &prompt);
 }
 
 /// Handles the Claude Code `Stop` hook: reads the final assistant message from
@@ -246,19 +249,23 @@ pub fn handle_stop<R: Read>(reader: R) {
 }
 
 /// Handles the OpenCode plugin `turn-start` hook: reads `{message_id?, text}`
-/// on stdin and returns the `<recalled-context>` block (once per `message_id`).
-pub fn handle_opencode_turn_start<R: Read>(reader: R) -> Option<String> {
+/// on stdin and records the real user text once per `message_id` (no recall).
+pub fn handle_opencode_turn_start<R: Read>(reader: R) {
     if !turn_sync_enabled() {
-        return None;
+        return;
     }
-    let payload = read_payload(reader)?;
-    let parsed: OpenCodeTurnPayload = serde_json::from_str(&payload).ok()?;
+    let Some(payload) = read_payload(reader) else {
+        return;
+    };
+    let Ok(parsed) = serde_json::from_str::<OpenCodeTurnPayload>(&payload) else {
+        return;
+    };
     let key = parsed
         .message_id
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty());
-    recall_for_turn_once(key, &parsed.text)
+    record_turn_start_once(key, &parsed.text);
 }
 
 /// Handles the OpenCode plugin `turn-end` hook: reads `{message_id?, text}`
@@ -371,6 +378,8 @@ fn path_under_brain(path: &Path) -> Option<PathBuf> {
         tracing::warn!(
             component = "hindsight-hook",
             path = %path.display(),
+            error = "transcript path outside brain directory",
+            action = "ignored",
             "ignoring antigravity transcript path outside brain directory"
         );
         None
@@ -441,6 +450,8 @@ fn find_antigravity_transcript(payload: Option<&StopPayload>) -> Option<(String,
     }
     tracing::warn!(
         component = "hindsight-hook",
+        error = "no conversation id or valid transcript path",
+        action = "ignored",
         "no antigravity conversation id or valid transcript path provided; skipping session memory"
     );
     None
@@ -461,15 +472,17 @@ fn antigravity_turn_key(conv_id: &str, step_index: u64) -> String {
 
 /// Handles the Antigravity `PreInvocation` hook: finds the newest real user
 /// prompt in `transcript.jsonl` and recalls memory once per conversation step.
-pub fn handle_antigravity_pre_invocation<R: Read>(reader: R) -> Option<String> {
+pub fn handle_antigravity_pre_invocation<R: Read>(reader: R) {
     if !turn_sync_enabled() {
-        return None;
+        return;
     }
     let payload: Option<StopPayload> =
         read_payload(reader).and_then(|raw| serde_json::from_str(&raw).ok());
-    let (conv_id, turn) = read_antigravity_latest_turn(payload.as_ref())?;
+    let Some((conv_id, turn)) = read_antigravity_latest_turn(payload.as_ref()) else {
+        return;
+    };
     let key = antigravity_turn_key(&conv_id, turn.user_step_index);
-    recall_for_turn_once(Some(&key), &turn.user_text)
+    record_turn_start_once(Some(&key), &turn.user_text);
 }
 
 /// Handles the Antigravity `Stop` hook: reads the final assistant answer from
@@ -589,7 +602,7 @@ mod tests {
     }
 
     #[test]
-    fn user_prompt_submit_uses_real_prompt_from_stdin() {
+    fn user_prompt_submit_records_and_saves_once_without_recall() {
         let dir = TempDir::new().unwrap();
         let state_root = dir.path().join("state");
         let (mock, url) = start_test_mock();
@@ -600,36 +613,34 @@ mod tests {
             ("KUBEADP_A2A_LOCAL_SOCKET", Some(&sock_path)),
         ];
 
-        let out = {
+        {
             let _guard = testenv::Guard::set(&env);
-            let recalled =
-                handle_user_prompt_submit(r#"{"prompt":"the user typed this"}"#.as_bytes());
+            handle_user_prompt_submit(r#"{"prompt":"the user typed this"}"#.as_bytes());
             handle_stop(r#"{"last_assistant_message":"claude final answer"}"#.as_bytes());
-            recalled
-        };
-        let out = out.expect("recall returned hook output");
-        assert!(
-            out.to_string().contains("Hooked memory"),
-            "recalled memory must reach the hook output, got: {out}"
-        );
+        }
+
         wait_for_retain(&mock, 1);
         let reqs = mock.recorded();
-        let recall = reqs
+        // Sessions never recall for themselves: no recall request must reach the
+        // memory service.
+        assert!(
+            !reqs.iter().any(|r| r.path.ends_with("/memories/recall")),
+            "sessions must never recall: {reqs:?}"
+        );
+        // Exactly one save per turn, pairing the recorded user text with the
+        // final assistant answer.
+        let retains: Vec<_> = reqs
             .iter()
-            .find(|r| r.path.ends_with("/memories/recall"))
-            .expect("recall request recorded");
-        assert!(recall.body.contains("the user typed this"));
-        let retain = reqs
-            .iter()
-            .find(|r| r.method == "POST" && r.path.ends_with("/memories"))
-            .expect("retain request recorded");
-        assert!(retain.body.contains("the user typed this"));
-        assert!(retain.body.contains("claude final answer"));
-        assert!(!retain.body.contains("Hooked memory"));
+            .filter(|r| r.method == "POST" && r.path.ends_with("/memories"))
+            .collect();
+        assert_eq!(retains.len(), 1);
+        assert!(retains[0].body.contains("the user typed this"));
+        assert!(retains[0].body.contains("claude final answer"));
+        assert!(!retains[0].body.contains("Hooked memory"));
     }
 
     #[test]
-    fn a2a_only_prompt_triggers_no_recall() {
+    fn a2a_only_prompt_triggers_no_memory() {
         let (mock, url) = start_test_mock();
         let dir = TempDir::new().unwrap();
         let state_root = dir.path().join("state");
@@ -639,18 +650,18 @@ mod tests {
             ("KUBEADP_A2A_LOCAL_SOCKET", Some(&sock_path)),
         ];
 
-        let out = {
+        {
             let _guard = testenv::Guard::set(&env);
             handle_user_prompt_submit(
                 r#"{"prompt":"--- A2A INCOMING MESSAGE (abc) ---\ncontent"}"#.as_bytes(),
-            )
-        };
-        assert!(out.is_none());
+            );
+        }
+        // A2A-only turns neither record nor save.
         assert!(mock.recorded().is_empty());
     }
 
     #[test]
-    fn opencode_turn_lifecycle_recalls_once_saves_real_turn_and_skips_recalled_text() {
+    fn opencode_turn_records_and_saves_once_without_recall() {
         let dir = TempDir::new().unwrap();
         let state_root = dir.path().join("state");
         let (mock, url) = start_test_mock();
@@ -661,40 +672,31 @@ mod tests {
             ("KUBEADP_A2A_LOCAL_SOCKET", Some(&sock_path)),
         ];
 
-        let (first, repeat, a2a_only) = {
+        {
             let _guard = testenv::Guard::set(&env);
             let p1 = r#"{"message_id":"msg_1","text":"first opencode prompt\n<recalled-context>\nstale memory\n</recalled-context>"}"#;
-            let first = handle_opencode_turn_start(p1.as_bytes());
-            // Second model call in the same turn must not recall again.
-            let repeat = handle_opencode_turn_start(p1.as_bytes());
+            handle_opencode_turn_start(p1.as_bytes());
+            // Second model call in the same turn must not record again.
+            handle_opencode_turn_start(p1.as_bytes());
             handle_opencode_turn_end(
                 r#"{"message_id":"msg_1","text":"opencode answer one"}"#.as_bytes(),
             );
-            // A2A-only turn neither recalls nor saves.
-            let a2a = handle_opencode_turn_start(
+            // A2A-only turn neither records nor saves.
+            handle_opencode_turn_start(
                 r#"{"message_id":"msg_a2a","text":"--- A2A INCOMING MESSAGE (x) ---\nping"}"#
                     .as_bytes(),
             );
             handle_opencode_turn_end(
                 r#"{"message_id":"msg_a2a","text":"should not be saved"}"#.as_bytes(),
             );
-            (first, repeat, a2a)
-        };
-
-        assert!(first.unwrap().contains("Hooked memory"));
-        assert!(repeat.is_none());
-        assert!(a2a_only.is_none());
+        }
 
         wait_for_retain(&mock, 1);
         let reqs = mock.recorded();
-        let recalls: Vec<_> = reqs
-            .iter()
-            .filter(|r| r.path.ends_with("/memories/recall"))
-            .collect();
-        assert_eq!(recalls.len(), 1, "must recall once per user message");
-        assert!(recalls[0].body.contains("first opencode prompt"));
-        assert!(!recalls[0].body.contains("stale memory"));
-
+        assert!(
+            !reqs.iter().any(|r| r.path.ends_with("/memories/recall")),
+            "sessions must never recall: {reqs:?}"
+        );
         let retains: Vec<_> = reqs
             .iter()
             .filter(|r| r.method == "POST" && r.path.ends_with("/memories"))
@@ -707,7 +709,7 @@ mod tests {
     }
 
     #[test]
-    fn antigravity_hooks_parse_transcript_dedupe_recall_and_save_final_answer() {
+    fn antigravity_hooks_record_and_save_final_answer_once() {
         let dir = TempDir::new().unwrap();
         let home = dir.path().join("home");
         let state_root = dir.path().join("state");
@@ -764,29 +766,23 @@ mod tests {
             ("KUBEADP_A2A_LOCAL_SOCKET", Some(&sock_path)),
         ];
 
-        let (r1, r2) = {
+        {
             let _guard = testenv::Guard::set(&env);
-            let r1 = handle_antigravity_pre_invocation(payload.as_bytes());
-            // Second model call in the same step must not recall again.
-            let r2 = handle_antigravity_pre_invocation(payload.as_bytes());
+            handle_antigravity_pre_invocation(payload.as_bytes());
+            // Second model call in the same step must not record again.
+            handle_antigravity_pre_invocation(payload.as_bytes());
             handle_antigravity_stop(payload.as_bytes());
             // Duplicate Stop must not double-save.
             handle_antigravity_stop(payload.as_bytes());
-            (r1, r2)
-        };
-
-        assert!(r1.unwrap().contains("Hooked memory"));
-        assert!(r2.is_none());
+        }
 
         wait_for_retain(&mock, 1);
         let reqs = mock.recorded();
-        let recalls: Vec<_> = reqs
-            .iter()
-            .filter(|r| r.path.ends_with("/memories/recall"))
-            .collect();
-        assert_eq!(recalls.len(), 1);
-        assert!(recalls[0].body.contains("first agy question"));
-        assert!(!recalls[0].body.contains("old mem"));
+        // Sessions never recall for themselves.
+        assert!(
+            !reqs.iter().any(|r| r.path.ends_with("/memories/recall")),
+            "sessions must never recall: {reqs:?}"
+        );
 
         let retains: Vec<_> = reqs
             .iter()
@@ -796,40 +792,6 @@ mod tests {
         assert!(retains[0].body.contains("first agy question"));
         assert!(retains[0].body.contains("agy final answer one"));
         assert!(!retains[0].body.contains("old mem"));
-    }
-
-    #[test]
-    fn hanging_memory_server_does_not_hold_up_hook() {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = listener.local_addr().unwrap();
-        let url = format!("http://{addr}");
-        std::thread::spawn(move || {
-            if let Ok((stream, _)) = listener.accept() {
-                std::thread::sleep(Duration::from_secs(5));
-                drop(stream);
-            }
-        });
-
-        let dir = TempDir::new().unwrap();
-        let state_root = dir.path().join("state");
-        let (_sock, sock_path) = start_test_socket(&state_root, "hang-sess", &url);
-        let env = [
-            ("AGENT_RUN_HINDSIGHT_TURN_SYNC", Some("1")),
-            ("AGENT_RUN_HINDSIGHT_RECALL_TIMEOUT_MS", Some("150")),
-            ("KUBEADP_A2A_LOCAL_SOCKET", Some(&sock_path)),
-        ];
-
-        let start = Instant::now();
-        let out = {
-            let _guard = testenv::Guard::set(&env);
-            handle_opencode_turn_start(r#"{"message_id":"m1","text":"hello"}"#.as_bytes())
-        };
-        let elapsed = start.elapsed();
-        assert!(out.is_none());
-        assert!(
-            elapsed < Duration::from_secs(2),
-            "hanging memory server held up hook for {elapsed:?}"
-        );
     }
 
     #[test]
@@ -889,34 +851,33 @@ mod tests {
             ("KUBEADP_A2A_LOCAL_SOCKET", Some(&sock_path)),
         ];
 
-        let (without_id, outside, with_older) = {
+        {
             let _guard = testenv::Guard::set(&env);
-            let without_id = handle_antigravity_pre_invocation(b"{}" as &[u8]);
+            handle_antigravity_pre_invocation(b"{}" as &[u8]);
             let outside_payload =
                 serde_json::json!({ "transcriptPath": outside_path.to_string_lossy() }).to_string();
-            let outside = handle_antigravity_pre_invocation(outside_payload.as_bytes());
+            handle_antigravity_pre_invocation(outside_payload.as_bytes());
             let older_payload = serde_json::json!({ "conversationId": "conv-older" }).to_string();
-            let with_older = handle_antigravity_pre_invocation(older_payload.as_bytes());
-            (without_id, outside, with_older)
-        };
-
-        assert!(
-            without_id.is_none(),
-            "missing id must not use newest transcript"
-        );
-        assert!(outside.is_none(), "path outside brain must be rejected");
-        assert!(with_older.unwrap().contains("Hooked memory"));
+            handle_antigravity_pre_invocation(older_payload.as_bytes());
+        }
         assert!(older_path.is_file());
 
-        let recalls: Vec<_> = mock
-            .recorded()
-            .into_iter()
-            .filter(|r| r.path.ends_with("/memories/recall"))
-            .collect();
-        assert_eq!(recalls.len(), 1);
-        assert!(recalls[0].body.contains("older own prompt"));
-        assert!(!recalls[0].body.contains("other session secret prompt"));
-        assert!(!recalls[0].body.contains("outside prompt"));
+        // Pre-invocation only records locally and never touches the memory
+        // service (no recall, no save).
+        assert!(mock.recorded().is_empty());
+
+        // Only this session's own (older) conversation is recorded as user text:
+        // a missing id, a transcript outside brain/ and another conversation are
+        // all rejected.
+        let sess = crate::core::hindsight_session::HindsightSessionState::load(
+            &state_root,
+            "agy-isolation",
+            "bank-a",
+        )
+        .unwrap();
+        assert!(sess.segment_content.contains("older own prompt"));
+        assert!(!sess.segment_content.contains("other session secret prompt"));
+        assert!(!sess.segment_content.contains("outside prompt"));
     }
 
     #[test]
@@ -981,23 +942,21 @@ mod tests {
         let p2 = serde_json::json!({ "conversationId": "conv-two" }).to_string();
         {
             let _guard = testenv::Guard::set(&env);
-            let r1 = handle_antigravity_pre_invocation(p1.as_bytes());
-            assert!(r1.is_some(), "conv-one step 0 must recall");
+            handle_antigravity_pre_invocation(p1.as_bytes());
             handle_antigravity_stop(p1.as_bytes());
 
-            // Same step_index 0 in a new conversation must still recall and save.
-            let _r2 = handle_antigravity_pre_invocation(p2.as_bytes());
+            // Same step_index 0 in a new conversation must still save separately.
+            handle_antigravity_pre_invocation(p2.as_bytes());
             handle_antigravity_stop(p2.as_bytes());
         }
 
+        // Sessions never recall: no recall request must reach the memory service.
         let recalls: Vec<_> = mock
             .recorded()
             .into_iter()
             .filter(|r| r.path.ends_with("/memories/recall"))
             .collect();
-        assert_eq!(recalls.len(), 2, "both conversations must recall");
-        assert!(recalls[0].body.contains("conv one question"));
-        assert!(recalls[1].body.contains("conv two question"));
+        assert_eq!(recalls.len(), 0, "sessions must never recall");
 
         let sess = crate::core::hindsight_session::HindsightSessionState::load(
             &state_root,
@@ -1016,7 +975,7 @@ mod tests {
     }
 
     #[test]
-    fn memory_request_cannot_override_host_bank() {
+    fn memory_turn_start_pins_host_bank_and_never_recalls() {
         let dir = TempDir::new().unwrap();
         let state_root = dir.path().join("state");
         let (mock, url) = start_test_mock();
@@ -1041,18 +1000,14 @@ mod tests {
         stream.read_to_end(&mut buf).unwrap();
         let resp: serde_json::Value = serde_json::from_slice(&buf).unwrap();
         assert_eq!(resp["ok"], true, "unexpected response: {resp}");
-        assert!(
-            resp["recalled"]
-                .as_str()
-                .unwrap_or("")
-                .contains("Hooked memory"),
-            "host bank must be used, got: {resp}"
-        );
-        let reqs = mock.recorded();
-        assert!(reqs
-            .iter()
-            .any(|r| r.path == "/v1/default/banks/bank-a/memories/recall"));
-        assert!(!reqs.iter().any(|r| r.path.contains("evil-bank")));
+        // Sessions never recall: whatever bank a client asks for, the turn is
+        // recorded with the host-pinned bank and no recall request is sent.
+        let recalls = mock
+            .recorded()
+            .into_iter()
+            .filter(|r| r.path.ends_with("/memories/recall"))
+            .count();
+        assert_eq!(recalls, 0, "sessions must never recall");
     }
 
     /// Reads one request with its whole body; the body can arrive after the head.
@@ -1122,7 +1077,7 @@ mod tests {
 
         let elapsed = {
             let _guard = testenv::Guard::set(&env);
-            let _ = handle_user_prompt_submit(r#"{"prompt":"async user question"}"#.as_bytes());
+            handle_user_prompt_submit(r#"{"prompt":"async user question"}"#.as_bytes());
             let start = Instant::now();
             handle_stop(r#"{"last_assistant_message":"async assistant answer"}"#.as_bytes());
             start.elapsed()

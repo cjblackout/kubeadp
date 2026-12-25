@@ -46,7 +46,12 @@ pub fn terminate_running_jobs_gracefully(config: &Config, grace: Duration) -> Ve
     let jobs = match list_jobs(&config.state_root, None) {
         Ok(jobs) => jobs,
         Err(e) => {
-            tracing::error!(component = "shutdown", error = %e, "failed to list jobs during graceful shutdown");
+            tracing::error!(
+                component = "shutdown",
+                error = %e,
+                action = "gave-up",
+                "failed to list jobs during graceful shutdown"
+            );
             return Vec::new();
         }
     };
@@ -89,6 +94,7 @@ pub fn terminate_running_jobs_gracefully(config: &Config, grace: Duration) -> Ve
                 job = %job_id,
                 pid = identity.pid,
                 error = %e,
+                action = "ignored",
                 "graceful shutdown: failed to send SIGTERM to job"
             ),
         }
@@ -124,6 +130,8 @@ pub fn terminate_running_jobs_gracefully(config: &Config, grace: Duration) -> Ve
                     .map(|(job_id, _)| job_id.as_str())
                     .collect::<Vec<_>>()
                     .join(", "),
+                error = "grace period elapsed with jobs still running",
+                action = "degraded",
                 "graceful shutdown: grace period elapsed with job(s) still running"
             );
             break;

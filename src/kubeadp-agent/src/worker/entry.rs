@@ -62,7 +62,8 @@ pub async fn run() -> Result<()> {
             component = "worker",
             workspace_root = %config.workspace_root.display(),
             error = %e,
-            "could not chdir to workspace root (relative @prompt/patch paths will resolve against startup cwd)"
+            action = "degraded",
+            "could not chdir to workspace root"
         );
     }
 
@@ -79,7 +80,12 @@ pub async fn run() -> Result<()> {
             "migrated project checkout(s) into projects directory"
         ),
         Err(e) => {
-            tracing::warn!(component = "worker", error = %e, "workspace layout migration failed (continuing)")
+            tracing::warn!(
+                component = "worker",
+                error = %e,
+                action = "degraded",
+                "workspace layout migration failed"
+            )
         }
     }
 
@@ -138,11 +144,13 @@ pub async fn run() -> Result<()> {
     // exist or have finished (covers what a restart left behind: the runtime
     // directory may have been wiped, the markers live in the state root).
     let swept = crate::core::access_token::sweep_jobs(&config.state_root);
-    if swept > 0 {
+    let swept_creds = crate::core::run_creds::sweep_job_creds(&config.state_root);
+    if swept > 0 || swept_creds > 0 {
         tracing::info!(
             component = "worker",
-            count = swept,
-            "dropped access tokens of finished jobs"
+            access_tokens = swept,
+            run_creds = swept_creds,
+            "dropped credentials of finished jobs"
         );
     }
 
@@ -157,7 +165,9 @@ pub async fn run() -> Result<()> {
                 ticker.tick().await;
                 let cfg = std::sync::Arc::clone(&sweep_config);
                 let _ = tokio::task::spawn_blocking(move || {
-                    crate::core::access_token::sweep_jobs(&cfg.state_root)
+                    let a = crate::core::access_token::sweep_jobs(&cfg.state_root);
+                    let c = crate::core::run_creds::sweep_job_creds(&cfg.state_root);
+                    a + c
                 })
                 .await;
             }
@@ -197,7 +207,12 @@ pub async fn run() -> Result<()> {
     }
 
     if let Err(e) = crate::core::storage_usage::spawn_timer(config.clone()) {
-        tracing::warn!(component = "worker", error = %e, "storage use is not measured");
+        tracing::warn!(
+            component = "worker",
+            error = %e,
+            action = "degraded",
+            "storage use is not measured"
+        );
     }
 
     // Periodic hindsight retain-queue flush: retries any waiting retain items
@@ -217,14 +232,29 @@ pub async fn run() -> Result<()> {
                         config: Some(&cfg),
                         job_proxy: None,
                     };
-                    let result = crate::core::hindsight_queue::drain_queued(&cfg.state_root, &exec);
-                    if let Ok(report) = result {
-                        if report.sent > 0 {
-                            tracing::info!(
-                                component = "hindsight",
-                                sent = report.sent,
-                                remaining = report.remaining,
-                                "hindsight retain queue flushed"
+                    match crate::core::hindsight_queue::drain_queued(&cfg.state_root, &exec) {
+                        Ok(report) => {
+                            crate::logging::succeeded("hindsight:retain-queue");
+                            if report.sent > 0 {
+                                tracing::info!(
+                                    component = "hindsight",
+                                    sent = report.sent,
+                                    remaining = report.remaining,
+                                    "hindsight retain queue flushed"
+                                );
+                            }
+                        }
+                        Err(e) => {
+                            crate::logging::fail_event(
+                                tracing::Level::WARN,
+                                "hindsight:retain-queue",
+                                &crate::logging::FailureContext {
+                                    component: "hindsight",
+                                    msg: "hindsight retain queue flush failed",
+                                    ..Default::default()
+                                },
+                                "retry",
+                                &format!("{e:#}"),
                             );
                         }
                     }
@@ -258,13 +288,34 @@ pub async fn run() -> Result<()> {
                     .await
                 {
                     Ok(Ok(out)) => {
+                        crate::logging::succeeded("gc:periodic");
                         tracing::info!(component = "gc", detail = %out.data, "periodic GC completed")
                     }
                     Ok(Err(e)) => {
-                        tracing::error!(component = "gc", error = %e, "periodic GC failed");
+                        crate::logging::fail_event(
+                            tracing::Level::ERROR,
+                            "gc:periodic",
+                            &crate::logging::FailureContext {
+                                component: "gc",
+                                msg: "periodic GC failed",
+                                ..Default::default()
+                            },
+                            "retry",
+                            &e.to_string(),
+                        );
                     }
                     Err(e) => {
-                        tracing::warn!(component = "gc", error = %e, "periodic GC task was cancelled");
+                        crate::logging::fail_event(
+                            tracing::Level::WARN,
+                            "gc:periodic",
+                            &crate::logging::FailureContext {
+                                component: "gc",
+                                msg: "periodic GC task was cancelled",
+                                ..Default::default()
+                            },
+                            "retry",
+                            &e.to_string(),
+                        );
                     }
                 }
                 // Every 6 hours.
@@ -310,6 +361,7 @@ pub async fn run() -> Result<()> {
                 component = "worker",
                 listen = %liveness_listen,
                 error = %e,
+                action = "degraded",
                 "failed to start liveness listener"
             )
         }
@@ -589,7 +641,13 @@ pub(crate) fn prepare_default_engine_home(config: &Config, engine: &str, home: &
                 home,
                 config.antigravity_mcp_source.as_deref(),
             ) {
-                tracing::error!(component = "worker", engine = "antigravity", error = %e, "antigravity home setup failed");
+                tracing::error!(
+                    component = "worker",
+                    engine = "antigravity",
+                    error = %e,
+                    action = "degraded",
+                    "antigravity home setup failed"
+                );
             }
             // The A2A hook channel (phase 2): install the NATIVE antigravity
             // plugin (flat PreInvocation/PostInvocation/Stop handler lists) via
@@ -610,7 +668,13 @@ pub(crate) fn prepare_default_engine_home(config: &Config, engine: &str, home: &
                         "antigravity A2A plugin installed, hook channel armed"
                     ),
                     Err(e) => {
-                        tracing::warn!(component = "a2a", engine = "antigravity", error = %e, "antigravity A2A plugin install failed")
+                        tracing::warn!(
+                            component = "a2a",
+                            engine = "antigravity",
+                            error = %e,
+                            action = "degraded",
+                            "antigravity A2A plugin install failed"
+                        )
                     }
                 }
             });
@@ -623,7 +687,13 @@ pub(crate) fn prepare_default_engine_home(config: &Config, engine: &str, home: &
             let home = home.to_path_buf();
             std::thread::spawn(move || {
                 if let Err(e) = opencode_config::prepare_opencode_home(&home) {
-                    tracing::warn!(component = "a2a", engine = "opencode", error = %e, "opencode A2A setup failed");
+                    tracing::warn!(
+                        component = "a2a",
+                        engine = "opencode",
+                        error = %e,
+                        action = "degraded",
+                        "opencode A2A setup failed"
+                    );
                 } else {
                     tracing::info!(
                         component = "a2a",

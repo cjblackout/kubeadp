@@ -138,7 +138,10 @@ impl AuthState {
             super::token::StartupAuth::Unauthenticated => {
                 tracing::warn!(
                     component = "auth",
-                    "no operator api token configured and api_allow_unauthenticated is set; API surface is unauthenticated (A2A routes require KUBEADP_API_ALLOW_OPEN=true)"
+                    error = "no operator api token configured",
+                    action = "degraded",
+                    hint = "configure an operator api token or unset api_allow_unauthenticated",
+                    "API surface is unauthenticated (A2A routes require KUBEADP_API_ALLOW_OPEN=true)"
                 );
                 Ok(Self::none())
             }

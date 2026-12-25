@@ -220,7 +220,7 @@ export const ProjectsPage: React.FC = () => {
           <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
             <path d="M12 5v14M5 12h14" strokeLinecap="round" />
           </svg>
-          Create Project
+          New Project
         </Link>
       </div>
 
@@ -249,7 +249,7 @@ export const ProjectsPage: React.FC = () => {
             icon={<FolderIcon />}
             title="No Projects"
             description="Create a project to share repositories, contexts, skills, and credentials across agents."
-            action={{ label: 'Create Project', to: '/projects/create' }}
+            action={{ label: 'New Project', to: '/projects/create' }}
           />
         }
         rowActions={(r) => (

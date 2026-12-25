@@ -92,30 +92,35 @@ func (c *JobContexts) Paths() []string {
 
 // StartRequest is the request body for POST /api/v1/jobs.
 type StartRequest struct {
-	Project          string   `json:"project"`
-	Prompt           string   `json:"prompt"`
-	IdempotencyKey   string   `json:"idempotency_key,omitempty"`
-	GitRef           string   `json:"git_ref,omitempty"`
-	Model            string   `json:"model,omitempty"`
-	Effort           string   `json:"effort,omitempty"`
-	Sandbox          bool     `json:"sandbox,omitempty"`
-	AddDirs          []string `json:"add_dirs,omitempty"`
-	Plan             bool     `json:"plan,omitempty"`
-	PrintTimeout     string   `json:"print_timeout,omitempty"`
-	Hindsight        string   `json:"hindsight,omitempty"`
-	HindsightBank    string   `json:"hindsight_bank,omitempty"`
-	HindsightQuery   string   `json:"hindsight_query,omitempty"`
-	Proxy            string   `json:"proxy,omitempty"`
-	FromWorktree     string   `json:"from_worktree,omitempty"`
-	FromPatchContent string   `json:"from_patch_content,omitempty"`
-	MaxRuntime       string   `json:"max_runtime,omitempty"`
-	Engine           string   `json:"engine,omitempty"`
+	Project        string   `json:"project"`
+	Prompt         string   `json:"prompt"`
+	IdempotencyKey string   `json:"idempotency_key,omitempty"`
+	GitRef         string   `json:"git_ref,omitempty"`
+	Model          string   `json:"model,omitempty"`
+	Effort         string   `json:"effort,omitempty"`
+	Sandbox        bool     `json:"sandbox,omitempty"`
+	AddDirs        []string `json:"add_dirs,omitempty"`
+	Plan           bool     `json:"plan,omitempty"`
+	PrintTimeout   string   `json:"print_timeout,omitempty"`
+	Hindsight      string   `json:"hindsight,omitempty"`
+	HindsightBank  string   `json:"hindsight_bank,omitempty"`
+	HindsightQuery string   `json:"hindsight_query,omitempty"`
+	Proxy          string   `json:"proxy,omitempty"`
+	FromWorktree   string   `json:"from_worktree,omitempty"`
+	// ReviewOf names a worker job id whose diff this job reviews read-only.
+	ReviewOf         string `json:"review_of,omitempty"`
+	FromPatchContent string `json:"from_patch_content,omitempty"`
+	MaxRuntime       string `json:"max_runtime,omitempty"`
+	Engine           string `json:"engine,omitempty"`
 
 	HindsightTurnSync *bool        `json:"hindsight_turn_sync,omitempty"`
 	Contexts          *JobContexts `json:"contexts,omitempty"`
 	// Access carries the run's own Kubernetes API token when the Job CR has
 	// spec.access and access was granted. Nil for runs without access.
 	Access *AccessTokenSpec `json:"access,omitempty"`
+	// Credentials carries the run's resolved per-run credentials (project + job).
+	// Nil when the run has no per-run credentials.
+	Credentials *RunCredsPayload `json:"credentials,omitempty"`
 }
 
 // Job represents the job record returned by Start, Get, and List.
@@ -681,6 +686,9 @@ type RetryOptions struct {
 	Hindsight string
 	// HindsightQuery is a hindsight search query for the retry.
 	HindsightQuery string
+	// Credentials carries the per-run credentials for this retry attempt.
+	// A non-nil empty payload clears the daemon's expected-credentials marker.
+	Credentials *RunCredsPayload
 }
 
 // Retry retries a job with an optional follow-up prompt.
@@ -700,6 +708,9 @@ func (c *Client) RetryWithOptions(ctx context.Context, jobID string, prompt stri
 	}
 	if opts.HindsightQuery != "" {
 		body["hindsight_query"] = opts.HindsightQuery
+	}
+	if opts.Credentials != nil {
+		body["credentials"] = opts.Credentials
 	}
 	_, err := c.do(ctx, http.MethodPost, path, nil, body, nil)
 	return err

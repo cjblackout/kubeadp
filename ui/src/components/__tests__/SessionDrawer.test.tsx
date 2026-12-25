@@ -33,7 +33,7 @@ describe('SessionDrawer', () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText('Sessions are only supported on orchestrator agents.')).toBeInTheDocument();
+      expect(screen.getByText('Sessions are only supported on agents that host sessions.')).toBeInTheDocument();
     });
   });
 
@@ -85,7 +85,7 @@ describe('SessionDrawer', () => {
     expect(sessionProjectLink).toBeTruthy();
 
     // Submit with an empty display name triggers inline validation
-    fireEvent.click(screen.getByRole('button', { name: 'Create Session' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
     expect(screen.getAllByText('Display name is required.').length).toBeGreaterThan(0);
 
     // Duplicate name triggers inline duplicate error

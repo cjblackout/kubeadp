@@ -45,6 +45,14 @@ pub struct GrantsConfig {
     pub env: Vec<String>,
 }
 
+/// Read-only bind mount from a private host `source` onto `dest` inside the
+/// sandbox namespace (used for per-run `mountPath` credentials).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RoBind {
+    pub source: PathBuf,
+    pub dest: PathBuf,
+}
+
 /// Sandbox policy matching CONTRACT v1:
 /// Unknown policy keys are an error (`deny_unknown_fields`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -62,6 +70,8 @@ pub struct SandboxPolicy {
     pub rw: Vec<PathBuf>,
     #[serde(default)]
     pub ro: Vec<PathBuf>,
+    #[serde(default)]
+    pub ro_binds: Vec<RoBind>,
     #[serde(default)]
     pub shared_rw: Vec<PathBuf>,
     #[serde(default)]
@@ -209,6 +219,7 @@ impl Default for SandboxPolicy {
                 PathBuf::from("/etc"),
                 PathBuf::from("/opt/tools"),
             ],
+            ro_binds: Vec::new(),
             shared_rw: default_shared_rw(),
             hide: default_hide(),
             tmp: default_tmp(),
@@ -296,6 +307,24 @@ impl SandboxPolicy {
         }
         if let Some(ref sec) = self.secret {
             validate_policy_secret_dest(&sec.dest)?;
+        }
+        for bind in &self.ro_binds {
+            for (label, p) in [("source", &bind.source), ("dest", &bind.dest)] {
+                if !p.is_absolute() {
+                    return Err(format!("ro_binds.{label} {:?} must be absolute", p));
+                }
+                if p.components()
+                    .any(|c| matches!(c, std::path::Component::ParentDir))
+                {
+                    return Err(format!(
+                        "ro_binds.{label} {:?} must not contain parent traversal",
+                        p
+                    ));
+                }
+                if p.as_os_str().to_string_lossy().contains('\0') {
+                    return Err(format!("ro_binds.{label} {:?} must not contain NUL", p));
+                }
+            }
         }
         Ok(())
     }
@@ -489,22 +518,46 @@ impl SandboxPolicy {
         Ok(())
     }
 
-    /// Adds the configured operator token file (config `api_token_file`, the
-    /// path named by `KUBEADP_API_TOKEN_FILE`) to the policy's `hide` list so a
-    /// sandboxed agent can never read the operator credential. No-op when the
-    /// token file is not configured (there is then nothing to hide).
-    pub fn hide_operator_token_file(self) -> Self {
-        self.with_hidden_path(operator_token_file_path().as_deref())
-    }
-
-    /// Adds the configured jobset root key file (config
-    /// `jobset_root_key_file`, the path named by
-    /// `KUBEADP_JOBSET_ROOT_KEY_FILE`) to the policy's `hide` list so a
-    /// sandboxed agent can never read the root key (agents only ever see
-    /// their DERIVED per-jobset secret through the `secret` channel). No-op
-    /// when the root key file is not configured.
-    pub fn hide_jobset_root_key_file(self) -> Self {
-        self.with_hidden_path(jobset_root_key_file_path().as_deref())
+    /// Adds every credential of the pod to the policy's `hide` list so a
+    /// sandboxed agent can never read any of them. This is the ONE place the
+    /// launcher hides agent credentials; every sandboxed entry point (jobs,
+    /// sessions, engine starts, `sandbox-exec`) calls it. Hides:
+    /// - the operator token file (`KUBEADP_API_TOKEN_FILE`) - the credential
+    ///   that guards the host's `/api/v1` and A2A surface;
+    /// - the jobset root key file (`KUBEADP_JOBSET_ROOT_KEY_FILE`) - the root
+    ///   of trust that derives every jobset secret (agents only ever see
+    ///   their DERIVED per-jobset secret through the `secret` channel);
+    /// - the DIRECTORY containing the A2A mesh service account token file
+    ///   (`KUBEADP_A2A_SA_TOKEN_FILE`) - the pod's mesh credential for A2A
+    ///   peer traffic;
+    /// - the DIRECTORY containing the operator server token file
+    ///   (`KUBEADP_TOKEN_FILE`) - the pod's credential for the operator REST
+    ///   API.
+    ///
+    /// A run never reads these files: it authenticates with its own per-run
+    /// credentials (its access kubeconfig/token, and the A2A delivery socket,
+    /// which the host stamps and authenticates host-side). Hiding the mesh
+    /// directories - not just the two files - closes the sibling-file
+    /// exposure inside the shared mesh secret mount.
+    ///
+    /// Each part is a no-op when the corresponding file is not configured,
+    /// and `with_hidden_path` is idempotent, so the shared mesh parent
+    /// directory is added at most once.
+    pub fn hide_agent_credentials(self) -> Self {
+        let mut policy = self
+            .with_hidden_path(operator_token_file_path().as_deref())
+            .with_hidden_path(jobset_root_key_file_path().as_deref());
+        for token_file in [mesh_token_file_path(), server_token_file_path()] {
+            let Some(parent) = token_file
+                .as_deref()
+                .and_then(Path::parent)
+                .filter(|p| !p.as_os_str().is_empty())
+            else {
+                continue;
+            };
+            policy = policy.with_hidden_path(Some(parent));
+        }
+        policy
     }
 
     /// Adds `CLAUDE_CODE_OAUTH_TOKEN` to the policy's `env_allow` list so a
@@ -749,6 +802,50 @@ pub fn jobset_root_key_file_path() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
+/// Environment variable naming the A2A mesh service account token file (the
+/// file the worker pod mounts for A2A peer traffic). Mirrors the operator's
+/// `KUBEADP_A2A_SA_TOKEN_FILE`; duplicated here because the sandbox module is
+/// compiled without the `server` feature (a cli-only build) and so cannot
+/// reference that module.
+const MESH_TOKEN_FILE_ENV: &str = "KUBEADP_A2A_SA_TOKEN_FILE";
+
+/// The absolute path of the A2A mesh service account token file (the file
+/// named by `KUBEADP_A2A_SA_TOKEN_FILE`), if configured.
+///
+/// This is the pod's mesh credential for A2A peer traffic; an agent must
+/// never be able to read it, so every sandbox policy the launcher builds
+/// hides the directory that contains it. `None` means the host has no mesh
+/// token file configured.
+pub fn mesh_token_file_path() -> Option<PathBuf> {
+    std::env::var(MESH_TOKEN_FILE_ENV)
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+}
+
+/// Environment variable naming the operator server token file (the file the
+/// worker pod mounts for calls to the operator REST API). Mirrors the
+/// operator's `KUBEADP_TOKEN_FILE`; duplicated here because the sandbox
+/// module is compiled without the `server` feature (a cli-only build) and so
+/// cannot reference that module.
+const SERVER_TOKEN_FILE_ENV: &str = "KUBEADP_TOKEN_FILE";
+
+/// The absolute path of the operator server token file (the file named by
+/// `KUBEADP_TOKEN_FILE`), if configured.
+///
+/// This is the pod's credential for the operator REST API; an agent must
+/// never be able to read it, so every sandbox policy the launcher builds
+/// hides the directory that contains it. `None` means the host has no server
+/// token file configured.
+pub fn server_token_file_path() -> Option<PathBuf> {
+    std::env::var(SERVER_TOKEN_FILE_ENV)
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+}
+
 /// Validates a single path intended for `sandbox_ro_paths` or extra read-only mounts.
 /// Path must be non-empty, absolute, and contain no '..' components.
 pub fn validate_sandbox_ro_path(path: &Path) -> Result<(), String> {
@@ -823,7 +920,7 @@ pub fn parse_sandbox_env_allow(raw: &str) -> Result<Vec<String>, String> {
 
 /// Validates that a granted path in a sandbox policy is absolute, not root or forbidden system dirs,
 /// and has no path traversal components ('..').
-fn validate_policy_grant_path(path: &Path, field: &str) -> Result<(), String> {
+pub fn validate_policy_grant_path(path: &Path, field: &str) -> Result<(), String> {
     if path.as_os_str().is_empty() {
         return Err(format!(
             "Sandbox policy error: field 'grants.{}' contains an empty path entry",
@@ -1239,13 +1336,12 @@ mod tests {
     }
 
     #[test]
-    fn test_hide_operator_token_file_reads_env() {
+    fn test_hide_agent_credentials_reads_env() {
         let _guard = crate::test_env_lock();
-        // `hide_operator_token_file` maps the configured `KUBEADP_API_TOKEN_FILE`
-        // path into the `hide` list. Asserted via the pure `with_hidden_path`
-        // on the same resolved value (avoids mutating the process env, which is
-        // shared with the token tests).
-        let path = std::env::var_os(API_TOKEN_FILE_ENV);
+        // `hide_agent_credentials` maps the configured credential file paths
+        // into the `hide` list. Asserted via the pure `with_hidden_path`
+        // on the same resolved values (avoids mutating the process env, which
+        // is shared with the token tests).
         let base = SandboxPolicy::for_job(
             "job-h",
             Path::new("/w/.agent-jobs/h/job-h"),
@@ -1253,17 +1349,146 @@ mod tests {
             None,
             None,
         );
-        match path {
-            Some(raw) => {
-                let p = base.hide_operator_token_file();
-                assert!(p.hide.iter().any(|h| h.as_path() == Path::new(&raw)));
-            }
-            None => {
-                let unchanged = base.hide.len();
-                let p = base.hide_operator_token_file();
-                assert_eq!(p.hide.len(), unchanged);
+        let p = base.hide_agent_credentials();
+        if let Some(path) = operator_token_file_path() {
+            assert!(p.hide.iter().any(|h| h.as_path() == path.as_path()));
+        }
+        if let Some(path) = jobset_root_key_file_path() {
+            assert!(p.hide.iter().any(|h| h.as_path() == path.as_path()));
+        }
+        for path in [mesh_token_file_path(), server_token_file_path()]
+            .into_iter()
+            .flatten()
+        {
+            let parent = path
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .expect("token file path has a parent directory");
+            assert!(p.hide.iter().any(|h| h.as_path() == parent));
+        }
+        // The mesh and server token files live in the same directory; the
+        // shared parent must be hidden exactly once.
+        if mesh_token_file_path().is_some() && server_token_file_path().is_some() {
+            let m = mesh_token_file_path().unwrap();
+            let s = server_token_file_path().unwrap();
+            if m.parent() == s.parent() {
+                let parent = m.parent().unwrap();
+                let count = p.hide.iter().filter(|h| h.as_path() == parent).count();
+                assert_eq!(count, 1, "shared mesh directory hidden once");
             }
         }
+    }
+
+    /// Saves the four credential-file env vars, runs `f`, then restores them.
+    fn with_credential_env<R>(f: impl FnOnce() -> R) -> R {
+        let saved = [
+            (MESH_TOKEN_FILE_ENV, std::env::var_os(MESH_TOKEN_FILE_ENV)),
+            (
+                SERVER_TOKEN_FILE_ENV,
+                std::env::var_os(SERVER_TOKEN_FILE_ENV),
+            ),
+            (API_TOKEN_FILE_ENV, std::env::var_os(API_TOKEN_FILE_ENV)),
+            (
+                JOBSET_ROOT_KEY_FILE_ENV,
+                std::env::var_os(JOBSET_ROOT_KEY_FILE_ENV),
+            ),
+        ];
+        let result = f();
+        for (name, prev) in saved {
+            match prev {
+                Some(v) => std::env::set_var(name, v),
+                None => std::env::remove_var(name),
+            }
+        }
+        result
+    }
+
+    // The two mesh token files (SA + server) live in one shared directory of
+    // the pod's mesh secret mount. The DIRECTORY is hidden exactly once; the
+    // operator token and jobset root key stay hidden as files.
+    #[test]
+    fn test_hide_agent_credentials_hides_mesh_directories() {
+        let _guard = crate::test_env_lock();
+        let dir = tempfile::tempdir().unwrap();
+        let mesh_dir = dir.path().join("mesh");
+        std::fs::create_dir_all(&mesh_dir).unwrap();
+        let sa_token = mesh_dir.join("token");
+        let server_token = mesh_dir.join("server-token");
+        std::fs::write(&sa_token, b"sa").unwrap();
+        std::fs::write(&server_token, b"server").unwrap();
+        let api_token = dir.path().join("api-token");
+        std::fs::write(&api_token, b"api").unwrap();
+        let root_key = dir.path().join("jobset-root-key");
+        std::fs::write(&root_key, b"root").unwrap();
+
+        with_credential_env(|| {
+            std::env::set_var(MESH_TOKEN_FILE_ENV, &sa_token);
+            std::env::set_var(SERVER_TOKEN_FILE_ENV, &server_token);
+            std::env::set_var(API_TOKEN_FILE_ENV, &api_token);
+            std::env::set_var(JOBSET_ROOT_KEY_FILE_ENV, &root_key);
+
+            let base = SandboxPolicy::for_job(
+                "job-h",
+                Path::new("/w/.agent-jobs/h/job-h"),
+                None,
+                None,
+                None,
+            );
+            let p = base.hide_agent_credentials();
+
+            let count = p
+                .hide
+                .iter()
+                .filter(|h| h.as_path() == mesh_dir.as_path())
+                .count();
+            assert_eq!(
+                count, 1,
+                "shared mesh directory must be hidden exactly once: {:?}",
+                p.hide
+            );
+            for file in [&sa_token, &server_token] {
+                assert!(
+                    !p.hide.iter().any(|h| h.as_path() == file),
+                    "mesh files are hidden via their directory, not named individually"
+                );
+            }
+            assert!(
+                p.hide.iter().any(|h| h.as_path() == api_token.as_path()),
+                "operator token file must be hidden"
+            );
+            assert!(
+                p.hide.iter().any(|h| h.as_path() == root_key.as_path()),
+                "jobset root key file must be hidden"
+            );
+        });
+    }
+
+    // With no credential files configured, `hide_agent_credentials` must not
+    // change the policy at all (each part is a no-op).
+    #[test]
+    fn test_hide_agent_credentials_noop_without_env() {
+        let _guard = crate::test_env_lock();
+        with_credential_env(|| {
+            std::env::remove_var(MESH_TOKEN_FILE_ENV);
+            std::env::remove_var(SERVER_TOKEN_FILE_ENV);
+            std::env::remove_var(API_TOKEN_FILE_ENV);
+            std::env::remove_var(JOBSET_ROOT_KEY_FILE_ENV);
+
+            let base = SandboxPolicy::for_job(
+                "job-h",
+                Path::new("/w/.agent-jobs/h/job-h"),
+                None,
+                None,
+                None,
+            );
+            let unchanged = base.clone().hide.len();
+            let p = base.hide_agent_credentials();
+            assert_eq!(
+                p.hide.len(),
+                unchanged,
+                "no credential files configured: hide list must stay unchanged"
+            );
+        });
     }
 
     #[test]
@@ -1469,7 +1694,7 @@ mod tests {
     fn test_operator_token_file_hidden_and_single_file_grant_reexposes() {
         if let Some(token) = operator_token_file_path() {
             let policy = SandboxPolicy::for_session("s-tok", Path::new("/tmp"), None)
-                .hide_operator_token_file();
+                .hide_agent_credentials();
             assert!(
                 policy.hide.iter().any(|h| h == &token),
                 "the token file must be hidden by default"
@@ -1489,7 +1714,7 @@ mod tests {
             explicit.validate().is_ok(),
             "a single-file grant of the token file must validate"
         );
-        assert!(explicit.hide_operator_token_file().validate().is_ok());
+        assert!(explicit.hide_agent_credentials().validate().is_ok());
     }
 
     #[test]

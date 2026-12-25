@@ -21,6 +21,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
+	authmiddleware "github.com/cjblackout/kubeadp/internal/server/middleware"
 	"github.com/cjblackout/kubeadp/internal/server/types"
 )
 
@@ -54,6 +55,28 @@ func TestInfoHandler_GetInfo(t *testing.T) {
 	}
 	if resp.Auth.Mode != "token" {
 		t.Errorf("expected auth mode %q, got %q", "token", resp.Auth.Mode)
+	}
+}
+
+func TestInfoHandler_GetInfoIncludesAuthenticatedUser(t *testing.T) {
+	scheme := newTestScheme()
+	k8sClient := fake.NewClientBuilder().WithScheme(scheme).Build()
+	handler := NewInfoHandler(k8sClient, "token")
+
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest(http.MethodGet, "/api/v1/info", nil)
+	r = r.WithContext(context.WithValue(r.Context(), authmiddleware.UserInfoKey, &authmiddleware.UserInfo{Username: "alice"}))
+	handler.GetInfo(w, r)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", w.Code)
+	}
+	var resp types.ServerInfo
+	if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if resp.Auth.User != "alice" {
+		t.Fatalf("auth.user = %q, want alice", resp.Auth.User)
 	}
 }
 

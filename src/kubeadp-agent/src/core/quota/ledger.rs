@@ -170,13 +170,13 @@ pub fn record_usage_for_job(
                 Some(job_id),
                 Some(retry_count),
             ) {
-                tracing::warn!(component = "quota", job = %job_id, error = %e, "failed to record usage in ledger");
+                tracing::warn!(component = "quota", job = %job_id, error = %e, action = "degraded", "failed to record usage in ledger");
             }
         } else {
-            tracing::warn!(component = "quota", job = %job_id, "failed to open state database for usage recording");
+            tracing::warn!(component = "quota", job = %job_id, error = "state database unavailable", action = "degraded", "failed to open state database for usage recording");
         }
     } else {
-        tracing::warn!(component = "quota", job = %job_id, "failed to open state store for usage recording");
+        tracing::warn!(component = "quota", job = %job_id, error = "state store unavailable", action = "degraded", "failed to open state store for usage recording");
     }
 }
 
@@ -244,13 +244,31 @@ pub fn record_usage_for_session(
                 Some(session_name),
                 Some(run_index),
             ) {
-                tracing::warn!(component = "quota", session = %session_name, error = %e, "failed to record usage in ledger");
+                tracing::warn!(
+                    component = "quota",
+                    session = %session_name,
+                    error = %e,
+                    action = "degraded",
+                    "failed to record usage in ledger"
+                );
             }
         } else {
-            tracing::warn!(component = "quota", session = %session_name, "failed to open state database for usage recording");
+            tracing::warn!(
+                component = "quota",
+                session = %session_name,
+                error = "state database unavailable",
+                action = "degraded",
+                "failed to open state database for usage recording"
+            );
         }
     } else {
-        tracing::warn!(component = "quota", session = %session_name, "failed to open state store for usage recording");
+        tracing::warn!(
+            component = "quota",
+            session = %session_name,
+            error = "state store unavailable",
+            action = "degraded",
+            "failed to open state store for usage recording"
+        );
     }
 }
 

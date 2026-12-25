@@ -627,22 +627,6 @@ pub fn execute_recall(
     client.recall(bank, query, tag)
 }
 
-/// Executes a Hindsight memory recall over the HTTP API with an explicit timeout.
-#[allow(clippy::too_many_arguments)]
-pub fn execute_recall_with_timeout(
-    bank: &str,
-    query: &str,
-    tag: Option<&str>,
-    url: Option<&str>,
-    api_key: Option<&str>,
-    config: Option<&Config>,
-    job_proxy: Option<&str>,
-    timeout: Duration,
-) -> Result<String> {
-    let client = HindsightClient::new_with_timeout(url, api_key, config, job_proxy, timeout);
-    client.recall(bank, query, tag)
-}
-
 /// Executes a Hindsight memory retain over the HTTP API as an async request,
 /// optionally pinning the document ID so a resend replaces the same document.
 #[allow(clippy::too_many_arguments)]

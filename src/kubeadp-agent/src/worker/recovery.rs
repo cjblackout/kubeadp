@@ -43,7 +43,12 @@ pub fn continue_interrupted_jobs(config: &Config) -> usize {
     let jobs = match list_jobs(&config.state_root, None) {
         Ok(jobs) => jobs,
         Err(e) => {
-            tracing::error!(component = "recovery", error = %e, "failed to list jobs during recovery");
+            tracing::error!(
+                component = "recovery",
+                error = %e,
+                action = "gave-up",
+                "failed to list jobs during recovery"
+            );
             return 0;
         }
     };
@@ -112,6 +117,7 @@ pub fn continue_interrupted_jobs(config: &Config) -> usize {
             hindsight_query: None,
             hindsight_turn_sync: None,
             prompt: None,
+            credentials: None,
         };
         match commands::retry::run(config, &args) {
             Ok(_) => {
@@ -157,7 +163,13 @@ fn persist_terminal(config: &Config, meta: &JobMetadata) {
 fn finish_uncontinuable(config: &Config, meta: &JobMetadata, reason: &str) {
     let log = JobMetadata::log_path(&config.state_root, &meta.job_id);
     append_to_log_file(&log, &format!("{RECOVERY_LINE_PREFIX}{reason}"));
-    tracing::warn!(component = "recovery", job = %meta.job_id, reason = %reason, "job interrupted during recovery");
+    tracing::warn!(
+        component = "recovery",
+        job = %meta.job_id,
+        error = %reason,
+        action = "gave-up",
+        "job interrupted during recovery"
+    );
     // One ending for every interruption, whatever the log happens to hold.
     let _ = crate::core::job::save_final_status_unless_killed(
         &config.state_root,

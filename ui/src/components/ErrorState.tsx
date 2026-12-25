@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import { ApiError } from '../api/client';
 import Breadcrumbs, { type BreadcrumbItem } from './Breadcrumbs';
+import CopyButton from './CopyButton';
 
 interface ErrorStateProps {
   error: unknown;
@@ -50,6 +51,10 @@ export function ErrorState({
   onRetry,
 }: ErrorStateProps) {
   const { title, message } = classifyError(error, resource, notFoundDetail);
+  const requestId =
+    error instanceof ApiError
+      ? error.requestId
+      : (error as { requestId?: string } | null)?.requestId;
 
   return (
     <div className="animate-fade-in">
@@ -57,6 +62,15 @@ export function ErrorState({
       <div className="bg-red-50 border border-red-200 rounded-xl p-6">
         <h3 className="font-display text-base font-semibold text-red-800 mb-2">{title}</h3>
         <p className="text-sm text-red-600 mb-4">{message}</p>
+        {requestId && (
+          <div className="mb-4 flex items-center gap-2 text-xs text-red-700">
+            <span className="font-medium">Request ID:</span>
+            <code className="rounded bg-red-100 px-1.5 py-0.5 font-mono text-red-800">
+              {requestId}
+            </code>
+            <CopyButton text={requestId} label="Copy Request ID" />
+          </div>
+        )}
         <div className="flex flex-wrap items-center gap-3">
           {onRetry && (
             <button

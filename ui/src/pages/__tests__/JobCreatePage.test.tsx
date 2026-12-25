@@ -39,7 +39,7 @@ describe('JobCreatePage', () => {
     });
   });
 
-  it('disables Create Job button when form is invalid', async () => {
+  it('disables Create button when form is invalid', async () => {
     renderWithProviders(<JobCreatePage />, { initialEntries: ['/jobs/create?namespace=default'] });
 
     // Wait for agents to load so the page is ready
@@ -47,7 +47,7 @@ describe('JobCreatePage', () => {
       expect(screen.getByText(/agents? available/)).toBeInTheDocument();
     });
 
-    const submitButton = screen.getByRole('button', { name: 'Create Job' });
+    const submitButton = screen.getByRole('button', { name: 'Create' });
     await userEvent.click(submitButton);
     expect(screen.getByText(/Please fix the following before submitting/i)).toBeInTheDocument();
   });
@@ -71,7 +71,7 @@ describe('JobCreatePage', () => {
     });
   });
 
-  it('enables Create Job button when description and agent are set', async () => {
+  it('enables Create button when description and agent are set', async () => {
     const user = userEvent.setup();
     renderWithProviders(<JobCreatePage />, { initialEntries: ['/jobs/create?namespace=default'] });
 
@@ -103,7 +103,7 @@ describe('JobCreatePage', () => {
 
     // Button should be enabled
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: 'Create Job' })).not.toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Create' })).not.toBeDisabled();
     });
   });
 
@@ -150,7 +150,7 @@ describe('JobCreatePage', () => {
     await user.click(agentOptions[0]);
 
     // Submit
-    await user.click(screen.getByRole('button', { name: 'Create Job' }));
+    await user.click(screen.getByRole('button', { name: 'Create' }));
 
     await waitFor(() => {
       expect(capturedBody).not.toBeNull();
@@ -191,7 +191,7 @@ describe('JobCreatePage', () => {
     );
     await user.click(agentOptions[0]);
 
-    await user.click(screen.getByRole('button', { name: 'Create Job' }));
+    await user.click(screen.getByRole('button', { name: 'Create' }));
 
     await waitFor(() => {
       expect(screen.getByText(/Agent not found/)).toBeInTheDocument();

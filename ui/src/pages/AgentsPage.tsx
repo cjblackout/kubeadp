@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import api, { Agent, agentHostsJobs, agentHostsSessions, formatHosts, engineDisplayName } from '../api/client';
+import api, { Agent, agentHostsJobs, agentHostsSessions, engineDisplayName } from '../api/client';
 import AgentStatusBadge from '../components/AgentStatusBadge';
 import TimeAgo from '../components/TimeAgo';
 import EmptyState, { AgentIcon } from '../components/EmptyState';
@@ -150,16 +150,36 @@ function AgentsPage() {
         ),
       },
       {
-        key: 'hosts',
-        label: 'Hosts',
+        key: 'jobs',
+        label: 'Jobs',
         hideBelow: 'md',
-        mobileLabel: 'Hosts',
-        sortValue: (a) => formatHosts(a.hosts),
-        render: (a) => (
-          <span className="text-xs text-stone-600">
-            {formatHosts(a.hosts)}
-          </span>
-        ),
+        mobileLabel: 'Jobs',
+        align: 'right',
+        sortValue: (a) => (agentHostsJobs(a) ? (a.runningJobs ?? 0) : -1),
+        render: (a) =>
+          agentHostsJobs(a) ? (
+            <span className="text-xs font-mono text-stone-600 whitespace-nowrap">
+              {a.runningJobs ?? '—'} / {a.maxConcurrentJobs ?? '∞'} Jobs
+            </span>
+          ) : (
+            <span className="text-stone-400 text-xs">—</span>
+          ),
+      },
+      {
+        key: 'sessions',
+        label: 'Sessions',
+        hideBelow: 'md',
+        mobileLabel: 'Sessions',
+        align: 'right',
+        sortValue: (a) => (agentHostsSessions(a) ? (a.sessionsCount ?? 0) : -1),
+        render: (a) =>
+          agentHostsSessions(a) ? (
+            <span className="text-xs font-mono text-stone-600 whitespace-nowrap">
+              {a.sessionsCount ?? 0} {(a.sessionsCount ?? 0) === 1 ? 'Session' : 'Sessions'}
+            </span>
+          ) : (
+            <span className="text-stone-400 text-xs">—</span>
+          ),
       },
       {
         key: 'team',
@@ -194,20 +214,6 @@ function AgentsPage() {
               {names.join(', ')}
             </span>
           );
-        },
-      },
-      {
-        key: 'load',
-        label: 'Sessions / Jobs',
-        mobileLabel: 'Sessions / Jobs',
-        align: 'right',
-        sortValue: (a) => (agentHostsSessions(a) ? a.sessionsCount : a.runningJobs) ?? 0,
-        render: (a) => {
-          const sessions = a.sessionsCount ?? 0;
-          const parts: string[] = [];
-          if (agentHostsSessions(a)) parts.push(`${sessions} ${sessions === 1 ? 'Session' : 'Sessions'}`);
-          if (agentHostsJobs(a)) parts.push(`${a.runningJobs ?? '—'} / ${a.maxConcurrentJobs ?? '∞'} Jobs`);
-          return <span className="text-xs font-mono text-stone-600 whitespace-nowrap">{parts.join(' · ') || '—'}</span>;
         },
       },
       {
@@ -254,7 +260,7 @@ function AgentsPage() {
           <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
             <path d="M12 5v14M5 12h14" strokeLinecap="round" />
           </svg>
-          Create Agent
+          New Agent
         </Link>
       </div>
 
@@ -298,7 +304,7 @@ function AgentsPage() {
             icon={<AgentIcon />}
             title="No Agents Found"
             description="Create an agent to run jobs or sessions."
-            action={{ label: 'Create Agent', to: '/agents/create' }}
+            action={{ label: 'New Agent', to: '/agents/create' }}
             secondaryAction={{ label: 'View Templates', to: '/templates' }}
           />
         }

@@ -46,8 +46,14 @@ class H(BaseHTTPRequestHandler):
         # opencode compaction.
         _SEQ["n"]+=1
         is_compact = _SUMMARY_PROMPT in full_text
+        # A request that carries the compaction summary (the text the mock
+        # returns as the summary) in its own messages: a retry of a compacted
+        # job resumes with that summary as the opening context, so the first
+        # request after the retry must contain it.
+        has_summary = "The conversation was compacted." in full_text
         open('/tmp/reqs.jsonl','a').write(json.dumps(
-            {"seq":_SEQ["n"],"bytes":len(json.dumps(req)),"msgs":len(msgs),"is_compact_summary":is_compact})+"\n")
+            {"seq":_SEQ["n"],"bytes":len(json.dumps(req)),"msgs":len(msgs),
+             "is_compact_summary":is_compact,"has_summary":has_summary})+"\n")
         # A compaction-summary request must be answered with the template the
         # opencode program demands, else the program reports the compaction
         # failed. A request carrying WRONG_SUMMARY gets a short body instead so

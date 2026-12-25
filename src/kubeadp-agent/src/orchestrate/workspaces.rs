@@ -1,5 +1,4 @@
 use crate::orchestrate::config::{warn_if_symlink_workdir, SessionConfig, SupervisorConfig};
-use crate::orchestrate::logging::log_event;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
@@ -98,13 +97,12 @@ pub fn discover_auto_workspaces(root: &Path) -> Vec<(String, PathBuf)> {
     let read_dir = match std::fs::read_dir(root) {
         Ok(rd) => rd,
         Err(e) => {
-            log_event(
-                "supervisor",
-                &format!(
-                    "Workspace root directory '{}' not accessible: {}",
-                    root.display(),
-                    e
-                ),
+            tracing::warn!(
+                component = "orchestrator",
+                root = %root.display(),
+                error = %e,
+                action = "degraded",
+                "workspace root directory not accessible"
             );
             return results;
         }
@@ -135,8 +133,10 @@ pub fn discover_auto_workspaces(root: &Path) -> Vec<(String, PathBuf)> {
         if !is_valid_workspace_name(&name_str) {
             tracing::warn!(
                 component = "orchestrator",
-                "Skipping workspace '{}': invalid name (must match [a-z0-9][a-z0-9._-]*)",
-                name_str
+                workspace = %name_str,
+                error = "invalid workspace name",
+                action = "ignored",
+                "skipping workspace with invalid name"
             );
             continue;
         }
@@ -173,8 +173,10 @@ pub fn parse_explicit_workspaces(root: &Path, ws_str: &str) -> Vec<(String, Path
         if !is_valid_workspace_name(&name) {
             tracing::warn!(
                 component = "orchestrator",
-                "Skipping workspace '{}': invalid name (must match [a-z0-9][a-z0-9._-]*)",
-                name
+                workspace = %name,
+                error = "invalid workspace name",
+                action = "ignored",
+                "skipping workspace with invalid name"
             );
             continue;
         }
@@ -182,9 +184,11 @@ pub fn parse_explicit_workspaces(root: &Path, ws_str: &str) -> Vec<(String, Path
         if !path.is_dir() {
             tracing::warn!(
                 component = "orchestrator",
-                "Skipping workspace '{}': path '{}' does not exist or is not a directory",
-                name,
-                path.display()
+                workspace = %name,
+                path = %path.display(),
+                error = "path does not exist or is not a directory",
+                action = "ignored",
+                "skipping workspace with missing directory"
             );
             continue;
         }
@@ -378,12 +382,12 @@ pub fn resolve_supervisor_config_with_env(
 
     for gen in generated_candidates {
         if file_names.contains(&gen.name) || file_ids.contains(&gen.session_id) {
-            log_event(
-                "supervisor",
-                &format!(
-                    "Warning: Skipping generated session '{}' (session_id '{}'): conflicts with file-configured session (file wins)",
-                    gen.name, gen.session_id
-                ),
+            tracing::warn!(
+                component = "orchestrator",
+                session = %gen.name,
+                error = "conflicts with file-configured session",
+                action = "ignored",
+                "skipping generated session"
             );
             continue;
         }

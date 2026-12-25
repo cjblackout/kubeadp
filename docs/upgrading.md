@@ -2,6 +2,18 @@
 
 This document describes how to upgrade kubeadp on an existing cluster.
 
+## Per-run credentials
+
+`Project.spec.credentials` is no longer mounted into every attached Agent pod. Instead, project credentials are delivered only to runs (Jobs and AgentSessions) of that Project, alongside any `spec.credentials` declared on the Job, CronJob template, or AgentSession itself. They are stored in the daemon's private per-run tmpfs directory (`0700`/`0600`), never in the workspace, state database, logs, status, or events, and are renewed when the Secret changes without restarting the Agent pod.
+
+### If a Project used a refused env name or mount path
+
+- **Reserved environment variable names** (for example `PATH`, `HOME`, `LD_*`, `KUBEADP_*`, `AGENT_RUN_*`, `NODE_OPTIONS`, `GIT_CONFIG_*`, or engine provider keys such as `ANTHROPIC_API_KEY` / `OPENAI_API_KEY`): move engine sign-in and provider keys to `Agent.spec.credentials` (or `AgentTemplate.spec.credentials`), or rename application variables to non-reserved names. `AWS_*` variables remain allowed for Terraform and AWS CLI runs.
+- **Disallowed `mountPath` values**: only paths strictly below `/etc/ssl/certs`, `/etc/kubeadp-run`, `/run/secrets`, `/home/agent/.ssh`, `/home/agent/.config`, `/home/agent/.docker`, `/home/agent/.kube`, `/home/agent/.aws`, or `/home/agent/.gnupg` are accepted, with no `..` traversal or symlink escapes. Update any Project credential pointing elsewhere to one of these roots.
+- **Binary Secrets**: non-UTF-8 values and values containing NUL bytes cannot be exposed as environment variables; expose them with `mountPath` instead.
+
+`Agent.spec.credentials` and `AgentTemplate.spec.credentials` remain supported for engine sign-in and provider keys. Git tokens used by `repo-sync` remain with `repo-sync`.
+
 ## Prerequisites
 
 - `helm` CLI installed

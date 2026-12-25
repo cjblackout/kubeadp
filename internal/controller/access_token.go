@@ -23,6 +23,7 @@ import (
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	"github.com/cjblackout/kubeadp/internal/a2a"
 	"github.com/cjblackout/kubeadp/internal/kubeadp"
+	"github.com/cjblackout/kubeadp/internal/logging"
 )
 
 // The operator issues a Kubernetes API token for every run (Job or
@@ -256,6 +257,20 @@ func agentBootID(agent *kubeadpv1alpha1.Agent) string {
 	return agent.Status.Worker.BootID
 }
 
+// accessTokenRunKind names the object kind of an access token run's owner for
+// log lines; the typed objects carry no GroupVersionKind.
+func accessTokenRunKind(run accessTokenRun) string {
+	if _, ok := run.obj.(*kubeadpv1alpha1.AgentSession); ok {
+		return "AgentSession"
+	}
+	return "Job"
+}
+
+// accessTokenRunKey identifies a run's owner in a repetition-control key.
+func accessTokenRunKey(run accessTokenRun) string {
+	return run.obj.GetNamespace() + "/" + run.obj.GetName()
+}
+
 // clearRunAccessToken removes the delivered token from the daemon best-effort
 // and drops its record. A daemon that cannot be reached removes the files
 // itself once the run ends, and the token dies with its ServiceAccount.
@@ -276,11 +291,13 @@ func clearRunAccessToken(ctx context.Context, c client.Client, run accessTokenRu
 			}
 		}
 		if err != nil && !apierrors.IsNotFound(err) && !kubeadp.IsNotFound(err) {
-			logger.V(1).Info("removing the access token of the run from the agent failed", "error", err)
+			logging.Fail(logger, logging.LevelWarn, "access-token-remove:"+accessTokenRunKey(run), "remove the access token of the run from the agent", err,
+				logging.Object(accessTokenRunKind(run), run.obj.GetNamespace(), run.obj.GetName()), logging.Action("retry"), logging.Hint("the token stays valid on the worker until it expires"))
 		}
 	}
 	if err := run.record(ctx, c, nil, ""); err != nil && !apierrors.IsNotFound(err) {
-		logger.V(1).Info("clearing the access token annotations failed", "error", err)
+		logging.Fail(logger, logging.LevelWarn, "access-token-record-clear:"+accessTokenRunKey(run), "clear the access token annotations", err,
+			logging.Object(accessTokenRunKind(run), run.obj.GetNamespace(), run.obj.GetName()), logging.Action("retry"), logging.Hint("the annotations are cleared on the next reconcile"))
 	}
 }
 
@@ -341,14 +358,14 @@ func reconcileRunAccessToken(
 
 	spec, err := issueRunAccessToken(ctx, c, run.obj.GetNamespace(), run.saName)
 	if err != nil {
-		logger.Error(err, "requesting the access token of the run failed")
+		logReconcileFailure(logger, err, "request the access token of the run", run.obj, logging.Action("retry"))
 		run.setTokenRequestFailed()
 		return save()
 	}
 	callCtx, cancel := context.WithTimeout(ctx, accessTokenCallTimeout)
 	defer cancel()
 	if err := run.put(callCtx, worker, *spec); err != nil {
-		logger.Error(err, "delivering the access token of the run failed")
+		logReconcileFailure(logger, err, "deliver the access token of the run", run.obj, logging.Action("retry"))
 		run.setCondition(metav1.ConditionFalse, accessTokenReasonDeliveryFailed,
 			"Delivering the Kubernetes API token to the agent failed; retrying")
 		return save()
@@ -461,6 +478,8 @@ func (r *AgentSessionReconciler) reconcileSessionAccessToken(
 type sessionApplyRequest struct {
 	supervisorSession
 	AccessToken *kubeadp.AccessTokenSpec `json:"access_token,omitempty"`
+	Credentials *kubeadp.RunCredsPayload `json:"credentials,omitempty"`
+	credsHash   string
 }
 
 // sessionApplyBody renders the apply payload of a session. A session with
@@ -474,14 +493,39 @@ func (r *AgentSessionReconciler) sessionApplyBody(
 	turnSync bool,
 ) (sessionApplyRequest, error) {
 	body := sessionApplyRequest{supervisorSession: renderSupervisorSessionWithHindsight(agent, session, workspaceDir, hindsightBank, turnSync)}
-	if !accessEnabled(session.Spec.Access) || !accessAllGranted(session.Status.Access) || !AgentHasFeature(agent, accessTokenFeature) {
-		return body, nil
+	if accessEnabled(session.Spec.Access) && accessAllGranted(session.Status.Access) && AgentHasFeature(agent, accessTokenFeature) {
+		spec, err := issueRunAccessToken(ctx, r.Client, session.Namespace, a2a.SessionSAName(session.Name))
+		if err != nil {
+			sessionAccessTokenRun(session).setTokenRequestFailed()
+			return body, err
+		}
+		body.AccessToken = spec
 	}
-	spec, err := issueRunAccessToken(ctx, r.Client, session.Namespace, a2a.SessionSAName(session.Name))
+	projectCreds, err := loadProjectCredentials(ctx, r.Client, session.Namespace, session.Spec.Project)
 	if err != nil {
-		sessionAccessTokenRun(session).setTokenRequestFailed()
 		return body, err
 	}
-	body.AccessToken = spec
+	refs := mergeRunCredentials(projectCreds, session.Spec.Credentials, kubeadpv1alpha1.RunCredentialOriginSession)
+	if len(refs) > 0 {
+		run := sessionRunCredsRun(session)
+		if !AgentHasFeature(agent, runCredsFeature) {
+			msg := "The agent does not support per-run credentials yet; update its image"
+			run.setCondition(metav1.ConditionFalse, runCredsReasonUnsupported, msg)
+			return body, errors.New(msg)
+		}
+		if session.Spec.Sandbox != nil && !*session.Spec.Sandbox && hasMountPathCreds(refs) {
+			msg := "This sandbox mode does not support mountPath credentials"
+			run.setCondition(metav1.ConditionFalse, runCredsReasonMountUnsupp, msg)
+			return body, errors.New(msg)
+		}
+		payload, statuses, hash, reason, resolveErr := resolveRunCredentials(ctx, r.Client, session.Namespace, refs)
+		session.Status.Credentials = statuses
+		if resolveErr != nil {
+			run.setCondition(metav1.ConditionFalse, reason, resolveErr.Error())
+			return body, resolveErr
+		}
+		body.Credentials = &payload
+		body.credsHash = hash
+	}
 	return body, nil
 }

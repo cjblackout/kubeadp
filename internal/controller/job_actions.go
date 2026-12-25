@@ -17,6 +17,7 @@ import (
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	"github.com/cjblackout/kubeadp/internal/kubeadp"
+	"github.com/cjblackout/kubeadp/internal/logging"
 )
 
 // reconcileJobActions executes any pending declarative actionRequests (and the
@@ -98,16 +99,17 @@ func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeadpv1a
 		}
 	}
 
-	// A fork creates only a Job object (its own reconcile starts the worker
-	// job), so it does not need the worker; every other action talks to the
-	// worker job directly. Build the client lazily, when the first such action
-	// is executed, so a fork-only set works even if the Agent has no worker URL
-	// (e.g. the agent object in a unit test lacks a status URL).
+	// Fork and review each create only a Job object (its own reconcile starts
+	// the worker job with the object UID as idempotency key), so they do not
+	// need the worker; every other action talks to the worker job directly.
+	// Build the client lazily, when the first such action is executed, so a
+	// fork/review-only set works even if the Agent has no worker URL (e.g. the
+	// agent object in a unit test lacks a status URL).
 	jobID := job.Status.JobID
 	changed := false
 	needsWorker := false
 	for _, req := range pending {
-		if req.Type != "fork" {
+		if req.Type != "fork" && req.Type != "review" {
 			needsWorker = true
 			break
 		}
@@ -115,9 +117,10 @@ func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeadpv1a
 	var wc *kubeadp.Client
 	var err error
 	if needsWorker {
+		// A failed client build returns the error to the caller: the
+		// reconcile logs the failure once at its handling point.
 		wc, err = r.workerClientForJob(ctx, job)
 		if err != nil {
-			logger.V(1).Info("cannot execute job actions: worker client unavailable", "error", err)
 			return false, err
 		}
 	}
@@ -177,7 +180,8 @@ func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeadpv1a
 			adm, err := r.admitRetry(ctx, job)
 			if err != nil {
 				// The Agent cannot be read now: wait, do not fail the request.
-				logger.V(1).Info("cannot decide whether a retry may start, it waits", "job", job.Name, "error", err)
+				logging.Fail(logger, logging.LevelWarn, "job-admit-retry:"+job.Namespace+"/"+job.Name, "decide whether the retry may start", err,
+					logging.Object("Job", job.Namespace, job.Name), logging.Action("retry"), logging.NextRetry(DefaultQueuedRequeueDelay))
 				adm = admission{reason: kubeadpv1alpha1.ReasonActionWaitingForAgent, message: err.Error(), requeue: DefaultQueuedRequeueDelay}
 			}
 			if adm.denied {
@@ -196,19 +200,44 @@ func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeadpv1a
 			}
 		}
 
+		var retryCreds *kubeadp.RunCredsPayload
+		var retryCredsHash string
+		var retryAgent *kubeadpv1alpha1.Agent
 		if req.Type == "retry" {
 			if err := r.restoreJobAccess(ctx, job); err != nil {
 				record(req, "", err)
 				r.recordActionFailure(job, req, err)
 				continue
 			}
+			agent := &kubeadpv1alpha1.Agent{}
+			if err := r.Get(ctx, types.NamespacedName{Name: jobAgentName(job), Namespace: job.Namespace}, agent); err == nil {
+				retryAgent = agent
+				var credErr error
+				retryCreds, retryCredsHash, credErr = r.resolveJobRetryCreds(ctx, job, agent)
+				if credErr != nil {
+					record(req, "", credErr)
+					r.recordActionFailure(job, req, credErr)
+					continue
+				}
+			}
 		}
 
-		resultMsg, actionErr := executeWorkerAction(ctx, wc, jobID, req)
+		resultMsg, actionErr := executeWorkerAction(ctx, wc, jobID, req, retryCreds)
+		if actionErr == nil && req.Type == "retry" && retryCreds != nil {
+			run := jobRunCredsRun(job)
+			if len(retryCreds.Items) == 0 {
+				job.Status.Credentials = nil
+				run.setCondition(metav1.ConditionFalse, runCredsReasonRevoked, "All per-run credentials were removed")
+				_ = run.record(ctx, r.Client, "", "")
+			} else {
+				run.setCondition(metav1.ConditionTrue, runCredsReasonDelivered, "Per-run credentials were delivered")
+				_ = run.record(ctx, r.Client, retryCredsHash, agentBootID(retryAgent))
+			}
+		}
 		if slot && actionErr != nil && isWorkerAtParallelLimit(actionErr) {
 			// The worker's own max_parallel is reached: a wait, not a failure.
 			blocked = &admission{reason: kubeadpv1alpha1.ReasonActionWaitingForWorker,
-				message: "the worker runs its max_parallel jobs", requeue: DefaultQueuedRequeueDelay}
+				message: "the agent runs its max_parallel jobs", requeue: DefaultQueuedRequeueDelay}
 			waiting = append(waiting, req)
 			continue
 		}
@@ -226,10 +255,22 @@ func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeadpv1a
 			// controller restarts mid-way. spec.fromWorktree carries the parent
 			// worker job id so the worker branches from its worktree.
 			if name, err := r.createForkedJob(ctx, job, req.ID); err != nil {
-				logger.Error(err, "forked Job could not be created", "parent", job.Name)
+				logReconcileFailure(logger, err, "create the forked job", job, logging.Action("gave-up"), logging.Hint("the fork action keeps its error in the job status"))
 				job.Status.Actions[len(job.Status.Actions)-1].Error = "fork could not be created: " + err.Error()
 			} else {
 				job.Status.Actions[len(job.Status.Actions)-1].Result = "forked: " + name
+			}
+		}
+
+		if actionErr == nil && req.Type == "review" {
+			// A review creates a Job object first, just like fork: its own
+			// reconcile submits the worker job with the object UID as the
+			// idempotency key.
+			if name, err := r.createReviewJob(ctx, job, req.ID, req.Model, req.Prompt); err != nil {
+				logReconcileFailure(logger, err, "create the review job", job, logging.Action("gave-up"), logging.Hint("the review action keeps its error in the job status"))
+				job.Status.Actions[len(job.Status.Actions)-1].Error = "review could not be created: " + err.Error()
+			} else {
+				job.Status.Actions[len(job.Status.Actions)-1].Result = "review: " + name
 			}
 		}
 
@@ -297,7 +338,12 @@ func (r *JobReconciler) refreshFinishedWorkerStatus(ctx context.Context, job *ku
 	defer cancel()
 	wjob, err := wc.Get(callCtx, jobID)
 	if err != nil {
-		log.FromContext(ctx).V(1).Info("cannot refresh a finished job's worker status; the worker is gone", "job", job.Name, "error", err)
+		if kubeadp.IsNotFound(err) {
+			log.FromContext(ctx).V(1).Info("refresh the finished job's worker status", "error", err, "action", "ignored")
+		} else {
+			logging.Fail(log.FromContext(ctx), logging.LevelWarn, "job-refresh-finished-status:"+job.Namespace+"/"+job.Name, "refresh the finished job's worker status", err,
+				logging.Object("Job", job.Namespace, job.Name), logging.Action("ignored"), logging.Hint("the worker may be gone; the status keeps its last known values"))
+		}
 		return
 	}
 	w := ensureWorkerStatus(job)
@@ -403,12 +449,13 @@ func (r *JobReconciler) workerClientForJob(ctx context.Context, job *kubeadpv1al
 	return kubeadp.New(agent.Status.URL, token)
 }
 
-func executeWorkerAction(ctx context.Context, wc *kubeadp.Client, jobID string, req kubeadpv1alpha1.JobActionRequest) (string, error) {
+func executeWorkerAction(ctx context.Context, wc *kubeadp.Client, jobID string, req kubeadpv1alpha1.JobActionRequest, retryCreds *kubeadp.RunCredsPayload) (string, error) {
 	switch req.Type {
 	case "retry":
 		return "retried", wc.RetryWithOptions(ctx, jobID, req.Prompt, kubeadp.RetryOptions{
 			Hindsight:      req.Hindsight,
 			HindsightQuery: req.HindsightQuery,
+			Credentials:    retryCreds,
 		})
 	case "kill":
 		return "killed", wc.Kill(ctx, jobID)
@@ -450,7 +497,10 @@ func executeWorkerAction(ctx context.Context, wc *kubeadp.Client, jobID string, 
 	case "discard":
 		return "discarded", wc.Discard(ctx, jobID, req.Files)
 	case "review":
-		return "review requested", wc.Review(ctx, jobID, req.Model)
+		// A review creates a Job object first (createReviewJob); its own
+		// reconcile submits the worker job with the object UID as idempotency
+		// key, so nothing is sent to the worker here.
+		return "review requested", nil
 	case "clean":
 		return "cleaned", wc.Clean(ctx, jobID, req.Force, req.PurgeLog)
 	default:
@@ -458,21 +508,37 @@ func executeWorkerAction(ctx context.Context, wc *kubeadp.Client, jobID string, 
 	}
 }
 
-// createForkedJob creates the Job object for a fork of parent. The Job is
-// created FIRST, before any worker job: its own reconcile submits it to the
+// createForkedJob creates the Job object for a fork of parent.
+func (r *JobReconciler) createForkedJob(ctx context.Context, parent *kubeadpv1alpha1.Job, seed string) (string, error) {
+	return r.createChildJob(ctx, parent, seed, "fork", kubeadpv1alpha1.LabelForkedFrom, "", "", false)
+}
+
+// createReviewJob creates the Job object for a review of parent. The Job runs
+// read-only (plan mode); the controller passes review_of to the worker so it
+// executes the native review flow (diff instruction, read-only over the parent
+// worktree) with this Job's UID as the idempotency key.
+func (r *JobReconciler) createReviewJob(ctx context.Context, parent *kubeadpv1alpha1.Job, seed, model, prompt string) (string, error) {
+	desc := strings.TrimSpace(prompt)
+	if desc == "" {
+		desc = "Review changes from job " + parent.Name
+	}
+	return r.createChildJob(ctx, parent, seed, "review", kubeadpv1alpha1.LabelReviewedFrom, model, desc, true)
+}
+
+// createChildJob creates a Job object derived from parent's worktree. The Job
+// is created FIRST, before any worker job: its own reconcile submits it to the
 // worker as a normal start with its UID as the idempotency key, and
 // spec.fromWorktree (<parent worker job id>) makes the worker branch from the
-// parent job's worktree (BranchFromJob). seed is the fork action id, which
-// makes the fork Job name stable across a retry so the create is idempotent.
-// Returns the fork Job's name.
-func (r *JobReconciler) createForkedJob(ctx context.Context, parent *kubeadpv1alpha1.Job, seed string) (string, error) {
+// parent job's worktree. seed makes the child Job name stable across retries so
+// the create is idempotent.
+func (r *JobReconciler) createChildJob(ctx context.Context, parent *kubeadpv1alpha1.Job, seed, suffix, labelKey, model, description string, plan bool) (string, error) {
 	agentName := jobAgentName(parent)
 	if agentName == "" {
 		return "", fmt.Errorf("parent job has no agentRef")
 	}
 	sourceID := parent.Status.JobID
 	if sourceID == "" {
-		return "", fmt.Errorf("parent job has no worker job id to fork from")
+		return "", fmt.Errorf("parent job has no worker job id to %s from", suffix)
 	}
 	project := parent.Spec.Project
 	if project == "" {
@@ -483,25 +549,40 @@ func (r *JobReconciler) createForkedJob(ctx context.Context, parent *kubeadpv1al
 		}
 		project = mainProject(agent)
 	}
-	name := parent.Name + "-fork-" + strings.ToLower(seed)
+	name := parent.Name + "-" + suffix + "-" + strings.ToLower(seed)
 	if len(name) > 63 {
 		name = name[len(name)-63:]
 		name = strings.TrimLeft(name, "-.")
 	}
-	fork := &kubeadpv1alpha1.Job{
+	child := &kubeadpv1alpha1.Job{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      name,
 			Namespace: parent.Namespace,
-			Labels:    map[string]string{kubeadpv1alpha1.LabelForkedFrom: parent.Name},
+			Labels:    map[string]string{labelKey: parent.Name},
 		},
 		Spec: kubeadpv1alpha1.JobSpec{
 			AgentRef:     &kubeadpv1alpha1.AgentReference{Name: agentName},
 			Project:      project,
 			Repository:   parent.Spec.Repository,
 			FromWorktree: sourceID,
+			Model:        model,
 		},
 	}
-	if err := r.Create(ctx, fork); err != nil && !apierrors.IsAlreadyExists(err) {
+	if suffix == "fork" && len(parent.Spec.Credentials) > 0 {
+		creds := make([]kubeadpv1alpha1.Credential, len(parent.Spec.Credentials))
+		for i := range parent.Spec.Credentials {
+			parent.Spec.Credentials[i].DeepCopyInto(&creds[i])
+		}
+		child.Spec.Credentials = creds
+	}
+	if plan {
+		p := true
+		child.Spec.Plan = &p
+	}
+	if description != "" {
+		child.Spec.Description = &description
+	}
+	if err := r.Create(ctx, child); err != nil && !apierrors.IsAlreadyExists(err) {
 		return "", err
 	}
 	return name, nil
@@ -521,6 +602,6 @@ func (r *JobReconciler) recordRetryStart(ctx context.Context, job *kubeadpv1alph
 		return
 	}
 	if err := r.recordJobStart(ctx, agent, job, cfg.quota); err != nil {
-		log.FromContext(ctx).Error(err, "unable to record the start of a retry for the quota", "job", job.Name)
+		logReconcileFailureFrom(ctx, err, "record the start of the retry for the quota", job, logging.Action("degraded"), logging.Hint("the retry runs without the quota start being recorded"))
 	}
 }

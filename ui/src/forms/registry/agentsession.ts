@@ -20,7 +20,6 @@ const paths = [
   'spec.grants.roPaths[]',
   'spec.grants.rwPaths[]',
   'spec.hangTimeoutSecs',
-  'spec.hindsight.autoRecall',
   'spec.hindsight.autoRetain',
   'spec.hindsight.enabled',
   'spec.hindsight.tag',

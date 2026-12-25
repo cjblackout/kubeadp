@@ -4,6 +4,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 
+	"github.com/cjblackout/kubeadp/internal/logging"
 	authmiddleware "github.com/cjblackout/kubeadp/internal/server/middleware"
 )
 
@@ -310,11 +312,19 @@ func RequireSubjectAccess(w http.ResponseWriter, r *http.Request, clientset kube
 		if subresource != "" {
 			perm = resource + "/" + subresource
 		}
+		var message string
 		if namespace != "" {
-			http.Error(w, fmt.Sprintf("Forbidden: missing permission %s on %s (kubeadp.io) in namespace %s", verb, perm, namespace), http.StatusForbidden)
+			message = fmt.Sprintf("Forbidden: missing permission %s on %s (kubeadp.io) in namespace %s", verb, perm, namespace)
 		} else {
-			http.Error(w, fmt.Sprintf("Forbidden: missing permission %s on %s (kubeadp.io)", verb, perm), http.StatusForbidden)
+			message = fmt.Sprintf("Forbidden: missing permission %s on %s (kubeadp.io)", verb, perm)
 		}
+		// A 4xx refusal is info, not an error: the caller's problem, with the
+		// user, the resource and the verb named.
+		logging.RequestLog(r, logging.LevelInfo, "refuse the request: the caller is not allowed",
+			errors.New(message),
+			logging.Object("Request", namespace, perm),
+			logging.Str("verb", verb), logging.Int("status", http.StatusForbidden), logging.Action("ignored"))
+		http.Error(w, message, http.StatusForbidden)
 		return false
 	}
 	return true

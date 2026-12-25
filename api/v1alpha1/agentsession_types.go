@@ -179,6 +179,13 @@ type AgentSessionSpec struct {
 	// +optional
 	Hindsight *SessionHindsight `json:"hindsight,omitempty"`
 
+	// Credentials attach Secrets of the namespace to this session only, over the
+	// daemon's private per-run directory. They are never mounted into the Agent
+	// pod, stored in the state database, or written to logs.
+	// +optional
+	// +kubebuilder:validation:MaxItems=12
+	Credentials []Credential `json:"credentials,omitempty"`
+
 	// Access declares the Kubernetes access granted to this session's own
 	// ServiceAccount. The session's Agent access is not inherited.
 	// +optional
@@ -296,6 +303,12 @@ type AgentSessionStatus struct {
 	// Conditions represent the latest available observations of the session's state.
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
+
+	// Credentials reports the effective per-run credentials and their origins
+	// (project or session). Secret values are never stored here.
+	// +optional
+	// +listType=atomic
+	Credentials []RunCredentialStatus `json:"credentials,omitempty"`
 
 	// Access reports the observed state of the Kubernetes access granted to
 	// this session's ServiceAccount.

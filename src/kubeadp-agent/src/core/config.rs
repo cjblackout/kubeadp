@@ -676,6 +676,8 @@ impl Config {
                         component = "config",
                         env = "AGENT_RUN_LAUNCH_TIMEOUT_SECS",
                         value = ?env_val,
+                        error = "invalid numeric value",
+                        action = "ignored",
                         "ignoring invalid value; using the default"
                     );
                     file_cfg
@@ -704,6 +706,8 @@ impl Config {
                         component = "config",
                         env = "AGENT_RUN_STALL_MINUTES",
                         value = ?env_val,
+                        error = "invalid numeric value",
+                        action = "ignored",
                         "ignoring invalid value; using the default"
                     );
                     file_cfg.stall_minutes.unwrap_or(DEFAULT_STALL_MINUTES)
@@ -730,6 +734,8 @@ impl Config {
                         component = "config",
                         env = "AGENT_RUN_A2A_INTERRUPT_MIN_SECS",
                         value = ?env_val,
+                        error = "invalid numeric value",
+                        action = "ignored",
                         "ignoring invalid value; using the default"
                     );
                     file_cfg
@@ -773,6 +779,8 @@ impl Config {
                         component = "config",
                         env = "AGENT_RUN_A2A_LIVE_IDLE_SECS",
                         value = ?env_val,
+                        error = "invalid numeric value",
+                        action = "ignored",
                         "ignoring invalid value; using the default"
                     );
                     let v = file_cfg
@@ -811,6 +819,8 @@ impl Config {
                         component = "config",
                         env = "AGENT_RUN_A2A_ACK_SECS",
                         value = ?env_val,
+                        error = "invalid numeric value",
+                        action = "ignored",
                         "ignoring invalid value; using the default"
                     );
                     file_cfg.a2a_ack_secs.unwrap_or(DEFAULT_A2A_ACK_SECS)
@@ -835,6 +845,8 @@ impl Config {
                         component = "config",
                         env = "AGENT_RUN_A2A_FORCE_SECS",
                         value = ?env_val,
+                        error = "invalid numeric value",
+                        action = "ignored",
                         "ignoring invalid value; using the default"
                     );
                     file_cfg.a2a_force_secs.unwrap_or(DEFAULT_A2A_FORCE_SECS)
@@ -859,6 +871,8 @@ impl Config {
                         component = "config",
                         env = "AGENT_RUN_A2A_INBOX_TTL_SECS",
                         value = ?env_val,
+                        error = "invalid numeric value",
+                        action = "ignored",
                         "ignoring invalid value; using the default"
                     );
                     file_cfg
@@ -1151,7 +1165,7 @@ where
     D: serde::Deserializer<'de>,
 {
     serde_ignored::deserialize(deserializer, |path| {
-        tracing::warn!(component = "config", document = %document, key = %path, "ignoring unknown configuration key");
+        tracing::warn!(component = "config", document = %document, key = %path, error = "unknown configuration key", action = "ignored", "ignoring unknown configuration key");
     })
 }
 
@@ -1160,7 +1174,7 @@ fn number_env<T: std::str::FromStr>(env_vars: &HashMap<String, String>, name: &s
     let raw = env_vars.get(name)?;
     let value = raw.trim().parse().ok();
     if value.is_none() {
-        tracing::warn!(component = "config", env = %name, value = ?raw, "ignoring invalid value");
+        tracing::warn!(component = "config", env = %name, value = ?raw, error = "invalid numeric value", action = "ignored", "ignoring invalid value");
     }
     value
 }
@@ -1231,7 +1245,7 @@ fn resolve_quota_policy(
         match crate::core::quota::QuotaMode::from_str_lossy(raw) {
             Some(m) => p.mode = m,
             None => {
-                tracing::warn!(component = "config", env = "KUBEADP_QUOTA_MODE", value = ?raw, "ignoring invalid value")
+                tracing::warn!(component = "config", env = "KUBEADP_QUOTA_MODE", value = ?raw, error = "invalid quota mode", action = "ignored", "ignoring invalid value")
             }
         }
     }
@@ -1244,7 +1258,9 @@ fn resolve_quota_policy(
     if let Some(raw) = env_vars.get("KUBEADP_QUOTA_WEEKLY_PACING") {
         match parse_bool_env("KUBEADP_QUOTA_WEEKLY_PACING", raw) {
             Ok(v) => p.weekly_pacing = v,
-            Err(e) => tracing::warn!(component = "config", error = %e, "ignoring invalid flag"),
+            Err(e) => {
+                tracing::warn!(component = "config", error = %e, action = "ignored", "ignoring invalid flag")
+            }
         }
     }
     if let Some(v) = number_env(env_vars, "KUBEADP_QUOTA_FIVE_HOUR_RESERVE_PERCENT") {
@@ -1281,13 +1297,17 @@ fn resolve_quota_policy(
     if let Some(raw) = env_vars.get("KUBEADP_QUOTA_OPENCODE_TAP") {
         match parse_bool_env("KUBEADP_QUOTA_OPENCODE_TAP", raw) {
             Ok(v) => p.opencode_tap = v,
-            Err(e) => tracing::warn!(component = "config", error = %e, "ignoring invalid flag"),
+            Err(e) => {
+                tracing::warn!(component = "config", error = %e, action = "ignored", "ignoring invalid flag")
+            }
         }
     }
     if let Some(raw) = env_vars.get("KUBEADP_QUOTA_PROBE_OPENCODE") {
         match parse_bool_env("KUBEADP_QUOTA_PROBE_OPENCODE", raw) {
             Ok(v) => p.probe_opencode = v,
-            Err(e) => tracing::warn!(component = "config", error = %e, "ignoring invalid flag"),
+            Err(e) => {
+                tracing::warn!(component = "config", error = %e, action = "ignored", "ignoring invalid flag")
+            }
         }
     }
     p

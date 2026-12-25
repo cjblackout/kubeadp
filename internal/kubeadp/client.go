@@ -13,6 +13,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/cjblackout/kubeadp/internal/logging"
 )
 
 const (
@@ -288,6 +290,12 @@ func (c *Client) doRaw(ctx context.Context, method, path string, query url.Value
 	req, err := http.NewRequestWithContext(ctx, method, reqURL, bodyReader)
 	if err != nil {
 		return nil, nil, fmt.Errorf("creating request: %w", err)
+	}
+
+	// Forward the request id the server put into the context, so a line of
+	// the server and a line of the daemon can be joined by it.
+	if requestID := logging.RequestIDFromContext(ctx); requestID != "" {
+		req.Header.Set("X-Request-Id", requestID)
 	}
 
 	if body != nil && req.Header.Get("Content-Type") == "" {

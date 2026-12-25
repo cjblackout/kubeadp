@@ -113,31 +113,9 @@ KUBEADP_AGENT="$BIN_DIR/kubeadp-agent"
 # --- temp world ---------------------------------------------------------------
 TMPROOT=$(mktemp -d 2>/dev/null) || die "mktemp -d failed"
 if [ "$CLI_BIN" = "kubeadp-cli" ]; then
-  cat > "$TMPROOT/kubeadp-cli-wrapper" <<EOF
-#!/usr/bin/env bash
-set -euo pipefail
-BIN="$BIN_DIR/kubeadp-cli"
-PRE=()
-while [ \$# -gt 0 ]; do
-  case "\$1" in
-    --remote) PRE+=("\$1" "\$2"); shift 2 ;;
-    --remote=*|--json) PRE+=("\$1"); shift ;;
-    --version|-V|--help|-h) exec "\$BIN" "\${PRE[@]}" "\$@" ;;
-    *) break ;;
-  esac
-done
-[ \$# -gt 0 ] || exec "\$BIN" "\${PRE[@]}"
-VERB="\$1"; shift
-case "\$VERB" in
-  quota) exec "\$BIN" "\${PRE[@]}" quota show "\$@" ;;
-  init|projects|info|models|repair|gc|auth|jobset)
-    exec "\$BIN" "\${PRE[@]}" worker "\$VERB" "\$@" ;;
-  *)
-    exec "\$BIN" "\${PRE[@]}" job "\$VERB" "\$@" ;;
-esac
-EOF
-  chmod +x "$TMPROOT/kubeadp-cli-wrapper"
-  AGENT_RUN="$TMPROOT/kubeadp-cli-wrapper"
+  # kubeadp-cli now talks to the kubeadp server only; the black-box suite tests
+  # the worker daemon API directly via the curl+jq helper script.
+  AGENT_RUN="$SCRIPT_DIR/worker-cli.sh"
 fi
 STATE_ROOT="$TMPROOT/state"
 WORKSPACE="$TMPROOT/workspace"
@@ -1453,7 +1431,7 @@ t_t20() {
     return
   fi
   case "$loser_out" in
-    *"another retry already claimed"*|*"currently running"*) ;;
+    *"another retry already claimed"*|*"currently running"*|*"already being written by"*) ;;
     *) cleanup_job "$id"; rec T20 FAIL "the losing retry did not report a duplicate/run refusal: $loser_out"; return ;;
   esac
   # The banner is written to the log BEFORE the atomic claim, so the racy
@@ -2327,7 +2305,7 @@ t_t38() {
   log=$(ar log "$id" 2>&1)
   case "$log" in
     *"error: interrupted"*) ;;
-    *) cleanup_job "$id"; rec T38 FAIL "job log lacks the SIGTERM interrupt line: $(tail -n 5 "$log")"; return ;;
+    *) cleanup_job "$id"; rec T38 FAIL "job log lacks the SIGTERM interrupt line: $(tail -n 5 <<<"$log")"; return ;;
   esac
   cleanup_job "$id"
   rec T38 PASS "SIGTERM on the server drained the FAKE_HANG job: no fake-antigravity left, server log shows the SIGTERM, the interrupt line is in its log, the restarted server continued it (job $id)"
@@ -6119,6 +6097,153 @@ t_t195() {
   rec T195 PASS "kubeadp-cli config context add/list/delete"
 }
 run_test T195 t_t195
+
+t_t196() {
+  # Applies the sandbox mount plan for real (a forked child with its own user
+  # and mount namespaces) and checks it from inside: writes to foreign and
+  # state directories are denied, the own worktree, the own data dir and
+  # /tmp are writable, and the hidden token file is unreadable. There is no
+  # skip path: a machine without user namespaces fails loudly.
+  local sbx="${HOME:-$PWD}/.kubeadp-sbx-t196-$$"
+  case "$sbx" in
+    /tmp/* | /var/tmp/*)
+      rec T196 FAIL "the test world would land under /tmp or /var/tmp (the plan overmounts both): $sbx"
+      return
+      ;;
+  esac
+  rm -rf "$sbx"
+  # Single files must work too: one below /tmp, one below a hidden root.
+  local tmpfile
+  tmpfile="$(mktemp /tmp/kubeadp-sbx-file.XXXXXX)"
+  printf 'tmp-file' > "$tmpfile"
+  mkdir -p "$sbx/ws" "$sbx/state" "$sbx/secrets" || {
+    rec T196 FAIL "could not create the test world under $sbx"
+    return
+  }
+  printf 'secret-token' > "$sbx/secrets/api-token"
+  cat > "$sbx/policy.json" <<EOF
+{"rw": ["$sbx/ws/.agent-jobs/job1", "$sbx/state/job-data/job1"], "ro": ["$tmpfile", "$sbx/state/conf.json"], "hide": ["$sbx/secrets"]}
+EOF
+  cat > "$sbx/probe.sh" <<'EOF'
+sbx="$1"
+pw() { if touch "$1" 2>/dev/null; then echo "$2:ok"; else echo "$2:deny"; fi; }
+pw "$sbx/ws/.agent-jobs/job2/.probe" WRITEJOB2
+pw "$sbx/ws/projects/p1/.probe" WRITEPROJ
+pw "$sbx/state/.probe" WRITESTATE
+pw "$sbx/ws/.agent-jobs/.probe" WRITEJOBS
+pw "$sbx/ws/.agent-jobs/job1/.probe" WRITEOWN
+pw "$sbx/state/job-data/job1/.probe" WRITEJOBDATA
+pw /tmp/.kubeadp-sbx-probe WRITETMP
+S=$(wc -c < "$sbx/secrets/api-token" 2>/dev/null)
+[ -n "$S" ] || S=ERR
+echo "READTOKEN:$S"
+echo "READTMPFILE:$(cat "$2")"
+pw "$2" WRITETMPFILE
+echo "READCONF:$(cat "$sbx/state/conf.json")"
+pw "$sbx/state/conf.json" WRITECONF
+pw .probe-relative WRITERELATIVE
+EOF
+  local out rc
+  out=$(
+    SBX="$sbx" KAGENT="$KUBEADP_AGENT" SBXPOL="$sbx/policy.json" SBXPROBE="$sbx/probe.sh" SBXTMPFILE="$tmpfile" \
+      unshare --user --map-root-user --mount bash -c '
+        set -e
+        mkdir -p "$SBX/ws/.agent-jobs" "$SBX/ws/projects/p1" "$SBX/ws/.agent-repos" "$SBX/state/job-data/job1" "$SBX/state/job-data/job2"
+        mount -t tmpfs -o size=64m,mode=0755 tmpfs "$SBX/ws" || exit 90
+        mkdir -p "$SBX/ws/.agent-jobs" "$SBX/ws/projects/p1" "$SBX/ws/.agent-repos"
+        printf "p1\n" > "$SBX/ws/projects/p1/p1.txt"
+        mount -t tmpfs -o size=64m,mode=0755 tmpfs "$SBX/ws/.agent-jobs" || exit 90
+        mkdir -p "$SBX/ws/.agent-jobs/job1" "$SBX/ws/.agent-jobs/job2"
+        printf "wt\n" > "$SBX/ws/.agent-jobs/job1/wt.txt"
+        printf "j2\n" > "$SBX/ws/.agent-jobs/job2/j2.txt"
+        mount -t tmpfs -o size=64m,mode=0755 tmpfs "$SBX/state" || exit 90
+        printf "secret-state\n" > "$SBX/state/state.sqlite"
+        printf "conf" > "$SBX/state/conf.json"
+        mkdir -p "$SBX/state/job-data/job1" "$SBX/state/job-data/job2"
+        cd "$SBX/ws/.agent-jobs/job1"
+        AGENT_RUN_WORKSPACE_ROOT="$SBX/ws" AGENT_RUN_JOBS_DIR_NAME=.agent-jobs AGENT_RUN_REPOS_ROOT="$SBX/ws/not-there-yet" AGENT_RUN_STATE_ROOT="$SBX/state" exec "$KAGENT" sandbox-exec --policy "$SBXPOL" -- sh "$SBXPROBE" "$SBX" "$SBXTMPFILE"
+      ' 2>&1
+  )
+  rc=$?
+  rm -rf "$sbx" "$tmpfile"
+  if [ "$rc" -ne 0 ]; then
+    rec T196 FAIL "the plan did not apply (rc=$rc; fail closed, no skip - e.g. user namespaces unavailable): $out"
+    return
+  fi
+  local missing="" want
+  for want in "WRITEJOB2:deny" "WRITEPROJ:deny" "WRITESTATE:deny" "WRITEJOBS:deny" "WRITEOWN:ok" "WRITEJOBDATA:ok" "WRITETMP:ok" "READTMPFILE:tmp-file" "WRITETMPFILE:deny" "READCONF:conf" "WRITECONF:deny" "WRITERELATIVE:ok"; do
+    case "$out" in
+      *"$want"*) ;;
+      *) missing="$missing $want" ;;
+    esac
+  done
+  case "$out" in
+    *"READTOKEN:0"* | *"READTOKEN:ERR"*) ;;
+    *) missing="$missing READTOKEN:0|ERR" ;;
+  esac
+  if [ -n "$missing" ]; then
+    rec T196 FAIL "missing expected markers:$missing (output: $out)"
+    return
+  fi
+  rec T196 PASS "applied the mount plan for real: foreign and state writes denied, own worktree/data/tmp writable, token unreadable"
+}
+run_test T196 t_t196
+
+# T197: ro_binds exposes per-run credentials at /etc/kubeadp-run/<file>
+# (single key, renewed in-place) and under $HOME/.config/kubeadp-t197
+# (whole Secret dir, renewed by rename) in run 1, and neither exists in run 2.
+t_t197() {
+  local sbx="${HOME:-$PWD}/.kubeadp-sbx-t197-$$"
+  case "$sbx" in
+    /tmp/* | /var/tmp/*)
+      rec T197 FAIL "the test world would land under /tmp or /var/tmp: $sbx"
+      return
+      ;;
+  esac
+  mkdir -p "$sbx/ws/.agent-jobs/job1" "$sbx/ws/.agent-jobs/job2" "$sbx/creds/dir" "$sbx/home/.config" || {
+    rec T197 FAIL "could not create test dirs under $sbx"
+    return
+  }
+  printf 'single-v1' > "$sbx/creds/single"
+  printf 'dir-v1' > "$sbx/creds/dir/key1"
+  local etc_dest="/etc/kubeadp-run/t197-$$"
+  local home_dest="$sbx/home/.config/kubeadp-t197"
+  cat > "$sbx/policy-with-bind.json" <<JSON
+{"role":"worker","agent_id":"job1","rw":["$sbx/ws/.agent-jobs/job1"],"ro":["/usr","/lib","/lib64","/bin","/sbin","/etc","/opt/tools"],"ro_binds":[{"source":"$sbx/creds/single","dest":"$etc_dest"},{"source":"$sbx/creds/dir","dest":"$home_dest"}],"hide":["$sbx/creds"],"tmp":"auto","net":"host"}
+JSON
+  cat > "$sbx/policy-no-bind.json" <<JSON
+{"role":"worker","agent_id":"job2","rw":["$sbx/ws/.agent-jobs/job2"],"ro":["/usr","/lib","/lib64","/bin","/sbin","/etc","/opt/tools"],"hide":["$sbx/creds"],"tmp":"auto","net":"host"}
+JSON
+  local out1 rc1 out2 rc2
+  # Run 1 reads v1, waits for host renewal (in-place for single file, rename for dir), reads v2.
+  out1=$("$KAGENT" sandbox-exec --policy "$sbx/policy-with-bind.json" -- sh -c "
+    printf 'S1:%s\n' \"\$(cat '$etc_dest')\"
+    printf 'D1:%s\n' \"\$(cat '$home_dest/key1')\"
+    sleep 1
+    printf 'S2:%s\n' \"\$(cat '$etc_dest')\"
+    printf 'D2:%s\n' \"\$(cat '$home_dest/key1')\"
+  " &
+    pid=$!
+    sleep 0.4
+    printf 'single-v2' > "$sbx/creds/single"
+    printf 'dir-v2' > "$sbx/creds/dir/key1.tmp" && mv "$sbx/creds/dir/key1.tmp" "$sbx/creds/dir/key1"
+    wait "$pid"
+  )
+  rc1=$?
+  out2=$("$KAGENT" sandbox-exec --policy "$sbx/policy-no-bind.json" -- sh -c "test ! -e '$etc_dest' && test ! -e '$home_dest' && echo ABSENT || echo FOUND" 2>&1)
+  rc2=$?
+  rm -rf "$sbx"
+  if [ "$rc1" -ne 0 ] || ! echo "$out1" | grep -q 'S1:single-v1' || ! echo "$out1" | grep -q 'D1:dir-v1' || ! echo "$out1" | grep -q 'S2:single-v2' || ! echo "$out1" | grep -q 'D2:dir-v2'; then
+    rec T197 FAIL "run 1 failed single/dir bind or live renewal (rc=$rc1, out=$out1)"
+    return
+  fi
+  if [ "$rc2" -ne 0 ] || [ "$out2" != "ABSENT" ]; then
+    rec T197 FAIL "run 2 unexpectedly saw ro_bind dest (rc=$rc2, out=$out2)"
+    return
+  fi
+  rec T197 PASS "ro_binds exposed /etc/kubeadp-run file + HOME dir with live renewal in run 1 and hid both in run 2"
+}
+run_test T197 t_t197
 
 echo
 echo "=== per-test results ==="

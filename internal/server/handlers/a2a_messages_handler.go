@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
@@ -18,6 +17,7 @@ import (
 
 	"github.com/cjblackout/kubeadp/internal/a2a"
 	"github.com/cjblackout/kubeadp/internal/kubeadp"
+	"github.com/cjblackout/kubeadp/internal/logging"
 	"github.com/cjblackout/kubeadp/internal/server/types"
 )
 
@@ -214,10 +214,10 @@ func (h *A2AMessagesHandler) PostMessage(w http.ResponseWriter, r *http.Request)
 	bundle, index, _, err := h.store.Snapshot(ctx, h.cache, now)
 	if err != nil {
 		if isCallerAbort(err) {
-			slog.Debug("a2a message request aborted", "error", err)
+			logging.RequestLog(r, logging.LevelDebug, "a2a message request aborted", err)
 			return
 		}
-		slog.Error("failed to compile the a2a policy", "error", err)
+		logging.RequestFail(r, logging.LevelError, "a2a policy snapshot", "failed to compile the a2a policy", err)
 		writeK8sError(w, "Failed to resolve A2A targets", err)
 		return
 	}
@@ -272,7 +272,9 @@ func (h *A2AMessagesHandler) PostMessage(w http.ResponseWriter, r *http.Request)
 			return
 		}
 		h.handled.drop(id)
-		slog.Warn("a2a message not delivered", "from", runKey(from), "to", runKey(to), "messageId", req.MessageID, "error", err)
+		logging.RequestFail(r, logging.LevelWarn, "a2a message not delivered:"+runKey(to),
+			"a2a message not delivered", err,
+			logging.Str("from", runKey(from)), logging.Str("to", runKey(to)), logging.Str("messageId", req.MessageID))
 		h.recordAudit(ctx, from, to, &req, "dropped", "target_unreachable", "")
 		if kubeadp.IsNotFound(err) {
 			writeError(w, http.StatusNotFound, "unknown_target", "the receiving agent does not run this session or job")

@@ -18,7 +18,7 @@ Parameters are resolved in descending order of precedence:
 
 | Name | Type | Default | Scope | Meaning |
 | :--- | :--- | :--- | :--- | :--- |
-| `AGENT_RUN_REMOTE` | String | None | CLI | Base URL of the API server (`--remote`). |
+| `KUBEADP_SERVER` | String | None | CLI | Base URL of the kubeadp server (`--server`). |
 | `AGENT_RUN_CONNECT_TIMEOUT_SECS` | Integer | `10` | CLI | TCP connection timeout in seconds. |
 | `AGENT_RUN_HTTP_TIMEOUT_SECS` | Integer | `60` | CLI | Read/write timeout for standard API calls in seconds. |
 | `AGENT_RUN_DEBUG` | String | None | CLI | If set and not `"0"`, logs HTTP status and error codes to stderr. |
@@ -110,8 +110,8 @@ Proxy environment variables apply to all child processes spawned by the server (
 ## Build and Test Environment Variables
 
 The following variables appear in the codebase for build-time metadata or test suite execution:
-- `AGENT_RUN_BUILD_SHA`: Compile-time Git commit SHA captured via `option_env!("AGENT_RUN_BUILD_SHA")` and reported by `kubeadp-cli worker info`.
+- `AGENT_RUN_BUILD_SHA`: Compile-time Git commit SHA captured via `option_env!("AGENT_RUN_BUILD_SHA")` and reported by `kubeadp-cli agent info <agent>`.
 - `BIN_DIR`: Test harness variable holding a directory with prebuilt `kubeadp-cli` and `kubeadp-agent` binaries (skips cargo compilation).
-- `AGENT_RUN_INIT_TEST_SECRET`: Unit test variable used to verify secret ingestion in `kubeadp-cli worker init --from-env`.
+- `AGENT_RUN_INIT_TEST_SECRET`: Unit test variable used to verify secret ingestion in `kubeadp-cli agent init <agent> --from-env`.
 - `AGENT_RUN_TEST_GH_TOKEN`: Unit test variable verifying credential masking during OAuth subprocess execution.
 - `AGENT_RUN_TEST_HINDSIGHT_URL`: Unit test variable verifying credential masking during OAuth subprocess execution.
