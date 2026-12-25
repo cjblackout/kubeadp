@@ -50,7 +50,7 @@ spec:
 ### Sharing via CLI
 
 ```bash
-kubeadp-cli agent share qa-review-agent -n qa
+kubeadp-cli session share qa-review-session -n qa --expires-in 24h
 # Output:
 # Share link enabled for agent qa/qa-review-agent
 # Token:  abc123...
@@ -62,7 +62,7 @@ Post in Slack: *"QA review agent for feature-xyz is ready: https://kubeadp.examp
 ### After QA is done
 
 ```bash
-kubeadp-cli agent unshare qa-review-agent -n qa
+kubeadp-cli session unshare qa-review-session -n qa
 ```
 
 ## Scenario 2: External Access with IP Restriction
@@ -115,7 +115,7 @@ kubeadp-cli get agent team-agent -n platform -o json | jq -r '.status.share.url'
 - The URL itself is the credential — treat it like a password
 - Use `expiresAt` to limit the window of access
 - Use `allowedIPs` when sharing with external parties
-- Rotate tokens by disabling and re-enabling: `kubeadp-cli agent unshare <name> && kubeadp-cli agent share <name>`
+- Rotate tokens by disabling and re-enabling: `kubeadp-cli session unshare <name> && kubeadp-cli session share <name>`
 
 ### Networking
 

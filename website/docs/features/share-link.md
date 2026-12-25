@@ -33,7 +33,7 @@ spec:
 Or use the CLI:
 
 ```bash
-kubeadp-cli agent share team-agent -n default
+kubeadp-cli session share team-session -n default --expires-in 24h
 ```
 
 Output:
@@ -79,10 +79,10 @@ spec:
 
 ```bash
 # Enable share link
-kubeadp-cli agent share <agent-name> -n <namespace>
+kubeadp-cli session share <session-name> -n <namespace>
 
 # Disable share link
-kubeadp-cli agent unshare <agent-name> -n <namespace>
+kubeadp-cli session unshare <session-name> -n <namespace>
 ```
 
 Options (`expiresAt`, `allowedIPs`) are set on the Agent spec (`spec.share.expiresAt`, `spec.share.allowedIPs`) instead of CLI flags.
@@ -103,8 +103,8 @@ Options (`expiresAt`, `allowedIPs`) are set on the Agent spec (`spec.share.expir
 To rotate a share token, disable and re-enable sharing:
 
 ```bash
-kubeadp-cli agent unshare team-agent
-kubeadp-cli agent share team-agent
+kubeadp-cli session unshare team-session
+kubeadp-cli session share team-session
 ```
 
 A new token is generated each time sharing is enabled.

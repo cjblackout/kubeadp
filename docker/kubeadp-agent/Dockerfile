@@ -2,7 +2,7 @@
 # (worker and orchestrator, chosen by the subcommand or KUBEADP_ROLE).
 #
 # Contents: the kubeadp-agent and kubeadp-cli binaries, the three engines
-# (claude-code with its node runtime, opencode, agy), ttyd for the web terminal,
+# (claude-code with its node runtime, opencode, agy),
 # tini as PID 1, and the command line tools an agent works with. Language
 # toolchains are not included: they come from the optional tools volume at
 # /opt/tools. The container runs as uid and gid 1000.
@@ -225,10 +225,6 @@ RUN mkdir -p /usr/local/libexec \
     && curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors https://antigravity.google/cli/install.sh | bash -s -- -d /usr/local/libexec \
     && chmod 755 /usr/local/libexec/agy
 
-# ttyd (web terminal), pinned with its release checksum.
-RUN curl -fsSL -o /usr/local/bin/ttyd https://github.com/tsl0922/ttyd/releases/download/1.7.7/ttyd.x86_64 \
-    && echo "8a217c968aba172e0dbf3f34447218dc015bc4d5e59bf51db2f2cd12b7be4f55  /usr/local/bin/ttyd" | sha256sum -c - \
-    && chmod 755 /usr/local/bin/ttyd
 
 # Pods mount their persistent home and workspace volumes over these paths.
 ENV HOME=/home/agent

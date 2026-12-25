@@ -665,7 +665,7 @@ Global options (defaults): `state_file` `/tmp/claude-supervisor-state.json`
 (DEPRECATED: one-time import path only — a legacy JSON state file found there
 at start is imported into the state database once and renamed to
 `*.migrated`); `heartbeat_interval_secs` 2.0; `stale_heartbeat_secs` 15.0;
-`shutdown_grace_secs` 5.0; `claude_config_dir` `$HOME/.claude`;
+`shutdown_grace_secs` 5.0;
 `default_session_engine` unset (the Agent's engine — always passed by the
 operator; sessions fail closed when it is absent, never a `claude` fallback); `antigravity_path` unset
 (`AGENT_ORCHESTRATE_ANTIGRAVITY_PATH`, the per-session `antigravity_binary`, then `PATH`);
@@ -1309,7 +1309,7 @@ deterministically), `agent_requests_total{class="<2xx|3xx|4xx|5xx>"}`.
 control surface (`interrupt`/`pause`/`message`/`fork`/`compact`/`revert`/`todo`).
 
 **Deletion confirmation.** The deletion commands (`clean`, `discard`, `gc`
-without `--dry-run`, `session delete`, `agent unshare`) ask for confirmation
+without `--dry-run`, `session delete`, `session unshare`) ask for confirmation
 before they act: when **both** stdin and stderr are terminals and `--yes` is
 not given, the CLI prints `{question} [y/N]` to **stderr** and defaults to
 **no** — an empty or non-`y` answer changes nothing and exits non-zero. When
@@ -2466,7 +2466,6 @@ are NOT config-file sections; they are the separate trusted config of §4.2.
 | `workspaces` | `CLAUDE_WORKSPACES` | list or `auto` |
 | `workspace_root` | `CLAUDE_WORKSPACE_ROOT` | `/workspace` |
 | `remote_prefix` | `CLAUDE_REMOTE_PREFIX` | `kubeadp` |
-| `legacy_session_prefix` | `CLAUDE_LEGACY_SESSION_PREFIX` | unset (no legacy prefix) |
 | `default_session` | `CLAUDE_DEFAULT_SESSION` | boolean |
 | `default_session_id` | `CLAUDE_DEFAULT_SESSION_ID` | uuid |
 | `session_args` | `CLAUDE_SESSION_ARGS` | extra session args |
@@ -2704,7 +2703,7 @@ network being the only gate: the worker API authenticates callers itself
 ### 11.1 One image, two roles
 A single image `ghcr.io/cjblackout/kubeadp-agent` serves both roles,
 built with features `a2a` (plus `cli,server`), containing `kubeadp-agent` and `kubeadp-cli` and
-the engine harnesses (`claude`, `antigravity` at `/usr/local/libexec/agy`, `ttyd`,
+the engine harnesses (`claude`, `antigravity` at `/usr/local/libexec/agy`,
 `tini`). `KUBEADP_ROLE` invalid exits 2. Every on-main image build bumps the
 single `kubeadp-agent` version key and rewrites the worker's image line; the
 orchestrator takes its tag from the same key, so an on-main build rolls both. PR
@@ -2859,9 +2858,9 @@ automated coverage of §12.2.
 ### 12.5 Image smoke
 The image smoke test (as image user, no root, no network, per-command timeout)
 must verify: role dispatcher exit 2 on an invalid role; `--version`/exec of
-claude, node, npm, npx, tini, ttyd, git, curl, gcc, make, pkg-config, antigravity,
+claude, node, npm, npx, tini, git, curl, gcc, make, pkg-config, antigravity,
 `kubeadp-cli`; `kubeadp-agent orchestrator --help`; a bounded worker-API boot answering
-`/healthz`; ttyd serving HTTP; a dangling-symlink scan of the image paths.
+`/healthz`; a dangling-symlink scan of the image paths.
 
 ### 12.6 Engine conformance suite
 One suite (`tests/conformance.rs`) runs the SAME endpoint cases against every

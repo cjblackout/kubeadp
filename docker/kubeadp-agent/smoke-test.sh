@@ -7,7 +7,7 @@
 #   agent-run-api:        worker role boot on /healthz, antigravity, git, curl, gcc, make,
 #                   pkg-config
 #   new:            the role dispatcher (bogus role -> exit 2), kubeadp-cli,
-#                   opencode (bundled engine CLI), ttyd (version +
+#                   opencode (bundled engine CLI)
 #                   listen-and-serve)
 # Mounted read-only into the container -- deliberately NOT COPY'd into the
 # image (an extra COPY/RUN layer would be another full-image copy on the
@@ -124,7 +124,6 @@ check_version node
 check_version npm
 check_version npx
 check_version tini
-check_version ttyd
 check git 'git --version'
 check curl 'curl --version'
 check gcc 'gcc --version'
@@ -216,47 +215,6 @@ else
   fi
 fi
 
-# --- ttyd (orchestrator sidecar) ---------------------------------------------
-# Verification that a stripped minimal rootfs actually serves: ttyd v1.7.7 is
-# buildroot-static with its own libwebsockets/OpenSSL statically linked (no
-# /usr/lib deps); if the /usr/bin/python3 symlink or a similarly tiny detail
-# were to break it at runtime it would refuse to launch. Start it on an
-# ephemeral port and confirm the HTTP responses (a ttyd that cannot serve the
-# web terminal would break the orchestrator pod's interactive shell).
-if ! command -v ttyd >/dev/null 2>&1; then
-  fail "ttyd-serve" "not in PATH: ttyd"
-else
-  ttyd_port=$((21000 + RANDOM % 1000))
-  ttyd --port "$ttyd_port" --interface 127.0.0.1 --max-clients 1 bash -l >/dev/null 2>&1 &
-  ttyd_pid=$!
-  ttyd_ok=0
-  for _ in 1 2 3 4 5 6 7 8 9 10; do
-    if $TCMD curl -s -f --max-time 1 "http://127.0.0.1:$ttyd_port/" >/dev/null 2>&1; then
-      ttyd_ok=1
-      break
-    fi
-    if ! kill -0 "$ttyd_pid" 2>/dev/null; then
-      break
-    fi
-    sleep 0.3
-  done
-  kill -TERM "$ttyd_pid" 2>/dev/null || true
-  for _ in 1 2 3 4 5 6; do
-    if ! kill -0 "$ttyd_pid" 2>/dev/null; then
-      break
-    fi
-    sleep 0.3
-  done
-  if kill -0 "$ttyd_pid" 2>/dev/null; then
-    kill -KILL "$ttyd_pid" 2>/dev/null || true
-  fi
-  wait "$ttyd_pid" 2>/dev/null || true
-  if [ "$ttyd_ok" -eq 1 ]; then
-    echo "ok ttyd-serve: served HTTP on 127.0.0.1:$ttyd_port"
-  else
-    fail "ttyd-serve" "failed to serve HTTP on 127.0.0.1:$ttyd_port"
-  fi
-fi
 
 # --- dangling symlink scan ---------------------------------------------------
 # The 2026.09.10 claude failure mode, generalized: `cp -a` staging kept the

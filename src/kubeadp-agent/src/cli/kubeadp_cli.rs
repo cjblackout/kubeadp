@@ -217,9 +217,9 @@ pub enum AgentCommand {
     Resume { name: String },
     /// Show an agent's quota
     Quota { name: String },
-    /// Enable share link for an agent
+    /// Removed: use `kubeadp-cli session share <name>`
     Share { name: String },
-    /// Disable share link for an agent
+    /// Removed: use `kubeadp-cli session unshare <name>`
     Unshare { name: String },
     /// Refresh an agent's quota
     QuotaRefresh { name: String },
@@ -259,6 +259,31 @@ pub enum SessionCommand {
     Message { name: String, message: String },
     /// Attach to a session's terminal
     Attach { name: String },
+    /// Enable or update a share link for a session (read-only by default)
+    Share {
+        /// Session object name
+        name: String,
+        /// Expiry duration (e.g. 1h, 24h); omit to keep existing expiry, "0" to remove it
+        #[arg(long)]
+        expires_in: Option<String>,
+        /// Allowed IP address or CIDR range (repeatable)
+        #[arg(long = "allowed-ip")]
+        allowed_ips: Vec<String>,
+        /// Allow everybody with the link to type into the session terminal
+        #[arg(long)]
+        allow_typing: bool,
+        /// Output format (text or json)
+        #[arg(short = 'o', long = "output", default_value = "text")]
+        output: String,
+    },
+    /// Disable the share link for a session
+    Unshare {
+        /// Session object name
+        name: String,
+        /// Output format (text or json)
+        #[arg(short = 'o', long = "output", default_value = "text")]
+        output: String,
+    },
 }
 
 /// Arguments to create a session on an orchestrator agent.
@@ -549,26 +574,15 @@ impl KubeadpCli {
                         )?;
                         println!("{}", serde_json::to_string_pretty(&v)?);
                     }
-                    AgentCommand::Share { name } => {
-                        let v = client.post_json(
-                            &format!("/api/v1/namespaces/{}/agents/{}/share", ns, name),
-                            None,
-                        )?;
-                        println!("{}", serde_json::to_string_pretty(&v)?);
+                    AgentCommand::Share { name: _ } => {
+                        return Err(anyhow::anyhow!(
+                            "agent share was removed; use: kubeadp-cli session share <name>"
+                        ));
                     }
-                    AgentCommand::Unshare { name } => {
-                        crate::cli::client::confirm_deletion(
-                            self.global_opts.yes,
-                            &format!(
-                                "Disable the share link of agent \"{}\"? The current shared URL stops working and cannot be restored.",
-                                name
-                            ),
-                        )?;
-                        let v = client.delete_json(&format!(
-                            "/api/v1/namespaces/{}/agents/{}/share",
-                            ns, name
-                        ))?;
-                        println!("{}", serde_json::to_string_pretty(&v)?);
+                    AgentCommand::Unshare { name: _ } => {
+                        return Err(anyhow::anyhow!(
+                            "agent unshare was removed; use: kubeadp-cli session unshare <name>"
+                        ));
                     }
                     AgentCommand::QuotaRefresh { name } => {
                         let v = client.post_json(
@@ -715,6 +729,52 @@ impl KubeadpCli {
                             &format!("/api/v1/namespaces/{}/agentsessions/{}/terminal", ns, name),
                             tok.as_deref(),
                         )?;
+                    }
+                    SessionCommand::Share {
+                        name,
+                        expires_in,
+                        allowed_ips,
+                        allow_typing,
+                        output,
+                    } => {
+                        if allow_typing {
+                            crate::cli::client::confirm_deletion(
+                                self.global_opts.yes,
+                                &format!(
+                                    "Allow everybody with the link to type into session \"{}\"?",
+                                    name
+                                ),
+                            )?;
+                        }
+                        let body = build_session_share_body(
+                            expires_in.as_deref(),
+                            &allowed_ips,
+                            allow_typing,
+                        );
+                        let path = format!("/api/v1/namespaces/{}/agentsessions/{}/share", ns, name);
+                        let _ = client.post_json(&path, Some(body))?;
+                        let v = client.get_json(&path)?;
+                        if self.global_opts.json || output == "json" {
+                            println!("{}", serde_json::to_string_pretty(&v)?);
+                        } else {
+                            println!("{}", format_session_share_text(&server, &v));
+                        }
+                    }
+                    SessionCommand::Unshare { name, output } => {
+                        crate::cli::client::confirm_deletion(
+                            self.global_opts.yes,
+                            &format!(
+                                "Disable the share link of session \"{}\"? The current shared URL stops working and cannot be restored.",
+                                name
+                            ),
+                        )?;
+                        let path = format!("/api/v1/namespaces/{}/agentsessions/{}/share", ns, name);
+                        let v = client.delete_json(&path)?;
+                        if self.global_opts.json || output == "json" {
+                            println!("{}", serde_json::to_string_pretty(&v)?);
+                        } else {
+                            println!("State: disabled");
+                        }
                     }
                 }
                 Ok(())
@@ -1179,9 +1239,9 @@ fn print_completion() {
     println!("  local top='{}'", top);
     println!("  case \"$prev\" in");
     println!("    get|describe|list) COMPREPLY=( $(compgen -W 'agents jobs templates sessions projects teams cronjobs' -- \"$cur\") ); return 0 ;;");
-    println!("    agent) COMPREPLY=( $(compgen -W 'suspend resume quota share unshare quota-refresh attach' -- \"$cur\") ); return 0 ;;");
+    println!("    agent) COMPREPLY=( $(compgen -W 'suspend resume quota quota-refresh attach' -- \"$cur\") ); return 0 ;;");
     println!("    cronjob) COMPREPLY=( $(compgen -W 'trigger suspend resume' -- \"$cur\") ); return 0 ;;");
-    println!("    session) COMPREPLY=( $(compgen -W 'ls get apply delete start stop restart logs message attach' -- \"$cur\") ); return 0 ;;");
+    println!("    session) COMPREPLY=( $(compgen -W 'ls get apply delete start stop restart logs message attach share unshare' -- \"$cur\") ); return 0 ;;");
     println!("    team) COMPREPLY=( $(compgen -W 'ls describe' -- \"$cur\") ); return 0 ;;");
     println!("    template) COMPREPLY=( $(compgen -W 'get describe' -- \"$cur\") ); return 0 ;;");
     println!(
@@ -1808,6 +1868,77 @@ fn run_a2a_command(
     }
 }
 
+fn build_session_share_body(
+    expires_in: Option<&str>,
+    allowed_ips: &[String],
+    allow_typing: bool,
+) -> serde_json::Value {
+    let mut obj = serde_json::Map::new();
+    obj.insert("enabled".to_string(), serde_json::Value::Bool(true));
+    obj.insert(
+        "readOnly".to_string(),
+        serde_json::Value::Bool(!allow_typing),
+    );
+    if let Some(exp) = expires_in {
+        obj.insert(
+            "expiresIn".to_string(),
+            serde_json::Value::String(exp.to_string()),
+        );
+    }
+    if !allowed_ips.is_empty() {
+        obj.insert(
+            "allowedIPs".to_string(),
+            serde_json::Value::Array(
+                allowed_ips
+                    .iter()
+                    .map(|ip| serde_json::Value::String(ip.clone()))
+                    .collect(),
+            ),
+        );
+    }
+    serde_json::Value::Object(obj)
+}
+
+fn format_session_share_text(server: &str, v: &serde_json::Value) -> String {
+    let base = server.trim_end_matches('/');
+    let link = v
+        .get("path")
+        .and_then(|p| p.as_str())
+        .map(|p| format!("{base}{p}"))
+        .unwrap_or_else(|| "(provisioning)".to_string());
+    let enabled = v.get("enabled").and_then(|b| b.as_bool()).unwrap_or(false);
+    let active = v.get("active").and_then(|b| b.as_bool()).unwrap_or(false);
+    let state = if !enabled {
+        "disabled"
+    } else if active {
+        "active"
+    } else {
+        "provisioning"
+    };
+    let mode = if v.get("readOnly").and_then(|b| b.as_bool()).unwrap_or(true) {
+        "read-only"
+    } else {
+        "read-write"
+    };
+    let expiry = v
+        .get("expiresAt")
+        .and_then(|e| e.as_str())
+        .unwrap_or("none");
+    let mut lines = vec![
+        format!("Link: {link}"),
+        format!("State: {state}"),
+        format!("Mode: {mode}"),
+        format!("Expiry: {expiry}"),
+    ];
+    if let Some(ips) = v.get("allowedIPs").and_then(|a| a.as_array()) {
+        if !ips.is_empty() {
+            let joined: Vec<&str> = ips.iter().filter_map(|i| i.as_str()).collect();
+            lines.push(format!("Allowed IPs: {}", joined.join(", ")));
+        }
+    }
+    lines.join("\n")
+}
+
 #[cfg(test)]
 mod a2a_cli_tests {
     use super::*;
@@ -1876,5 +2007,91 @@ mod a2a_cli_tests {
             body.get("sandbox").is_none(),
             "unset --sandbox must not send sandbox: false"
         );
+    }
+}
+
+#[cfg(test)]
+mod session_share_cli_tests {
+    use super::*;
+
+    #[test]
+    fn parses_session_share_and_unshare() {
+        let cli = KubeadpCli::try_parse_from([
+            "kubeadp-cli",
+            "session",
+            "share",
+            "sess-a",
+            "--expires-in",
+            "24h",
+            "--allowed-ip",
+            "10.0.0.0/8",
+            "--allowed-ip",
+            "192.168.1.5",
+            "--allow-typing",
+            "-o",
+            "json",
+        ])
+        .unwrap();
+        match cli.command {
+            TopCommand::Session {
+                command:
+                    SessionCommand::Share {
+                        name,
+                        expires_in,
+                        allowed_ips,
+                        allow_typing,
+                        output,
+                    },
+            } => {
+                assert_eq!(name, "sess-a");
+                assert_eq!(expires_in.as_deref(), Some("24h"));
+                assert_eq!(allowed_ips, vec!["10.0.0.0/8", "192.168.1.5"]);
+                assert!(allow_typing);
+                assert_eq!(output, "json");
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+
+        let un = KubeadpCli::try_parse_from(["kubeadp-cli", "session", "unshare", "sess-a"])
+            .unwrap();
+        assert!(matches!(
+            un.command,
+            TopCommand::Session {
+                command: SessionCommand::Unshare { .. }
+            }
+        ));
+    }
+
+    #[test]
+    fn builds_share_body_with_expiry_semantics() {
+        let keep = build_session_share_body(None, &[], false);
+        assert_eq!(keep["enabled"], true);
+        assert_eq!(keep["readOnly"], true);
+        assert!(keep.get("expiresIn").is_none());
+        assert!(keep.get("allowedIPs").is_none());
+
+        let clear = build_session_share_body(Some("0"), &["10.0.0.0/8".to_string()], true);
+        assert_eq!(clear["enabled"], true);
+        assert_eq!(clear["readOnly"], false);
+        assert_eq!(clear["expiresIn"], "0");
+        assert_eq!(clear["allowedIPs"], serde_json::json!(["10.0.0.0/8"]));
+    }
+
+    #[test]
+    fn formats_share_text_output() {
+        let v = serde_json::json!({
+            "enabled": true,
+            "active": true,
+            "readOnly": true,
+            "path": "/s/tok-123",
+            "expiresAt": "2027-01-01T00:00:00Z",
+            "allowedIPs": ["10.0.0.0/8"]
+        });
+        let out = format_session_share_text("https://kubeadp.example.org/", &v);
+        assert!(out.contains("Link: https://kubeadp.example.org/s/tok-123"));
+        assert!(out.contains("State: active"));
+        assert!(out.contains("Mode: read-only"));
+        assert!(out.contains("Expiry: 2027-01-01T00:00:00Z"));
+        assert!(out.contains("Allowed IPs: 10.0.0.0/8"));
     }
 }

@@ -101,16 +101,8 @@ pub fn run_session_loop(
         Ok(h) if !h.trim().is_empty() => PathBuf::from(h.trim()),
         _ => PathBuf::from("/home/coder"),
     };
-    let cfg_path = supervisor_config
-        .claude_config_dir
-        .as_ref()
-        .and_then(|p| p.parent().map(|d| d.join(".claude.json")))
-        .unwrap_or_else(|| home.join(".claude.json"));
-    let settings_path = supervisor_config
-        .claude_config_dir
-        .as_ref()
-        .map(|p| p.join("settings.json"))
-        .unwrap_or_else(|| home.join(".claude").join("settings.json"));
+    let cfg_path = home.join(".claude.json");
+    let settings_path = home.join(".claude").join("settings.json");
 
     while !shutdown.load(Ordering::SeqCst) && !paused.load(Ordering::SeqCst) {
         // Test-only trigger: simulate an unhandled thread termination
@@ -2869,12 +2861,11 @@ mod tests {
         session.resume_fail_uptime_secs = 0.0;
         session.transcript_path = Some(root.join("transcripts").join("sid-resume-heal.jsonl"));
 
-        let supervisor_config = SupervisorConfig {
-            claude_config_dir: Some(root.join("cc")),
-            ..Default::default()
-        };
+        let supervisor_config = SupervisorConfig::default();
+        let saved_home = std::env::var("HOME").ok();
+        std::env::set_var("HOME", &root);
         let cfg_path = root.join(".claude.json");
-        let settings_path = root.join("cc").join("settings.json");
+        let settings_path = root.join(".claude").join("settings.json");
 
         let saved_engine = std::env::var("AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE").ok();
         std::env::set_var("AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE", "claude-code");
@@ -2922,6 +2913,11 @@ mod tests {
             std::env::set_var("AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE", v);
         } else {
             std::env::remove_var("AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE");
+        }
+        if let Some(v) = saved_home {
+            std::env::set_var("HOME", v);
+        } else {
+            std::env::remove_var("HOME");
         }
 
         assert!(

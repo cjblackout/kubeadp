@@ -122,7 +122,7 @@ rules:
   verbs: ["get"]
 # Agent subresources (share, terminal, worker proxy)
 - apiGroups: ["kubeadp.io"]
-  resources: ["agents/share"]
+  resources: ["agentsessions/share"]
   verbs: ["get", "update"]
 - apiGroups: ["kubeadp.io"]
   resources: ["agents/contexts", "agenttemplates/contexts", "projects/contexts"]
