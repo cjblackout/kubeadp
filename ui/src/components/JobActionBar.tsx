@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { downloadFile } from '../auth';
 import api, { capabilitiesFor } from '../api/client';
@@ -16,15 +16,26 @@ interface JobActionBarProps {
   workerStatus?: string;
   /** True when the job's worktree has uncommitted changes (job.worker.diff.files > 0). */
   hasUncommitted?: boolean;
+  /** The effective Compact Before Retry value (job spec.compaction.beforeRetry or the agent default). */
+  compactBeforeRetry?: boolean;
 }
 
-export default function JobActionBar({ namespace, name, agentName, jobId, engine, isCompleted, workerStatus, hasUncommitted }: JobActionBarProps) {
+export default function JobActionBar({ namespace, name, agentName, jobId, engine, isCompleted, workerStatus, hasUncommitted, compactBeforeRetry = true }: JobActionBarProps) {
   const queryClient = useQueryClient();
   const { addToast } = useToast();
 
   const [confirmAction, setConfirmAction] = useState<string | null>(null);
   const [promptText, setPromptText] = useState('');
   const [showPromptModal, setShowPromptModal] = useState<string | null>(null);
+  const [retryCompact, setRetryCompact] = useState(true);
+
+  // Preset the "Compact First" checkbox to the effective value each time the
+  // retry dialog opens, and only send `compact` when the user changed it.
+  useEffect(() => {
+    if (showPromptModal === 'retry') {
+      setRetryCompact(compactBeforeRetry);
+    }
+  }, [showPromptModal, compactBeforeRetry]);
 
   // Fetch agent worker capabilities if agentName is present.
   // A lost job has no worker job to talk to, so skip the worker endpoint entirely.
@@ -50,7 +61,8 @@ export default function JobActionBar({ namespace, name, agentName, jobId, engine
 
   // Mutations
   const retryMut = useMutation({
-    mutationFn: (p?: string) => api.retryJob(namespace, name, p),
+    mutationFn: ({ prompt, compact }: { prompt: string; compact?: boolean }) =>
+      api.retryJob(namespace, name, prompt, compact),
     onSuccess: () => {
       addToast('Job Retried: Action succeeded', 'success');
       queryClient.invalidateQueries({ queryKey: ['job', namespace, name] });
@@ -391,6 +403,17 @@ export default function JobActionBar({ namespace, name, agentName, jobId, engine
               rows={4}
               className="w-full text-xs font-mono p-2 border border-stone-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-primary-500"
             />
+            {showPromptModal === 'retry' && (
+              <label className="flex items-center gap-2 text-xs text-stone-700">
+                <input
+                  type="checkbox"
+                  checked={retryCompact}
+                  onChange={(e) => setRetryCompact(e.target.checked)}
+                  className="h-4 w-4 accent-primary-600"
+                />
+                Compact First
+              </label>
+            )}
             <div className="flex justify-end gap-2">
               <button
                 onClick={() => {
@@ -403,7 +426,11 @@ export default function JobActionBar({ namespace, name, agentName, jobId, engine
               </button>
               <button
                 onClick={() => {
-                  if (showPromptModal === 'retry') retryMut.mutate(promptText);
+                  if (showPromptModal === 'retry')
+                    retryMut.mutate({
+                      prompt: promptText,
+                      compact: retryCompact === compactBeforeRetry ? undefined : retryCompact,
+                    });
                   if (showPromptModal === 'message') messageMut.mutate(promptText);
                   if (showPromptModal === 'commit') commitMut.mutate(promptText);
                   if (showPromptModal === 'export') {

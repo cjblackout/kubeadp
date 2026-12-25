@@ -973,6 +973,7 @@ pub fn run(config: &Config, args: &StartArgs) -> Result<CommandOutput> {
         auto_recall: Some(auto_recall),
         auto_retain: Some(auto_retain),
         hindsight_turn_sync: args.hindsight_turn_sync,
+        compact_before_retry: args.compact_before_retry,
         retry_prompt: None,
         read_only: args.plan,
         external_worktree: is_external_worktree,
@@ -1281,6 +1282,7 @@ mod tests {
                 started_at: None,
                 hindsight_query: None,
                 hindsight_turn_sync: None,
+                compact_before_retry: None,
                 sandbox_info: None,
                 finished_at: None,
                 engine: None,
@@ -1363,6 +1365,7 @@ mod tests {
                         started_at: Some(Utc::now()),
                         hindsight_query: None,
                         hindsight_turn_sync: None,
+                        compact_before_retry: None,
                         finished_at: None,
                         sandbox_info: None,
                         engine: None,
@@ -1884,6 +1887,7 @@ mod tests {
             started_at: None,
             hindsight_query: None,
             hindsight_turn_sync: None,
+            compact_before_retry: None,
             sandbox_info: None,
             engine: None,
 
@@ -2173,6 +2177,7 @@ mod tests {
             hindsight_bank: Some("bank-q".to_string()),
             hindsight_query: Some("  short query  ".to_string()),
             hindsight_turn_sync: None,
+            compact_before_retry: None,
             ..Default::default()
         };
 
@@ -2258,6 +2263,7 @@ mod tests {
             prompt: "do something".to_string(),
             hindsight_query: Some("   ".to_string()),
             hindsight_turn_sync: None,
+            compact_before_retry: None,
             ..Default::default()
         };
         let err1 = run(&config, &args_empty).unwrap_err();
@@ -2273,6 +2279,7 @@ mod tests {
             prompt: "do something".to_string(),
             hindsight_query: Some("x".repeat(2001)),
             hindsight_turn_sync: None,
+            compact_before_retry: None,
             ..Default::default()
         };
         let err2 = run(&config, &args_long).unwrap_err();
@@ -2289,6 +2296,7 @@ mod tests {
             hindsight: Some(HindsightFlag::Off),
             hindsight_query: Some("q".to_string()),
             hindsight_turn_sync: None,
+            compact_before_retry: None,
             ..Default::default()
         };
         let err3 = run(&config, &args_off).unwrap_err();
@@ -2342,6 +2350,7 @@ mod tests {
             prompt: "do something".to_string(),
             hindsight_query: Some("q".to_string()),
             hindsight_turn_sync: None,
+            compact_before_retry: None,
             ..Default::default()
         };
 
@@ -2611,6 +2620,7 @@ mod tests {
             auto_recall: Some(false),
             auto_retain: Some(false),
             hindsight_turn_sync: None,
+            compact_before_retry: None,
             retry_prompt: None,
             read_only: false,
             external_worktree: false,
@@ -2707,6 +2717,7 @@ mod tests {
             auto_retain: Some(false),
             hindsight_bank: None,
             hindsight_turn_sync: None,
+            compact_before_retry: None,
             retry_prompt: None,
             read_only: false,
             external_worktree: false,
@@ -3203,6 +3214,7 @@ mod tests {
             auto_retain: Some(false),
             hindsight_bank: None,
             hindsight_turn_sync: None,
+            compact_before_retry: None,
             retry_prompt: None,
             read_only: false,
             external_worktree: false,

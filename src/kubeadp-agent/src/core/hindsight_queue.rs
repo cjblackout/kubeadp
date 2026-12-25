@@ -1176,6 +1176,7 @@ mod tests {
             auto_recall: None,
             auto_retain: None,
             hindsight_turn_sync: None,
+            compact_before_retry: None,
             retry_prompt: None,
             read_only: false,
             external_worktree: false,

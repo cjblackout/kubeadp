@@ -129,8 +129,9 @@ pub fn run_with_idempotency(
         )?;
     }
 
-    let (diff_text, _fell_back) = crate::core::commands::diff::job_diff_text(&target)
-        .context("Failed to compute diff for review")?;
+    let (diff_text, _fell_back) =
+        crate::core::commands::diff::job_diff_text(&target, &config.state_root)
+            .context("Failed to compute diff for review")?;
     if diff_text.trim().is_empty() {
         return Err(crate::core::error::AgentRunError::invalid(
             "review_no_diff",
@@ -198,6 +199,7 @@ pub fn run_with_idempotency(
         started_at: None,
         hindsight_query: None,
         hindsight_turn_sync: None,
+        compact_before_retry: None,
         sandbox_info: None,
         // The review job runs on the same engine as the target job it
         // reviews (an antigravity review of a claude job must drive claude).
@@ -314,6 +316,7 @@ mod tests {
             started_at: None,
             hindsight_query: None,
             hindsight_turn_sync: None,
+            compact_before_retry: None,
             sandbox_info: None,
             engine: None,
             finished_at: None,

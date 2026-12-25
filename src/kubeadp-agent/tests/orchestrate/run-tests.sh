@@ -22,6 +22,10 @@ export AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE=claude-code
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CRATE_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+# Route the suite's curl calls through the Python helper: the black-box gate
+# container has python3 but no curl.
+CURL_SHIM="${SCRIPT_DIR}/../cli/worker_cli.py"
+curl() { python3 "$CURL_SHIM" __curl "$@"; }
 if [ -n "${BIN_DIR:-}" ] && [ -x "${BIN_DIR}/kubeadp-agent" ]; then
     BIN="${BIN_DIR}/kubeadp-agent"
 elif [ -n "${CARGO_TARGET_DIR:-}" ]; then
@@ -34,6 +38,7 @@ fi
 TOTAL_TESTS=0
 PASSED_TESTS=0
 FAILED_TESTS=0
+SKIPPED_TESTS=0
 
 # Clean color output
 GREEN='\033[0;32m'
@@ -52,6 +57,15 @@ rec() {
         FAILED_TESTS=$((FAILED_TESTS + 1))
         echo -e "[${t_id}] ${RED}FAIL${NC} - ${msg}"
     fi
+}
+
+# skip <TID> <reason>: records a case that did not run and why.
+skip() {
+    local t_id="$1"
+    local reason="$2"
+    TOTAL_TESTS=$((TOTAL_TESTS + 1))
+    SKIPPED_TESTS=$((SKIPPED_TESTS + 1))
+    echo -e "[${t_id}] SKIP - ${reason}"
 }
 
 TEST_TMP=$(mktemp -d -t agent-orchestrate-tests-XXXXXX)
@@ -1500,7 +1514,7 @@ except Exception:
 
 test_t21() {
     if ! grep -aq CLAUDE_SUPERVISOR_TEST_PANIC_ONCE "$BIN"; then
-        rec T21 PASS "skipped: the binary is built without the test-hooks feature (the gates run this path in the unit tests)"
+        skip T21 "the binary is built without the test-hooks feature (the gates run this path in the unit tests)"
         return
     fi
     local tdir="${TEST_TMP}/t21"
@@ -1578,7 +1592,7 @@ EOF
 # ==============================================================================
 test_t22() {
     if ! grep -aq CLAUDE_SUPERVISOR_TEST_THREAD_DIE "$BIN"; then
-        rec T22 PASS "skipped: the binary is built without the test-hooks feature (the gates run this path in the unit tests)"
+        skip T22 "the binary is built without the test-hooks feature (the gates run this path in the unit tests)"
         return
     fi
     local tdir="${TEST_TMP}/t22"
@@ -5503,6 +5517,7 @@ else
 fi
 
 echo "============================================================"
+echo "SUITE RESULT: $TOTAL_TESTS run, $PASSED_TESTS passed, $FAILED_TESTS failed, $SKIPPED_TESTS skipped"
 if [ "$FAILED_TESTS" -eq 0 ]; then
     echo -e "${GREEN}SUITE RESULT: all ${TOTAL_TESTS} tests passed${NC}"
     exit 0

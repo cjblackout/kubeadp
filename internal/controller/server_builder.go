@@ -84,6 +84,19 @@ const (
 	// project (and repository) name to effective Hindsight memory bank.
 	ProjectBanksFileName = "project-banks.json"
 
+	// CompactionConfigMapSuffix is appended to Agent name for the hot-reloaded
+	// compaction configuration ConfigMap.
+	CompactionConfigMapSuffix = "-compaction"
+	// CompactionVolumeName is the volume name for mounting the compaction ConfigMap.
+	CompactionVolumeName = "compaction"
+	// CompactionMountPath is the directory where compaction.toml is mounted (no
+	// SubPath, mirroring project-banks, so kubelet refreshes it in place without
+	// restarting the Agent Pod). The agent program reads it fresh at each use.
+	CompactionMountPath = "/etc/kubeadp-agent/compaction"
+	// CompactionFileName is the ConfigMap key / filename holding the [compaction]
+	// TOML section.
+	CompactionFileName = "compaction.toml"
+
 	// WorkerConfigHashAnnotationKey is the annotation key for the rendered config hash.
 	WorkerConfigHashAnnotationKey = "kubeadp.io/worker-config-hash"
 
@@ -296,6 +309,34 @@ func BuildServerProjectBanksConfigMap(agent *kubeadpv1alpha1.Agent, banks map[st
 		},
 		Data: map[string]string{
 			ProjectBanksFileName: string(data) + "\n",
+		},
+	}
+}
+
+// ServerCompactionConfigMapName returns the ConfigMap name for the Agent's
+// hot-reloaded compaction configuration.
+func ServerCompactionConfigMapName(agentName string) string {
+	return agentName + CompactionConfigMapSuffix
+}
+
+// BuildServerCompactionConfigMap creates the ConfigMap holding the [compaction]
+// TOML section for the Agent. It is mounted as a directory without SubPath and
+// never hashed into the Pod template, so changing a compaction value never
+// restarts the Agent Pod: the agent program reads compaction.toml fresh at each
+// use (start of an engine, automatic compaction, retry). The same section is
+// served to both a worker and an orchestrator Agent.
+func BuildServerCompactionConfigMap(agent *kubeadpv1alpha1.Agent, compactionTOML []byte) *corev1.ConfigMap {
+	if compactionTOML == nil {
+		compactionTOML = []byte{}
+	}
+	return &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      ServerCompactionConfigMapName(agent.Name),
+			Namespace: agent.Namespace,
+			Labels:    getServerLabels(agent.Name),
+		},
+		Data: map[string]string{
+			CompactionFileName: string(compactionTOML),
 		},
 	}
 }
@@ -630,6 +671,7 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 		{Name: WorkspaceVolumeName, MountPath: agentCfg.workspaceDir},
 		{Name: KubeadpWorkerConfigVolumeName, MountPath: KubeadpWorkerConfigMountPath + "/config.toml", SubPath: "config.toml", ReadOnly: true},
 		{Name: ProjectBanksVolumeName, MountPath: ProjectBanksMountPath, ReadOnly: true},
+		{Name: CompactionVolumeName, MountPath: CompactionMountPath, ReadOnly: true},
 		{Name: accessRuntimeVolumeName, MountPath: accessRuntimeMountPath},
 	}
 
@@ -667,6 +709,17 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 				ConfigMap: &corev1.ConfigMapVolumeSource{
 					LocalObjectReference: corev1.LocalObjectReference{
 						Name: ServerProjectBanksConfigMapName(agent.Name),
+					},
+					Optional: func() *bool { b := true; return &b }(),
+				},
+			},
+		},
+		{
+			Name: CompactionVolumeName,
+			VolumeSource: corev1.VolumeSource{
+				ConfigMap: &corev1.ConfigMapVolumeSource{
+					LocalObjectReference: corev1.LocalObjectReference{
+						Name: ServerCompactionConfigMapName(agent.Name),
 					},
 					Optional: func() *bool { b := true; return &b }(),
 				},

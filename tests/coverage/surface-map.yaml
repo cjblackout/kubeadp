@@ -72,6 +72,7 @@ condition_types:
   DeprecatedOrchestrator: { cases: [case_hosts_01_both_blocks_and_refusals] }
   HostsChangeBlocked: { cases: [case_hosts_01_both_blocks_and_refusals], unit: [TestReconcileHostsChangeBlockedByJobAndSession] }
   UpdatePending: { cases: [case_agents_15_update_waits_for_running_jobs] }
+  CompactionPartlySupported: { cases: [case_compaction_live_values_and_retry_annotation] }
 
 kubeadp_io_keys:
   kubeadp.io/access-token-boot-id: { cases: [case_security_07_run_access_token_renewal_on_boot_change] }
@@ -85,6 +86,7 @@ kubeadp_io_keys:
   kubeadp.io/stop: { cases: [case_surfaces_06_live_annotations_and_finalizer] }
   kubeadp.io/retry: { cases: [case_jobs_03_actions_and_annotations] }
   kubeadp.io/retry-prompt: { cases: [case_jobs_03_actions_and_annotations] }
+  kubeadp.io/retry-compact: { cases: [case_compaction_live_values_and_retry_annotation] }
   kubeadp.io/trigger: { cases: [case_cronjobs_01_manual_trigger] }
   kubeadp.io/cronjob: { cases: [case_cronjobs_01_manual_trigger] }
   kubeadp.io/team: { cases: [case_teams_01_create_team_cr] }

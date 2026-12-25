@@ -79,6 +79,18 @@ Migrate such files:
 See [Agent Configuration → Job Sandbox Visibility](../features/agent-configuration.md).
 The upgrade itself is otherwise unchanged.
 
+### Compaction before a retry is on by default
+
+Compaction is now configurable per Agent through `spec.compaction` (auto,
+`thresholdTokens`, `keepTokens`, `model`, `instructions`, `beforeRetry`) and
+applies to every session and every job on every engine. The same block is
+available on AgentTemplates and on `KubeadpConfig.spec.agentDefaults`. A job is
+never restarted without compaction: `beforeRetry` is on by default, so a retry
+whose compaction fails does not start and shows the error. To retry without
+compaction, set `compact: false` on the retry, `beforeRetry: false` on the job
+or Agent. A job overrides the Agent with `Job.spec.compaction.beforeRetry`.
+See [Compaction](../features/compaction.md).
+
 ## Upgrading to v0.2.0-fork.24 from v0.2.0-fork.23
 
 This release changes the workspace layout on Agents, changes how stalled Jobs are handled, removes one AgentSession field, and adds several status surfaces. CRD updates are required (see the table below).

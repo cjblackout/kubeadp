@@ -152,12 +152,16 @@ pub fn source_fork_summary(workdir: &Path) -> Option<String> {
 }
 
 /// Produces the emulated compact summary for `run` and writes the compact
-/// record to `run_meta` table (and file next to worktree). `cause` is one of
-/// `automatic`, `action`, or `retry`, recorded so the run status can report
-/// why the last compaction happened. Returns the summary.
+/// record to `run_meta` table (and file next to worktree). `instructions` is
+/// the compaction instruction text carried into the continuation prompt (so a
+/// kubeadp-started compaction always reaches the agent's compaction
+/// instructions). `cause` is one of `automatic`, `action`, or `retry`,
+/// recorded so the run status can report why the last compaction happened.
+/// Returns the summary.
 pub fn summarise_and_write(
     run: &Run,
     restarted_prompt: Option<&str>,
+    instructions: Option<&str>,
     cause: &str,
 ) -> Result<CompactSummary> {
     let checkpoints = crate::engine::emulate::revert::checkpoint_sha(run)?;
@@ -167,7 +171,11 @@ pub fn summarise_and_write(
         None => body,
     };
 
-    let continuation = restarted_prompt.unwrap_or("continue").trim();
+    let continuation = restarted_prompt.unwrap_or("continue").trim().to_string();
+    let continuation = match instructions.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(i) => format!("{continuation}\n\ncompaction instructions: {i}"),
+        None => continuation,
+    };
     let next_prompt = format!("{COMPACT_PROMPT_PREFIX}\n\n{summary}\n\n{continuation}");
 
     // Record into run_meta table if state database is resolvable
@@ -271,12 +279,42 @@ mod tests {
         std::fs::write(repo.join("file.txt"), "world").unwrap();
 
         let run = Run::new("run-1", RunKind::Job, &repo);
-        let summary = summarise_and_write(&run, Some("do next step"), "action").unwrap();
+        let summary = summarise_and_write(&run, Some("do next step"), None, "action").unwrap();
 
         assert!(summary.summary.contains("initial commit"));
         assert!(summary.summary.contains("file.txt"));
         assert!(summary.next_prompt.contains("do next step"));
+        assert!(!summary.next_prompt.contains("compaction instructions:"));
         assert!(compact_meta_path(&run).exists());
+    }
+
+    #[test]
+    fn compact_instructions_reach_the_continuation_prompt() {
+        let temp = tempfile::tempdir().unwrap();
+        let repo = temp.path().join("repo");
+        init_repo(&repo);
+
+        let run = Run::new("run-2", RunKind::Job, &repo);
+        let summary = summarise_and_write(
+            &run,
+            None,
+            Some("keep the decisions and open risks"),
+            "action",
+        )
+        .unwrap();
+
+        // The continuation (default "continue" plus the instructions) is what
+        // the restarted run receives, so the instructions must be in it.
+        assert!(summary.next_prompt.contains("continue"));
+        assert!(summary
+            .next_prompt
+            .contains("compaction instructions: keep the decisions and open risks"));
+        // The summary itself is not polluted by the instructions.
+        assert!(!summary.summary.contains("compaction instructions:"));
+
+        // A blank instruction is a no-op.
+        let blank = summarise_and_write(&run, None, Some("   "), "action").unwrap();
+        assert!(!blank.next_prompt.contains("compaction instructions:"));
     }
 
     #[test]
@@ -302,7 +340,7 @@ mod tests {
         crate::state::StateDb::open(&state_root).unwrap();
         let mut run = Run::new("job-42", RunKind::Job, &repo);
         run.meta["state_root"] = serde_json::json!(state_root);
-        summarise_and_write(&run, None, "action").unwrap();
+        summarise_and_write(&run, None, None, "action").unwrap();
 
         assert!(
             !repo.join(COMPACT_META_FILE).exists(),

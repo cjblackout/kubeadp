@@ -156,6 +156,10 @@ fn config_section(config: &Config) -> (Value, Vec<String>) {
             .map(|m| m.permissions().mode() & 0o111 != 0)
             .unwrap_or(false);
 
+    // The live compaction settings, read once so the whole section reflects
+    // one consistent snapshot.
+    let compaction = config.compaction_live();
+
     // The engine new jobs default to (explicit config, else the job role
     // default antigravity) and that engine's binary, probed like the antigravity one.
     let default_engine = config
@@ -271,6 +275,10 @@ fn config_section(config: &Config) -> (Value, Vec<String>) {
             "missing"
         }
     ));
+    lines.push(format!(
+        "  compaction: auto={} before_retry={}",
+        compaction.auto, compaction.before_retry
+    ));
 
     let bank_rule = "bank of the project".to_string();
 
@@ -305,6 +313,14 @@ fn config_section(config: &Config) -> (Value, Vec<String>) {
             "default_engine_path": default_engine_path.display().to_string(),
             "default_engine_path_exists": default_engine_exists,
             "default_engine_path_executable": default_engine_executable,
+            "compaction": {
+                "auto": compaction.auto,
+                "before_retry": compaction.before_retry,
+                "threshold_tokens": compaction.threshold_tokens,
+                "keep_tokens": compaction.keep_tokens,
+                "model": compaction.model,
+                "instructions": compaction.instructions,
+            },
         }),
         lines,
     )
@@ -929,6 +945,8 @@ mod tests {
         assert!(out.data["auth"]["present"].is_boolean());
         assert!(out.data["toolchains"].get("git").is_some());
         assert!(out.data["instructions"]["state"].is_string());
+        assert!(out.data["config"]["compaction"]["auto"].is_boolean());
+        assert!(out.data["config"]["compaction"]["before_retry"].is_boolean());
         assert!(out.exit_code == 0);
 
         let _ = std::fs::remove_dir_all(&tmp);

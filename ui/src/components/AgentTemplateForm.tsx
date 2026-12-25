@@ -8,10 +8,12 @@ import api, {
   engineDisplayName,
   type ContextItem,
   type MCPServerInput,
+  type CompactionInput,
 } from '../api/client';
 import { useNamespace } from '../contexts/NamespaceContext';
 import { useToast } from '../contexts/ToastContext';
 import FormShell, { FormSectionConfig } from './FormShell';
+import { CompactionSection } from './CompactionSection';
 import Checkbox from './Checkbox';
 import Select from './Select';
 import { StorageSection } from './StorageSection';
@@ -175,6 +177,7 @@ export default function AgentTemplateForm({
   const [quotaProvider, setQuotaProvider] = useState<QuotaProviderValue>(() =>
     quotaProviderFromSpec((stored.quota?.provider ?? undefined) as Record<string, unknown> | undefined),
   );
+  const [compaction, setCompaction] = useState<CompactionInput>(stored.compaction ?? {});
 
   // Network & ports
   const [extraPorts, setExtraPorts] = useState<ExtraPortRow[]>(() =>
@@ -382,6 +385,7 @@ export default function AgentTemplateForm({
         windowSeconds: number(windowSeconds),
         provider: quotaProviderToSpec(quotaProvider),
       }),
+      compaction: filled({ ...stored.compaction, ...compaction }),
       extraPorts: list(
         extraPorts
           .filter((p) => p.name.trim() && p.port.trim())
@@ -1553,6 +1557,14 @@ export default function AgentTemplateForm({
             <QuotaProviderEditor value={quotaProvider} onChange={setQuotaProvider} />
           </div>
         </div>
+      ),
+    },
+    {
+      id: 'section-compaction',
+      title: 'Compaction',
+      description: 'Conversation compaction for sessions and jobs, on every engine.',
+      render: () => (
+        <CompactionSection value={compaction} showInherited={false} onChange={setCompaction} />
       ),
     },
     {

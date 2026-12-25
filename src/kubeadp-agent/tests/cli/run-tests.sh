@@ -31,6 +31,19 @@ PORT="${PORT:-18002}"
 ONLY="${ONLY:-}"
 FAILURES=0
 TESTS_RUN=0
+PASSED=0
+SKIPPED=0
+
+# Black-box cases that need a real sandbox (user namespaces) run only on
+# GitHub; the workflow sets KUBEADP_RUN_SANDBOX_CASES=1 there so the skip list
+# stays empty. On hydra the shared default list applies so those cases are
+# skipped. Treat an unset or empty variable as 'hydra' so a set-but-empty
+# environment cannot accidentally run the sandbox cases. See run_test().
+if [ -z "${KUBEADP_SKIP_SANDBOX:-}" ] && [ "${KUBEADP_RUN_SANDBOX_CASES:-0}" != "1" ]; then
+  # shellcheck disable=SC1091
+  . "$SCRIPT_DIR/../blackbox-sandbox.sh"
+  KUBEADP_SKIP_SANDBOX="$BLACKBOX_SANDBOX_DEFAULT"
+fi
 
 die() {
   echo "FATAL: $*" >&2
@@ -76,7 +89,7 @@ export KUBEADP_PROJECT_BANKS_FILE="${JOBSET_ROOT_KEY_DIR}/project-banks.json"
 printf '{"proj": "proj"}\n' > "$KUBEADP_PROJECT_BANKS_FILE"
 
 # --- tool dependencies -------------------------------------------------------
-for tool in git curl pkill; do
+for tool in git python3 pkill; do
   command -v "$tool" >/dev/null 2>&1 || die "required tool '$tool' not found in PATH"
 done
 if [ -z "${BIN_DIR:-}" ]; then
@@ -115,8 +128,8 @@ KUBEADP_AGENT="$BIN_DIR/kubeadp-agent"
 TMPROOT=$(mktemp -d 2>/dev/null) || die "mktemp -d failed"
 if [ "$CLI_BIN" = "kubeadp-cli" ]; then
   # kubeadp-cli now talks to the kubeadp server only; the black-box suite tests
-  # the worker daemon API directly via the curl+jq helper script.
-  AGENT_RUN="$SCRIPT_DIR/worker-cli.sh"
+  # the worker daemon API directly via the Python worker helper.
+  AGENT_RUN="$SCRIPT_DIR/worker_cli.py"
 fi
 STATE_ROOT="$TMPROOT/state"
 WORKSPACE="$TMPROOT/workspace"
@@ -224,7 +237,7 @@ stop_server() {
 wait_for_server() {
   local i logname="${1:-$CUR_SERVER_LOG}"
   for i in $(seq 1 40); do
-    if curl -fsS --max-time 2 "http://127.0.0.1:$PORT/healthz" >/dev/null 2>&1; then
+    if python3 "$SCRIPT_DIR/worker_cli.py" --remote "http://127.0.0.1:$PORT" __healthz >/dev/null 2>&1; then
       return 0
     fi
     sleep 0.5
@@ -315,6 +328,7 @@ rec() {
   local id="$1" result="$2" msg="${3:-}"
   printf '%s\t%s\t%s\n' "$id" "$result" "$msg" >> "$RESULTS"
   if [ "$result" = "PASS" ]; then
+    PASSED=$((PASSED + 1))
     echo "PASS $id -- $msg"
   else
     echo "FAIL $id -- $msg" >&2
@@ -342,6 +356,12 @@ run_test() {
     case " $ONLY " in
       *" $id "*) ;;
       *) return 0 ;;
+    esac
+  fi
+  if [ -n "${KUBEADP_SKIP_SANDBOX:-}" ]; then
+    case " $KUBEADP_SKIP_SANDBOX " in
+      *" $id "*) echo "--- $id: $fn (skipped: needs a real sandbox)"; SKIPPED=$((SKIPPED + 1)); return 0 ;;
+      *) ;;
     esac
   fi
   echo "--- $id: $fn"
@@ -2979,7 +2999,7 @@ t_t47() {
 t_t48() {
   local body rc msg dmsg
   # (a) unknown job -> 404 with code job_not_found in the body
-  body=$(curl -s "http://127.0.0.1:$PORT/api/v1/jobs/badbad01")
+  body=$(python3 "$SCRIPT_DIR/worker_cli.py" --remote "http://127.0.0.1:$PORT" __get /api/v1/jobs/badbad01)
   rc=$?
   msg=$(printf '%s' "$body" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("code",""))' 2>/dev/null)
   if [ $rc -ne 0 ] || [ "$msg" != "job_not_found" ]; then
@@ -3002,7 +3022,7 @@ t_t48() {
   # The route is POST /api/v1/jobs/{job_id}/discard (no /jobs/discard); the
   # unknown job id "whatever" is fine -- the command rejects the empty
   # `paths` selection BEFORE any job lookup.
-  body=$(curl -s -X POST "http://127.0.0.1:$PORT/api/v1/jobs/whatever/discard" -H 'Content-Type: application/json' -d '{"job_id":"whatever","paths":[]}')
+  body=$(python3 "$SCRIPT_DIR/worker_cli.py" --remote "http://127.0.0.1:$PORT" __post /api/v1/jobs/whatever/discard '{"job_id":"whatever","paths":[]}')
   msg=$(printf '%s' "$body" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("code",""))' 2>/dev/null)
   if [ "$msg" != "discard_no_paths" ]; then
     rec T48 FAIL "POST /jobs/whatever/discard with no paths: code=[$msg] body=$body"
@@ -5136,8 +5156,8 @@ parity_sig_events() {
     echo "FAIL-notdone"
     return
   fi
-  kinds=$(curl -sN --max-time 10 "http://127.0.0.1:$PORT/api/v1/jobs/$id/events" 2>/dev/null \
-    | grep -o '^event: [a-z]*' | awk '{print $2}' | sort -u | tr '\n' ' ' | sed 's/ $//')
+  kinds=$(python3 "$SCRIPT_DIR/worker_cli.py" --remote "http://127.0.0.1:$PORT" __sse "$id" 2>/dev/null \
+    | sort -u | tr '\n' ' ' | sed 's/ $//')
   cleanup_job "$id"
   printf 'events=%s' "$kinds"
 }
@@ -5172,7 +5192,7 @@ t_t181() {
   local opencode_joblist opencode_jobkill opencode_jobresult opencode_ws
   local opencode_interrupt opencode_fork opencode_pause opencode_message
   local opencode_compact opencode_revert opencode_todo
-  body=$(curl -s --max-time 10 "http://127.0.0.1:$PORT/api/v1/capabilities")
+  body=$(python3 "$SCRIPT_DIR/worker_cli.py" --remote "http://127.0.0.1:$PORT" __get /api/v1/capabilities)
   if [ -z "$body" ] || ! printf '%s' "$body" | python3 -c 'import json,sys; json.load(sys.stdin)' 2>/dev/null; then
     rec T181 FAIL "capabilities endpoint returned no/invalid JSON: $body"
     return
@@ -5943,7 +5963,7 @@ t_t190() {
   local body antigravity_ws antigravity_todo antigravity_perm antigravity_msg antigravity_inject antigravity_ss antigravity_st antigravity_sr antigravity_sl antigravity_sm
   local claude_ws claude_todo claude_perm claude_msg claude_inject claude_ss claude_st claude_sr claude_sl claude_sm
   local opencode_ws opencode_todo opencode_perm opencode_msg opencode_inject opencode_ss opencode_st opencode_sr opencode_sl opencode_sm
-  body=$(curl -s --max-time 10 "http://127.0.0.1:$PORT/api/v1/capabilities")
+  body=$(python3 "$SCRIPT_DIR/worker_cli.py" --remote "http://127.0.0.1:$PORT" __get /api/v1/capabilities)
   if [ -z "$body" ] || ! printf '%s' "$body" | python3 -c 'import json,sys; json.load(sys.stdin)' 2>/dev/null; then
     rec T190 FAIL "capabilities endpoint returned no/invalid JSON: $body"
     return
@@ -6365,18 +6385,18 @@ teardown() {
     rm -rf "$TMPROOT"
   fi
   if [ $rc -ne 0 ]; then
-    echo "SUITE RESULT: ABORTED (exit $rc) after $TESTS_RUN test(s)" >&2
+    echo "SUITE RESULT: ABORTED (exit $rc) after $TESTS_RUN run, $PASSED passed, $FAILURES failed, $SKIPPED skipped" >&2
     exit "$rc"
   fi
   if [ $FAILURES -gt 0 ]; then
-    echo "SUITE RESULT: $FAILURES test(s) failed" >&2
+    echo "SUITE RESULT: $TESTS_RUN run, $PASSED passed, $FAILURES failed, $SKIPPED skipped ($FAILURES test(s) failed)" >&2
     exit 1
   fi
   if [ $TESTS_RUN -eq 0 ]; then
-    echo "SUITE RESULT: ABORTED (exit 2) after $TESTS_RUN test(s)" >&2
+    echo "SUITE RESULT: ABORTED (exit 2) after $TESTS_RUN run, $PASSED passed, $FAILURES failed, $SKIPPED skipped" >&2
     exit 2
   fi
-  echo "SUITE RESULT: all $TESTS_RUN tests passed"
+  echo "SUITE RESULT: $TESTS_RUN run, $PASSED passed, $FAILURES failed, $SKIPPED skipped (all passed)"
 }
 trap teardown EXIT
 

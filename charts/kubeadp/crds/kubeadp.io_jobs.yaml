@@ -171,6 +171,12 @@ spec:
                         checkpoint and is the same as the unrevert action.
                       maxLength: 2000
                       type: string
+                    compact:
+                      description: |-
+                        Compact controls whether a retry compacts the conversation before it starts.
+                        Only used by the retry action: unset follows the rule (the effective
+                        compaction.beforeRetry), false starts the retry without a compaction.
+                      type: boolean
                     exclude:
                       description: Exclude excludes these file paths from commit.
                       items:
@@ -266,6 +272,18 @@ spec:
                     type: string
                 required:
                 - name
+                type: object
+              compaction:
+                description: |-
+                  Compaction configures compaction for this Job only. It only carries beforeRetry
+                  and overrides the value of the Agent for this Job; a field that is not set
+                  follows the Agent. A CronJob reaches it through spec.jobTemplate.spec.compaction.
+                properties:
+                  beforeRetry:
+                    description: |-
+                      BeforeRetry compacts the conversation before this Job is continued with a
+                      retry. An unset value follows the Agent's compaction.beforeRetry.
+                    type: boolean
                 type: object
               contexts:
                 description: |-

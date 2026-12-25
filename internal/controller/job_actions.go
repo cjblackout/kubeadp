@@ -41,12 +41,36 @@ func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeadpv1a
 	if nonce := strings.TrimSpace(job.Annotations[kubeadpv1alpha1.AnnotationRetryNonce]); nonce != "" {
 		id := "annotation-retry-" + nonce
 		if _, ok := executed[id]; !ok {
-			pending = append(pending, kubeadpv1alpha1.JobActionRequest{
+			// An invalid kubeadp.io/retry-compact value must not start the
+			// retry: the annotation stays unprocessed (no worker call, no
+			// status.actions entry) until it is corrected, and every reconcile
+			// re-emits the warning (identical events aggregate in the k8s API).
+			skip := false
+			req := kubeadpv1alpha1.JobActionRequest{
 				ID:     id,
 				Type:   "retry",
 				Prompt: job.Annotations[kubeadpv1alpha1.AnnotationRetryPrompt],
 				By:     "annotation",
-			})
+			}
+			if raw := strings.TrimSpace(job.Annotations[kubeadpv1alpha1.AnnotationRetryCompact]); raw != "" {
+				switch raw {
+				case "true":
+					v := true
+					req.Compact = &v
+				case "false":
+					v := false
+					req.Compact = &v
+				default:
+					if r.Recorder != nil {
+						r.Recorder.Eventf(job, nil, corev1.EventTypeWarning, "InvalidRetryCompact", "InvalidRetryCompact",
+							"annotation %s has invalid value %q (want \"true\" or \"false\"); the retry will not start until the annotation is corrected", kubeadpv1alpha1.AnnotationRetryCompact, raw)
+					}
+					skip = true
+				}
+			}
+			if !skip {
+				pending = append(pending, req)
+			}
 		}
 	}
 	for _, req := range job.Spec.ActionRequests {
@@ -455,6 +479,7 @@ func executeWorkerAction(ctx context.Context, wc *kubeadp.Client, jobID string, 
 		return "retried", wc.RetryWithOptions(ctx, jobID, req.Prompt, kubeadp.RetryOptions{
 			Hindsight:      req.Hindsight,
 			HindsightQuery: req.HindsightQuery,
+			Compact:        req.Compact,
 			Credentials:    retryCreds,
 		})
 	case "kill":

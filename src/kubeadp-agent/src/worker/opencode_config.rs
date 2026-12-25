@@ -639,13 +639,94 @@ pub fn seed_opencode_deps(_home: &Path) -> Result<bool, String> {
     Ok(false)
 }
 
+/// Merges the live compaction settings into the opencode global config:
+/// `compaction.auto`, `compaction.keep.tokens` and
+/// `agents.compaction.model` -- the proven current keys of the opencode
+/// config schema (the deprecated v1 retention keys are never rendered).
+/// These keys are the harness's projection of the kubeadp compaction
+/// settings, so a value that was removed from the settings is removed from
+/// the config again, while every other key in the file is kept. Returns
+/// `true` when the document changed.
+pub fn merge_compaction_into_config(
+    doc: &mut serde_json::Value,
+    c: &crate::core::config::CompactionConfig,
+) -> bool {
+    let Some(obj) = doc.as_object_mut() else {
+        return false;
+    };
+    let mut changed = false;
+
+    // compaction.auto / compaction.keep.tokens
+    let compaction = obj
+        .entry("compaction")
+        .or_insert_with(|| serde_json::json!({}));
+    if let Some(comp_obj) = compaction.as_object_mut() {
+        if comp_obj.get("auto") != Some(&serde_json::json!(c.auto)) {
+            comp_obj.insert("auto".to_string(), serde_json::json!(c.auto));
+            changed = true;
+        }
+        match c.keep_tokens {
+            Some(tokens) => {
+                let keep = comp_obj
+                    .entry("keep")
+                    .or_insert_with(|| serde_json::json!({}));
+                if let Some(keep_obj) = keep.as_object_mut() {
+                    if keep_obj.get("tokens") != Some(&serde_json::json!(tokens)) {
+                        keep_obj.insert("tokens".to_string(), serde_json::json!(tokens));
+                        changed = true;
+                    }
+                }
+            }
+            None => {
+                if comp_obj.remove("keep").is_some() {
+                    changed = true;
+                }
+            }
+        }
+    }
+
+    // agents.compaction.model (the named built-in "compaction" agent)
+    let agents = obj.entry("agents").or_insert_with(|| serde_json::json!({}));
+    if let Some(agents_obj) = agents.as_object_mut() {
+        match c.model.as_deref() {
+            Some(model) => {
+                let comp_agent = agents_obj
+                    .entry("compaction")
+                    .or_insert_with(|| serde_json::json!({}));
+                if let Some(comp_agent_obj) = comp_agent.as_object_mut() {
+                    if comp_agent_obj.get("model") != Some(&serde_json::json!(model)) {
+                        comp_agent_obj.insert("model".to_string(), serde_json::json!(model));
+                        changed = true;
+                    }
+                }
+            }
+            None => {
+                if let Some(comp_agent) = agents_obj.get_mut("compaction") {
+                    if let Some(comp_agent_obj) = comp_agent.as_object_mut() {
+                        if comp_agent_obj.remove("model").is_some() {
+                            changed = true;
+                        }
+                        if comp_agent_obj.is_empty() {
+                            agents_obj.remove("compaction");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    changed
+}
+
 /// Prepares the opencode home for A2A injection: seeds the prebaked
 /// `@opencode/plugin` dependency tree (so opencode never runs its
 /// multi-minute install), writes the harness plugin and merges the `plugin` +
-/// `mcp.a2a` entries into `~/.config/opencode/opencode.json` (idempotent,
-/// atomic, never clobbers operator config). The dep seed, plugin write and the
-/// merge are best-effort: an error is logged and opencode's behaviour degrades
-/// to its own first-start install.
+/// `mcp.a2a` entries and the live compaction settings into
+/// `~/.config/opencode/opencode.json` (idempotent, atomic, never clobbers
+/// operator config). The compaction values are re-read on every prepare, so an
+/// operator update applies from the next opencode start (jobs and sessions).
+/// The dep seed, plugin write and the merges are best-effort: an error is
+/// logged and opencode's behaviour degrades to its own first-start install.
 pub fn prepare_opencode_home(home: &Path) -> Result<(), String> {
     // Hold the seed flock across seeding, plugin write, and opencode.json
     // read-modify-write so concurrent callers (worker startup thread vs. job
@@ -697,6 +778,11 @@ pub fn prepare_opencode_home(home: &Path) -> Result<(), String> {
     // the config's `mcp` object; a resolvable server overwrites a stale entry
     // of the same name, everything else is kept.
     changed |= crate::worker::mcp_servers::merge_opencode_into(&mut doc);
+    // The live compaction settings (hot-reloaded): auto, keep tokens and the
+    // compaction model. Re-read on every prepare so an operator update
+    // applies from the next opencode start.
+    changed |=
+        merge_compaction_into_config(&mut doc, &crate::core::config::live_compaction().current());
     if let Some(tap_port) = crate::core::quota::tap::active_tap_port() {
         let before = doc.clone();
         crate::core::quota::tap::rewrite_opencode_base_urls(&mut doc, tap_port);
@@ -748,6 +834,55 @@ mod tests {
             plugin_entry(home),
             "/home/test/.config/opencode/plugin/a2a/plugin"
         );
+    }
+
+    #[test]
+    fn merge_compaction_renders_the_proven_keys_and_removes_unset_values() {
+        use crate::core::config::CompactionConfig;
+
+        // Full settings: auto on, keep tokens and the compaction model render.
+        let c = CompactionConfig {
+            auto: true,
+            threshold_tokens: Some(8000),
+            keep_tokens: Some(2000),
+            model: Some("claude-sonnet".to_string()),
+            instructions: Some("keep decisions".to_string()),
+            before_retry: true,
+        };
+        let mut doc = serde_json::json!({"theme": "dark", "agent": {"build": {"model": "x"}}});
+        let changed = merge_compaction_into_config(&mut doc, &c);
+        assert!(changed);
+        assert_eq!(doc["compaction"]["auto"], serde_json::json!(true));
+        assert_eq!(doc["compaction"]["keep"]["tokens"], serde_json::json!(2000));
+        assert_eq!(
+            doc["agents"]["compaction"]["model"],
+            serde_json::json!("claude-sonnet")
+        );
+        // The deprecated v1 keys, the unsupported threshold and instructions,
+        // and the pre-existing config are not touched.
+        assert!(doc["compaction"].get("buffer").is_none());
+        assert!(doc["compaction"].get("preserve_recent_tokens").is_none());
+        assert!(doc["compaction"].get("threshold_tokens").is_none());
+        assert!(doc["compaction"].get("instructions").is_none());
+        assert_eq!(doc["theme"], serde_json::json!("dark"));
+        assert_eq!(doc["agent"]["build"]["model"], serde_json::json!("x"));
+        // A second merge with the same values is a no-op.
+        assert!(!merge_compaction_into_config(&mut doc, &c));
+
+        // Removed values are removed from the config again.
+        let c_off = CompactionConfig {
+            auto: false,
+            keep_tokens: None,
+            model: None,
+            ..c.clone()
+        };
+        let changed = merge_compaction_into_config(&mut doc, &c_off);
+        assert!(changed);
+        assert_eq!(doc["compaction"]["auto"], serde_json::json!(false));
+        assert!(doc["compaction"].get("keep").is_none());
+        assert!(doc["agents"].get("compaction").is_none());
+        // Sibling named agents survive the removal.
+        assert_eq!(doc["theme"], serde_json::json!("dark"));
     }
 
     #[test]

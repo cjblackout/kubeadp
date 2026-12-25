@@ -354,8 +354,9 @@ impl EmulatingEngine {
             // error that the endpoint maps to a usable body.
             return self.inner.compact(run, instructions).await;
         }
-        let _ = instructions;
-        self.emulated_compact(run).await?;
+        // The emulated continuation prompt carries the instructions, so a
+        // kubeadp-started compaction always reaches them.
+        self.emulated_compact(run, instructions).await?;
         Ok(Compaction::Done {
             tokens_before: None,
             tokens_after: None,
@@ -689,6 +690,7 @@ impl EmulatingEngine {
                     started_at: None,
                     hindsight_query: src.hindsight_query,
                     hindsight_turn_sync: src.hindsight_turn_sync,
+                    compact_before_retry: src.compact_before_retry,
                     sandbox_info: None,
                     engine: src.engine,
                     finished_at: Some(chrono::Utc::now()),
@@ -710,11 +712,15 @@ impl EmulatingEngine {
 
     /// Emulated compact: summarise the run's worktree, write the compact
     /// record, and restart the run through the wrapped engine with the
-    /// continuation prompt. The new context id is recorded on the run in the
-    /// registry.
-    async fn emulated_compact(&self, run: &Run) -> Result<(), EngineError> {
+    /// continuation prompt (which carries `instructions` when present). The
+    /// new context id is recorded on the run in the registry.
+    async fn emulated_compact(
+        &self,
+        run: &Run,
+        instructions: Option<&str>,
+    ) -> Result<(), EngineError> {
         let _ = revert::take_checkpoint(run, "compact-before");
-        let summary = compact::summarise_and_write(run, None, "action")
+        let summary = compact::summarise_and_write(run, None, instructions, "action")
             .map_err(|e| EngineError::Internal(e.to_string()))?;
 
         match run.kind {
@@ -738,6 +744,7 @@ impl EmulatingEngine {
                             hindsight: None,
                             hindsight_query: None,
                             hindsight_turn_sync: None,
+                            compact_before_retry: None,
                             prompt: Some(summary.next_prompt.clone()),
                             credentials: None,
                         },
@@ -1608,7 +1615,7 @@ mod tests {
             .status()
             .unwrap();
         std::fs::write(workdir.join("a.txt"), "a\n").unwrap();
-        crate::core::git::commit_uncommitted_changes(&workdir, "summ", "add a").unwrap();
+        crate::core::git::commit_uncommitted_changes(&workdir, "summ", "add a", None).unwrap();
 
         let calls: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
         let inner = Arc::new(MockInner::new("mock", &[], &[], Arc::clone(&calls)));
@@ -1876,6 +1883,7 @@ mod tests {
             started_at: None,
             hindsight_query: None,
             hindsight_turn_sync: None,
+            compact_before_retry: None,
             sandbox_info: None,
             engine: Some("mock".to_string()),
             finished_at: None,
@@ -2019,7 +2027,7 @@ mod tests {
 
         // Commit the fork's carried changes on its own branch.
         assert!(
-            crate::core::git::commit_uncommitted_changes(&fwt, &new_id, "carry").unwrap(),
+            crate::core::git::commit_uncommitted_changes(&fwt, &new_id, "carry", None).unwrap(),
             "the fork's uncommitted work must be committable"
         );
         let rev = |args: &[&str]| -> String {
@@ -2182,6 +2190,7 @@ mod tests {
             started_at: None,
             hindsight_query: None,
             hindsight_turn_sync: None,
+            compact_before_retry: None,
             sandbox_info: None,
             engine: Some("mock".to_string()),
             finished_at: None,
@@ -2310,6 +2319,7 @@ mod tests {
             started_at: None,
             hindsight_query: None,
             hindsight_turn_sync: None,
+            compact_before_retry: None,
             sandbox_info: None,
             engine: Some("claude-code".to_string()),
             finished_at: Some(chrono::Utc::now()),
@@ -2419,6 +2429,7 @@ mod tests {
                 started_at: Some(started_at),
                 hindsight_query: None,
                 hindsight_turn_sync: None,
+                compact_before_retry: None,
                 sandbox_info: None,
                 engine: Some(engine_id.to_string()),
                 finished_at: None,
@@ -2602,6 +2613,7 @@ mod tests {
             started_at: None,
             hindsight_query: None,
             hindsight_turn_sync: None,
+            compact_before_retry: None,
             sandbox_info: None,
             engine: Some("opencode".to_string()),
             finished_at: None,

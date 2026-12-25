@@ -164,6 +164,26 @@ func TestBuildServerProjectBanksConfigMap(t *testing.T) {
 	}
 }
 
+func TestBuildServerCompactionConfigMap(t *testing.T) {
+	agent := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "my-agent", Namespace: "ns"},
+	}
+	cm := BuildServerCompactionConfigMap(agent, []byte("[compaction]\nauto = true\n"))
+	if cm.Name != "my-agent-compaction" {
+		t.Fatalf("unexpected ConfigMap name: %q", cm.Name)
+	}
+	if cm.Namespace != "ns" {
+		t.Fatalf("unexpected ConfigMap namespace: %q", cm.Namespace)
+	}
+	raw, ok := cm.Data[CompactionFileName]
+	if !ok {
+		t.Fatalf("missing %s key", CompactionFileName)
+	}
+	if raw != "[compaction]\nauto = true\n" {
+		t.Fatalf("unexpected compaction content: %q", raw)
+	}
+}
+
 func TestResolveSessionHindsightTurnSyncPrecedenceAndHash(t *testing.T) {
 	tests := []struct {
 		name    string

@@ -24,6 +24,7 @@ kubeadp brings Agentic AI capabilities into the Kubernetes ecosystem. Here's an 
 - **[Job Timeout](job-timeout.md)** - Automatic timeout for long-running jobs
 - **[Job Stop](job-stop.md)** - Stop running jobs via annotation
 - **[Job Cleanup](job-cleanup.md)** - Automatic cleanup of finished Jobs
+- **[Compaction](compaction.md)** - Conversation compaction for sessions and jobs, on every engine
 - **[Job Session](job-session.md)** - OpenCode session info, token usage, and cost in Job status
 - **[Concurrency & Quota](concurrency-quota.md)** - Limit concurrent jobs and rate of job starts
 
