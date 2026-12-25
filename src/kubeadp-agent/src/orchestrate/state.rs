@@ -165,8 +165,9 @@ static SAVE_ORDER: Mutex<()> = Mutex::new(());
 /// Write the current shared state. The copy is taken after the turn to write
 /// is reached: a session thread that copied first and wrote last would put an
 /// old status of another session back into the database. The state itself is
-/// locked only for the copy, never during the write.
-pub fn save_shared_state(state_root: &Path, shared: &Mutex<SupervisorState>) -> Result<(), String> {
+/// locked only for the copy, never during the write. A failure is logged here
+/// (one line per failure period); the next change or heartbeat writes again.
+pub fn save_shared_state(state_root: &Path, shared: &Mutex<SupervisorState>) {
     let _turn = SAVE_ORDER.lock().unwrap_or_else(|e| e.into_inner());
     let current = shared.lock().unwrap_or_else(|e| e.into_inner()).clone();
     match save_supervisor_state(state_root, &current) {
