@@ -59,6 +59,7 @@ fn git_stdout(dir: &Path, args: &[&str]) -> Option<String> {
                 component = "projects",
                 dir = %dir.display(),
                 error = %e,
+                action = "degraded",
                 "cannot run git in the project checkout; reporting unknown"
             );
             return None;

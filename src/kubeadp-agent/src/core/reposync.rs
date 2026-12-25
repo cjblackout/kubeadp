@@ -958,7 +958,13 @@ fn own_git_dir(repo: &Repo) -> Result<bool> {
             Ok(_) => fs::remove_file(&path)
                 .with_context(|| format!("failed to remove {}", path.display()))?,
         }
-        tracing::warn!(component = "repo-sync", path = %path.display(), action = "removed", "unexpected file in the git directory");
+        tracing::warn!(
+            component = "repo-sync",
+            path = %path.display(),
+            error = "unexpected file in the git directory",
+            action = "removed",
+            "removed a file that repo-sync did not create"
+        );
     }
     let wanted = repo_git_config(&strip_url_userinfo(&repo.url))?;
     let path = git_dir.join("config");
