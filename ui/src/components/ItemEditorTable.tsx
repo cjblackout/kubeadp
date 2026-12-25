@@ -125,7 +125,7 @@ export function ItemEditorTable<T>({
       {items.length > 0 ? (
         <div className="overflow-x-auto rounded-lg border border-stone-200 bg-white">
           <table className="min-w-full divide-y divide-stone-200 text-sm">
-            <thead className="bg-stone-50 text-left text-[11px] font-display font-medium text-stone-500 uppercase tracking-wider">
+            <thead className="bg-stone-50 text-left text-xs font-display font-medium text-stone-500">
               <tr>
                 {columns.map((col) => (
                   <th key={col.key} className={`px-3 py-2 ${col.className || ''}`}>
@@ -194,7 +194,7 @@ export function ItemEditorTable<T>({
           className="rounded-xl border border-stone-200 bg-stone-50 p-4 space-y-4"
         >
           <div className="flex items-center justify-between">
-            <span className="text-xs font-display font-semibold text-stone-700 uppercase tracking-wider">
+            <span className="text-xs font-display font-semibold text-stone-700">
               {draftMode === 'add' ? `New ${itemLabel}` : `Edit ${itemLabel} #${(editingIndex ?? 0) + 1}`}
             </span>
             <button

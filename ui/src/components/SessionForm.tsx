@@ -22,7 +22,7 @@ import { BreadcrumbItem } from './Breadcrumbs';
 import type { AgentSessionRawSpec } from '../api/client';
 
 const labelClass =
-  'block text-[11px] font-display font-medium text-stone-500 uppercase tracking-wider mb-1.5';
+  'block text-xs font-display font-medium text-stone-500 mb-1.5';
 const inputClass =
   'block w-full px-3 py-2 rounded-lg border border-stone-200 bg-white shadow-sm text-sm text-stone-700 focus:outline-none focus:ring-2 focus:ring-primary-500/30 focus:border-primary-500 disabled:bg-stone-50 disabled:text-stone-400';
 const monoInputClass = `${inputClass} font-mono`;

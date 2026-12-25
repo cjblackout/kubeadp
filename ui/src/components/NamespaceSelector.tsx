@@ -103,7 +103,7 @@ function NamespaceSelector({ value, onChange, namespaces, allNamespacesValue }: 
             data-portal="true"
             className="bg-white border border-stone-200 rounded-lg shadow-lg py-1 animate-fade-in overflow-hidden"
           >
-            <div className="px-3 py-1.5 text-[10px] font-display font-medium text-stone-400 uppercase tracking-wider">
+            <div className="px-3 py-1.5 text-[10px] font-display font-medium text-stone-400">
               Namespace
             </div>
             <div className="px-2 pb-1.5">

@@ -13,7 +13,7 @@ export function triToBool(v: TriValue): boolean | undefined {
 }
 
 const labelClass =
-  'block text-[11px] font-display font-medium text-stone-500 uppercase tracking-wider mb-1.5';
+  'block text-xs font-display font-medium text-stone-500 mb-1.5';
 const helpClass = 'mt-1 text-xs text-stone-400';
 
 export function triOptions(effectiveDefault?: 'On' | 'Off') {

@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { api } from '../api/client';
 import Select from './Select';
 
-const labelClass = 'block text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-1.5';
+const labelClass = 'block text-xs font-display font-medium text-stone-400 mb-1.5';
 
 interface ProjectPickerProps {
   namespace?: string;

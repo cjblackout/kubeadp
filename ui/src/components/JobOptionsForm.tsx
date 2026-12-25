@@ -168,7 +168,7 @@ export function jobOptionsToRequest(o: JobOptions) {
   return req;
 }
 
-const labelClass = 'block text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider mb-1.5';
+const labelClass = 'block text-xs font-display font-medium text-stone-400 mb-1.5';
 const inputClass = 'block w-full px-3 py-2 rounded-lg border border-stone-200 shadow-sm text-sm text-stone-700 font-mono';
 
 interface Props {
