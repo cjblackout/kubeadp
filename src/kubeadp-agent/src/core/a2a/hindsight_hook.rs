@@ -492,11 +492,38 @@ fn read_antigravity_latest_turn(
     Some((conv_id, turn))
 }
 
-/// True when the Antigravity `transcript.jsonl` ends with a compaction
-/// checkpoint (`type=CHECKPOINT`, `source=SYSTEM`, `status=DONE`), i.e. the
-/// session's conversation was compacted either by the user or program-initiated.
-fn antigravity_transcript_compacted(content: &str) -> bool {
-    for line in content.lines() {
+/// Path of the persistent marker that records how far the transcript has been
+/// scanned for a compaction checkpoint. It is kept on disk (not in memory)
+/// because the hook subprocess runs once per event; the marker is keyed to the
+/// transcript file, i.e. to the conversation. A transcript that is rewritten to
+/// be shorter restarts the scan from the beginning again.
+fn compact_position_path(transcript: &Path) -> PathBuf {
+    let mut name = std::ffi::OsString::from(".");
+    name.push(transcript.file_name().unwrap_or_default());
+    name.push(".compact-pos");
+    transcript.with_file_name(name)
+}
+
+fn read_compact_position(path: &Path) -> usize {
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|s| s.trim().parse().ok())
+        .unwrap_or(0)
+}
+
+fn write_compact_position(path: &Path, pos: usize) {
+    let _ = fs::write(path, pos.to_string());
+}
+
+/// Returns the 1-based index (line position) of the newest compaction
+/// checkpoint (`type=CHECKPOINT`, `source=SYSTEM`, `status=DONE`) at or after
+/// `from`, or `None` when there is no such checkpoint in that range.
+fn antigravity_new_compact_position(content: &str, from: usize) -> Option<usize> {
+    let mut newest: Option<usize> = None;
+    for (idx, line) in content.lines().enumerate() {
+        if idx < from {
+            continue;
+        }
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;
@@ -508,23 +535,45 @@ fn antigravity_transcript_compacted(content: &str) -> bool {
         let source = obj.get("source").and_then(|v| v.as_str()).unwrap_or("");
         let status = obj.get("status").and_then(|v| v.as_str()).unwrap_or("");
         if ty == "CHECKPOINT" && source == "SYSTEM" && status == "DONE" {
-            return true;
+            newest = Some(idx + 1);
         }
+    }
+    newest
+}
+
+/// Scans the transcript at `path` for a compaction checkpoint NEW since the
+/// last report (tracked by the persisted marker). Returns `true` when a new
+/// checkpoint was found and the marker advanced. A transcript rewritten to be
+/// shorter restarts the scan at the beginning.
+fn antigravity_compact_scan(path: &Path) -> bool {
+    let Ok(content) = fs::read_to_string(path) else {
+        return false;
+    };
+    let marker = compact_position_path(path);
+    let mut pos = read_compact_position(&marker);
+    if content.lines().count() < pos {
+        // The transcript was rewritten to be shorter: start from the beginning.
+        write_compact_position(&marker, 0);
+        pos = 0;
+    }
+    if let Some(new_pos) = antigravity_new_compact_position(&content, pos) {
+        write_compact_position(&marker, new_pos);
+        return true;
     }
     false
 }
 
 /// Reads the Antigravity transcript and reports a program-initiated session
 /// compaction (a `CHECKPOINT`/`SYSTEM`/`DONE` line) to the host supervisor over
-/// the delivery socket.
+/// the delivery socket. Only a checkpoint that is NEW since the last report is
+/// counted: the scan resumes from the persisted marker position, so an old
+/// checkpoint is never reported twice, and a transcript rewritten to be shorter
+/// restarts the scan at the beginning.
 fn report_antigravity_compact(payload: Option<&StopPayload>) {
     let Some((_conv_id, path)) = find_antigravity_transcript(payload) else {
         return;
     };
-    let Ok(content) = fs::read_to_string(&path) else {
-        return;
-    };
-    if antigravity_transcript_compacted(&content) {
+    if antigravity_compact_scan(&path) {
         record_session_compact();
     }
 }
@@ -906,6 +955,58 @@ mod tests {
         // The open turn is finalised exactly once on compaction.
         assert_eq!(retains.len(), 1);
         assert!(retains[0].body.contains("open turn question"));
+    }
+
+    #[test]
+    fn antigravity_compaction_reports_new_checkpoint_only_once() {
+        let dir = TempDir::new().unwrap();
+        let home = dir.path().join("home");
+
+        let checkpoint = serde_json::json!({
+            "type": "CHECKPOINT",
+            "source": "SYSTEM",
+            "status": "DONE"
+        });
+        let user_line = serde_json::json!({
+            "step_index": 0,
+            "source": "USER_EXPLICIT",
+            "type": "USER_INPUT",
+            "status": "DONE",
+            "content": "<USER_REQUEST>question one</USER_REQUEST>"
+        });
+
+        // Transcript with one compaction checkpoint.
+        let path = write_transcript(&home, "conv-a", &[user_line.clone(), checkpoint.clone()]);
+        let marker = compact_position_path(&path);
+
+        // The first scan reports the compaction.
+        assert!(antigravity_compact_scan(&path));
+        // Three more turns over the same (unchanged) transcript: no report.
+        assert!(!antigravity_compact_scan(&path));
+        assert!(!antigravity_compact_scan(&path));
+        assert!(!antigravity_compact_scan(&path));
+        // The marker advanced past the checkpoint.
+        let pos = read_compact_position(&marker);
+        assert_eq!(pos, 2);
+
+        // A NEW checkpoint appended later is reported once.
+        let new_checkpoint = serde_json::json!({
+            "type": "CHECKPOINT",
+            "source": "SYSTEM",
+            "status": "DONE"
+        });
+        let mut f = fs::OpenOptions::new().append(true).open(&path).unwrap();
+        writeln!(f, "{new_checkpoint}").unwrap();
+        drop(f);
+        assert!(antigravity_compact_scan(&path));
+        assert!(!antigravity_compact_scan(&path));
+        assert!(read_compact_position(&marker) > pos);
+
+        // A transcript rewritten to be shorter restarts the scan at 0 again.
+        let shorter = write_transcript(&home, "conv-a", &[user_line.clone()]);
+        assert_eq!(shorter, path);
+        assert!(!antigravity_compact_scan(&path));
+        assert_eq!(read_compact_position(&marker), 0);
     }
 
     #[test]
