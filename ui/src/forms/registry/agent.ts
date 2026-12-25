@@ -3,16 +3,6 @@ import { defineFormRegistry } from '../fieldRegistry';
 // Every Agent .spec path that a dashboard form control renders or preserves.
 // Both create and edit use the same form, so both modes carry the same set.
 const PATHS = [
-  'spec.access.roles[]',
-  'spec.access.roles[].kind',
-  'spec.access.roles[].name',
-  'spec.access.roles[].namespace',
-  'spec.access.rules[]',
-  'spec.access.rules[].apiGroups[]',
-  'spec.access.rules[].namespace',
-  'spec.access.rules[].resourceNames[]',
-  'spec.access.rules[].resources[]',
-  'spec.access.rules[].verbs[]',
   'spec.caBundle.configMapRef.key',
   'spec.caBundle.configMapRef.name',
   'spec.caBundle.secretRef.key',

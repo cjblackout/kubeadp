@@ -10,6 +10,7 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -28,6 +29,9 @@ func newTestAgentReconcilerScheme(t *testing.T) *runtime.Scheme {
 	}
 	if err := appsv1.AddToScheme(scheme); err != nil {
 		t.Fatalf("add appsv1: %v", err)
+	}
+	if err := rbacv1.AddToScheme(scheme); err != nil {
+		t.Fatalf("add rbacv1: %v", err)
 	}
 	if err := kubeadpv1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatalf("add kubeadpv1alpha1: %v", err)

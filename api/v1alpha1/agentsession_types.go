@@ -44,10 +44,6 @@ type SessionRepo struct {
 // SessionGrants is the supervisor grants schema (kubeadp-agent SPEC 6.4): what a
 // sandboxed session may additionally see.
 type SessionGrants struct {
-	// ServiceAccount re-exposes the read-only ServiceAccount token.
-	// +optional
-	ServiceAccount bool `json:"serviceAccount,omitempty"`
-
 	// ROPaths are absolute paths readable inside the sandbox.
 	// +optional
 	// +listType=atomic

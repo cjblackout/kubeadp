@@ -461,7 +461,6 @@ export interface AgentSpecInput {
   skills?: AssemblySkillInput[];
   plugins?: AssemblyPluginInput[];
   mcpServers?: MCPServerInput[];
-  access?: AccessSpec;
   podSpec?: AgentPodSpec;
 }
 
@@ -1072,8 +1071,6 @@ export interface Agent {
   persistence?: CreatePersistenceConfig;
   resourceVersion?: string;
   generation?: number;
-  access?: AccessSpec;
-  accessStatus?: AccessStatus;
   podSpec?: AgentPodSpec;
   /** The stored spec; present when a single agent was read. */
   spec?: AgentSpecInput;
@@ -1126,7 +1123,6 @@ export interface AgentSessionSpec {
   instructionsName?: string;
   instructionsKey?: string;
   sandbox?: boolean;
-  grantsServiceAccount?: boolean;
   grantsROPaths?: string[];
   grantsRWPaths?: string[];
   grantsEnv?: string[];
@@ -1151,7 +1147,6 @@ export interface AgentSessionRawSpec {
   instructions?: { name?: string; key?: string; optional?: boolean };
   sandbox?: boolean;
   grants?: {
-    serviceAccount?: boolean;
     roPaths?: string[];
     rwPaths?: string[];
     env?: string[];
@@ -2299,12 +2294,6 @@ export const api = {
 
   getAccessDiscovery: (namespace: string) =>
     request<AccessDiscoveryResponse>(`/namespaces/${namespace}/access/discovery`),
-
-  updateAgentAccess: (namespace: string, name: string, access: AccessSpec | null, generation: number) =>
-    request<Agent>(`/namespaces/${namespace}/agents/${name}/access`, {
-      method: 'PUT',
-      body: JSON.stringify({ access, generation }),
-    }),
 
   updateSessionAccess: (namespace: string, name: string, access: AccessSpec | null, generation: number) =>
     request<AgentSession>(`/namespaces/${namespace}/agentsessions/${name}/access`, {

@@ -335,10 +335,9 @@ func runController(cmd *cobra.Command, args []string) error {
 	}
 
 	if err = (&controller.AgentReconciler{
-		Client:       mgr.GetClient(),
-		Scheme:       mgr.GetScheme(),
-		Recorder:     controller.WithObjectRecorder(mgr.GetEventRecorder("agent-controller")),
-		AccessConfig: accessCfg,
+		Client:   mgr.GetClient(),
+		Scheme:   mgr.GetScheme(),
+		Recorder: controller.WithObjectRecorder(mgr.GetEventRecorder("agent-controller")),
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "Agent")
 		os.Exit(1)

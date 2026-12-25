@@ -18,6 +18,7 @@ import (
 	authzv1 "k8s.io/api/authorization/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -26,7 +27,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
-	"github.com/cjblackout/kubeadp/internal/a2a"
 )
 
 // AccessFinalizer cleans up access bindings that live outside the namespace of
@@ -1050,32 +1050,20 @@ func hasExistingAccessStatus(status *kubeadpv1alpha1.AccessStatus) bool {
 	return status != nil && len(status.Bindings) > 0
 }
 
-// reconcileAgentAccess reconciles the Agent's own access bindings, reports them
-// in status.access, prunes revoked entries, and manages the access finalizer.
-func (r *AgentReconciler) reconcileAgentAccess(ctx context.Context, agent *kubeadpv1alpha1.Agent) error {
-	hasFinalizer := controllerutil.ContainsFinalizer(agent, AccessFinalizer)
-	if !accessEnabled(agent.Spec.Access) && !hasFinalizer && !hasExistingAccessStatus(agent.Status.Access) {
-		return nil
-	}
-	needsFinalizer := accessSpecNeedsFinalizer(agent.Spec.Access, agent.Namespace)
-	if needsFinalizer && !hasFinalizer {
-		controllerutil.AddFinalizer(agent, AccessFinalizer)
-		if err := r.Update(ctx, agent); err != nil {
-			return err
-		}
-		hasFinalizer = true
-	}
-	status, err := reconcileAccess(ctx, r.Client, r.Scheme, r.AccessConfig, agent, agent.Spec.Access, a2a.AgentSAName(agent.Name))
-	if err != nil {
+// reconcileAgentAccessCleanup removes any RBAC bindings and owned roles left
+// over from a pre-upgrade Agent spec.access (identified strictly by owner
+// labels), drops the stale AccessGranted condition, and removes the access
+// finalizer once nothing is left.
+func (r *AgentReconciler) reconcileAgentAccessCleanup(ctx context.Context, agent *kubeadpv1alpha1.Agent) error {
+	if err := reconcileAccessCleanup(ctx, r.Client, agent, nil); err != nil {
 		return err
 	}
-	if !needsFinalizer && hasFinalizer {
+	if controllerutil.ContainsFinalizer(agent, AccessFinalizer) {
 		controllerutil.RemoveFinalizer(agent, AccessFinalizer)
 		if err := r.Update(ctx, agent); err != nil {
 			return err
 		}
 	}
-	agent.Status.Access = status
-	setStatusConditionSanitized(&agent.Status.Conditions, AccessGrantedCondition(status, agent.Generation))
+	meta.RemoveStatusCondition(&agent.Status.Conditions, kubeadpv1alpha1.AccessGranted)
 	return nil
 }

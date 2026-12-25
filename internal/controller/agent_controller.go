@@ -115,9 +115,6 @@ type AgentReconciler struct {
 	// InvalidProjects — the cache can lag behind a Project create.
 	APIReader client.Reader
 
-	// AccessConfig controls what spec.access rights the operator may grant.
-	AccessConfig AccessConfig
-
 	// Clock provides current time (defaults to clock.RealClock{}).
 	Clock clock.PassiveClock
 }
@@ -353,9 +350,11 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 		return ctrl.Result{}, err
 	}
 
-	// Reconcile the Agent's own access bindings if any are declared.
-	if err := r.reconcileAgentAccess(ctx, &agent); err != nil {
-		logger.Error(err, "Failed to reconcile Agent access")
+	// Upgrade cleanup: remove any RBAC bindings/roles left over from a prior
+	// release's Agent spec.access (identified strictly by owner labels) and
+	// drop the access finalizer once nothing is left.
+	if err := r.reconcileAgentAccessCleanup(ctx, &agent); err != nil {
+		logger.Error(err, "Failed to clean up legacy Agent access")
 		return ctrl.Result{}, err
 	}
 
@@ -1250,14 +1249,8 @@ func (r *AgentReconciler) reconcileServerCAConfigMap(ctx context.Context, agent 
 // the server pod, so that running Jobs see their worker disappear, and only when
 // no pod is left is the Agent released and the rest garbage collected.
 func (r *AgentReconciler) finalizeAgent(ctx context.Context, agent *kubeadpv1alpha1.Agent) (ctrl.Result, error) {
-	if controllerutil.ContainsFinalizer(agent, AccessFinalizer) {
-		if err := reconcileAccessCleanup(ctx, r.Client, agent, agent.Spec.Access); err != nil {
-			return ctrl.Result{}, err
-		}
-		controllerutil.RemoveFinalizer(agent, AccessFinalizer)
-		if err := r.Update(ctx, agent); err != nil {
-			return ctrl.Result{}, client.IgnoreNotFound(err)
-		}
+	if err := r.reconcileAgentAccessCleanup(ctx, agent); err != nil {
+		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 	if !controllerutil.ContainsFinalizer(agent, AgentFinalizer) {
 		return ctrl.Result{}, nil

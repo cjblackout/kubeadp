@@ -12,7 +12,7 @@ spec:
       - apiGroups: ["kubeadp.io"]
         apiVersions: ["v1alpha1"]
         operations: ["CREATE", "UPDATE"]
-        resources: ["agents", "agentsessions", "jobs", "cronjobs"]
+        resources: ["agentsessions", "jobs", "cronjobs"]
   matchConditions:
     - name: skip-cronjob-controller-jobs
       expression: >-

@@ -128,10 +128,9 @@ func SessionRemoteName(s *kubeadpv1alpha1.AgentSession) string {
 }
 
 type supervisorGrants struct {
-	ServiceAccount bool     `json:"serviceaccount,omitempty"`
-	ROPaths        []string `json:"ro_paths,omitempty"`
-	RWPaths        []string `json:"rw_paths,omitempty"`
-	Env            []string `json:"env,omitempty"`
+	ROPaths []string `json:"ro_paths,omitempty"`
+	RWPaths []string `json:"rw_paths,omitempty"`
+	Env     []string `json:"env,omitempty"`
 }
 
 type supervisorSession struct {
@@ -192,7 +191,7 @@ func renderSupervisorSessionWithHindsight(agent *kubeadpv1alpha1.Agent, s *kubea
 		roPaths := append([]string(nil), g.ROPaths...)
 		rwPaths := append([]string(nil), g.RWPaths...)
 		env := append([]string(nil), g.Env...)
-		out.Grants = &supervisorGrants{ServiceAccount: g.ServiceAccount, ROPaths: roPaths, RWPaths: rwPaths, Env: env}
+		out.Grants = &supervisorGrants{ROPaths: roPaths, RWPaths: rwPaths, Env: env}
 	}
 	if hindsightBank != "" {
 		out.Env = map[string]string{

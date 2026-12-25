@@ -22,11 +22,10 @@ import HindsightMemoryRows from '../components/HindsightMemoryRows';
 import AgentTemplateCard from '../components/AgentTemplateCard';
 import MessagingCard from '../components/messaging/MessagingCard';
 import AgentPodLogsViewer from '../components/AgentPodLogsViewer';
-import AccessTab from '../components/AccessTab';
 import MultiSelect from '../components/MultiSelect';
 import ListEditor from '../components/ListEditor';
 
-type TabId = 'overview' | 'logs' | 'sessions' | 'models' | 'quota' | 'projects' | 'jobs' | 'auth' | 'maintenance' | 'terminal' | 'share' | 'access';
+type TabId = 'overview' | 'logs' | 'sessions' | 'models' | 'quota' | 'projects' | 'jobs' | 'auth' | 'maintenance' | 'terminal' | 'share';
 
 function conditionLabel(condition: { type: string; status: string; reason?: string; message?: string }): string | undefined {
   switch (condition.type) {
@@ -546,15 +545,6 @@ const TABS: { id: TabId; label: string; icon: React.ReactNode }[] = [
       <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
         <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
         <path d="M7 11V7a5 5 0 0 1 10 0v4" />
-      </svg>
-    ),
-  },
-  {
-    id: 'access',
-    label: 'Access',
-    icon: (
-      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
       </svg>
     ),
   },
@@ -1390,19 +1380,6 @@ function AgentDetailPage() {
         {activeTab === 'logs' && (
           <div className="p-4">
             <AgentPodLogsViewer namespace={namespace!} agentName={name!} />
-          </div>
-        )}
-
-        {activeTab === 'access' && (
-          <div className="px-6 py-5">
-            <AccessTab
-              ownerKind="agents"
-              namespace={agent.namespace}
-              name={agent.name}
-              access={agent.access}
-              accessStatus={agent.accessStatus}
-              generation={agent.generation}
-            />
           </div>
         )}
       </div>

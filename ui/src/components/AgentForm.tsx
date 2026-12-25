@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import api, {
-  AccessSpec,
   Agent,
   AgentRole,
   AgentSpecInput,
@@ -14,7 +13,6 @@ import api, {
   engineDisplayName,
   type ContextItem,
 } from '../api/client';
-import AccessFormSection, { useAccessConfirm } from './AccessFormSection';
 import { useToast } from '../contexts/ToastContext';
 import { useNamespace } from '../contexts/NamespaceContext';
 import FormShell, { FormSectionConfig } from './FormShell';
@@ -290,11 +288,6 @@ export default function AgentForm({
       fileMode: c.fileMode != null ? String(c.fileMode) : '',
     })),
   );
-  const [access, setAccess] = useState<AccessSpec>({
-    roles: stored.access?.roles ?? [],
-    rules: stored.access?.rules ?? [],
-  });
-  const { requestConfirm: confirmAccess, accessConfirmDialog } = useAccessConfirm();
 
   // Contexts, Skills, and Plugins
   const [contexts, setContexts] = useState<ContextItem[]>(
@@ -740,8 +733,6 @@ export default function AgentForm({
             }
           : undefined,
       config: configJson.trim() ? JSON.parse(configJson) : undefined,
-      access:
-        (access.roles?.length ?? 0) > 0 || (access.rules?.length ?? 0) > 0 ? access : undefined,
       podSpec,
     };
   };
@@ -784,9 +775,7 @@ export default function AgentForm({
     if (Object.keys(fieldErrors).length > 0) {
       return;
     }
-    confirmAccess(access, effectiveNamespace, stored.access, () => {
-      mutation.mutate(buildSpec());
-    });
+    mutation.mutate(buildSpec());
   };
 
   const credentialColumns: ItemEditorColumn<CredentialRow>[] = [
@@ -2345,26 +2334,9 @@ export default function AgentForm({
         </div>
       ),
     },
-    {
-      id: 'section-access',
-      title: 'Access',
-      description: 'Kubernetes roles and custom rules granted to this agent.',
-      render: () => (
-        <AccessFormSection
-          namespace={effectiveNamespace}
-          value={access}
-          onChange={(next) => {
-            setAccess(next);
-            markDirty();
-          }}
-          idPrefix="agent-access"
-        />
-      ),
-    },
   ];
 
   return (
-    <>
     <FormShell
       kind="agent"
       mode={mode}
@@ -2385,7 +2357,5 @@ export default function AgentForm({
       validationSummary={validationSummary}
       formError={formError}
     />
-    {accessConfirmDialog}
-    </>
   );
 }

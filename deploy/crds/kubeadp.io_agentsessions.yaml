@@ -244,10 +244,6 @@ spec:
                       rule: self.all(p, p.startsWith('/') && p != '/' && !p.contains('..')
                         && p != '/proc' && !p.startsWith('/proc/') && p != '/dev'
                         && !p.startsWith('/dev/'))
-                  serviceAccount:
-                    description: ServiceAccount re-exposes the read-only ServiceAccount
-                      token.
-                    type: boolean
                 type: object
               hangTimeoutSecs:
                 description: HangTimeoutSecs specifies silent-PTY seconds before kill+restart

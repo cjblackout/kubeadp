@@ -684,7 +684,6 @@ func specToResponse(spec kubeadpv1alpha1.AgentSessionSpec) *types.AgentSessionSp
 		resp.InstructionsKey = spec.Instructions.Key
 	}
 	if g := spec.Grants; g != nil {
-		resp.GrantsServiceAccount = g.ServiceAccount
 		resp.GrantsROPaths = g.ROPaths
 		resp.GrantsRWPaths = g.RWPaths
 		resp.GrantsEnv = g.Env

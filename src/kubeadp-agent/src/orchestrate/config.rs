@@ -209,10 +209,6 @@ pub fn validate_supervisor_duration(field_name: &str, val: f64) -> Result<(), St
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SessionGrants {
-    /// Grants read-only access to the pod's Kubernetes ServiceAccount token directory.
-    #[serde(default)]
-    pub serviceaccount: bool,
-
     /// Absolute paths granted read-only.
     #[serde(default)]
     pub ro_paths: Vec<PathBuf>,
@@ -1402,7 +1398,6 @@ mod sandbox_flag_tests {
             "workdir": "/w",
             "session_id": "s",
             "grants": {
-                "serviceaccount": true,
                 "ro_paths": ["/opt/tools", "/opt/ssh-home-cloud"],
                 "rw_paths": ["/workspace", "/home/agent"],
                 "env": ["GH_TOKEN", "EXAMPLE_*", "PATH"]
@@ -1411,7 +1406,6 @@ mod sandbox_flag_tests {
         let s: SessionConfig = serde_json::from_str(valid_json).expect("valid grants must parse");
         assert!(s.validate_durations().is_ok());
         let g = s.grants.unwrap();
-        assert!(g.serviceaccount);
         assert_eq!(g.ro_paths.len(), 2);
         assert_eq!(g.rw_paths.len(), 2);
         assert_eq!(g.env.len(), 3);
@@ -1427,6 +1421,17 @@ mod sandbox_flag_tests {
             }
         }"#;
         assert!(serde_json::from_str::<SessionConfig>(unknown_key).is_err());
+
+        // Removed `serviceaccount` key is rejected (deny_unknown_fields)
+        let removed_sa = r#"{
+            "name": "sess",
+            "workdir": "/w",
+            "session_id": "s",
+            "grants": {
+                "serviceaccount": true
+            }
+        }"#;
+        assert!(serde_json::from_str::<SessionConfig>(removed_sa).is_err());
 
         // Invalid grants are DROPPED with a warning; the session config stays valid
         // (the session still starts) and the valid entries are kept.
