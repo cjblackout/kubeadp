@@ -97,7 +97,7 @@ describe('AgentTemplateForm (edit mode)', () => {
       target: { value: 'ca-bundle' },
     });
     // Inline config
-    fireEvent.change(screen.getByLabelText('Inline Config'), { target: { value: '{"a": 1}' } });
+    fireEvent.change(screen.getByLabelText('Inline Config (JSON)'), { target: { value: '{"a": 1}' } });
     // Extra port
     fireEvent.click(screen.getByRole('button', { name: '+ Add Port' }));
     fireEvent.change(container.querySelector<HTMLInputElement>('#extraport-name')!, {
@@ -137,7 +137,7 @@ describe('AgentTemplateForm (edit mode)', () => {
     );
     fireEvent.click(await screen.findByRole('button', { name: 'Expand All' }));
     openAdvanced();
-    fireEvent.change(screen.getByLabelText('Inline Config'), { target: { value: '{' } });
+    fireEvent.change(screen.getByLabelText('Inline Config (JSON)'), { target: { value: '{' } });
 
     // The form survives the re-render.
     expect(screen.getByText('Edit base')).toBeInTheDocument();
