@@ -209,7 +209,7 @@ _check_share_secret_gone() {
 # Verify AgentSession share link lifecycle, annotations, read-only enforcement,
 # expiry, IP restriction, paused session, isolation (A != B), and cleanup.
 case_agents_05_share_link_lifecycle() {
-  apply_yaml <<EOF
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: AgentSession
 metadata:
