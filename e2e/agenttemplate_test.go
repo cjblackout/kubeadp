@@ -79,7 +79,6 @@ var _ = Describe("AgentTemplate E2E Tests", Label(LabelAgentTemplate), func() {
 				Spec: kubeadpv1alpha1.AgentTemplateSpec{
 					KubeadpImage: kubeadpImage,
 					WorkspaceDir: "/workspace",
-					Command:      []string{"sh", "-c", "echo 'TEMPLATE_INHERITED' && cat ${WORKSPACE_DIR}/job.md && echo '=== Job Completed ==='"},
 					Contexts: []kubeadpv1alpha1.ContextItem{
 						{
 							Name: "template-context",
@@ -169,7 +168,6 @@ var _ = Describe("AgentTemplate E2E Tests", Label(LabelAgentTemplate), func() {
 				Spec: kubeadpv1alpha1.AgentTemplateSpec{
 					KubeadpImage: kubeadpImage,
 					WorkspaceDir: "/workspace",
-					Command:      []string{"sh", "-c", "echo 'FROM_TEMPLATE' && echo '=== Job Completed ==='"},
 				},
 			}
 			Expect(k8sClient.Create(ctx, tmpl)).Should(Succeed())
@@ -184,7 +182,6 @@ var _ = Describe("AgentTemplate E2E Tests", Label(LabelAgentTemplate), func() {
 					TemplateRef:  &kubeadpv1alpha1.AgentTemplateReference{Name: tmplName},
 					KubeadpImage: kubeadpImage,
 					WorkspaceDir: "/workspace",
-					Command:      []string{"sh", "-c", "echo 'FROM_AGENT' && cat ${WORKSPACE_DIR}/job.md && echo '=== Job Completed ==='"},
 				},
 			}
 			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
@@ -249,7 +246,6 @@ var _ = Describe("AgentTemplate E2E Tests", Label(LabelAgentTemplate), func() {
 				Spec: kubeadpv1alpha1.AgentTemplateSpec{
 					KubeadpImage: kubeadpImage,
 					WorkspaceDir: "/workspace",
-					Command:      []string{"sh", "-c", "echo '=== Job Completed ==='"},
 				},
 			}
 			Expect(k8sClient.Create(ctx, tmpl)).Should(Succeed())

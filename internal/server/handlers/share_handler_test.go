@@ -22,7 +22,7 @@ import (
 	"github.com/cjblackout/kubeadp/internal/controller"
 )
 
-func shareTestScheme() *runtime.Scheme {
+func newTestScheme() *runtime.Scheme {
 	s := runtime.NewScheme()
 	_ = corev1.AddToScheme(s)
 	_ = kubeadpv1alpha1.AddToScheme(s)
@@ -69,7 +69,7 @@ func TestResolveShareToken(t *testing.T) {
 	past := metav1.NewTime(time.Now().Add(-time.Hour))
 	future := metav1.NewTime(time.Now().Add(time.Hour))
 	roFalse := false
-	scheme := shareTestScheme()
+	scheme := newTestScheme()
 
 	tests := []struct {
 		name         string
@@ -262,7 +262,7 @@ func TestShareTerminalBridgeEnforcesReadOnlyAndIsolation(t *testing.T) {
 		}))
 		defer daemon.Close()
 
-		scheme := shareTestScheme()
+		scheme := newTestScheme()
 		orch := newReadyOrchestrator("orch-1", "default", daemon.URL)
 		sessionA := &kubeadpv1alpha1.AgentSession{
 			ObjectMeta: metav1.ObjectMeta{Name: "session-a", Namespace: "default"},
@@ -363,7 +363,7 @@ func TestShareTerminalBridgeEnforcesReadOnlyAndIsolation(t *testing.T) {
 
 func TestShareRevalidateClosesWhenSwitchedToReadOnly(t *testing.T) {
 	roTrue := true
-	scheme := shareTestScheme()
+	scheme := newTestScheme()
 	orch := newReadyOrchestrator("orch-1", "default", "http://127.0.0.1:8002")
 	session := &kubeadpv1alpha1.AgentSession{
 		ObjectMeta: metav1.ObjectMeta{Name: "sess-rw", Namespace: "default"},
@@ -392,7 +392,7 @@ func TestShareRevalidateClosesWhenSwitchedToReadOnly(t *testing.T) {
 }
 
 func TestShareRevalidateClosesWhenIPRemoved(t *testing.T) {
-	scheme := shareTestScheme()
+	scheme := newTestScheme()
 	orch := newReadyOrchestrator("orch-1", "default", "http://127.0.0.1:8002")
 	session := &kubeadpv1alpha1.AgentSession{
 		ObjectMeta: metav1.ObjectMeta{Name: "sess-ip", Namespace: "default"},
@@ -421,7 +421,7 @@ func TestShareRevalidateClosesWhenIPRemoved(t *testing.T) {
 }
 
 func TestShareTerminalReturns503WhenAgentTokenSecretMissing(t *testing.T) {
-	scheme := shareTestScheme()
+	scheme := newTestScheme()
 	orch := newReadyOrchestrator("orch-1", "default", "http://127.0.0.1:8002")
 	session := &kubeadpv1alpha1.AgentSession{
 		ObjectMeta: metav1.ObjectMeta{Name: "sess-no-tok", Namespace: "default"},

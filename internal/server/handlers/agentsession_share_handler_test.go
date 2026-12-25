@@ -29,7 +29,7 @@ func TestUpdateShareKeepsExpiry(t *testing.T) {
 			Share:    &kubeadpv1alpha1.ShareConfig{Enabled: true, ExpiresAt: &expiry},
 		},
 	}
-	c := fake.NewClientBuilder().WithScheme(shareTestScheme()).WithObjects(session).Build()
+	c := fake.NewClientBuilder().WithScheme(newTestScheme()).WithObjects(session).Build()
 	h := NewAgentSessionHandler(c, k8sfake.NewSimpleClientset(), "cluster.local")
 	r := chi.NewRouter()
 	r.Post("/namespaces/{namespace}/agentsessions/{name}/share", h.UpdateShare)

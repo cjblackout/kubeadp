@@ -28,7 +28,6 @@ var _ = Describe("CronJob E2E Tests", Label(LabelCronJob), func() {
 			Spec: kubeadpv1alpha1.AgentSpec{
 				KubeadpImage: kubeadpImage,
 				WorkspaceDir: "/workspace",
-				Command:      []string{"sh", "-c", "echo '=== Job Content ===' && find ${WORKSPACE_DIR} -type f -print0 2>/dev/null | sort -z | xargs -0 -I {} sh -c 'echo \"--- File: {} ---\" && cat \"{}\" && echo' && echo '=== Job Completed ==='"},
 			},
 		}
 		Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
