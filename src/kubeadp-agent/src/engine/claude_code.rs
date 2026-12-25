@@ -1792,6 +1792,7 @@ impl Engine for ClaudeCodeEngine {
         &self,
         home: &std::path::Path,
         workdir: &std::path::Path,
+        _accept_terms: bool,
         _terms: Option<&crate::engine::setup::EngineTerms>,
     ) -> Result<crate::engine::setup::EngineSetupOutcome, String> {
         let cfg_path = home.join(".claude.json");
@@ -1841,20 +1842,6 @@ impl Engine for ClaudeCodeEngine {
 
     fn supports_legacy_memory_file(&self) -> bool {
         true
-    }
-
-    fn frame_pty_message(&self, payload: &[u8]) -> Vec<u8> {
-        let mut frame = Vec::with_capacity(
-            crate::server::sessions::PASTE_START.len()
-                + payload.len()
-                + crate::server::sessions::PASTE_END.len()
-                + 1,
-        );
-        frame.extend_from_slice(crate::server::sessions::PASTE_START);
-        frame.extend_from_slice(payload);
-        frame.extend_from_slice(crate::server::sessions::PASTE_END);
-        frame.push(b'\r');
-        frame
     }
 
     fn materialize_instructions(
@@ -2675,12 +2662,16 @@ impl ClaudeRemoteControlObserver {
                     self.state = STATE_ON.to_string();
                     self.ever_connected = true;
                     self.message = None;
-                    if let Some(n) = v
-                        .get("name")
-                        .and_then(|s| s.as_str())
-                        .map(|s| s.to_string())
-                    {
-                        self.name = Some(n);
+                    // A name the program made up itself does not replace the
+                    // configured one.
+                    let made_up = matches!(
+                        v.get("nameSource").and_then(|s| s.as_str()),
+                        Some("derived" | "auto")
+                    );
+                    if let Some(n) = v.get("name").and_then(|s| s.as_str()) {
+                        if !made_up || self.name.is_none() {
+                            self.name = Some(n.to_string());
+                        }
                     }
                 } else {
                     self.set_no_bridge_state();
@@ -2830,6 +2821,7 @@ mod tests {
             access: false,
             remote_control: None,
             remote_name: None,
+            accept_terms: None,
             base_backoff_secs: 1.0,
             max_backoff_secs: 10.0,
             healthy_run_secs: 30.0,
@@ -3115,14 +3107,17 @@ mod tests {
         std::env::set_var("HOME", cfg);
         let mut session = test_session();
         session.session_id = "conv-o".to_string();
+        session.remote_name = Some("team-session".to_string());
         let mut obs = ClaudeRemoteControlObserver::new(&session);
         std::fs::write(
             sessions.join("12.json"),
-            r#"{"pid":12,"sessionId":"conv-o","status":"idle","bridgeSessionId":"bridge-o"}"#,
+            r#"{"pid":12,"sessionId":"conv-o","status":"idle","name":"conv-o-f4","nameSource":"derived","bridgeSessionId":"bridge-o"}"#,
         )
         .unwrap();
         obs.refresh();
         assert_eq!(obs.state, crate::orchestrate::remote_control::STATE_ON);
+        // The name the program made up does not replace the configured one.
+        assert_eq!(obs.name.as_deref(), Some("team-session"));
         std::fs::write(
             sessions.join("12.json"),
             r#"{"pid":12,"sessionId":"conv-o","status":"idle"}"#,
@@ -4024,6 +4019,7 @@ exit 0
             // own remote-control option by default).
             remote_control: Some(false),
             remote_name: None,
+            accept_terms: None,
             base_backoff_secs: 2.0,
             max_backoff_secs: 60.0,
             healthy_run_secs: 30.0,
@@ -4117,6 +4113,7 @@ exit 0
             access: false,
             remote_control,
             remote_name,
+            accept_terms: None,
             base_backoff_secs: 2.0,
             max_backoff_secs: 60.0,
             healthy_run_secs: 30.0,

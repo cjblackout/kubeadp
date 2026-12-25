@@ -1218,6 +1218,11 @@ struct MessageRequest {
     text: String,
 }
 
+/// A user message as terminal input: a bracketed paste and one Enter.
+pub fn paste_frame(payload: &[u8]) -> Vec<u8> {
+    [PASTE_START, payload, PASTE_END, b"\r"].concat()
+}
+
 /// Strips control bytes and escape sequences from a message, keeping `\n` and
 /// `\r` (both are delivered as paste content, never submitted early). An
 /// embedded `ESC[201~` is removed wholesale so input cannot close the paste
@@ -1460,10 +1465,7 @@ pub fn deliver_message(
     // The engine this session runs on (E5 cross-use): read from the resolved
     // session state (the supervisor seeded it there when it spawned the
     // thread), falling back to the Agent's engine (core config
-    // `default_session_engine`, always passed by the operator). It selects
-    // the PTY payload format: claude gets the bracketed paste (so newlines
-    // never submit early), antigravity gets a single stream-json user NDJSON line
-    // (antigravity's live stdin contract, see `core::a2a_live::frame_user_line`).
+    // `default_session_engine`, always passed by the operator).
     let engine = {
         let st = state
             .supervisor_state
@@ -1547,17 +1549,7 @@ pub fn deliver_message(
                     }
                 }
             } else {
-                let frame = if let Ok(eng) = &resolved {
-                    eng.frame_pty_message(&payload)
-                } else {
-                    let mut f =
-                        Vec::with_capacity(PASTE_START.len() + payload.len() + PASTE_END.len() + 1);
-                    f.extend_from_slice(PASTE_START);
-                    f.extend_from_slice(&payload);
-                    f.extend_from_slice(PASTE_END);
-                    f.push(b'\r');
-                    f
-                };
+                let frame = paste_frame(&payload);
                 let res = slot.write_all(&frame, deadline);
                 if res.is_err() && frame.starts_with(PASTE_START) {
                     // Best-effort close the bracketed paste if a partial write
@@ -1727,17 +1719,7 @@ pub fn deliver_synthetic_message(
                 // The PTY fallback sanitizes (terminal escape handling): the
                 // historical user-message behaviour, unchanged.
                 let payload = sanitize_message_text(text);
-                let frame = if let Ok(eng) = &resolved {
-                    eng.frame_pty_message(&payload)
-                } else {
-                    let mut f =
-                        Vec::with_capacity(PASTE_START.len() + payload.len() + PASTE_END.len() + 1);
-                    f.extend_from_slice(PASTE_START);
-                    f.extend_from_slice(&payload);
-                    f.extend_from_slice(PASTE_END);
-                    f.push(b'\r');
-                    f
-                };
+                let frame = paste_frame(&payload);
                 let res = slot.write_all(&frame, deadline);
                 if res.is_err() && frame.starts_with(PASTE_START) {
                     let close_deadline = Instant::now() + Duration::from_millis(50);
@@ -1859,6 +1841,7 @@ mod tests {
                 access: false,
                 remote_control: None,
                 remote_name: None,
+                accept_terms: None,
                 base_backoff_secs: 1.0,
                 max_backoff_secs: 10.0,
                 healthy_run_secs: 30.0,
@@ -2711,11 +2694,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_inject_antigravity_session_is_ndjson_user_line_not_paste() {
-        // E5 cross-use: an antigravity session's `/message` writes one
-        // stream-json user NDJSON line (antigravity's live stdin contract) instead of
-        // the claude bracketed paste. The outcome/staleness/rate contract is
-        // otherwise identical (no engine-dependent status, never a 501).
+    async fn test_inject_antigravity_session_is_a_bracketed_paste() {
+        // The interactive program shows its input as typed: it gets the text
+        // itself, never the stream-json line of a job.
         let st = seeded_registry_state();
         {
             let mut st = st
@@ -2730,8 +2711,8 @@ mod tests {
         let app = router(st.clone());
 
         let text = "hello there\nsecond line";
-        let expected_line = crate::core::a2a_live::frame_user_line(text);
-        let wait_len = expected_line.len() + 1; // + the trailing Enter
+        let expected = [PASTE_START, text.as_bytes(), PASTE_END, b"\r"].concat();
+        let wait_len = expected.len();
 
         let res = app
             .oneshot(message_request(
@@ -2745,11 +2726,7 @@ mod tests {
         assert_eq!(value["bytes"].as_u64().unwrap(), text.len() as u64);
 
         let received = read_slave_available(pty.slave, wait_len, Duration::from_secs(2));
-        assert_eq!(
-            received,
-            [expected_line.as_bytes(), b"\r"].concat(),
-            "antigravity session must see one framed NDJSON user line + one final Enter"
-        );
+        assert_eq!(received, expected);
     }
 
     #[tokio::test]
@@ -2969,14 +2946,14 @@ mod tests {
                 .or_insert_with(|| SessionState::new("sess-a".to_string()));
             sess.status = SessionStatus::Failed;
             sess.last_exit_reason = Some(
-                "EngineSetupRequired: Set spec.engineTerms.accepted to true on the Agent."
+                "EngineSetupRequired: Set spec.acceptTerms to true on the AgentSession."
                     .to_string(),
             );
         }
 
         let out = deliver_message(&st, "sess-a", REST_SENDER, "hi", false);
         assert!(
-            matches!(out, DeliverOutcome::EngineSetupRequired(ref r) if r.contains("engineTerms.accepted")),
+            matches!(out, DeliverOutcome::EngineSetupRequired(ref r) if r.contains("acceptTerms")),
             "expected EngineSetupRequired refusal, got {out:?}"
         );
     }

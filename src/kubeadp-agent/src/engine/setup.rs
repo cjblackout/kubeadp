@@ -227,8 +227,7 @@ fn ensure_antigravity_trusted_workspace(
 ///
 /// Technical settings (`trustedWorkspaces`) are always ensured without
 /// overwriting existing user keys. Legal onboarding (`cache/onboarding.json`)
-/// is never written unless `terms.accepted` is `true` or it is already complete
-/// in the home directory.
+/// is written only with `accept_terms`; without it the engine does not start.
 ///
 /// Data sharing is the settings key `enableTelemetry`, which the program takes
 /// as `true` when it is missing: a declaration sets it, without one a missing
@@ -236,6 +235,7 @@ fn ensure_antigravity_trusted_workspace(
 pub fn prepare_antigravity_home(
     home: &Path,
     workdir: &Path,
+    accept_terms: bool,
     terms: Option<&EngineTerms>,
 ) -> Result<EngineSetupOutcome, String> {
     let cli_dir = home.join(".gemini").join("antigravity-cli");
@@ -253,23 +253,21 @@ pub fn prepare_antigravity_home(
         merge_missing_json_keys(&settings_path, &sharing)?;
     }
 
+    if !accept_terms {
+        return Ok(EngineSetupOutcome::Required(
+            "Set spec.acceptTerms to true on the AgentSession: Antigravity starts only with accepted terms.".to_string(),
+        ));
+    }
+
     let onboarding_path = cli_dir.join("cache").join("onboarding.json");
-    if antigravity_onboarding_complete(&onboarding_path) {
-        return Ok(EngineSetupOutcome::Ready);
+    if !antigravity_onboarding_complete(&onboarding_path) {
+        let mut accepted = Map::new();
+        accepted.insert("onboardingComplete".to_string(), json!(true));
+        accepted.insert("consumerOnboardingComplete".to_string(), json!(true));
+        accepted.insert("enterpriseOnboardingComplete".to_string(), json!(true));
+        set_json_keys(&onboarding_path, &accepted)?;
     }
-
-    if terms.is_some_and(|t| t.accepted) {
-        let mut declared = Map::new();
-        declared.insert("onboardingComplete".to_string(), json!(true));
-        declared.insert("consumerOnboardingComplete".to_string(), json!(true));
-        declared.insert("enterpriseOnboardingComplete".to_string(), json!(true));
-        set_json_keys(&onboarding_path, &declared)?;
-        return Ok(EngineSetupOutcome::Ready);
-    }
-
-    Ok(EngineSetupOutcome::Required(
-        "Set spec.engineTerms.accepted to true on the Agent or AgentTemplate to allow Antigravity to start without an interactive terms prompt.".to_string(),
-    ))
+    Ok(EngineSetupOutcome::Ready)
 }
 
 /// Prepares a Claude Code home through the existing idempotent config writer.
@@ -470,17 +468,17 @@ mod tests {
     }
 
     #[test]
-    fn antigravity_requires_declared_terms_when_fresh() {
+    fn antigravity_requires_accepted_terms() {
         let tmp = tempfile::tempdir().unwrap();
         let work = tmp.path().join("work");
         fs::create_dir_all(&work).unwrap();
 
-        let outcome = prepare_antigravity_home(tmp.path(), &work, None).unwrap();
+        let outcome = prepare_antigravity_home(tmp.path(), &work, false, None).unwrap();
         match outcome {
             EngineSetupOutcome::Required(msg) => {
-                assert!(msg.contains("engineTerms.accepted"));
+                assert!(msg.contains("spec.acceptTerms"));
             }
-            EngineSetupOutcome::Ready => panic!("expected Required for fresh home without terms"),
+            EngineSetupOutcome::Ready => panic!("expected Required without accepted terms"),
         }
 
         // onboarding.json must NOT have been created.
@@ -504,11 +502,7 @@ mod tests {
     fn antigravity_prepares_onboarding_when_terms_accepted() {
         let tmp = tempfile::tempdir().unwrap();
         let work = tmp.path().join("work");
-        let terms = EngineTerms {
-            accepted: true,
-            data_sharing: false,
-        };
-        let outcome = prepare_antigravity_home(tmp.path(), &work, Some(&terms)).unwrap();
+        let outcome = prepare_antigravity_home(tmp.path(), &work, true, None).unwrap();
         assert_eq!(outcome, EngineSetupOutcome::Ready);
 
         let onboarding: Value = serde_json::from_str(
@@ -539,12 +533,8 @@ mod tests {
         )
         .unwrap();
 
-        let terms = EngineTerms {
-            accepted: true,
-            data_sharing: false,
-        };
         assert_eq!(
-            prepare_antigravity_home(tmp.path(), Path::new(""), Some(&terms)).unwrap(),
+            prepare_antigravity_home(tmp.path(), Path::new(""), true, None).unwrap(),
             EngineSetupOutcome::Ready
         );
         let parsed: Value =
@@ -556,7 +546,7 @@ mod tests {
     }
 
     #[test]
-    fn antigravity_already_completed_home_needs_no_declaration() {
+    fn antigravity_completed_home_still_needs_the_accepted_terms() {
         let tmp = tempfile::tempdir().unwrap();
         let cache_dir = tmp.path().join(".gemini/antigravity-cli/cache");
         fs::create_dir_all(&cache_dir).unwrap();
@@ -565,8 +555,10 @@ mod tests {
             r#"{"onboardingComplete":true}"#,
         )
         .unwrap();
-        let outcome = prepare_antigravity_home(tmp.path(), tmp.path(), None).unwrap();
-        assert_eq!(outcome, EngineSetupOutcome::Ready);
+        let prepare =
+            |accept| prepare_antigravity_home(tmp.path(), tmp.path(), accept, None).unwrap();
+        assert!(matches!(prepare(false), EngineSetupOutcome::Required(_)));
+        assert_eq!(prepare(true), EngineSetupOutcome::Ready);
     }
 
     #[test]
@@ -662,14 +654,9 @@ mod tests {
             serde_json::from_str::<Value>(&raw).unwrap()["enableTelemetry"].clone()
         };
         let prepare = |terms: Option<EngineTerms>| {
-            prepare_antigravity_home(home.path(), Path::new(""), terms.as_ref()).unwrap()
+            prepare_antigravity_home(home.path(), Path::new(""), true, terms.as_ref()).unwrap()
         };
-        let declared = |data_sharing| {
-            Some(EngineTerms {
-                accepted: true,
-                data_sharing,
-            })
-        };
+        let declared = |data_sharing| Some(EngineTerms { data_sharing });
 
         prepare(None);
         assert_eq!(sharing(), json!(false));

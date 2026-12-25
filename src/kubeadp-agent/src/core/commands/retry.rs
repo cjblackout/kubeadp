@@ -1327,7 +1327,6 @@ mod tests {
             repos_root: temp.path().join("ws").join(".agent-repos"),
             workspace_root: temp.path().join("ws"),
             antigravity_path: temp.path().join("fake-antigravity"),
-            engine_terms: crate::core::config::EngineTerms::accepted_for_test(),
             max_parallel: 4,
             ..Default::default()
         };
@@ -1728,7 +1727,6 @@ mod tests {
             repos_root: temp.path().join("ws").join(".agent-repos"),
             workspace_root: temp.path().join("ws"),
             antigravity_path: temp.path().join("fake-antigravity"),
-            engine_terms: crate::core::config::EngineTerms::accepted_for_test(),
             claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
@@ -1768,7 +1766,6 @@ mod tests {
             repos_root: temp.path().join("ws").join(".agent-repos"),
             workspace_root: temp.path().join("ws"),
             antigravity_path: temp.path().join("fake-antigravity"),
-            engine_terms: crate::core::config::EngineTerms::accepted_for_test(),
             max_parallel: 4,
             ..Default::default()
         };
@@ -1885,7 +1882,6 @@ mod tests {
             repos_root: temp.path().join("ws").join(".agent-repos"),
             workspace_root: temp.path().join("ws"),
             antigravity_path: temp.path().join("fake-antigravity"),
-            engine_terms: crate::core::config::EngineTerms::accepted_for_test(),
             claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             antigravity_home: Some(home.clone()),
@@ -2207,7 +2203,6 @@ mod tests {
             repos_root: temp.path().join("ws").join(".agent-repos"),
             workspace_root: temp.path().join("ws"),
             antigravity_path: temp.path().join("fake-antigravity"),
-            engine_terms: crate::core::config::EngineTerms::accepted_for_test(),
             claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
@@ -2310,7 +2305,6 @@ mod tests {
             repos_root: temp.path().join("ws").join(".agent-repos"),
             workspace_root: temp.path().join("ws"),
             antigravity_path: temp.path().join("fake-antigravity"),
-            engine_terms: crate::core::config::EngineTerms::accepted_for_test(),
             claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
@@ -2384,7 +2378,6 @@ mod tests {
             repos_root: temp.path().join("ws").join(".agent-repos"),
             workspace_root: temp.path().join("ws"),
             antigravity_path: temp.path().join("fake-antigravity"),
-            engine_terms: crate::core::config::EngineTerms::accepted_for_test(),
             claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             hindsight_auto_recall: true,
@@ -2452,7 +2445,6 @@ mod tests {
             repos_root: temp.path().join("ws").join(".agent-repos"),
             workspace_root: temp.path().join("ws"),
             antigravity_path: temp.path().join("fake-antigravity"),
-            engine_terms: crate::core::config::EngineTerms::accepted_for_test(),
             claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             hindsight_enabled: true,
@@ -2592,7 +2584,6 @@ mod tests {
             repos_root: temp.path().join("ws").join(".agent-repos"),
             workspace_root: temp.path().join("ws"),
             antigravity_path: temp.path().join("fake-antigravity"),
-            engine_terms: crate::core::config::EngineTerms::accepted_for_test(),
             claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             hindsight_auto_recall: true,

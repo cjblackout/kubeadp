@@ -409,8 +409,7 @@ fn var_for_section_key(section: &str, key: &str) -> Option<String> {
         ("compaction", "instructions") => Some("KUBEADP_COMPACTION_INSTRUCTIONS".to_string()),
         ("compaction", "before_retry") => Some("KUBEADP_COMPACTION_BEFORE_RETRY".to_string()),
 
-        // --- [engine_terms]: administrator engine terms declaration (both roles) ---
-        ("engine_terms", "accepted") => Some("KUBEADP_ENGINE_TERMS_ACCEPTED".to_string()),
+        // --- [engine_terms]: data-sharing choice (both roles) ---
         ("engine_terms", "data_sharing") => Some("KUBEADP_ENGINE_TERMS_DATA_SHARING".to_string()),
 
         _ => None,
@@ -576,7 +575,7 @@ fn section_keys(section: &str) -> Vec<&'static str> {
             "instructions",
             "before_retry",
         ],
-        "engine_terms" => vec!["accepted", "data_sharing"],
+        "engine_terms" => vec!["data_sharing"],
         _ => Vec::new(),
     }
 }

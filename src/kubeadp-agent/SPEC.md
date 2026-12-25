@@ -392,7 +392,7 @@ processes run at nice 10, so a busy job does not starve the worker.
   `configured_program(config) -> PathBuf`, `conversation_id(job) -> Option<ContextId>`,
   `prepare_session(...)`, `readiness(...)`, `session_file(...)`, `has_session_transcript()`,
   `supports_legacy_memory_file()`, `deliver_session_message(...)`, `after_session_spawn(...)`,
-  `engine_ready(...)`, `frame_pty_message(...)`, and `materialize_instructions(...)`.
+  `engine_ready(...)`, and `materialize_instructions(...)`.
   Engines build their exact argv, env, stdin mode and PTY requirements into `LaunchPlan`.
   `ResumeMode` distinguishes fresh starts (`Start`) from resumes (`Resume`).
   No launcher or command outside the engine may branch on an engine name, and no
@@ -422,8 +422,8 @@ processes run at nice 10, so a busy job does not starve the worker.
   identical argv to a non-live job (`--print "" --input-format stream-json`);
   the pipe is the antigravity `idle_turn` transport of §7.14 (the prompt is its first
   line), and antigravity reads it only between turns.
-- **Session mode** runs the same live stream-json transport inside the
-  supervisor PTY (§4.1), reading turns as NDJSON lines.
+- **Session mode** runs the interactive program inside the supervisor PTY
+  (§4.1); a message is typed as a bracketed paste and one Enter.
 - Message injection uses the native antigravity plugin hooks of §7.14.
 
 ### 3.3 claude engine (`"claude-code"`)

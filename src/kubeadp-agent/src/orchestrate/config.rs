@@ -499,6 +499,11 @@ pub struct SessionConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_name: Option<String>,
 
+    /// Whether the session accepts the terms of its engine. `None` (absent)
+    /// means yes; `false` keeps an engine with a terms screen from starting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accept_terms: Option<bool>,
+
     #[serde(default = "default_base_backoff")]
     pub base_backoff_secs: f64,
 
@@ -634,7 +639,7 @@ pub struct SupervisorConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_sandbox: Option<bool>,
 
-    /// Administrator-declared engine terms forwarded in `config.json`.
+    /// Data-sharing choice forwarded in `config.json`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub engine_terms: Option<crate::core::config::EngineTerms>,
 
@@ -1154,6 +1159,7 @@ session_id = "id-b"
             access: false,
             remote_control: None,
             remote_name: None,
+            accept_terms: None,
             base_backoff_secs: 2.0,
             max_backoff_secs: 60.0,
             healthy_run_secs: 30.0,
@@ -1217,6 +1223,7 @@ session_id = "id-b"
             access: false,
             remote_control: None,
             remote_name: None,
+            accept_terms: None,
             base_backoff_secs: 2.0,
             max_backoff_secs: 60.0,
             healthy_run_secs: 30.0,

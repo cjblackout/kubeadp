@@ -1223,9 +1223,10 @@ impl Engine for EmulatingEngine {
         &self,
         home: &std::path::Path,
         workdir: &std::path::Path,
+        accept_terms: bool,
         terms: Option<&crate::engine::setup::EngineTerms>,
     ) -> Result<crate::engine::setup::EngineSetupOutcome, String> {
-        self.inner.prepare_home(home, workdir, terms)
+        self.inner.prepare_home(home, workdir, accept_terms, terms)
     }
 
     fn prepare_session(
@@ -1262,10 +1263,6 @@ impl Engine for EmulatingEngine {
 
     fn supports_legacy_memory_file(&self) -> bool {
         self.inner.supports_legacy_memory_file()
-    }
-
-    fn frame_pty_message(&self, payload: &[u8]) -> Vec<u8> {
-        self.inner.frame_pty_message(payload)
     }
 
     fn deliver_session_message(
@@ -2366,7 +2363,6 @@ mod tests {
                 repos_root: ws.join(".agent-repos"),
                 max_parallel: 1,
                 antigravity_path: fake_bin.clone(),
-                engine_terms: crate::core::config::EngineTerms::accepted_for_test(),
                 claude_code_path: fake_bin.clone(),
                 opencode_path: fake_bin.clone(),
                 ..Default::default()

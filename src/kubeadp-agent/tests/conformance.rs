@@ -2077,10 +2077,6 @@ async fn engine_native_endpoints_run_only_the_target_engine_binary() {
             // engine from `default_engine`; pin it to the engine under test so
             // they dispatch to THAT engine's binary, never antigravity's.
             default_engine: Some(engine_name.to_string()),
-            engine_terms: Some(kubeadp_agent::core::config::EngineTerms {
-                accepted: true,
-                data_sharing: false,
-            }),
             ..Default::default()
         });
         testhook::set_sandbox_passthrough(true);

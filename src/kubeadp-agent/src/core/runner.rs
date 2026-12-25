@@ -1275,6 +1275,7 @@ pub fn run_internal_runner(
     match engine.prepare_home(
         &config.home,
         std::path::Path::new(""),
+        true,
         config.engine_terms.as_ref(),
     ) {
         Ok(crate::engine::setup::EngineSetupOutcome::Ready) => {
@@ -2179,7 +2180,6 @@ mod tests {
     fn test_build_command_bare_antigravity_args() {
         let config = Config {
             antigravity_path: PathBuf::from("/usr/local/bin/antigravity"),
-            engine_terms: crate::core::config::EngineTerms::accepted_for_test(),
             claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
@@ -2240,7 +2240,6 @@ mod tests {
         // other element identical to the non-live invocation.
         let config = Config {
             antigravity_path: PathBuf::from("/usr/local/bin/antigravity"),
-            engine_terms: crate::core::config::EngineTerms::accepted_for_test(),
             claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
@@ -2286,7 +2285,6 @@ mod tests {
     fn test_build_command_claude_args() {
         let config = Config {
             antigravity_path: PathBuf::from("/usr/local/bin/antigravity"),
-            engine_terms: crate::core::config::EngineTerms::accepted_for_test(),
             claude_code_path: PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
@@ -2353,7 +2351,6 @@ mod tests {
     fn test_claude_args_never_carry_mode_flag() {
         let config = Config {
             antigravity_path: PathBuf::from("/usr/local/bin/antigravity"),
-            engine_terms: crate::core::config::EngineTerms::accepted_for_test(),
             claude_code_path: PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
@@ -2548,7 +2545,6 @@ mod tests {
     fn test_validate_executable_paths_missing_antigravity() {
         let config = Config {
             antigravity_path: PathBuf::from("/nonexistent/antigravity-binary"),
-            engine_terms: crate::core::config::EngineTerms::accepted_for_test(),
             claude_code_path: std::path::PathBuf::from("claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
@@ -2558,7 +2554,6 @@ mod tests {
         // A relative antigravity path is resolved at spawn time and is not validated.
         let rel_config = Config {
             antigravity_path: PathBuf::from("antigravity"),
-            engine_terms: crate::core::config::EngineTerms::accepted_for_test(),
             claude_code_path: std::path::PathBuf::from("claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
@@ -2568,7 +2563,6 @@ mod tests {
         // An absolute path that exists passes validation.
         let ok_config = Config {
             antigravity_path: PathBuf::from("/bin/sh"),
-            engine_terms: crate::core::config::EngineTerms::accepted_for_test(),
             claude_code_path: std::path::PathBuf::from("claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
@@ -2578,7 +2572,6 @@ mod tests {
         // A claude job checks claude_code_path, not antigravity_path.
         let claude_only_config = Config {
             antigravity_path: PathBuf::from("/nonexistent/antigravity-binary"),
-            engine_terms: crate::core::config::EngineTerms::accepted_for_test(),
             claude_code_path: PathBuf::from("/bin/sh"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
@@ -2587,7 +2580,6 @@ mod tests {
         assert!(validate_engine_executable_path(&config, Some("claude-code")).is_ok());
         let bad_claude_config = Config {
             antigravity_path: PathBuf::from("/bin/sh"),
-            engine_terms: crate::core::config::EngineTerms::accepted_for_test(),
             claude_code_path: PathBuf::from("/nonexistent/claude-binary"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
@@ -2620,7 +2612,6 @@ mod tests {
             workspace_root,
             state_root: state_root.clone(),
             antigravity_path: antigravity.clone(),
-            engine_terms: crate::core::config::EngineTerms::accepted_for_test(),
             claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
@@ -2693,7 +2684,6 @@ mod tests {
             workspace_root,
             state_root: state_root.clone(),
             antigravity_path: antigravity,
-            engine_terms: crate::core::config::EngineTerms::accepted_for_test(),
             claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             antigravity_home: Some(home.clone()),
@@ -2792,7 +2782,6 @@ mod tests {
             workspace_root,
             state_root: state_root.clone(),
             antigravity_path: antigravity,
-            engine_terms: crate::core::config::EngineTerms::accepted_for_test(),
             claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             antigravity_home: Some(home.clone()),
@@ -2867,38 +2856,6 @@ mod tests {
     }
 
     #[test]
-    fn a_launch_without_accepted_terms_says_so_at_once() {
-        let tmp = tempdir().unwrap();
-        let program = tmp.path().join("fake-antigravity");
-        fs::write(&program, "#!/bin/sh\nexit 0\n").unwrap();
-        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
-        let config = Config {
-            workspace_root: tmp.path().join("ws"),
-            state_root: tmp.path().join("state"),
-            home: tmp.path().join("home"),
-            sandbox_home: tmp.path().join("home"),
-            antigravity_path: program,
-            engine_terms: None,
-            ..Default::default()
-        };
-        let mut meta = test_meta_overrides();
-        meta.job_id = format!("terms{}", std::process::id());
-        meta.worktree_path = tmp.path().join("wt");
-        fs::create_dir_all(&meta.worktree_path).unwrap();
-
-        let started = std::time::Instant::now();
-        let err = launch_background_job_with_timeout(
-            &config,
-            &mut meta,
-            Duration::from_secs(20),
-            Duration::from_millis(25),
-        )
-        .expect_err("the terms are not accepted");
-        assert!(started.elapsed() < Duration::from_secs(10));
-        assert!(err.to_string().contains("engineTerms.accepted"), "{err}");
-    }
-
-    #[test]
     fn test_launch_background_job_bails_when_antigravity_unspawnable() {
         // Attempts a real spawn; take the process-child test lock.
         let _proc_lock = crate::core::reaper::lock_proc_child_tests();
@@ -2922,7 +2879,6 @@ mod tests {
             workspace_root,
             state_root: state_root.clone(),
             antigravity_path: antigravity.clone(),
-            engine_terms: crate::core::config::EngineTerms::accepted_for_test(),
             claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
@@ -3165,7 +3121,6 @@ mod tests {
             workspace_root,
             state_root: state_root.clone(),
             antigravity_path: PathBuf::from("/bin/sh"),
-            engine_terms: crate::core::config::EngineTerms::accepted_for_test(),
             claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
@@ -3258,7 +3213,6 @@ mod tests {
             workspace_root,
             state_root: state_root.clone(),
             antigravity_path: antigravity.clone(),
-            engine_terms: crate::core::config::EngineTerms::accepted_for_test(),
             claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
@@ -3355,7 +3309,6 @@ mod tests {
             workspace_root,
             state_root: state_root.clone(),
             antigravity_path: antigravity.clone(),
-            engine_terms: crate::core::config::EngineTerms::accepted_for_test(),
             claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
@@ -3513,7 +3466,6 @@ mod tests {
             workspace_root,
             state_root: state_root.clone(),
             antigravity_path: antigravity.clone(),
-            engine_terms: crate::core::config::EngineTerms::accepted_for_test(),
             claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
@@ -3682,7 +3634,6 @@ mod tests {
             workspace_root,
             state_root: state_root.clone(),
             antigravity_path: antigravity,
-            engine_terms: crate::core::config::EngineTerms::accepted_for_test(),
             claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
@@ -3750,7 +3701,6 @@ mod tests {
             workspace_root,
             state_root: state_root.clone(),
             antigravity_path: antigravity,
-            engine_terms: crate::core::config::EngineTerms::accepted_for_test(),
             claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             launch_timeout_secs: 1,
@@ -3877,7 +3827,6 @@ mod tests {
             workspace_root,
             state_root,
             antigravity_path: antigravity,
-            engine_terms: crate::core::config::EngineTerms::accepted_for_test(),
             claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             // Point the policy's writable shared path (the agent's home) at a
@@ -3967,7 +3916,6 @@ mod tests {
             workspace_root,
             state_root,
             antigravity_path: std::path::PathBuf::from("/usr/local/bin/antigravity"),
-            engine_terms: crate::core::config::EngineTerms::accepted_for_test(),
             claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             sandbox_home: tmp.path().join("sbx-home"),
@@ -4191,7 +4139,6 @@ mod tests {
     fn test_exact_launch_plan_antigravity_start_and_resume() {
         let config = Config {
             antigravity_path: PathBuf::from("/usr/local/bin/antigravity"),
-            engine_terms: crate::core::config::EngineTerms::accepted_for_test(),
             claude_code_path: PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
@@ -4270,7 +4217,6 @@ mod tests {
     fn test_exact_launch_plan_claude_start_and_resume() {
         let config = Config {
             antigravity_path: PathBuf::from("/usr/local/bin/antigravity"),
-            engine_terms: crate::core::config::EngineTerms::accepted_for_test(),
             claude_code_path: PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()

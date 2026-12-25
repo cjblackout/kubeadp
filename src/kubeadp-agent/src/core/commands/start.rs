@@ -1584,7 +1584,6 @@ mod tests {
             workspace_root: workspace_root.clone(),
             state_root: temp_dir.path().join("state"),
             antigravity_path: antigravity,
-            engine_terms: crate::core::config::EngineTerms::accepted_for_test(),
             claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
@@ -1646,7 +1645,6 @@ mod tests {
             workspace_root: workspace_root.clone(),
             state_root: temp_dir.path().join("state"),
             antigravity_path: antigravity,
-            engine_terms: crate::core::config::EngineTerms::accepted_for_test(),
             claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             hindsight_enabled: true,
@@ -1717,7 +1715,6 @@ mod tests {
             workspace_root: workspace_root.clone(),
             state_root: temp_dir.path().join("state"),
             antigravity_path: antigravity,
-            engine_terms: crate::core::config::EngineTerms::accepted_for_test(),
             claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             hindsight_enabled: true,
@@ -1844,7 +1841,6 @@ mod tests {
             workspace_root: workspace_root.clone(),
             state_root: temp_dir.path().join("state"),
             antigravity_path: antigravity,
-            engine_terms: crate::core::config::EngineTerms::accepted_for_test(),
             claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
@@ -1990,7 +1986,6 @@ mod tests {
             workspace_root: workspace_root.clone(),
             state_root: temp_dir.path().join("state"),
             antigravity_path: antigravity,
-            engine_terms: crate::core::config::EngineTerms::accepted_for_test(),
             claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
@@ -2040,7 +2035,6 @@ mod tests {
             workspace_root: workspace_root.clone(),
             state_root: temp_dir.path().join("state"),
             antigravity_path: antigravity,
-            engine_terms: crate::core::config::EngineTerms::accepted_for_test(),
             claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
@@ -2115,7 +2109,6 @@ mod tests {
             workspace_root: workspace_root.clone(),
             state_root: temp_dir.path().join("state"),
             antigravity_path: antigravity,
-            engine_terms: crate::core::config::EngineTerms::accepted_for_test(),
             claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             hindsight_url: Some(url),
@@ -2188,7 +2181,6 @@ mod tests {
             workspace_root: workspace_root.clone(),
             state_root: state_root.clone(),
             antigravity_path: antigravity,
-            engine_terms: crate::core::config::EngineTerms::accepted_for_test(),
             claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             hindsight_url: Some(url),
@@ -2365,7 +2357,6 @@ mod tests {
             workspace_root: workspace_root.clone(),
             state_root: temp_dir.path().join("state"),
             antigravity_path: antigravity,
-            engine_terms: crate::core::config::EngineTerms::accepted_for_test(),
             claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             hindsight_enabled: false,
@@ -2617,7 +2608,6 @@ mod tests {
             workspace_root: workspace_root.clone(),
             state_root: state_root.clone(),
             antigravity_path: fake_bin,
-            engine_terms: crate::core::config::EngineTerms::accepted_for_test(),
             ..Default::default()
         };
 
@@ -2855,7 +2845,6 @@ mod tests {
             workspace_root: workspace_root.clone(),
             state_root: state_root.clone(),
             antigravity_path: fake_bin,
-            engine_terms: crate::core::config::EngineTerms::accepted_for_test(),
             ..Default::default()
         };
         crate::core::job::ensure_state_store(&state_root).unwrap();
@@ -2953,7 +2942,6 @@ mod tests {
             workspace_root: workspace_root.clone(),
             state_root: state_root.clone(),
             antigravity_path: fake_bin,
-            engine_terms: crate::core::config::EngineTerms::accepted_for_test(),
             ..Default::default()
         };
         crate::core::job::ensure_state_store(&state_root).unwrap();
@@ -3030,7 +3018,6 @@ mod tests {
             workspace_root: workspace_root.clone(),
             state_root: state_root.clone(),
             antigravity_path: fake_bin,
-            engine_terms: crate::core::config::EngineTerms::accepted_for_test(),
             ..Default::default()
         };
         crate::core::job::ensure_state_store(&state_root).unwrap();
@@ -3149,7 +3136,6 @@ mod tests {
             workspace_root: workspace_root.clone(),
             state_root: state_root.clone(),
             antigravity_path: antigravity.clone(),
-            engine_terms: crate::core::config::EngineTerms::accepted_for_test(),
             claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             ..Default::default()
@@ -3228,7 +3214,6 @@ mod tests {
             workspace_root: workspace_root.clone(),
             state_root: state_root.clone(),
             antigravity_path: fake_bin,
-            engine_terms: crate::core::config::EngineTerms::accepted_for_test(),
             max_parallel: 1,
             ..Default::default()
         };
@@ -3343,7 +3328,6 @@ mod tests {
             workspace_root: workspace_root.clone(),
             state_root: state_root.clone(),
             antigravity_path: antigravity.clone(),
-            engine_terms: crate::core::config::EngineTerms::accepted_for_test(),
             ..Default::default()
         };
         crate::core::job::ensure_state_store(&state_root).unwrap();

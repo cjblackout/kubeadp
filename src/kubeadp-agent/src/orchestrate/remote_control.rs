@@ -101,7 +101,10 @@ fn patterns() -> &'static Patterns {
             r"(?i)open\s+(https://\S+?)\s+on\s+another\s+device\s+to\s+take\s+over",
         )
         .unwrap(),
-        off: Regex::new(r"(?i)^\s*remote\s+control\s+(?:is\s+)?off\.?\s*$").unwrap(),
+        off: Regex::new(
+            r"(?i)^\s*(?:⎿\s*)?remote\s+control\s+(?:is\s+)?off(?:\.?|\.\s+this\s+machine\b.*)\s*$",
+        )
+        .unwrap(),
         unavailable: Regex::new(r"(?i)^\s*remote\s+control\s+(?:is\s+)?unavailable\s*:\s*(.*)$")
             .unwrap(),
     })
@@ -506,6 +509,17 @@ mod tests {
         assert!(d.feed(b"some output\r\n").is_none());
         assert_eq!(d.current().state, "Off");
         assert_eq!(s.name.as_deref(), Some("my-host"));
+    }
+
+    #[test]
+    fn antigravity_off_with_its_explanation() {
+        // As Antigravity CLI 1.6.4 answers `/remote-control off`.
+        let mut d = agy();
+        d.feed(
+            "  ⎿  Remote control off. This machine is no longer reachable from other\r\n     devices.\r\n"
+                .as_bytes(),
+        );
+        assert_eq!(d.current().state, "Off");
     }
 
     #[test]

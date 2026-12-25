@@ -1656,9 +1656,10 @@ impl Engine for AntigravityEngine {
         &self,
         home: &std::path::Path,
         workdir: &std::path::Path,
+        accept_terms: bool,
         terms: Option<&crate::engine::setup::EngineTerms>,
     ) -> Result<crate::engine::setup::EngineSetupOutcome, String> {
-        crate::engine::setup::prepare_antigravity_home(home, workdir, terms)
+        crate::engine::setup::prepare_antigravity_home(home, workdir, accept_terms, terms)
     }
 
     fn readiness(
@@ -1690,14 +1691,6 @@ impl Engine for AntigravityEngine {
 
     fn supports_legacy_memory_file(&self) -> bool {
         false
-    }
-
-    fn frame_pty_message(&self, payload: &[u8]) -> Vec<u8> {
-        let line = crate::core::a2a_live::frame_user_line(&String::from_utf8_lossy(payload));
-        let mut frame = Vec::with_capacity(line.len() + 1);
-        frame.extend_from_slice(line.as_bytes());
-        frame.push(b'\r');
-        frame
     }
 
     fn materialize_instructions(
@@ -2290,7 +2283,6 @@ some non-json noise line
             workspace_root,
             state_root: state_root.clone(),
             antigravity_path: antigravity.clone(),
-            engine_terms: crate::core::config::EngineTerms::accepted_for_test(),
             claude_code_path: std::path::PathBuf::from("/usr/local/bin/claude"),
             opencode_path: std::path::PathBuf::from("opencode"),
             antigravity_home: Some(tmp.path().join("antigravity-home")),
@@ -2481,7 +2473,6 @@ some non-json noise line
         use std::path::Path;
         let config = Arc::new(Config {
             antigravity_path: PathBuf::from("/usr/local/bin/antigravity"),
-            engine_terms: crate::core::config::EngineTerms::accepted_for_test(),
             ..Config::default()
         });
         let engine = AntigravityEngine::new(config);
@@ -2551,7 +2542,6 @@ some non-json noise line
         use std::path::Path;
         let config = Arc::new(Config {
             antigravity_path: PathBuf::from("/usr/local/bin/antigravity"),
-            engine_terms: crate::core::config::EngineTerms::accepted_for_test(),
             ..Config::default()
         });
         let engine = AntigravityEngine::new(config);
@@ -2613,7 +2603,6 @@ some non-json noise line
         use std::path::Path;
         let config = Arc::new(Config {
             antigravity_path: PathBuf::from("/usr/local/bin/antigravity"),
-            engine_terms: crate::core::config::EngineTerms::accepted_for_test(),
             ..Config::default()
         });
         let engine = AntigravityEngine::new(config);
@@ -2668,7 +2657,6 @@ some non-json noise line
         let state_root = temp.path().to_path_buf();
         let config = Arc::new(Config {
             antigravity_path: PathBuf::from("/usr/local/bin/antigravity"),
-            engine_terms: crate::core::config::EngineTerms::accepted_for_test(),
             state_root: state_root.clone(),
             a2a_live_stdin: true,
             ..Config::default()
@@ -2724,7 +2712,6 @@ some non-json noise line
         let state_root = temp.path().to_path_buf();
         let config = Arc::new(Config {
             antigravity_path: PathBuf::from("/usr/local/bin/antigravity"),
-            engine_terms: crate::core::config::EngineTerms::accepted_for_test(),
             state_root: state_root.clone(),
             ..Config::default()
         });
@@ -2797,6 +2784,7 @@ some non-json noise line
             access: false,
             remote_control: None,
             remote_name: None,
+            accept_terms: None,
             base_backoff_secs: 2.0,
             max_backoff_secs: 60.0,
             healthy_run_secs: 30.0,
@@ -3083,6 +3071,7 @@ exit 99
             access: false,
             remote_control: None,
             remote_name: None,
+            accept_terms: None,
             base_backoff_secs: 2.0,
             max_backoff_secs: 60.0,
             healthy_run_secs: 30.0,
@@ -3112,7 +3101,6 @@ exit 99
 
         let cfg = Config {
             antigravity_path: mock_bin.clone(),
-            engine_terms: crate::core::config::EngineTerms::accepted_for_test(),
             ..Default::default()
         };
         let engine = AntigravityEngine::new(Arc::new(cfg));

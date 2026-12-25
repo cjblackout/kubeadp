@@ -1331,7 +1331,12 @@ fn run_session_iteration(
     } else {
         session_home.as_path()
     };
-    match eng.prepare_home(prep_home, &session.workdir, effective_terms) {
+    match eng.prepare_home(
+        prep_home,
+        &session.workdir,
+        session.accept_terms.unwrap_or(true),
+        effective_terms,
+    ) {
         Ok(crate::engine::setup::EngineSetupOutcome::Ready) => {
             crate::engine::setup::record_engine_setup_for(
                 &session.name,
@@ -2387,7 +2392,7 @@ fn run_session_iteration(
                         .and_then(|o| o.switch_command(target_on))
                     {
                         Some(cmd) => {
-                            let frame = eng.frame_pty_message(cmd.as_bytes());
+                            let frame = crate::server::sessions::paste_frame(cmd.as_bytes());
                             let written = pty_input
                                 .lock()
                                 .unwrap_or_else(|e| e.into_inner())
@@ -3370,6 +3375,7 @@ mod tests {
             access: false,
             remote_control: None,
             remote_name: None,
+            accept_terms: None,
             base_backoff_secs: 2.0,
             max_backoff_secs: 60.0,
             healthy_run_secs: 30.0,
@@ -3554,6 +3560,7 @@ mod tests {
             access: false,
             remote_control: None,
             remote_name: None,
+            accept_terms: None,
             base_backoff_secs: 2.0,
             max_backoff_secs: 60.0,
             healthy_run_secs: 30.0,
@@ -3770,6 +3777,7 @@ mod tests {
             access: false,
             remote_control: None,
             remote_name: None,
+            accept_terms: None,
             base_backoff_secs: 0.01,
             max_backoff_secs: 0.05,
             healthy_run_secs: 30.0,
@@ -3887,10 +3895,7 @@ mod tests {
         session.resume_fail_uptime_secs = 0.0;
         session.transcript_path = Some(root.join("transcripts").join("sid-resume-heal.jsonl"));
 
-        let supervisor_config = SupervisorConfig {
-            engine_terms: crate::core::config::EngineTerms::accepted_for_test(),
-            ..Default::default()
-        };
+        let supervisor_config = SupervisorConfig::default();
         let saved_home = std::env::var("HOME").ok();
         std::env::set_var("HOME", root);
         let cfg_path = root.join(".claude.json");
@@ -4275,10 +4280,7 @@ exit 0\n"
         session.remote_control = remote_control;
         session.remote_name = remote_name;
 
-        let supervisor_config = SupervisorConfig {
-            engine_terms: crate::core::config::EngineTerms::accepted_for_test(),
-            ..Default::default()
-        };
+        let supervisor_config = SupervisorConfig::default();
         let cfg_path = root.join(".claude.json");
         let settings_path = root.join("cc").join("settings.json");
         let saved_engine = std::env::var("AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE").ok();
@@ -4613,10 +4615,7 @@ exit 0\n"
         session.remote_control = Some(false);
         session.remote_name = None;
 
-        let supervisor_config = SupervisorConfig {
-            engine_terms: crate::core::config::EngineTerms::accepted_for_test(),
-            ..Default::default()
-        };
+        let supervisor_config = SupervisorConfig::default();
         session.use_supervisor_antigravity(&supervisor_config);
         let control = Arc::new(
             crate::orchestrate::session_control::SessionControl::with_source(

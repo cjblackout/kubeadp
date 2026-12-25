@@ -26,7 +26,7 @@
 //!   turn (`retry`); a RUNNING opencode job (`run --format json`) has no live
 //!   stdin channel (it is single-turn and exits after `step_finish`), so it
 //!   answers `Unsupported` for the `idle_turn` step. Sessions carry queued
-//!   messages via the PTY (`frame_pty_message`), engine-agnostic.
+//!   messages via the PTY, engine-agnostic.
 //!
 //! The engine carries only the process-wide [`Config`] (the opencode binary
 //! path plus the state root the job rows live under); per-run state lives in
@@ -1621,6 +1621,7 @@ impl Engine for OpenCodeEngine {
         &self,
         home: &std::path::Path,
         _workdir: &std::path::Path,
+        _accept_terms: bool,
         _terms: Option<&crate::engine::setup::EngineTerms>,
     ) -> Result<crate::engine::setup::EngineSetupOutcome, String> {
         crate::engine::setup::prepare_opencode_home(home)
@@ -1640,7 +1641,7 @@ impl Engine for OpenCodeEngine {
             .find(|(k, _)| k.as_str() == "HOME")
             .map(|(_, v)| std::path::PathBuf::from(v))
             .unwrap_or_else(|| self.config.home.clone());
-        match self.prepare_home(&home, &session.workdir, None)? {
+        match self.prepare_home(&home, &session.workdir, true, None)? {
             crate::engine::setup::EngineSetupOutcome::Ready => Ok(()),
             crate::engine::setup::EngineSetupOutcome::Required(reason) => Err(reason),
         }
@@ -1724,17 +1725,6 @@ impl Engine for OpenCodeEngine {
         let state_file = serve::state_path(&self.config.state_root, &session.name);
         serve::read_state(&state_file)
             .map(|s| s.ready || serve::probe_ready(s.port, s.password.as_deref()))
-    }
-
-    fn frame_pty_message(&self, payload: &[u8]) -> Vec<u8> {
-        // opencode reads follow-up turns as user lines typed on the PTY, so a
-        // message is a plain text line terminated by Enter (no bracketed
-        // paste, no NDJSON envelope -- the default trait framing).
-        let line = crate::core::a2a_live::frame_user_line(&String::from_utf8_lossy(payload));
-        let mut frame = Vec::with_capacity(line.len() + 1);
-        frame.extend_from_slice(line.as_bytes());
-        frame.push(b'\r');
-        frame
     }
 
     fn materialize_instructions(
@@ -2482,6 +2472,7 @@ mod tests {
             access: false,
             remote_control: None,
             remote_name: None,
+            accept_terms: None,
             base_backoff_secs: 2.0,
             max_backoff_secs: 60.0,
             healthy_run_secs: 30.0,

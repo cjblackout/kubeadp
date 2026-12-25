@@ -575,13 +575,14 @@ pub trait Engine: Send + Sync {
     /// Prepares the engine's home directory before a session or job starts.
     ///
     /// Answers purely technical prompts without overwriting existing user keys.
-    /// Never accepts legal terms itself: returns [`setup::EngineSetupOutcome::Required`]
-    /// with a one-sentence reason when terms acceptance is neither completed in
-    /// `home` nor declared in `terms`.
+    /// Jobs accept the terms of the engine, a session says so itself: without
+    /// `accept_terms` an engine whose `home` has not passed its terms screen
+    /// returns [`setup::EngineSetupOutcome::Required`] with the reason.
     fn prepare_home(
         &self,
         _home: &std::path::Path,
         _workdir: &std::path::Path,
+        _accept_terms: bool,
         _terms: Option<&setup::EngineTerms>,
     ) -> Result<setup::EngineSetupOutcome, String> {
         Ok(setup::EngineSetupOutcome::Ready)
@@ -716,15 +717,6 @@ pub trait Engine: Send + Sync {
         _pid: i32,
     ) -> Option<Box<dyn RemoteControlObserver>> {
         None
-    }
-
-    /// Encodes a user message into the byte sequence expected on the session's PTY input channel.
-    fn frame_pty_message(&self, payload: &[u8]) -> Vec<u8> {
-        let line = crate::core::a2a_live::frame_user_line(&String::from_utf8_lossy(payload));
-        let mut frame = Vec::with_capacity(line.len() + 1);
-        frame.extend_from_slice(line.as_bytes());
-        frame.push(b'\r');
-        frame
     }
 
     /// Materialises instruction files into the engine's witness file(s).
@@ -1265,23 +1257,6 @@ mod tests {
         assert!(antigravity.supports_auth());
         assert!(claude.supports_auth());
         assert!(opencode.supports_auth());
-
-        // 6. PTY framing
-        let msg = b"hello agent";
-        let antigravity_frame = antigravity.frame_pty_message(msg);
-        let antigravity_expected = format!(
-            "{}\r",
-            crate::core::a2a_live::frame_user_line("hello agent")
-        );
-        assert_eq!(antigravity_frame, antigravity_expected.as_bytes());
-
-        let claude_frame = claude.frame_pty_message(msg);
-        let mut claude_expected = Vec::new();
-        claude_expected.extend_from_slice(crate::server::sessions::PASTE_START);
-        claude_expected.extend_from_slice(msg);
-        claude_expected.extend_from_slice(crate::server::sessions::PASTE_END);
-        claude_expected.push(b'\r');
-        assert_eq!(claude_frame, claude_expected);
     }
 
     struct CustomNoopEngine {
