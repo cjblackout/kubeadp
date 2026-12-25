@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useCallback } from 'react';
+import React, { createContext, useContext, useState, useCallback, useEffect, useRef } from 'react';
 
 export type ToastType = 'success' | 'error' | 'info';
 
@@ -21,7 +21,20 @@ let toastId = 0;
 export function ToastProvider({ children }: { children: React.ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
 
+  const timers = useRef(new Map<number, ReturnType<typeof setTimeout>>());
+
+  // No timer may outlive the provider: it would set state after the unmount.
+  useEffect(() => {
+    const pending = timers.current;
+    return () => {
+      pending.forEach((timer) => clearTimeout(timer));
+      pending.clear();
+    };
+  }, []);
+
   const removeToast = useCallback((id: number) => {
+    clearTimeout(timers.current.get(id));
+    timers.current.delete(id);
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
@@ -30,7 +43,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
       const id = ++toastId;
       setToasts((prev) => [...prev, { id, message, type }]);
       // Auto-dismiss after 4 seconds
-      setTimeout(() => removeToast(id), 4000);
+      timers.current.set(id, setTimeout(() => removeToast(id), 4000));
     },
     [removeToast]
   );
