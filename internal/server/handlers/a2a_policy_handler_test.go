@@ -58,7 +58,7 @@ func agentWithUnknownTeam(ns, name, team string) *kubeadpv1alpha1.Agent {
 	return &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Role:    kubeadpv1alpha1.AgentRoleWorker,
+			Hosts:   []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
 			TeamRef: &kubeadpv1alpha1.TeamReference{Name: team},
 		},
 	}
@@ -155,7 +155,7 @@ func TestA2APolicyHandler_LogsProblemsOncePerRevision(t *testing.T) {
 	// agent is benign (no team), so the bundle still carries exactly one problem.
 	if err := base.Create(context.Background(), &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "b", Namespace: "ns"},
-		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleWorker},
+		Spec:       kubeadpv1alpha1.AgentSpec{Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs}},
 	}); err != nil {
 		t.Fatal(err)
 	}

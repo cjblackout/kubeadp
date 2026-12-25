@@ -33,17 +33,17 @@ func teamTestScheme(t *testing.T) *runtime.Scheme {
 	return scheme
 }
 
-func teamAgent(name string, role kubeadpv1alpha1.AgentRole, ready bool) *kubeadpv1alpha1.Agent {
+func teamAgent(name string, hosts []kubeadpv1alpha1.AgentHost, ready bool) *kubeadpv1alpha1.Agent {
 	return &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default", UID: types.UID("uid-" + name)},
-		Spec:       kubeadpv1alpha1.AgentSpec{Role: role, TeamRef: &kubeadpv1alpha1.TeamReference{Name: "team"}},
+		Spec:       kubeadpv1alpha1.AgentSpec{Hosts: hosts, TeamRef: &kubeadpv1alpha1.TeamReference{Name: "team"}},
 		Status:     kubeadpv1alpha1.AgentStatus{Ready: ready},
 	}
 }
 
 func TestReconcileTeamStatus_Valid(t *testing.T) {
-	orch := teamAgent("orch", kubeadpv1alpha1.AgentRoleOrchestrator, true)
-	worker := teamAgent("worker", kubeadpv1alpha1.AgentRoleWorker, true)
+	orch := teamAgent("orch", []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostSessions}, true)
+	worker := teamAgent("worker", []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs}, true)
 	cl := fake.NewClientBuilder().WithScheme(teamTestScheme(t)).WithObjects(orch, worker).Build()
 	r := &AgentReconciler{Client: cl}
 
@@ -77,11 +77,11 @@ func TestReconcileTeamStatus_Reasons(t *testing.T) {
 		agents []*kubeadpv1alpha1.Agent
 		reason string
 	}{
-		{"orchestrator only", []*kubeadpv1alpha1.Agent{
-			teamAgent("o1", kubeadpv1alpha1.AgentRoleOrchestrator, true),
-			teamAgent("o2", kubeadpv1alpha1.AgentRoleOrchestrator, true),
+		{"sessions only", []*kubeadpv1alpha1.Agent{
+			teamAgent("o1", []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostSessions}, true),
+			teamAgent("o2", []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostSessions}, true),
 		}, TeamReasonNoWorker},
-		{"single member", []*kubeadpv1alpha1.Agent{teamAgent("s", kubeadpv1alpha1.AgentRoleOrchestrator, true)}, TeamReasonSingleMember},
+		{"single member", []*kubeadpv1alpha1.Agent{teamAgent("s", []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostSessions}, true)}, TeamReasonSingleMember},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -106,7 +106,7 @@ func TestReconcileTeamStatus_Reasons(t *testing.T) {
 func TestReconcileTeamStatus_NoTeamRef(t *testing.T) {
 	a := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "lone", Namespace: "default"},
-		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleWorker},
+		Spec:       kubeadpv1alpha1.AgentSpec{Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs}},
 	}
 	cl := fake.NewClientBuilder().WithScheme(teamTestScheme(t)).WithObjects(a).Build()
 	r := &AgentReconciler{Client: cl}

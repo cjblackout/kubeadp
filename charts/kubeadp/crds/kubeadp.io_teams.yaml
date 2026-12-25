@@ -20,8 +20,11 @@ spec:
     - jsonPath: .spec.displayName
       name: Display Name
       type: string
-    - jsonPath: .status.orchestrators
-      name: Orchestrators
+    - jsonPath: .status.jobAgents
+      name: Jobs
+      type: integer
+    - jsonPath: .status.sessionAgents
+      name: Sessions
       type: integer
     - jsonPath: .status.conditions[?(@.type=="Ready")].status
       name: Ready
@@ -150,9 +153,15 @@ spec:
                     ready:
                       description: Ready indicates whether the Agent is ready.
                       type: boolean
-                    role:
-                      description: Role is the Agent role (worker or orchestrator).
-                      type: string
+                    hosts:
+                      description: Hosts lists the workload kinds hosted by this Agent
+                        (jobs, sessions, or both).
+                      items:
+                        enum:
+                        - jobs
+                        - sessions
+                        type: string
+                      type: array
                     sessions:
                       description: Sessions is the number of active sessions on this
                         Agent.
@@ -171,9 +180,14 @@ spec:
                   by the controller.
                 format: int64
                 type: integer
-              orchestrators:
-                description: Orchestrators is the count of orchestrator Agents in
-                  this Team.
+              jobAgents:
+                description: JobAgents is the count of Agents in this Team that host
+                  jobs.
+                format: int32
+                type: integer
+              sessionAgents:
+                description: SessionAgents is the count of Agents in this Team that
+                  host sessions.
                 format: int32
                 type: integer
             type: object

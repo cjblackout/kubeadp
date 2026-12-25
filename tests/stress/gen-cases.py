@@ -182,6 +182,8 @@ def _enum_patch(kind, path, value):
     if path.endswith("actionRequests[].type"):
         prefix = path[: -len("actionRequests[].type")]
         return [setp(prefix + "actionRequests", [{"id": "gen-act", "type": value}])]
+    if path == "spec.hosts[]":
+        return [setp("spec.hosts", [value])]
     if path.endswith("effort"):
         prefix = path[: -len("effort")]
         return [setp(prefix + "effort", value)]
@@ -260,10 +262,10 @@ def _cel_patch(kind, path, message):
         if path.endswith("from"):
             return [setp("spec.rules", [{"name": "gen-rule", "effect": "Allow", "from": {}}])], message
         return [setp("spec.rules", [{"name": "gen-rule", "effect": "Allow", "to": {}}])], message
-    if message == "spec.orchestrator requires spec.role=orchestrator":
-        return [setp("spec.orchestrator", {})], message
-    if message == "spec.worker is not allowed when spec.role=orchestrator":
-        return [setp("spec.role", "orchestrator"), setp("spec.worker", {})], message
+    if message == "spec.sessions and deprecated spec.orchestrator cannot both be set":
+        return [setp("spec.sessions", {}), setp("spec.orchestrator", {})], message
+    if message == "spec.sessions requires sessions in spec.hosts":
+        return [setp("spec.hosts", ["jobs"]), setp("spec.sessions", {})], message
     if message == "spec.config and spec.configRef are mutually exclusive":
         return [setp("spec.config", {"opencode": {}}),
                 setp("spec.configRef", {"configMapRef": {"name": "gen-cm"}})], message
@@ -291,11 +293,14 @@ def _cel_patch(kind, path, message):
                      [{"name": "gen-es", "storeRef": {"name": "gen-store"},
                        "data": [], "dataFrom": []}])], message
     if message == "portEnd must be >= portStart":
-        return [setp("spec.role", "orchestrator"),
-                setp("spec.orchestrator.preview", {"portStart": 9000, "portEnd": 8000})], message
+        return [setp("spec.hosts", ["sessions"]),
+                setp("spec.sessions.preview", {"portStart": 9000, "portEnd": 8000})], message
     if message == "at most 100 preview ports":
-        return [setp("spec.role", "orchestrator"),
-                setp("spec.orchestrator.preview", {"portStart": 9000, "portEnd": 9200})], message
+        return [setp("spec.hosts", ["sessions"]),
+                setp("spec.sessions.preview", {"portStart": 9000, "portEnd": 9200})], message
+    if message == "claudeConfigDir must be an absolute path without ..":
+        return [setp("spec.hosts", ["sessions"]),
+                setp("spec.sessions.supervisor.claudeConfigDir", "/gen/../etc")], message
     if message.startswith("size must be a valid resource quantity"):
         which = "sessions" if "sessions" in path else "workspace"
         return [setp(f"spec.persistence.{which}", {"size": "1gib"})], message

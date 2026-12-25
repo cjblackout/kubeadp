@@ -42,7 +42,7 @@ describe('AgentsPage', () => {
     });
 
     const table = screen.getByRole('table', { name: 'Agents' });
-    for (const col of ['Name', 'State', 'Engine', 'Role', 'Team', 'Projects', 'Sessions / Jobs', 'Age']) {
+    for (const col of ['Name', 'State', 'Engine', 'Hosts', 'Team', 'Projects', 'Sessions / Jobs', 'Age']) {
       expect(within(table).getByRole('columnheader', { name: col })).toBeInTheDocument();
     }
   });
@@ -105,7 +105,7 @@ describe('AgentsPage', () => {
     const all = Array.from({ length: 101 }, (_, i) => ({
       name: `agent-${String(i + 1).padStart(3, '0')}`,
       namespace: 'default',
-      role: 'worker',
+      hosts: ['jobs'],
       engine: 'opencode',
       createdAt: '2026-01-01T00:00:00Z',
       serverStatus: { ready: true, suspended: false },

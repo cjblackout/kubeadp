@@ -113,7 +113,7 @@ See [Job actions](features/job-actions.md) for the full list and the mapping to 
 
 ### Agent Roles and Sessions
 
-`Agent.spec.role` selects the daemon of the Agent's server pod: `worker` (default) or `orchestrator` (immutable). An orchestrator is configured by `spec.orchestrator` (A2A, web terminal, preview ports, instruction ConfigMaps, supervisor options); the controller renders its supervisor configuration into a ConfigMap and manages its Service and repo-sync sidecar. `AgentSession` resources exist on orchestrator Agents only; each declares the session's engine, repository, sandbox and grants. See [Agent roles](features/agent-roles.md).
+`Agent.spec.hosts` selects which workloads the Agent's server pod hosts: `jobs`, `sessions`, or both (default: both). Session hosting is configured by `spec.sessions` (A2A, web terminal, preview ports, instruction ConfigMaps, supervisor options); the controller renders its supervisor configuration into a ConfigMap and manages its Service and repo-sync sidecar. `AgentSession` resources exist on Agents that host `sessions`; each declares the session's engine, repository, sandbox and grants. See [Agent roles](features/agent-roles.md).
 
 ### Control plane: the operator-daemon contract
 

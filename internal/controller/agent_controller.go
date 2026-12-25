@@ -378,9 +378,53 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 		return ctrl.Result{}, err
 	}
 
-	// Orchestrator settings of the template are defaults for the Agent's own blocks.
-	if tmpl != nil && IsOrchestrator(&agent) {
-		agent.Spec.Orchestrator = MergeOrchestrator(agent.Spec.Orchestrator, tmpl.Spec.Orchestrator)
+	// Upgrade migration: if an existing Agent lost its removed spec.role and has
+	// no spec.hosts, template hosts, or status.hosts yet, preserve the role from
+	// its running Deployment's KUBEADP_ROLE env var once.
+	if migratedHosts, legacyRole, migErr := r.migrateHostsFromDeployment(ctx, &agent, tmpl); migErr != nil {
+		logger.Error(migErr, "Failed to check Deployment for hosts migration")
+		return ctrl.Result{}, migErr
+	} else if len(migratedHosts) > 0 {
+		patch := client.MergeFrom(agent.DeepCopy())
+		agent.Spec.Hosts = migratedHosts
+		if err := r.Patch(ctx, &agent, patch); err != nil {
+			logger.Error(err, "Failed to persist migrated spec.hosts")
+			return ctrl.Result{}, err
+		}
+		r.Recorder.Eventf(&agent, nil, corev1.EventTypeNormal, "HostsMigrated", "Upgrade",
+			"Migrated removed spec.role=%s from existing Deployment to spec.hosts=%v", legacyRole, migratedHosts)
+	}
+
+	// Resolve effective hosts (Agent wins over template; empty defaults to both
+	// jobs and sessions so upgraded objects keep all workloads). Guard against
+	// removing a host kind while matching workloads still exist.
+	desiredHosts := resolveAgentHosts(&agent, tmpl)
+	currentHosts := agent.Status.Hosts
+	if len(currentHosts) == 0 {
+		currentHosts = desiredHosts
+	}
+	if activeJobs, existingSessions, wlErr := activeWorkloadsForAgent(ctx, r.Client, &agent); wlErr != nil {
+		logger.Error(wlErr, "Failed to list active workloads for hosts check")
+		return ctrl.Result{}, wlErr
+	} else {
+		effectiveHosts, blockedMsg := guardHostsChange(currentHosts, desiredHosts, activeJobs, existingSessions)
+		agent.Status.Hosts = effectiveHosts
+		if blockedMsg != "" {
+			setAgentCondition(&agent, AgentConditionHostsChangeBlocked, metav1.ConditionTrue, "WorkloadsActive", blockedMsg)
+		} else {
+			meta.RemoveStatusCondition(&agent.Status.Conditions, AgentConditionHostsChangeBlocked)
+		}
+	}
+	if agent.Spec.Orchestrator != nil || (tmpl != nil && tmpl.Spec.Orchestrator != nil && agent.Spec.Sessions == nil) {
+		setAgentCondition(&agent, AgentConditionDeprecatedOrchestrator, metav1.ConditionTrue, "DeprecatedField",
+			"spec.orchestrator is deprecated; use spec.sessions instead")
+	} else {
+		meta.RemoveStatusCondition(&agent.Status.Conditions, AgentConditionDeprecatedOrchestrator)
+	}
+
+	// Session hosting settings of the template are defaults for the Agent's own blocks.
+	if tmpl != nil && HostsSessions(&agent) {
+		agent.Spec.Sessions = MergeOrchestrator(agent.Spec.SessionsConfig(), tmpl.Spec.SessionsConfig())
 	}
 
 	// Reconcile persistence PVCs. The merged persistence (Agent over template,
@@ -723,7 +767,7 @@ func (r *AgentReconciler) evaluateUpdateHold(ctx context.Context, agent *kubeadp
 	if desired.Annotations[PodTemplateHashAnnotationKey] == existing.Annotations[PodTemplateHashAnnotationKey] {
 		return hold, nil
 	}
-	if hold.MaxWait == 0 || IsOrchestrator(agent) || agent.Spec.Suspend ||
+	if hold.MaxWait == 0 || agent.Spec.Suspend ||
 		!replicasEqual(existing.Spec.Replicas, desired.Spec.Replicas) ||
 		existing.Status.ReadyReplicas == 0 {
 		// Nothing to protect: apply the update immediately.
@@ -907,13 +951,15 @@ func (r *AgentReconciler) updateAgentStatus(ctx context.Context, agent *kubeadpv
 	agent.Status.DeploymentName = deploymentName
 	agent.Status.ServiceName = ServerServiceName(agent.Name)
 	agent.Status.URL = ServerURL(agent.Name, agent.Namespace, GetServerPort(agent), sysCfg.clusterDomain)
-	agent.Status.Role = agentRole(agent)
 	var tmpl *kubeadpv1alpha1.AgentTemplate
 	if agent.Spec.TemplateRef != nil {
 		t := &kubeadpv1alpha1.AgentTemplate{}
 		if err := r.Get(ctx, types.NamespacedName{Name: agent.Spec.TemplateRef.Name, Namespace: agent.Namespace}, t); err == nil {
 			tmpl = t
 		}
+	}
+	if len(agent.Status.Hosts) == 0 {
+		agent.Status.Hosts = resolveAgentHosts(agent, tmpl)
 	}
 	agent.Status.Engine = ResolveEffectiveEngine(agent, tmpl, sysCfg.clusterConfig)
 
@@ -1660,19 +1706,24 @@ func (r *AgentReconciler) reconcileStandby(ctx context.Context, agent *kubeadpv1
 		return false, err
 	}
 
+	activeSessions, err := activeSessionsCount(ctx, r.Client, agent)
+	if err != nil {
+		return false, err
+	}
+
 	activeConnection := hasActiveConnection(agent, staleness)
 
 	switch {
-	case activeJobs > 0:
-		// Jobs are active — clear idle timer
+	case activeJobs > 0 || activeSessions > 0:
+		// Jobs or non-paused sessions are active — clear idle timer
 		if agent.Status.IdleSince != nil {
-			logger.Info("Jobs active, clearing idle timer", "agent", agent.Name, "activeJobs", activeJobs)
+			logger.Info("Workloads active, clearing idle timer", "agent", agent.Name, "activeJobs", activeJobs, "activeSessions", activeSessions)
 			agent.Status.IdleSince = nil
 		}
 
-		// Auto-resume: if agent is suspended and jobs are waiting, unsuspend
+		// Auto-resume: if agent is suspended and jobs or active sessions are waiting, unsuspend
 		if agent.Spec.Suspend {
-			logger.Info("Standby auto-resume: active jobs detected, unsuspending agent", "agent", agent.Name, "activeJobs", activeJobs)
+			logger.Info("Standby auto-resume: active workloads detected, unsuspending agent", "agent", agent.Name, "activeJobs", activeJobs, "activeSessions", activeSessions)
 			patch := client.MergeFrom(agent.DeepCopy())
 			agent.Spec.Suspend = false
 			if err := r.Patch(ctx, agent, patch); err != nil {
@@ -1768,13 +1819,6 @@ func (r *AgentReconciler) reconcileTemplate(ctx context.Context, agent *kubeadpv
 			r.Recorder.Eventf(agent, nil, corev1.EventTypeWarning, problem.Reason, "TemplateValidation", "%s", problem.Message)
 			setAgentCondition(agent, AgentConditionTemplateValid, metav1.ConditionFalse, problem.Reason, problem.Message)
 			return false, r.updateAgentStatus(ctx, agent)
-		}
-	}
-	if agent.Spec.Role == "" {
-		patch := client.MergeFrom(agent.DeepCopy())
-		agent.Spec.Role = templateRole(tmpl)
-		if err := r.Patch(ctx, agent, patch); err != nil {
-			return false, fmt.Errorf("set the role of the agent: %w", err)
 		}
 	}
 	if tmpl != nil {

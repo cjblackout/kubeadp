@@ -1,6 +1,6 @@
 # Agent Roles and Sessions
 
-An Agent's server pod runs one of two daemons, chosen by `spec.role` (immutable after creation):
+An Agent's server pod hosts `jobs`, `sessions`, or both, chosen by `spec.hosts` (mutable after creation):
 
 | Role | Daemon | Use |
 |------|--------|-----|
@@ -16,7 +16,7 @@ apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata: {name: orchestrator, namespace: agents}
 spec:
-  role: orchestrator
+  hosts: [sessions]
   engine: claude-code                # default session engine
   workspaceDir: /workspace
   persistence:
@@ -27,7 +27,7 @@ spec:
       type: Git
       git: {repository: https://github.com/org/repo.git, ref: main, sync: {enabled: true}}
       mountPath: repos/homepage
-  orchestrator:
+  sessions:
     a2a:
       enabled: true
       port: 8002
@@ -103,7 +103,7 @@ Put the Agents that should work together into one **peer group**:
 
 ```yaml
 spec:
-  role: orchestrator     # on the orchestrator Agent
+  hosts: [sessions]     # on an Agent hosting sessions
   teamRef:
     name: team
 ---
@@ -126,8 +126,8 @@ status:
     group: team
     secretName: worker-kubeadp
     members:
-      - {name: orchestrator, role: orchestrator, ready: true}
-      - {name: worker, role: worker, ready: true}
+      - {name: orchestrator, hosts: [sessions], ready: true}
+      - {name: worker, hosts: [jobs], ready: true}
 ```
 
 The Agent controller recomputes `status.team` from the Agents of the namespace that share the same `teamRef` (from the informer cache, every reconcile). It is informational only and never blocks. A `TeamValid` condition accompanies it:
@@ -182,7 +182,7 @@ Agent-to-agent messaging is authorized by the kubeadp server, which decides who 
 
 ## From the dashboard
 
-Sessions live on the **Agent page** of the orchestrator they belong to: a **Sessions** tab lists the agent's sessions as collapsible sections, one per session. Each section header shows the session's name, status (phase), engine and the session actions (start/stop, restart, delete). Opening a section expands it and shows a **terminal cockpit** inline; only one section is open at a time, and closing or switching a section disconnects its terminal. The **New session** action in the agent header opens the inline create form. The Agent page also shows the orchestrator's role and settings, and hides the worker-only tabs (jobs). When creating an Agent or AgentTemplate with `role: orchestrator`, worker-only settings (`spec.worker`) do not apply and are hidden in the form; orchestrator-specific settings (`spec.orchestrator`) are shown instead.
+Sessions live on the **Agent page** of an Agent that hosts `sessions`: a **Sessions** tab lists the agent's sessions as collapsible sections, one per session. Each section header shows the session's name, status (phase), engine and the session actions (start/stop, restart, delete). Opening a section expands it and shows a **terminal cockpit** inline; only one section is open at a time, and closing or switching a section disconnects its terminal. The **New Session** action in the agent header opens the inline create form. When creating an Agent or AgentTemplate, `spec.worker` applies when `jobs` is hosted and `spec.sessions` applies when `sessions` is hosted.
 
 ### Engine login on the Agent page
 

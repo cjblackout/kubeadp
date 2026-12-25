@@ -99,7 +99,7 @@ func TestReconcileOrchestratorLiveApplyBareSessionDoesNotRollDeployment(t *testi
 			Namespace: "default",
 		},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Role:         kubeadpv1alpha1.AgentRoleOrchestrator,
+			Hosts:        []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostSessions},
 			TeamRef:      &kubeadpv1alpha1.TeamReference{Name: "default"},
 			WorkspaceDir: "/workspace",
 		},

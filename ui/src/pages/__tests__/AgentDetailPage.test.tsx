@@ -257,7 +257,7 @@ describe('AgentDetailPage', () => {
     renderAgentDetailPage('default', 'orchestrator-agent');
 
     await waitFor(() => {
-      expect(screen.getByText('Orchestrator Configuration & Status')).toBeInTheDocument();
+      expect(screen.getByText('Session Hosting Configuration & Status')).toBeInTheDocument();
     });
 
     expect(screen.getByText('Deployment Ready: Yes')).toBeInTheDocument();
@@ -270,7 +270,7 @@ describe('AgentDetailPage', () => {
     renderAgentDetailPage('test', 'server-agent');
 
     await waitFor(() => {
-      expect(screen.getByText('Orchestrator Configuration & Status')).toBeInTheDocument();
+      expect(screen.getByText('Session Hosting Configuration & Status')).toBeInTheDocument();
     });
 
     expect(screen.getByText('Deployment Ready: unknown')).toBeInTheDocument();
@@ -505,6 +505,7 @@ describe('AgentDetailPage — session sections (orchestrator)', () => {
         HttpResponse.json({
           name: params.name,
           namespace: params.namespace,
+          hosts: ['jobs'],
           workerStatus: {
             oomKillCount: 2,
             lastOOMKillAt: '2026-12-23T10:00:00Z',

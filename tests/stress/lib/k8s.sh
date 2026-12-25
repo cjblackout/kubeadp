@@ -382,7 +382,7 @@ metadata:
 spec:
   projects:
   - name: ${name}
-  role: orchestrator
+  hosts: [sessions]
   workspaceDir: /workspace${img_yaml}
   config: $(mock_config)
   persistence:

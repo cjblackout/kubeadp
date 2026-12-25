@@ -135,9 +135,9 @@ func (r *AgentSessionReconciler) reconcileAgentSession(ctx context.Context, req 
 		}
 		logger.V(1).Info("repaired AgentSession to be owned by its Agent", "session", session.Name)
 	}
-	if !IsOrchestrator(&agent) {
-		return pending(SessionConditionAgentReady, metav1.ConditionFalse, "NotOrchestrator",
-			fmt.Sprintf("Agent %s has role %s; sessions need an orchestrator Agent", agent.Name, agentRole(&agent)), 30*time.Second)
+	if !HostsSessions(&agent) {
+		return pending(SessionConditionAgentReady, metav1.ConditionFalse, "DoesNotHostSessions",
+			fmt.Sprintf("Agent %s does not host sessions", agent.Name), 30*time.Second)
 	}
 	if AgentHasFeature(&agent, kubeadp.FeatureSessionsApply) {
 		// Ensure the finalizer BEFORE mutating session.Status: r.Update refreshes
@@ -146,7 +146,7 @@ func (r *AgentSessionReconciler) reconcileAgentSession(ctx context.Context, req 
 			return ctrl.Result{}, err
 		}
 	}
-	meta.SetStatusCondition(&session.Status.Conditions, metav1.Condition{Type: SessionConditionAgentReady, Status: metav1.ConditionTrue, Reason: "Orchestrator", Message: "Agent is an orchestrator", ObservedGeneration: session.Generation})
+	meta.SetStatusCondition(&session.Status.Conditions, metav1.Condition{Type: SessionConditionAgentReady, Status: metav1.ConditionTrue, Reason: "HostsSessions", Message: "Agent hosts sessions", ObservedGeneration: session.Generation})
 
 	if err := reconcilePrincipalSAAndSecret(ctx, r.Client, r.Scheme, &session, a2a.SessionSAName(session.Name)); err != nil {
 		return ctrl.Result{}, err

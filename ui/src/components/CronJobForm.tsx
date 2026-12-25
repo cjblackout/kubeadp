@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import api, { CreateCronJobRequest, CronJob, type ContextItem } from '../api/client';
+import api, { agentHostsJobs, CreateCronJobRequest, CronJob, type ContextItem } from '../api/client';
 import { useNamespace } from '../contexts/NamespaceContext';
 import { useToast } from '../contexts/ToastContext';
 import FormShell, { FormSectionConfig } from './FormShell';
@@ -124,7 +124,7 @@ export default function CronJobForm({
   const availableAgents = useMemo(
     () =>
       (agentsData?.agents || []).filter(
-        (a) => a.namespace === namespace && a.role !== 'orchestrator',
+        (a) => a.namespace === namespace && agentHostsJobs(a),
       ),
     [agentsData?.agents, namespace],
   );

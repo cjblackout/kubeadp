@@ -1,7 +1,7 @@
 import React, { useMemo, useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { useQueries } from '@tanstack/react-query';
-import api, { Agent, AgentSession, engineDisplayName } from '../api/client';
+import api, { Agent, agentHostsSessions, AgentSession, engineDisplayName } from '../api/client';
 import { useNamespace } from '../contexts/NamespaceContext';
 import { useListAll, fetchAllPages, LIST_PAGE_SIZE } from '../hooks/useListAll';
 import SessionDrawer from '../components/SessionDrawer';
@@ -50,7 +50,7 @@ export default function SessionsPage() {
 
   const orchestrators = useMemo<Agent[]>(() => {
     const list = agentsData ?? [];
-    return list.filter((a) => a.role === 'orchestrator');
+    return list.filter((a) => agentHostsSessions(a));
   }, [agentsData]);
 
   const namespaces = useMemo<string[]>(() => {

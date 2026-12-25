@@ -40,8 +40,9 @@ type TeamMemberStatus struct {
 	// Agent is the name of the Agent resource.
 	Agent string `json:"agent"`
 
-	// Role is the Agent role (worker or orchestrator).
-	Role string `json:"role,omitempty"`
+	// Hosts lists the workload kinds hosted by this Agent (jobs, sessions, or both).
+	// +optional
+	Hosts []AgentHost `json:"hosts,omitempty"`
 
 	// Ready indicates whether the Agent is ready.
 	Ready bool `json:"ready"`
@@ -62,9 +63,13 @@ type TeamCRStatus struct {
 	// +optional
 	Members []TeamMemberStatus `json:"members,omitempty"`
 
-	// Orchestrators is the count of orchestrator Agents in this Team.
+	// JobAgents is the count of Agents in this Team that host jobs.
 	// +optional
-	Orchestrators int32 `json:"orchestrators,omitempty"`
+	JobAgents int32 `json:"jobAgents,omitempty"`
+
+	// SessionAgents is the count of Agents in this Team that host sessions.
+	// +optional
+	SessionAgents int32 `json:"sessionAgents,omitempty"`
 
 	// Conditions represent the latest available observations of the Team's state.
 	// Standard conditions: Ready, MembersReady, A2AReady.
@@ -80,7 +85,8 @@ type TeamCRStatus struct {
 // +kubebuilder:subresource:status
 // +kubebuilder:resource:scope=Namespaced,shortName=tm
 // +kubebuilder:printcolumn:name="Display Name",type=string,JSONPath=`.spec.displayName`
-// +kubebuilder:printcolumn:name="Orchestrators",type=integer,JSONPath=`.status.orchestrators`
+// +kubebuilder:printcolumn:name="Jobs",type=integer,JSONPath=`.status.jobAgents`
+// +kubebuilder:printcolumn:name="Sessions",type=integer,JSONPath=`.status.sessionAgents`
 // +kubebuilder:printcolumn:name="Ready",type=string,JSONPath=`.status.conditions[?(@.type=="Ready")].status`
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 

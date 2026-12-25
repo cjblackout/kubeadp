@@ -347,7 +347,7 @@ func templateToResponse(tmpl *kubeadpv1alpha1.AgentTemplate) types.AgentTemplate
 		Contexts:         templateContexts(tmpl),
 		Skills:           skillsToInfo(tmpl.Spec.Skills),
 		Engine:           tmpl.Spec.Engine,
-		Role:             roleOrNil(tmpl.Spec.Role),
+		Hosts:            tmpl.Spec.Hosts,
 		Worker:           tmpl.Spec.Worker,
 		Generation:       tmpl.Generation,
 		TeamRef:          tmpl.Spec.TeamRef,

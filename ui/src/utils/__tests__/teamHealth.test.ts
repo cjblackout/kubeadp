@@ -7,7 +7,7 @@ describe('teamHealth', () => {
       valid: true,
       status: 'Healthy',
       reason: 'All team members are ready',
-      members: [{ name: 'a', role: 'orchestrator', ready: true, suspended: false, activeJobs: 0 }],
+      members: [{ name: 'a', hosts: ['sessions'], ready: true, suspended: false, activeJobs: 0 }],
       conditions: [],
     });
     expect(res.status).toBe('Healthy');
@@ -19,7 +19,7 @@ describe('teamHealth', () => {
       valid: false,
       status: 'Incomplete',
       reason: 'No orchestrator in this team: jobs run, sessions need an orchestrator',
-      members: [{ name: 'w1', role: 'worker', ready: true, suspended: false, activeJobs: 0 }],
+      members: [{ name: 'w1', hosts: ['jobs'], ready: true, suspended: false, activeJobs: 0 }],
       conditions: [],
     });
     expect(res.status).toBe('Incomplete');
@@ -33,8 +33,8 @@ describe('teamHealth', () => {
       status: 'Unavailable',
       reason: 'One or more team members are not ready',
       members: [
-        { name: 'w1', role: 'worker', ready: false, suspended: false, activeJobs: 0 },
-        { name: 'w2', role: 'worker', ready: true, suspended: false, activeJobs: 0 },
+        { name: 'w1', hosts: ['jobs'], ready: false, suspended: false, activeJobs: 0 },
+        { name: 'w2', hosts: ['jobs'], ready: true, suspended: false, activeJobs: 0 },
       ],
       conditions: [],
     });

@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
-import api, { CreateJobRequest, Job, type ContextItem } from '../api/client';
+import api, { agentHostsJobs, CreateJobRequest, Job, type ContextItem } from '../api/client';
 import { useNamespace } from '../contexts/NamespaceContext';
 import { useToast } from '../contexts/ToastContext';
 import FormShell, { FormSectionConfig } from './FormShell';
@@ -136,7 +136,7 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
   const availableAgents = useMemo(() => {
     if (!agentsData?.agents) return [];
     return agentsData.agents.filter(
-      (agent) => agent.namespace === namespace && agent.role !== 'orchestrator',
+      (agent) => agent.namespace === namespace && agentHostsJobs(agent),
     );
   }, [agentsData?.agents, namespace]);
 

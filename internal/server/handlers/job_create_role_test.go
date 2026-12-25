@@ -19,12 +19,12 @@ import (
 func TestJobCreateAgentRole(t *testing.T) {
 	orchAgent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "orch", Namespace: "default"},
-		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleOrchestrator},
+		Spec:       kubeadpv1alpha1.AgentSpec{Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostSessions}},
 	}
 	workerAgent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "worker", Namespace: "default"},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Role:     kubeadpv1alpha1.AgentRoleWorker,
+			Hosts:    []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
 			Projects: []kubeadpv1alpha1.ProjectReference{{Name: "web"}},
 		},
 	}
@@ -61,7 +61,7 @@ func TestJobCreateAgentRole(t *testing.T) {
 			name:     "orchestrator rejected with 422",
 			body:     `{"name":"j3","description":"hi","agentRef":{"name":"orch"},"project":"web"}`,
 			wantCode: http.StatusUnprocessableEntity,
-			wantBody: "agent orch is an orchestrator; jobs run on worker agents (use a session on an orchestrator)",
+			wantBody: "Agent orch does not host jobs",
 		},
 		{
 			name:     "missing agent allowed with 201",

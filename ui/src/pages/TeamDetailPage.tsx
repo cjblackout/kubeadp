@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import api, { TeamSpec, engineDisplayName } from '../api/client';
+import api, { TeamSpec, formatHosts, engineDisplayName } from '../api/client';
 import Breadcrumbs from '../components/Breadcrumbs';
 import { DisplayName } from '../components/DisplayName';
 import { ErrorState } from '../components/ErrorState';
@@ -100,8 +100,9 @@ function TeamDetailPage() {
     );
   }
 
-  const orchestrators = team.members.filter((m) => m.role === 'orchestrator');
-  const workers = team.members.filter((m) => m.role !== 'orchestrator');
+  const sessionHosts = team.members.filter((m) => m.hosts?.includes('sessions'));
+  const jobHosts = team.members.filter((m) => m.hosts?.includes('jobs'));
+  void jobHosts;
   const effectiveSpec = team.spec;
 
   return (
@@ -288,8 +289,7 @@ function TeamDetailPage() {
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-stone-100 bg-white dark:bg-transparent">
-                        {[...orchestrators, ...workers].map((m) => {
-                          const isOrch = m.role === 'orchestrator';
+                        {team.members.map((m) => {
                           const engine =
                             m.engine || m.sessions?.[0]?.engine || 'opencode';
                           return (
@@ -306,14 +306,8 @@ function TeamDetailPage() {
                                 </Link>
                               </td>
                               <td className="px-5 py-3.5 whitespace-nowrap text-sm">
-                                <span
-                                  className={`px-2 py-0.5 rounded text-xs font-semibold ${
-                                    isOrch
-                                      ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300'
-                                      : 'bg-stone-100 text-stone-600'
-                                  }`}
-                                >
-                                  {m.role}
+                                <span className="px-2 py-0.5 rounded text-xs font-semibold bg-stone-100 text-stone-600">
+                                  {formatHosts(m.hosts)}
                                 </span>
                               </td>
                               <td className="px-5 py-3.5 whitespace-nowrap text-sm">
@@ -350,16 +344,16 @@ function TeamDetailPage() {
                 )}
               </div>
 
-              {/* Topology (Orchestrator Sessions) */}
+              {/* Topology (Sessions) */}
               <div className="bg-stone-50 rounded-xl p-5 border border-stone-100">
                 <h3 className="font-display text-sm font-semibold text-stone-800 mb-3">
                   Topology
                 </h3>
-                {orchestrators.every((o) => (o.sessions?.length ?? 0) === 0) ? (
+                {sessionHosts.every((o) => (o.sessions?.length ?? 0) === 0) ? (
                   <p className="text-sm text-stone-500">No active sessions.</p>
                 ) : (
                   <div className="space-y-4">
-                    {orchestrators
+                    {sessionHosts
                       .filter((o) => (o.sessions?.length ?? 0) > 0)
                       .map((o) => (
                         <div key={o.name}>

@@ -98,7 +98,7 @@ type TeamJobResponse struct {
 // TeamMemberResponse is one Agent of a team.
 type TeamMemberResponse struct {
 	Name         string                `json:"name"`
-	Role         string                `json:"role"`
+	Hosts        []string              `json:"hosts"`
 	Engine       string                `json:"engine,omitempty"`
 	EngineSource string                `json:"engineSource,omitempty"`
 	Ready        bool                  `json:"ready"`
@@ -530,9 +530,10 @@ type AgentResponse struct {
 	ServerStatus       *ServerStatusInfo                   `json:"serverStatus,omitempty"`
 	Engine             *kubeadpv1alpha1.AgentEngine        `json:"engine,omitempty"`
 	EngineSource       string                              `json:"engineSource,omitempty"`
-	Role               *kubeadpv1alpha1.AgentRole          `json:"role,omitempty"`
+	Hosts              []kubeadpv1alpha1.AgentHost         `json:"hosts,omitempty"`
 	Worker             *kubeadpv1alpha1.WorkerConfig       `json:"worker,omitempty"`
 	WorkerStatus       *kubeadpv1alpha1.WorkerStatus       `json:"workerStatus,omitempty"`
+	Sessions           *kubeadpv1alpha1.OrchestratorConfig `json:"sessions,omitempty"`
 	Orchestrator       *kubeadpv1alpha1.OrchestratorConfig `json:"orchestrator,omitempty"`
 	OrchestratorStatus *kubeadpv1alpha1.OrchestratorStatus `json:"orchestratorStatus,omitempty"`
 	QuotaStatus        *AgentQuotaSummary                  `json:"quotaStatus,omitempty"`
@@ -567,7 +568,7 @@ type AgentTemplateResponse struct {
 	Conditions       []Condition                     `json:"conditions,omitempty"`
 	AgentCount       int                             `json:"agentCount"`
 	Engine           *kubeadpv1alpha1.AgentEngine    `json:"engine,omitempty"`
-	Role             *kubeadpv1alpha1.AgentRole      `json:"role,omitempty"`
+	Hosts            []kubeadpv1alpha1.AgentHost     `json:"hosts,omitempty"`
 	Worker           *kubeadpv1alpha1.WorkerConfig   `json:"worker,omitempty"`
 	PodSpec          *kubeadpv1alpha1.AgentPodSpec   `json:"podSpec,omitempty"`
 	Generation       int64                           `json:"generation,omitempty"`
@@ -661,14 +662,14 @@ type AgentListResponse struct {
 // daemon's AgentEntry (name, namespace, url) plus the mesh-facing attributes the
 // daemon resolver needs to address a peer.
 type DirectoryEntry struct {
-	Name               string `json:"name"`
-	Namespace          string `json:"namespace"`
-	URL                string `json:"url,omitempty"`
-	Kind               string `json:"kind,omitempty"`
-	Role               string `json:"role,omitempty"`
-	State              string `json:"state,omitempty"`
-	Team               string `json:"team,omitempty"`
-	ServiceAccountName string `json:"serviceAccountName,omitempty"`
+	Name               string   `json:"name"`
+	Namespace          string   `json:"namespace"`
+	URL                string   `json:"url,omitempty"`
+	Kind               string   `json:"kind,omitempty"`
+	Hosts              []string `json:"hosts,omitempty"`
+	State              string   `json:"state,omitempty"`
+	Team               string   `json:"team,omitempty"`
+	ServiceAccountName string   `json:"serviceAccountName,omitempty"`
 	// Engine is the hosting Agent's engine (agent entries), empty when unset.
 	Engine string `json:"engine,omitempty"`
 	// Agent is the hosting Agent's name for session and job entries; equal to

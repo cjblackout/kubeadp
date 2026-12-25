@@ -634,14 +634,6 @@ func conditionsToResponse(conds []metav1.Condition) []types.Condition {
 	return result
 }
 
-// roleOrNil returns a pointer to the role, or nil when it is unset.
-func roleOrNil(r kubeadpv1alpha1.AgentRole) *kubeadpv1alpha1.AgentRole {
-	if r == "" {
-		return nil
-	}
-	return &r
-}
-
 // parseTailLines parses the "tail" query parameter into a positive TailLines
 // value, or nil when it is absent or invalid.
 func parseTailLines(q url.Values) *int64 {

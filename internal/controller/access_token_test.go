@@ -78,7 +78,7 @@ func tokenIssuingClient(t *testing.T, scheme *runtime.Scheme, objs ...client.Obj
 func accessTestAgent(name, namespace string, features []string, workerURL string) *kubeadpv1alpha1.Agent {
 	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace},
-		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleOrchestrator},
+		Spec:       kubeadpv1alpha1.AgentSpec{Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostSessions}},
 	}
 	if workerURL != "" {
 		agent.Status.URL = workerURL

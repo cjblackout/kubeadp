@@ -19,8 +19,8 @@ import (
 // AgentTemplate is a type of Agent: an engine, a role and the settings that belong to
 // them. An Agent is an instance of it and sets only what is its own.
 //
-// +kubebuilder:validation:XValidation:rule="!has(self.spec.orchestrator) || self.spec.role == 'orchestrator'",message="spec.orchestrator requires spec.role=orchestrator"
-// +kubebuilder:validation:XValidation:rule="self.spec.role != 'orchestrator' || !has(self.spec.worker)",message="spec.worker is not allowed when spec.role=orchestrator"
+// +kubebuilder:validation:XValidation:rule="!(has(self.spec.sessions) && has(self.spec.orchestrator))",message="spec.sessions and deprecated spec.orchestrator cannot both be set"
+// +kubebuilder:validation:XValidation:rule="(!has(self.spec.sessions) && !has(self.spec.orchestrator)) || !has(self.spec.hosts) || size(self.spec.hosts) == 0 || 'sessions' in self.spec.hosts",message="spec.sessions requires sessions in spec.hosts"
 // +kubebuilder:validation:XValidation:rule="!has(self.spec.config) || !has(self.spec.configRef)",message="spec.config and spec.configRef are mutually exclusive"
 // +kubebuilder:validation:XValidation:rule="!has(self.spec.teamRef) || !has(self.spec.projectRef)",message="a template belongs to a team or to a project, not to both"
 type AgentTemplate struct {
@@ -167,12 +167,22 @@ type AgentTemplateSpec struct {
 	// +optional
 	Persistence *PersistenceConfig `json:"persistence,omitempty"`
 
-	// Role is the role of every Agent of this template. An Agent with another role is refused.
+	// Hosts is the default host set for Agents using this template. An Agent's
+	// own spec.hosts overrides this default.
 	// +optional
-	// +kubebuilder:default=worker
-	Role AgentRole `json:"role,omitempty"`
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=2
+	// +listType=set
+	Hosts []AgentHost `json:"hosts,omitempty"`
 
-	// Orchestrator holds default orchestrator settings; only allowed when role=orchestrator.
+	// Sessions holds default session hosting settings, applied when the Agent
+	// hosts sessions.
+	// +optional
+	Sessions *OrchestratorConfig `json:"sessions,omitempty"`
+
+	// Orchestrator is the deprecated alias of Sessions. Read only when Sessions
+	// is unset so upgraded templates keep their settings. Cannot be set together
+	// with Sessions.
 	// +optional
 	Orchestrator *OrchestratorConfig `json:"orchestrator,omitempty"`
 }

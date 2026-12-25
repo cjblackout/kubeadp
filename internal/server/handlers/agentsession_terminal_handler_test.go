@@ -154,7 +154,7 @@ func newTestObjects(agentName, sessionName string) (*kubeadpv1alpha1.AgentSessio
 	}
 	agent := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: agentName, Namespace: "default"},
-		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleOrchestrator},
+		Spec:       kubeadpv1alpha1.AgentSpec{Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostSessions}},
 		Status:     kubeadpv1alpha1.AgentStatus{Ready: true},
 	}
 	secret := &corev1.Secret{
@@ -381,7 +381,7 @@ func TestSessionTerminalPreUpgradeErrors(t *testing.T) {
 		},
 		"worker agent not attachable": {
 			mutate: func(s *kubeadpv1alpha1.AgentSession, a *kubeadpv1alpha1.Agent, d *fakeDaemon) {
-				a.Spec.Role = kubeadpv1alpha1.AgentRoleWorker
+				a.Spec.Hosts = []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs}
 			},
 			wantStatus: http.StatusConflict,
 		},

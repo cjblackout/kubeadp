@@ -26,28 +26,15 @@ const DefaultWorkspaceDir = "/workspace"
 // templateProblem is the reason why an Agent may not use its template.
 type templateProblem struct{ Reason, Message string }
 
-// checkTemplate compares an Agent with the template it names: a template is a type of Agent,
-// so the engine and the role must agree, and a template of a team or project is for its
-// members only. It returns nil when the Agent may use the template.
+// checkTemplate compares an Agent with the template it names: the engine must
+// agree, and a template of a team or project is for its members only. A template
+// serves Agents for jobs, for sessions and for both; spec.hosts on a template is
+// a default, not a restriction. It returns nil when the Agent may use the template.
 func checkTemplate(agent *kubeadpv1alpha1.Agent, tmpl *kubeadpv1alpha1.AgentTemplate, clusterCfg *kubeadpv1alpha1.KubeadpConfig) *templateProblem {
 	engine := agent.Spec.Engine
 	if tmplEngine := ResolveEffectiveEngine(nil, tmpl, clusterCfg); engine != nil && *engine != "" && *engine != tmplEngine {
 		return &templateProblem{"EngineMismatch", fmt.Sprintf(
 			"template %q is for the engine %s, the Agent asks for %s: use a template for %s", tmpl.Name, tmplEngine, *engine, *engine)}
-	}
-	if role, tmplRole := agent.Spec.Role, templateRole(tmpl); role != "" && role != tmplRole {
-		return &templateProblem{"RoleMismatch", fmt.Sprintf(
-			"template %q is for the role %s, the Agent has the role %s", tmpl.Name, tmplRole, role)}
-	}
-	if agent.Spec.Role == "" {
-		if agent.Spec.Orchestrator != nil && templateRole(tmpl) != kubeadpv1alpha1.AgentRoleOrchestrator {
-			return &templateProblem{"RoleMismatch", fmt.Sprintf(
-				"spec.orchestrator is set, but template %q is for the role %s", tmpl.Name, templateRole(tmpl))}
-		}
-		if agent.Spec.Worker != nil && templateRole(tmpl) != kubeadpv1alpha1.AgentRoleWorker {
-			return &templateProblem{"RoleMismatch", fmt.Sprintf(
-				"spec.worker is set, but template %q is for the role %s", tmpl.Name, templateRole(tmpl))}
-		}
 	}
 	if t := tmpl.Spec.TeamRef; t != nil && (agent.Spec.TeamRef == nil || agent.Spec.TeamRef.Name != t.Name) {
 		return &templateProblem{"OtherTeam", fmt.Sprintf(
@@ -58,13 +45,6 @@ func checkTemplate(agent *kubeadpv1alpha1.Agent, tmpl *kubeadpv1alpha1.AgentTemp
 			"template %q is only for Agents of the project %q", tmpl.Name, p.Name)}
 	}
 	return nil
-}
-
-func templateRole(tmpl *kubeadpv1alpha1.AgentTemplate) kubeadpv1alpha1.AgentRole {
-	if tmpl != nil && tmpl.Spec.Role == kubeadpv1alpha1.AgentRoleOrchestrator {
-		return kubeadpv1alpha1.AgentRoleOrchestrator
-	}
-	return kubeadpv1alpha1.AgentRoleWorker
 }
 
 // agentDefaults reads the platform defaults of Agents. A failed read is an error: going on
@@ -115,6 +95,13 @@ func inheritedValues(agent *kubeadpv1alpha1.Agent, tmpl *kubeadpv1alpha1.AgentTe
 		if own["config"] != nil || own["configRef"] != nil {
 			delete(from, "config")
 			delete(from, "configRef")
+		}
+		if !HostsSessions(agent) {
+			delete(from, "sessions")
+			delete(from, "orchestrator")
+		}
+		if !HostsJobs(agent) {
+			delete(from, "worker")
 		}
 		add(from, "template")
 		own = overlay(own, from)

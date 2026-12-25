@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useParams, Link, useNavigate, useLocation } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import api, { engineDisplayName } from '../api/client';
+import api, { formatHosts, engineDisplayName } from '../api/client';
 import { templateScope } from '../utils/templates';
 import { useToast } from '../contexts/ToastContext';
 import Labels from '../components/Labels';
@@ -195,7 +195,7 @@ function AgentTemplateDetailPage() {
                 <div>
                   <dt className="text-xs text-stone-400">Role</dt>
                   <dd className="mt-1 text-sm text-stone-700">
-                    {tmpl.role === 'orchestrator' ? 'Orchestrator' : 'Worker'}
+                    {formatHosts(tmpl.hosts)}
                   </dd>
                 </div>
                 <div>

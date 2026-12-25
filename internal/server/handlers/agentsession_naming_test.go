@@ -28,14 +28,14 @@ func TestAgentSessionPerAgentNaming(t *testing.T) {
 	orch1 := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "orch-1", Namespace: "default"},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Role:     kubeadpv1alpha1.AgentRoleOrchestrator,
+			Hosts:    []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostSessions},
 			Projects: []kubeadpv1alpha1.ProjectReference{{Name: "web"}},
 		},
 	}
 	orch2 := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "orch-2", Namespace: "default"},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Role:     kubeadpv1alpha1.AgentRoleOrchestrator,
+			Hosts:    []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostSessions},
 			Projects: []kubeadpv1alpha1.ProjectReference{{Name: "web"}},
 		},
 	}
@@ -91,7 +91,7 @@ func TestAgentSessionExplicitNameAndLongName(t *testing.T) {
 	orch := &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "orch-1", Namespace: "default"},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Role:     kubeadpv1alpha1.AgentRoleOrchestrator,
+			Hosts:    []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostSessions},
 			Projects: []kubeadpv1alpha1.ProjectReference{{Name: "web"}},
 		},
 	}

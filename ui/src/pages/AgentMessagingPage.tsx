@@ -423,7 +423,7 @@ export default function AgentMessagingPage() {
         if (!e.name.toLowerCase().includes(s) && !e.displayName?.toLowerCase().includes(s) && !e.agent?.toLowerCase().includes(s) && !e.team?.toLowerCase().includes(s))
           return false;
       }
-      if (q && !`${e.name} ${e.displayName ?? ''} ${e.agent ?? ''} ${e.team ?? ''} ${e.role ?? ''}`.toLowerCase().includes(q)) return false;
+      if (q && !`${e.name} ${e.displayName ?? ''} ${e.agent ?? ''} ${e.team ?? ''} ${(e.hosts ?? []).join(' ')}`.toLowerCase().includes(q)) return false;
       return true;
     });
   }, [principals, search, fType, fTeam, fState, fPrincipal]);
@@ -468,7 +468,7 @@ export default function AgentMessagingPage() {
             <span className="text-stone-400">—</span>
           ),
       },
-      { key: 'role', label: 'Role', hideBelow: 'lg', mobileRole: 'hidden', render: (e) => <span className="text-[13px] text-stone-700">{e.role || '—'}</span> },
+      { key: 'hosts', label: 'Hosts', hideBelow: 'lg', mobileRole: 'hidden', render: (e) => <span className="text-[13px] text-stone-700">{(e.hosts ?? []).join(', ') || '—'}</span> },
       { key: 'engine', label: 'Engine', hideBelow: 'xl', mobileRole: 'hidden', render: (e) => <span className="text-[13px] text-stone-700">{e.engine || '—'}</span> },
       { key: 'sa', label: 'Service Account', hideBelow: 'xl', mobileRole: 'hidden', render: (e) => <span className="font-mono text-[12px] text-stone-700">{e.serviceAccountName || '—'}</span> },
       { key: 'state', label: 'State', mobileRole: 'state', sortValue: (e) => e.state ?? '', render: (e) => <StateBadge state={e.state} /> },

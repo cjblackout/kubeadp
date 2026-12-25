@@ -51,7 +51,7 @@ func testSessionShareSecret(name, namespace, sessionName, sessionNamespace, toke
 func newReadyOrchestrator(name, ns, url string) *kubeadpv1alpha1.Agent {
 	return &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns},
-		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleOrchestrator},
+		Spec:       kubeadpv1alpha1.AgentSpec{Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostSessions}},
 		Status: kubeadpv1alpha1.AgentStatus{
 			Ready: true,
 			URL:   url,

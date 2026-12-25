@@ -80,7 +80,7 @@ func readObjects(t *testing.T, readerURL string) []runtime.Object {
 		&kubeadpv1alpha1.Agent{
 			ObjectMeta: metav1.ObjectMeta{Name: "src", Namespace: "ns-a"},
 			Spec: kubeadpv1alpha1.AgentSpec{
-				Role:    kubeadpv1alpha1.AgentRoleWorker,
+				Hosts:   []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
 				TeamRef: &kubeadpv1alpha1.TeamReference{Name: "team-a"},
 			},
 			Status: kubeadpv1alpha1.AgentStatus{URL: readerURL, ServiceName: "src"},
@@ -101,7 +101,7 @@ func readObjects(t *testing.T, readerURL string) []runtime.Object {
 		&kubeadpv1alpha1.Agent{
 			ObjectMeta: metav1.ObjectMeta{Name: "dst", Namespace: "ns-b"},
 			Spec: kubeadpv1alpha1.AgentSpec{
-				Role:    kubeadpv1alpha1.AgentRoleWorker,
+				Hosts:   []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
 				TeamRef: &kubeadpv1alpha1.TeamReference{Name: "team-b"},
 			},
 			Status: kubeadpv1alpha1.AgentStatus{URL: readerURL, ServiceName: "dst"},

@@ -21,7 +21,7 @@ func agentIn(namespace, name, team string) kubeadpv1alpha1.Agent {
 	return kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Role:    kubeadpv1alpha1.AgentRoleWorker,
+			Hosts:   []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
 			TeamRef: &kubeadpv1alpha1.TeamReference{Name: team},
 		},
 	}

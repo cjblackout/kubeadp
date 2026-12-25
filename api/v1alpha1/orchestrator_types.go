@@ -7,18 +7,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// AgentRole selects which kubeadp-agent daemon an Agent pod runs.
-// +kubebuilder:validation:Enum=worker;orchestrator
-type AgentRole string
-
-const (
-	// AgentRoleWorker runs `kubeadp-agent worker` (default).
-	AgentRoleWorker AgentRole = "worker"
-	// AgentRoleOrchestrator runs `kubeadp-agent orchestrator`: the supervisor of
-	// interactive sessions that also re-exports the worker job API.
-	AgentRoleOrchestrator AgentRole = "orchestrator"
-)
-
 // ConfigMapReference references a ConfigMap in the Agent's namespace.
 type ConfigMapReference struct {
 	// Name of the ConfigMap.
@@ -108,7 +96,8 @@ type OrchestratorSupervisor struct {
 	ClaudeSessionArgs string `json:"claudeSessionArgs,omitempty"`
 }
 
-// OrchestratorConfig configures an orchestrator Agent (spec.role=orchestrator).
+// OrchestratorConfig configures session hosting on an Agent (spec.sessions, or
+// deprecated spec.orchestrator).
 // The operator owns the components it generates from this block: the Service(s),
 // the supervisor config ConfigMap and the instruction mounts.
 type OrchestratorConfig struct {

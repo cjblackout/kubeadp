@@ -75,8 +75,8 @@ const (
 	// ReasonRepositoryRequired is the reason when a Job names no repository and
 	// its Project does not have exactly one repository
 	ReasonRepositoryRequired = "RepositoryRequired"
-	// ReasonAgentIsOrchestrator is the reason when a Job targets an orchestrator Agent
-	ReasonAgentIsOrchestrator = "AgentIsOrchestrator"
+	// ReasonAgentDoesNotHostJobs is the reason when a Job targets an Agent that does not host jobs.
+	ReasonAgentDoesNotHostJobs = "AgentDoesNotHostJobs"
 	// ReasonAgentAtCapacity is the reason for Agent capacity limit
 	ReasonAgentAtCapacity = "AgentAtCapacity"
 	// ReasonQuotaExceeded is the reason for Agent quota limit

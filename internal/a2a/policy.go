@@ -95,8 +95,8 @@ type Principal struct {
 	Agent string `json:"agent,omitempty"`
 	// Team is the hosting Agent's team (spec.teamRef), empty when unset.
 	Team string `json:"team,omitempty"`
-	// Role is the hosting Agent's role: worker or orchestrator.
-	Role string `json:"role,omitempty"`
+	// Hosts lists the workload kinds hosted by the Agent (jobs, sessions, or both).
+	Hosts []string `json:"hosts,omitempty"`
 	// ServiceAccount is the principal's ServiceAccount name (the SA subject
 	// suffix). The bundle is keyed by the full subject
 	// system:serviceaccount:<namespace>:<serviceAccount>.
@@ -139,7 +139,7 @@ func (s *PrincipalSelector) Matches(p Principal) bool {
 	if s.Agent != "" && s.Agent != p.Agent {
 		return false
 	}
-	if s.Role != "" && s.Role != p.Role {
+	if s.Role != "" && !roleSelectorMatches(s.Role, p) {
 		return false
 	}
 	if s.PrincipalKind != "" && s.PrincipalKind != string(p.Kind) {
@@ -154,6 +154,33 @@ func (s *PrincipalSelector) Matches(p Principal) bool {
 		}
 	}
 	return true
+}
+
+// roleSelectorMatches evaluates a policy selector's role field against a principal.
+// Legacy values "worker" and "orchestrator" map to "jobs" and "sessions" respectively.
+// A session or job principal is matched strictly by its own kind, never by the
+// other workloads hosted on its Agent; only an agent principal is matched by Hosts.
+func roleSelectorMatches(selectorRole string, p Principal) bool {
+	want := selectorRole
+	switch want {
+	case "worker":
+		want = "jobs"
+	case "orchestrator":
+		want = "sessions"
+	}
+	switch p.Kind {
+	case PrincipalKindSession:
+		return want == "sessions"
+	case PrincipalKindJob:
+		return want == "jobs"
+	default:
+		for _, h := range p.Hosts {
+			if h == want {
+				return true
+			}
+		}
+		return false
+	}
 }
 
 // spiffeMatch matches a glob SPIFFE pattern: '*' matches any run of characters
@@ -635,7 +662,14 @@ func principalField(name string, p Principal) (celValue, bool) {
 	case "team":
 		return celValue{kind: celValStr, str: p.Team}, true
 	case "role":
-		return celValue{kind: celValStr, str: p.Role}, true
+		switch p.Kind {
+		case PrincipalKindSession:
+			return celValue{kind: celValStr, str: "sessions"}, true
+		case PrincipalKindJob:
+			return celValue{kind: celValStr, str: "jobs"}, true
+		default:
+			return celValue{kind: celValStr, str: strings.Join(p.Hosts, ",")}, true
+		}
 	case "principalKind":
 		return celValue{kind: celValStr, str: string(p.Kind)}, true
 	case "namespace":

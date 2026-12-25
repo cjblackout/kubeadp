@@ -41,7 +41,7 @@ describe('TeamsPage', () => {
     });
 
     const table = screen.getByRole('table', { name: 'Teams' });
-    for (const col of ['Name', 'State', 'Members', 'Orchestrators', 'Policy', 'Age']) {
+    for (const col of ['Name', 'State', 'Members', 'Session Hosts', 'Policy', 'Age']) {
       expect(within(table).getByRole('columnheader', { name: col })).toBeInTheDocument();
     }
     expect(within(table).getByRole('link', { name: 'dev-team' })).toHaveAttribute(

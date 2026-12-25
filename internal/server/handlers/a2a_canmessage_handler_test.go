@@ -29,21 +29,21 @@ func canMessageObjects() []runtime.Object {
 		&kubeadpv1alpha1.Agent{
 			ObjectMeta: metav1.ObjectMeta{Name: "alpha", Namespace: "ns-a", Labels: map[string]string{"env": "dev"}},
 			Spec: kubeadpv1alpha1.AgentSpec{
-				Role:    kubeadpv1alpha1.AgentRoleWorker,
+				Hosts:   []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
 				TeamRef: &kubeadpv1alpha1.TeamReference{Name: "team-a"},
 			},
 		},
 		&kubeadpv1alpha1.Agent{
 			ObjectMeta: metav1.ObjectMeta{Name: "beta", Namespace: "ns-a", Labels: map[string]string{"env": "prod"}},
 			Spec: kubeadpv1alpha1.AgentSpec{
-				Role:    kubeadpv1alpha1.AgentRoleWorker,
+				Hosts:   []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
 				TeamRef: &kubeadpv1alpha1.TeamReference{Name: "team-a"},
 			},
 		},
 		&kubeadpv1alpha1.Agent{
 			ObjectMeta: metav1.ObjectMeta{Name: "gamma", Namespace: "ns-b"},
 			Spec: kubeadpv1alpha1.AgentSpec{
-				Role:    kubeadpv1alpha1.AgentRoleWorker,
+				Hosts:   []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
 				TeamRef: &kubeadpv1alpha1.TeamReference{Name: "team-b"},
 			},
 		},

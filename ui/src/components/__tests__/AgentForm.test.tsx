@@ -30,9 +30,9 @@ vi.mock('../../api/client', async () => {
 const SAMPLE_AGENT: Agent = {
   name: 'worker-1',
   namespace: 'default',
-  role: 'worker',
+  hosts: ['jobs'],
   spec: {
-    role: 'worker',
+    hosts: ['jobs'],
     engine: 'opencode',
     workspaceDir: '/workspace',
     teamRef: { name: 'default' },
@@ -95,7 +95,7 @@ describe('AgentForm', () => {
     }
   });
 
-  it('renders immutable fields (name and role) read-only with explanation on edit', () => {
+  it('renders immutable name read-only and hosts checkboxes editable on edit', () => {
     renderWithProviders(
       <AgentForm mode="edit" initial={SAMPLE_AGENT} onSuccess={vi.fn()} onCancel={vi.fn()} />,
     );
@@ -104,9 +104,10 @@ describe('AgentForm', () => {
     expect(nameInput).toBeDisabled();
     expect(nameInput.value).toBe('worker-1');
 
-    const roleInput = screen.getByLabelText(/Role/i) as HTMLInputElement;
-    expect(roleInput).toBeDisabled();
-    expect(screen.getByText(/Role is immutable after creation/i)).toBeInTheDocument();
+    const jobsBox = screen.getByLabelText('Jobs') as HTMLInputElement;
+    const sessionsBox = screen.getByLabelText('Sessions') as HTMLInputElement;
+    expect(jobsBox).not.toBeDisabled();
+    expect(sessionsBox).not.toBeDisabled();
   });
 
   it('does not expose unsupported chart-level fields', () => {

@@ -67,7 +67,7 @@ metadata:
 spec:
   projects:
   - name: stress-orch
-  role: orchestrator
+  hosts: [sessions]
   workspaceDir: /workspace
   config: $(mock_config)
   teamRef:
@@ -159,7 +159,7 @@ spec: {engine: opencode}
 apiVersion: kubeadp.io/v1alpha1
 kind: AgentTemplate
 metadata: {name: stress-tpl-orch}
-spec: {engine: opencode, role: orchestrator}
+spec: {engine: opencode, hosts: [sessions]}
 ---
 apiVersion: kubeadp.io/v1alpha1
 kind: AgentTemplate
@@ -177,19 +177,19 @@ EOF
   }
   for a in engine role team project missing valid; do ensure_project "stress-tpl-${a}-agent"; done
   _template_agent engine stress-tpl-rules ", engine: antigravity"
-  _template_agent role stress-tpl-orch ", role: worker"
+  _template_agent role stress-tpl-orch ", hosts: [jobs]"
   _template_agent team stress-tpl-team ""
   _template_agent project stress-tpl-project ""
   _template_agent missing stress-tpl-nowhere ""
   _template_agent valid stress-tpl-orch ""
   poll_until 60 2 "an Agent of another engine is refused" _template_reason_is stress-tpl-engine-agent EngineMismatch || return 1
-  poll_until 60 2 "an Agent of another role is refused" _template_reason_is stress-tpl-role-agent RoleMismatch || return 1
+  poll_until 60 2 "an Agent overrides template hosts" _template_reason_is stress-tpl-role-agent Valid || return 1
   poll_until 60 2 "an Agent of another team is refused" _template_reason_is stress-tpl-team-agent OtherTeam || return 1
   poll_until 60 2 "an Agent of another project is refused" _template_reason_is stress-tpl-project-agent OtherProject || return 1
   poll_until 60 2 "a missing template is reported" _template_reason_is stress-tpl-missing-agent TemplateNotFound || return 1
   poll_until 60 2 "an Agent takes the template that fits" _template_reason_is stress-tpl-valid-agent Valid || return 1
-  assert_eq "orchestrator" "$(kctl -n "$STRESS_NS" get agents.kubeadp.io stress-tpl-valid-agent -o jsonpath='{.spec.role}')" \
-    "the Agent takes the role of its template" || return 1
+  assert_eq "sessions" "$(kctl -n "$STRESS_NS" get agents.kubeadp.io stress-tpl-valid-agent -o jsonpath='{.status.hosts[0]}')" \
+    "the Agent takes the hosts of its template" || return 1
   crd_expect_reject "a template of a team and a project" "-n ${STRESS_NS}" "--dry-run=server" "
 apiVersion: kubeadp.io/v1alpha1
 kind: AgentTemplate

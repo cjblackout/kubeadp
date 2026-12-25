@@ -102,7 +102,7 @@ func TestTemplateCELRulesPresent(t *testing.T) {
 			t.Fatalf("%s: %v", dir, err)
 		}
 		wants := []string{
-			"spec.orchestrator requires spec.role=orchestrator",
+			"spec.sessions and deprecated spec.orchestrator cannot both be set",
 			"minLength: 1",
 		}
 		for _, want := range wants {

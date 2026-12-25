@@ -77,10 +77,10 @@ describe('Phase 2 Unified Forms', () => {
         initial={{
           name: 'base-worker',
           namespace: 'default',
-          role: 'worker',
+          hosts: ['jobs'],
           generation: 2,
           spec: {
-            role: 'worker',
+            hosts: ['jobs'],
             teamRef: { name: 'default' },
             workspaceDir: '/workspace',
             persistence: { workspace: { size: '10Gi' } },

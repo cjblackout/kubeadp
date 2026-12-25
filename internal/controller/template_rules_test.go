@@ -43,9 +43,9 @@ func TestCheckTemplate(t *testing.T) {
 		{"engine of the template", v1.AgentSpec{}, v1.AgentTemplateSpec{Engine: &antigravity}, ""},
 		{"other engine", v1.AgentSpec{Engine: &opencode}, v1.AgentTemplateSpec{Engine: &antigravity}, "EngineMismatch"},
 		{"a template without an engine is for the default one", v1.AgentSpec{Engine: &antigravity}, v1.AgentTemplateSpec{}, "EngineMismatch"},
-		{"other role", v1.AgentSpec{Role: v1.AgentRoleOrchestrator}, v1.AgentTemplateSpec{Role: v1.AgentRoleWorker}, "RoleMismatch"},
-		{"role of the template", v1.AgentSpec{}, v1.AgentTemplateSpec{Role: v1.AgentRoleOrchestrator}, ""},
-		{"worker settings, orchestrator template", v1.AgentSpec{Worker: &v1.WorkerConfig{}}, v1.AgentTemplateSpec{Role: v1.AgentRoleOrchestrator}, "RoleMismatch"},
+		{"different hosts allowed", v1.AgentSpec{Hosts: []v1.AgentHost{v1.AgentHostSessions}}, v1.AgentTemplateSpec{Hosts: []v1.AgentHost{v1.AgentHostJobs}}, ""},
+		{"hosts of the template", v1.AgentSpec{}, v1.AgentTemplateSpec{Hosts: []v1.AgentHost{v1.AgentHostSessions}}, ""},
+		{"worker settings, sessions template allowed", v1.AgentSpec{Worker: &v1.WorkerConfig{}}, v1.AgentTemplateSpec{Hosts: []v1.AgentHost{v1.AgentHostSessions}}, ""},
 		{"own team", v1.AgentSpec{TeamRef: &v1.TeamReference{Name: "a"}}, v1.AgentTemplateSpec{TeamRef: &v1.TeamReference{Name: "a"}}, ""},
 		{"other team", v1.AgentSpec{TeamRef: &v1.TeamReference{Name: "b"}}, v1.AgentTemplateSpec{TeamRef: &v1.TeamReference{Name: "a"}}, "OtherTeam"},
 		{"own project", v1.AgentSpec{Projects: []v1.ProjectReference{{Name: "x"}, {Name: "p"}}}, v1.AgentTemplateSpec{ProjectRef: &v1.ProjectReference{Name: "p"}}, ""},
@@ -175,15 +175,15 @@ func TestAgentKeepsRunningWhenItMayNotUseItsTemplate(t *testing.T) {
 	}
 }
 
-func TestAgentTakesRoleAndSettingsOfItsTemplate(t *testing.T) {
+func TestAgentTakesHostsAndSettingsOfItsTemplate(t *testing.T) {
 	r, _ := templateTestReconciler(t,
 		&v1.Agent{ObjectMeta: metav1.ObjectMeta{Name: "ag", Namespace: "ns", UID: "u"},
 			Spec: v1.AgentSpec{TeamRef: &v1.TeamReference{Name: "default"}, TemplateRef: &v1.AgentTemplateReference{Name: "tmpl"}}},
 		&v1.AgentTemplate{ObjectMeta: metav1.ObjectMeta{Name: "tmpl", Namespace: "ns"},
-			Spec: v1.AgentTemplateSpec{Role: v1.AgentRoleOrchestrator, WorkspaceDir: "/work"}})
+			Spec: v1.AgentTemplateSpec{Hosts: []v1.AgentHost{v1.AgentHostSessions}, WorkspaceDir: "/work"}})
 	got := reconcileTestAgent(t, r)
-	if got.Spec.Role != v1.AgentRoleOrchestrator {
-		t.Fatalf("role = %q", got.Spec.Role)
+	if !slices.Equal(got.Status.Hosts, []v1.AgentHost{v1.AgentHostSessions}) {
+		t.Fatalf("status.hosts = %v", got.Status.Hosts)
 	}
 	if !slices.Contains(got.Status.Inherited, v1.InheritedValue{Field: "workspaceDir", From: "template"}) {
 		t.Fatalf("inherited = %v", got.Status.Inherited)

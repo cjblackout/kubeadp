@@ -89,7 +89,7 @@ metadata:
 spec:
   projects:
   - name: ${orch_name}
-  role: orchestrator
+  hosts: [sessions]
   engine: ${eng}
   workspaceDir: /workspace${img_yaml}
   config: $(mock_config)
@@ -316,7 +316,7 @@ metadata:
 spec:
   projects:
   - name: ${orch_name}
-  role: orchestrator
+  hosts: [sessions]
   engine: ${eng}
   workspaceDir: /workspace
   config: $(mock_config)

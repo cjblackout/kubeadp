@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import api, {
   Agent,
+  agentHostsSessions,
   AgentSession,
   CreateAgentSessionRequest,
   engineDisplayName,
@@ -158,7 +159,7 @@ export default function SessionForm({
   );
 
   const orchestratorAgents = useMemo<Agent[]>(
-    () => (agentsData ?? []).filter((a) => a.role === 'orchestrator'),
+    () => (agentsData ?? []).filter((a) => agentHostsSessions(a)),
     [agentsData],
   );
 
@@ -174,7 +175,7 @@ export default function SessionForm({
     enabled: !!effectiveNamespace && !!targetAgent,
   });
 
-  const isOrchestrator = agentDetail ? agentDetail.role === 'orchestrator' : true;
+  const isOrchestrator = agentDetail ? agentHostsSessions(agentDetail) : true;
   const agentEngine = agentDetail?.engine ?? initial?.engine;
 
   // Fetch existing sessions for uniqueness check if not provided by caller

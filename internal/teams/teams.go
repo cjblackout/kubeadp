@@ -49,7 +49,7 @@ type SessionInfo struct {
 // Member is one Agent of the team.
 type Member struct {
 	Name         string        `json:"name"`
-	Role         string        `json:"role"`
+	Hosts        []string      `json:"hosts"`
 	Engine       string        `json:"engine,omitempty"`
 	EngineSource string        `json:"engineSource,omitempty"`
 	Ready        bool          `json:"ready"`
@@ -237,10 +237,7 @@ func compute(ctx context.Context, c client.Client, namespace, group string, memb
 		} else if !a.Status.Ready {
 			teamReady = false
 		}
-		role := a.Spec.Role
-		if role == "" {
-			role = kubeadpv1alpha1.AgentRoleWorker
-		}
+		hosts := kubeadpv1alpha1.HostsStrings(a.EffectiveHosts())
 		var engine, engineSource string
 		if a.Spec.Engine != nil && *a.Spec.Engine != "" {
 			engine = string(*a.Spec.Engine)
@@ -254,7 +251,7 @@ func compute(ctx context.Context, c client.Client, namespace, group string, memb
 		}
 		teamMembers = append(teamMembers, Member{
 			Name:         a.Name,
-			Role:         string(role),
+			Hosts:        hosts,
 			Engine:       engine,
 			EngineSource: engineSource,
 			Ready:        a.Status.Ready,
@@ -265,15 +262,18 @@ func compute(ctx context.Context, c client.Client, namespace, group string, memb
 	}
 	sort.Slice(teamMembers, func(i, j int) bool { return teamMembers[i].Name < teamMembers[j].Name })
 
-	orchestrators, workers := 0, 0
+	sessionAgents, jobAgents := 0, 0
 	for _, m := range teamMembers {
-		if m.Role == string(kubeadpv1alpha1.AgentRoleOrchestrator) {
-			orchestrators++
-		} else {
-			workers++
+		for _, h := range m.Hosts {
+			if h == string(kubeadpv1alpha1.AgentHostSessions) {
+				sessionAgents++
+			}
+			if h == string(kubeadpv1alpha1.AgentHostJobs) {
+				jobAgents++
+			}
 		}
 	}
-	valid, reason, message := TeamValidity(group, len(teamMembers), orchestrators, workers)
+	valid, reason, message := TeamValidity(group, len(teamMembers), sessionAgents, jobAgents)
 	status := "Healthy"
 	healthReason := "All team members are ready"
 	if !valid {

@@ -55,7 +55,7 @@ describe('AgentCreatePage', () => {
     const createSpy = vi.spyOn(api, 'createAgent').mockResolvedValue({
       name: 'worker-1',
       namespace: 'default',
-      role: 'worker',
+      hosts: ['jobs'],
       contextsCount: 0,
       credentialsCount: 0,
       skillsCount: 0,
@@ -72,8 +72,9 @@ describe('AgentCreatePage', () => {
       expect(screen.getByRole('button', { name: /Select team/i })).toHaveTextContent('default');
     });
 
+    fireEvent.click(screen.getByLabelText('Sessions'));
     fireEvent.click(document.getElementById('agent-projects')!);
-    fireEvent.click(screen.getByRole('button', { name: /^web$/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /^web$/i }));
 
     fireEvent.click(screen.getByRole('button', { name: 'Create Agent' }));
 
@@ -82,7 +83,7 @@ describe('AgentCreatePage', () => {
         'default',
         'worker-1',
         expect.objectContaining({
-          role: 'worker',
+          hosts: ['jobs'],
           worker: expect.objectContaining({
             defaultModel: 'claude-3-5-sonnet',
           }),
@@ -95,7 +96,7 @@ describe('AgentCreatePage', () => {
     const createSpy = vi.spyOn(api, 'createAgent').mockResolvedValue({
       name: 'orch-1',
       namespace: 'default',
-      role: 'orchestrator',
+      hosts: ['sessions'],
       contextsCount: 0,
       credentialsCount: 0,
       skillsCount: 0,
@@ -108,13 +109,11 @@ describe('AgentCreatePage', () => {
     fireEvent.change(screen.getByPlaceholderText('e.g. code-worker'), { target: { value: 'orch-1' } });
     fireEvent.click(screen.getByRole('button', { name: 'Expand All' }));
 
-    // Switch role to orchestrator
-    fireEvent.click(screen.getByLabelText(/^Role$/i));
-    const orchOption = await screen.findByRole('option', { name: 'Orchestrator' });
-    fireEvent.click(orchOption);
+    // Uncheck Jobs so agent hosts sessions only
+    fireEvent.click(screen.getByLabelText('Jobs'));
 
     fireEvent.click(document.getElementById('agent-projects')!);
-    fireEvent.click(screen.getByRole('button', { name: /^web$/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /^web$/i }));
 
     fireEvent.click(screen.getByRole('button', { name: 'Create Agent' }));
 
@@ -122,15 +121,15 @@ describe('AgentCreatePage', () => {
       expect(createSpy).toHaveBeenCalled();
     });
     const payload = createSpy.mock.calls[0][2];
-    expect(payload.role).toBe('orchestrator');
+    expect(payload.hosts).toEqual(['sessions']);
     expect(payload.worker).toBeUndefined();
   });
 
-  it('sends orchestrator section values when role is orchestrator', async () => {
+  it('sends sessions section values when sessions is hosted', async () => {
     const createSpy = vi.spyOn(api, 'createAgent').mockResolvedValue({
       name: 'orch-2',
       namespace: 'default',
-      role: 'orchestrator',
+      hosts: ['sessions'],
       contextsCount: 0,
       credentialsCount: 0,
       skillsCount: 0,
@@ -141,16 +140,14 @@ describe('AgentCreatePage', () => {
     renderWithProviders(<AgentCreatePage />, { initialEntries: ['/agents/create'] });
 
     fireEvent.change(screen.getByPlaceholderText('e.g. code-worker'), { target: { value: 'orch-2' } });
-    fireEvent.click(screen.getByLabelText(/^Role$/i));
-    const orchOption = await screen.findByRole('option', { name: 'Orchestrator' });
-    fireEvent.click(orchOption);
+    fireEvent.click(screen.getByLabelText('Jobs'));
 
     fireEvent.click(screen.getByRole('button', { name: 'Expand All' }));
     fireEvent.change(screen.getByLabelText(/Preview Port Start/i), { target: { value: '18060' } });
     fireEvent.change(screen.getByLabelText(/Preview Port End/i), { target: { value: '18079' } });
 
     fireEvent.click(document.getElementById('agent-projects')!);
-    fireEvent.click(screen.getByRole('button', { name: /^web$/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /^web$/i }));
 
     fireEvent.click(screen.getByRole('button', { name: 'Create Agent' }));
 
@@ -159,8 +156,8 @@ describe('AgentCreatePage', () => {
         'default',
         'orch-2',
         expect.objectContaining({
-          role: 'orchestrator',
-          orchestrator: expect.objectContaining({
+          hosts: ['sessions'],
+          sessions: expect.objectContaining({
             preview: { portStart: 18060, portEnd: 18079 },
           }),
         }),

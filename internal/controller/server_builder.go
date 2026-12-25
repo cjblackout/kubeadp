@@ -456,9 +456,8 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 	// kubeadp-cli and the bundled engines live in /usr/local/bin.
 	stateRoot := ServerSessionMountPath
 	opencodeBinary := "/usr/local/bin/opencode"
-	daemon := string(agentRole(agent))
 	binPath := "kubeadp-agent"
-	workerCommand := "exec kubeadp-agent " + daemon
+	workerCommand, roleEnv := daemonCommandForHosts(effectiveAgentHosts(agent))
 	containerImage := agentCfg.kubeadpImage
 	initPrefix := "true"
 	homeDir := ServerSessionHomePath
@@ -474,7 +473,6 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 		{Name: "WORKSPACE_DIR", Value: agentCfg.workspaceDir},
 		// kubeadp-agent configuration
 		{Name: "KUBEADP_API_TOKEN_FILE", Value: KubeadpSecretMountPath + "/" + KubeadpAPITokenKey},
-		{Name: "KUBEADP_ROLE", Value: daemon},
 		// The worker's own agent name, available to the hindsight retain path so
 		// a job's memory carries the agent tag.
 		{Name: "KUBEADP_AGENT_NAME", Value: agent.Name},
@@ -492,6 +490,7 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 		// so they do not depend on the main runtime.
 		{Name: LivenessListenEnv, Value: fmt.Sprintf("0.0.0.0:%d", port+LivenessPortOffset)},
 	}
+	envVars = append(envVars, roleEnv...)
 
 	// Engine default resolution: the single engine this Agent's daemon
 	// runs on, shared with the orchestrator path.

@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import api, {
   Agent,
-  AgentRole,
+  AgentHost,
   AgentSpecInput,
   AssemblyPluginInput,
   MCPServerInput,
@@ -127,7 +127,12 @@ export default function AgentForm({
     initial?.namespace ?? initialNamespace ?? (isAllNamespaces ? 'default' : globalNamespace || 'default'),
   );
   const [name, setName] = useState(initial?.name ?? '');
-  const [role, setRole] = useState<AgentRole>(stored.role ?? 'worker');
+  const [hostsTouched, setHostsTouched] = useState<boolean>(
+    Boolean(stored.hosts && stored.hosts.length > 0),
+  );
+  const [hosts, setHosts] = useState<AgentHost[]>(
+    stored.hosts && stored.hosts.length > 0 ? stored.hosts : ['jobs', 'sessions'],
+  );
   const [templateName, setTemplateName] = useState(
     stored.templateRef?.name ?? (initialTemplate.includes('/') ? initialTemplate.split('/')[1] : initialTemplate),
   );
@@ -166,17 +171,18 @@ export default function AgentForm({
   );
 
   // Orchestrator settings
+  const storedSessions = stored.sessions ?? stored.orchestrator;
   const [previewPortStart, setPreviewPortStart] = useState(
-    stored.orchestrator?.preview?.portStart
-      ? String(stored.orchestrator.preview.portStart)
+    storedSessions?.preview?.portStart
+      ? String(storedSessions.preview.portStart)
       : '',
   );
   const [previewPortEnd, setPreviewPortEnd] = useState(
-    stored.orchestrator?.preview?.portEnd ? String(stored.orchestrator.preview.portEnd) : '',
+    storedSessions?.preview?.portEnd ? String(storedSessions.preview.portEnd) : '',
   );
   const [a2aLabels, setA2aLabels] = useState<string[]>(
-    stored.orchestrator?.a2a?.labels
-      ? Object.entries(stored.orchestrator.a2a.labels).map(([k, v]) => `${k}=${v}`)
+    storedSessions?.a2a?.labels
+      ? Object.entries(storedSessions.a2a.labels).map(([k, v]) => `${k}=${v}`)
       : [],
   );
 
@@ -439,6 +445,9 @@ export default function AgentForm({
     if (projects.length === 0) {
       errs.projects = 'At least one project is required.';
     }
+    if (hostsTouched && hosts.length === 0) {
+      errs.hosts = 'Select at least one workload kind.';
+    }
     if ((maxJobStarts.trim() && !windowSeconds.trim()) || (!maxJobStarts.trim() && windowSeconds.trim())) {
       errs.quota = 'Max Job Starts and Window Seconds must be set together.';
     }
@@ -463,8 +472,23 @@ export default function AgentForm({
     enabled: !!effectiveNamespace,
   });
   const templates = useMemo(() => templateList?.templates ?? [], [templateList]);
-  const fit = { engine, role, team: teamName, projects };
+  const fit = { engine, team: teamName, projects };
   const selectedTemplate = templates.find((t) => t.name === templateName);
+  const templateHosts =
+    selectedTemplate?.hosts && selectedTemplate.hosts.length > 0
+      ? selectedTemplate.hosts
+      : undefined;
+  const effectiveHosts: AgentHost[] = hostsTouched
+    ? hosts
+    : (templateHosts ?? ['jobs', 'sessions']);
+  const hostsJobs = effectiveHosts.includes('jobs');
+  const hostsSessions = effectiveHosts.includes('sessions');
+  const toggleHost = (h: AgentHost) => {
+    const base = hostsTouched ? hosts : effectiveHosts;
+    setHostsTouched(true);
+    setHosts(base.includes(h) ? base.filter((x) => x !== h) : [...base, h]);
+    markDirty();
+  };
   const { data: selectedTemplateDetail } = useQuery({
     queryKey: ['agent-template', effectiveNamespace, templateName],
     queryFn: () => api.getAgentTemplate(effectiveNamespace, templateName),
@@ -614,7 +638,6 @@ export default function AgentForm({
   // Fields of the stored spec that this form does not show are carried along in
   // every object and list entry, so that editing a neighbour never drops them.
   const buildSpec = (): AgentSpecInput => {
-    const isWorker = role === 'worker';
     const labels = Object.fromEntries(
       a2aLabels
         .filter((entry) => entry.indexOf('=') > 0)
@@ -630,7 +653,7 @@ export default function AgentForm({
       (Boolean(stored.engineTerms) || termsAccepted || dataSharing);
 
     return {
-      role,
+      hosts: hostsTouched ? hosts : undefined,
       teamRef: text(teamName) ? { name: teamName.trim() } : undefined,
       projects: projects.map((p) => ({ name: p })),
       templateRef: text(templateName)
@@ -765,7 +788,7 @@ export default function AgentForm({
             env: (m.env ?? '').trim() ? JSON.parse(m.env!) : undefined,
           })),
       ),
-      worker: isWorker
+      worker: hostsJobs
         ? filled({
             ...advancedWorkerToSpec(stored.worker, advWorker),
             gcMaxAgeDays: number(gcMaxAgeDays),
@@ -780,18 +803,19 @@ export default function AgentForm({
             }),
           })
         : undefined,
-      orchestrator: isWorker
-        ? undefined
-        : filled({
-            ...advancedOrchestratorToSpec(stored.orchestrator, advOrchestrator),
+      sessions: hostsSessions
+        ? filled({
+            ...advancedOrchestratorToSpec(stored.sessions ?? stored.orchestrator, advOrchestrator),
             preview: hasPreview
               ? { portStart: Number(previewPortStart), portEnd: Number(previewPortEnd) }
               : undefined,
             a2a: filled({
-              ...stored.orchestrator?.a2a,
+              ...(stored.sessions ?? stored.orchestrator)?.a2a,
               labels: Object.keys(labels).length > 0 ? labels : undefined,
             }),
-          }),
+          })
+        : undefined,
+      orchestrator: undefined,
       configRef: text(configRefName)
         ? { [configRefKind]: { name: configRefName.trim(), key: text(configRefKey) } }
         : undefined,
@@ -878,7 +902,7 @@ export default function AgentForm({
     {
       id: 'section-identity',
       title: 'Identity',
-      description: 'Name, namespace, role, template, and human-readable profile.',
+      description: 'Name, namespace, hosts, template, and human-readable profile.',
       hasError: showValidation && !!fieldErrors.name,
       render: () => (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -942,39 +966,37 @@ export default function AgentForm({
             )}
           </div>
 
-          <div>
-            <label htmlFor="agent-role" className={labelClass}>
-              Role
-            </label>
-            {isEdit ? (
-              <div>
+          <fieldset>
+            <legend className={labelClass}>Hosts</legend>
+            <div className="mt-1 flex items-center gap-6">
+              <label className="inline-flex items-center gap-2 text-sm text-stone-700 cursor-pointer">
                 <input
-                  id="agent-role"
-                  type="text"
-                  value={role === 'orchestrator' ? 'Orchestrator' : 'Worker'}
-                  disabled
-                  readOnly
-                  className={inputClass}
+                  type="checkbox"
+                  checked={hostsJobs}
+                  onChange={() => toggleHost('jobs')}
                 />
-                <p className="mt-1 text-xs text-stone-400">
-                  Role is immutable after creation.
-                </p>
-              </div>
-            ) : (
-              <Select
-                id="agent-role"
-                value={role}
-                onChange={(v) => {
-                  setRole(v as AgentRole);
-                  markDirty();
-                }}
-                options={[
-                  { value: 'worker', label: 'Worker' },
-                  { value: 'orchestrator', label: 'Orchestrator' },
-                ]}
-              />
+                Jobs
+              </label>
+              <label className="inline-flex items-center gap-2 text-sm text-stone-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={hostsSessions}
+                  onChange={() => toggleHost('sessions')}
+                />
+                Sessions
+              </label>
+            </div>
+            {effectiveHosts.length === 0 && (
+              <p role="alert" className="mt-1 text-xs text-red-600">
+                Select at least one workload kind.
+              </p>
             )}
-          </div>
+            {!hostsTouched && templateHosts && (
+              <p className="mt-1 text-xs text-stone-500">
+                Inherited from template {templateName}.
+              </p>
+            )}
+          </fieldset>
 
           <div>
             <label htmlFor="agent-template" className={labelClass}>
@@ -1002,7 +1024,7 @@ export default function AgentForm({
             ) : (
               hiddenTemplates > 0 && (
                 <p className="mt-1 text-xs text-stone-400">
-                  {hiddenTemplates} more for another engine, role, team or project.
+                  {hiddenTemplates} more for another engine, team or project.
                 </p>
               )
             )}
@@ -1054,7 +1076,7 @@ export default function AgentForm({
     {
       id: 'section-engine',
       title: 'Engine and Model',
-      description: 'Execution engine, workspace directory, and role-specific runtime settings.',
+      description: 'Execution engine, workspace directory, and runtime settings.',
       hasError: showValidation && !!fieldErrors.workspaceDir,
       render: () => (
         <div className="space-y-4">
@@ -1142,7 +1164,7 @@ export default function AgentForm({
                 className={monoInputClass}
               />
               <p className="mt-1 text-xs text-stone-400">
-                The kubeadp-agent image that runs the worker or orchestrator.
+                The kubeadp-agent image that runs this agent.
               </p>
             </div>
           </div>
@@ -1158,10 +1180,10 @@ export default function AgentForm({
             idPrefix="agent-engine-terms"
           />
 
-          {role === 'worker' && (
+          {hostsJobs && (
             <div className="pt-3 border-t border-stone-100 space-y-4">
               <p className="text-xs font-display font-semibold text-stone-600">
-                Worker Settings
+                Job Settings
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div>
@@ -1276,10 +1298,10 @@ export default function AgentForm({
             </div>
           )}
 
-          {role === 'orchestrator' && (
+          {hostsSessions && (
             <div className="pt-3 border-t border-stone-100 space-y-4">
               <p className="text-xs font-display font-semibold text-stone-600">
-                Orchestrator Settings
+                Session Settings
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
@@ -2124,7 +2146,7 @@ export default function AgentForm({
     {
       id: 'section-advanced',
       title: 'Advanced',
-      description: 'Engine config reference, instructions, sharing, and worker or orchestrator tuning.',
+      description: 'Engine config reference, instructions, sharing, and job or session tuning.',
       hasError: showValidation && !!fieldErrors.configJson,
       render: () => (
         <div className="space-y-6">
@@ -2298,10 +2320,11 @@ export default function AgentForm({
             </div>
           </div>
 
-          <div className="pt-3 border-t border-stone-100">
-            {role === 'worker' ? (
+          <div className="pt-3 border-t border-stone-100 space-y-4">
+            {hostsJobs && (
               <AdvancedWorkerFields value={advWorker} onChange={setAdvWorker} />
-            ) : (
+            )}
+            {hostsSessions && (
               <AdvancedOrchestratorFields value={advOrchestrator} onChange={setAdvOrchestrator} />
             )}
           </div>
@@ -2338,13 +2361,14 @@ export default function AgentForm({
       subtitle={
         isEdit
           ? 'Update agent configuration. Immutable fields are shown read-only.'
-          : 'Configure and deploy a new worker or orchestrator agent.'
+          : 'Configure and deploy a new agent.'
       }
       breadcrumbs={breadcrumbs}
       sections={sections}
       onSubmit={handleSubmit}
       onCancel={onCancel}
       submitLabel={isEdit ? 'Save Changes' : 'Create Agent'}
+      submitDisabled={effectiveHosts.length === 0}
       isSubmitting={mutation.isPending}
       isDirty={isDirty}
       changes={changes}

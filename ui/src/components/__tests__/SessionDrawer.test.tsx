@@ -17,7 +17,7 @@ describe('SessionDrawer', () => {
     vi.spyOn(api, 'getAgent').mockResolvedValue({
       name: 'worker-1',
       namespace: 'default',
-      role: 'worker',
+      hosts: ['jobs'],
       engine: 'opencode',
       workspaceDir: '/workspace',
       contextsCount: 0,
@@ -41,7 +41,7 @@ describe('SessionDrawer', () => {
     vi.spyOn(api, 'getAgent').mockResolvedValue({
       name: 'orch-1',
       namespace: 'default',
-      role: 'orchestrator',
+      hosts: ['sessions'],
       engine: 'claude-code',
       workspaceDir: '/workspace',
       contextsCount: 0,

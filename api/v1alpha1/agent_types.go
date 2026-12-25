@@ -22,8 +22,8 @@ import (
 // When created, the controller provisions a Deployment (running OpenCode server) and a Service.
 // Jobs reference Agents via agentRef and connect using `opencode run --attach`.
 //
-// +kubebuilder:validation:XValidation:rule="!has(self.spec.orchestrator) || (has(self.spec.role) ? self.spec.role == 'orchestrator' : has(self.spec.templateRef))",message="spec.orchestrator requires spec.role=orchestrator"
-// +kubebuilder:validation:XValidation:rule="!has(self.spec.role) || self.spec.role != 'orchestrator' || !has(self.spec.worker)",message="spec.worker is not allowed when spec.role=orchestrator"
+// +kubebuilder:validation:XValidation:rule="!(has(self.spec.sessions) && has(self.spec.orchestrator))",message="spec.sessions and deprecated spec.orchestrator cannot both be set"
+// +kubebuilder:validation:XValidation:rule="(!has(self.spec.sessions) && !has(self.spec.orchestrator)) || !has(self.spec.hosts) || size(self.spec.hosts) == 0 || 'sessions' in self.spec.hosts",message="spec.sessions requires sessions in spec.hosts"
 // +kubebuilder:validation:XValidation:rule="!has(self.spec.config) || !has(self.spec.configRef)",message="spec.config and spec.configRef are mutually exclusive"
 type Agent struct {
 	metav1.TypeMeta   `json:",inline"`
@@ -622,13 +622,13 @@ type AgentSpec struct {
 	// +optional
 	Worker *WorkerConfig `json:"worker,omitempty"`
 
-	// Role selects the daemon the server pod runs: worker or orchestrator.
-	// An Agent that does not set it takes the role of its template, and worker without one; the
-	// controller writes it here. Immutable. Sessions (AgentSession) exist on orchestrator
-	// Agents only.
+	// Hosts selects which workloads the Agent hosts: jobs, sessions, or both.
+	// Without a value on the Agent and its template, the Agent hosts both.
 	// +optional
-	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="role is immutable"
-	Role AgentRole `json:"role,omitempty"`
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=2
+	// +listType=set
+	Hosts []AgentHost `json:"hosts,omitempty"`
 
 	// Projects attaches the Agent to Projects of its namespace. The Agent receives each
 	// Project's repositories, contexts, skills and plugins (before its own), and runs the Jobs
@@ -643,14 +643,21 @@ type AgentSpec struct {
 	// +listMapKey=name
 	Projects []ProjectReference `json:"projects,omitempty"`
 
-	// Orchestrator configures an orchestrator Agent; only allowed when role=orchestrator.
+	// Sessions configures session hosting (A2A, web terminal, preview ports,
+	// instructions, supervisor options); allowed when sessions are hosted.
+	// +optional
+	Sessions *OrchestratorConfig `json:"sessions,omitempty"`
+
+	// Orchestrator is the deprecated alias of Sessions. Read only when Sessions
+	// is unset so upgraded objects keep their settings. Cannot be set together
+	// with Sessions.
 	// +optional
 	Orchestrator *OrchestratorConfig `json:"orchestrator,omitempty"`
 
-	// Instructions mounts the global instruction file for worker jobs read-only
+	// Instructions mounts the global instruction file for jobs read-only
 	// at /etc/kubeadp-agent/instructions/global.md. Only the Global key is used;
-	// SessionsFrom is ignored for a worker Agent. Orchestrators keep using
-	// orchestrator.instructions.
+	// SessionsFrom is ignored for jobs. Sessions keep using
+	// sessions.instructions.
 	// +optional
 	Instructions *OrchestratorInstructions `json:"instructions,omitempty"`
 }
@@ -722,9 +729,10 @@ type AgentStatus struct {
 	// +listType=atomic
 	Inherited []InheritedValue `json:"inherited,omitempty"`
 
-	// Role mirrors spec.role.
+	// Hosts reports the effective workload kinds hosted by this Agent.
 	// +optional
-	Role AgentRole `json:"role,omitempty"`
+	// +listType=set
+	Hosts []AgentHost `json:"hosts,omitempty"`
 
 	// Engine is the effective execution engine for this Agent (spec.engine when set,
 	// else inherited from template / KubeadpConfig workerDefaults / built-in default "opencode").
@@ -782,9 +790,10 @@ type TeamMember struct {
 	// +required
 	Name string `json:"name"`
 
-	// Role is the member's role (worker or orchestrator).
+	// Hosts lists the workload kinds hosted by this member (jobs, sessions, or both).
 	// +optional
-	Role AgentRole `json:"role,omitempty"`
+	// +listType=set
+	Hosts []AgentHost `json:"hosts,omitempty"`
 
 	// Ready indicates whether the member's server Deployment is ready.
 	// +optional

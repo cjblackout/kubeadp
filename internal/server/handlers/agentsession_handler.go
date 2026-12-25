@@ -193,8 +193,8 @@ func (h *AgentSessionHandler) Create(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, fmt.Sprintf("Agent %q not found", req.AgentName), "")
 		return
 	}
-	if agent.Spec.Role != kubeadpv1alpha1.AgentRoleOrchestrator {
-		writeError(w, http.StatusUnprocessableEntity, fmt.Sprintf("agent %s is a worker; sessions run on orchestrator agents", req.AgentName), "")
+	if !agent.HostsSessions() {
+		writeError(w, http.StatusUnprocessableEntity, fmt.Sprintf("Agent %s does not host sessions", req.AgentName), "")
 		return
 	}
 	spec, err := buildSessionSpec(&req)
