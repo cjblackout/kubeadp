@@ -206,8 +206,28 @@ pub trait RemoteControlObserver: Send {
     ) -> Option<crate::orchestrate::remote_control::SessionRemoteControlStatus>;
 
     /// Read the engine's own report (a state file beside the process). Returns
-    /// the new status only when it changed.
-    fn poll(&mut self) -> Option<crate::orchestrate::remote_control::SessionRemoteControlStatus>;
+    /// the new status only when it changed. Reads at most once per second
+    /// while `switch_active` (a live remote-control switch is in progress and
+    /// the turn-end decision must not rest on a stale report) or the state is
+    /// still unsettled, otherwise at most every 10 seconds.
+    fn poll(
+        &mut self,
+        switch_active: bool,
+    ) -> Option<crate::orchestrate::remote_control::SessionRemoteControlStatus>;
+
+    /// Read the engine's report immediately, ignoring the poll interval: used
+    /// right before the switch command is sent or the engine process is
+    /// restarted, so the decision is made on the freshest report.
+    fn refresh_now(
+        &mut self,
+    ) -> Option<crate::orchestrate::remote_control::SessionRemoteControlStatus> {
+        None
+    }
+
+    /// The session terminal changed size (or its size is reported for the
+    /// first time): re-align the screen model to it, so wrapping matches what
+    /// the engine actually renders.
+    fn set_screen_size(&mut self, _rows: u16, _cols: u16) {}
 
     /// The currently observed status.
     fn current(&self) -> crate::orchestrate::remote_control::SessionRemoteControlStatus;
@@ -225,10 +245,6 @@ pub trait RemoteControlObserver: Send {
     fn turn_busy(&self) -> Option<bool> {
         None
     }
-
-    /// A remote-control switch was requested: read the engine's report more
-    /// often while it matters.
-    fn note_switch(&mut self) {}
 
     /// Redact the observed link from a log line.
     fn redact(&self, line: &str) -> String {

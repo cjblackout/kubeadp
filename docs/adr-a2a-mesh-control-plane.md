@@ -328,7 +328,7 @@ CiliumNetworkPolicies (§10.5).
   fabricate creator proofs, and read/modify the group's jobsets — it can talk
   as any member and to any member. There is no per-principal boundary.
 - **Full control-plane escalation**: with the group API token it calls
-  `/api/v1` on every member pod (start jobs, kill, GC, remote-control, read the
+  `/api/v1` on every member pod (start jobs, kill, GC, read the
   audit of every job the group can see). A single pod compromise is a group and
   control-plane compromise.
 - **No targeted revocation**: revoking the group means rotating the shared

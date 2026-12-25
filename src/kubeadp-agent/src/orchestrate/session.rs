@@ -9,7 +9,9 @@ use crate::orchestrate::session_file::{
     quarantine_corrupt_session_file, ResumeFailTracker, TranscriptStatus, RESUME_NOT_FOUND_ERROR,
 };
 use crate::orchestrate::session_log::SessionLogs;
-use crate::orchestrate::state::{save_shared_state, SessionState, SessionStatus, SupervisorState};
+use crate::orchestrate::state::{
+    save_shared_state, save_supervisor_state, SessionState, SessionStatus, SupervisorState,
+};
 
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
@@ -280,9 +282,20 @@ pub fn run_session_loop(
     // Finalise session memory: save any still-open interrupted turn as a turn
     // of its own (disk-only, then a detached HTTP flush) before leaving. This
     // covers a stop, a deletion, a suspension and a SIGTERM within the grace
-    // period. Idempotent with the delete-session and compaction paths.
+    // period. Idempotent with the delete-session and compaction paths. The
+    // iteration's own turn state is not reachable from the supervisor loop;
+    // session_end only finalises the sink's disk state and HTTP flush, so a
+    // fresh (empty) turn state is sufficient here.
     #[cfg(feature = "a2a")]
-    SessionMemorySink::from_session(&state_root, &session).session_end();
+    {
+        let session = control
+            .config_slot
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        SessionMemorySink::from_session(&state_root, &session, Arc::new(TurnState::new()))
+            .session_end();
+    }
 
     let mut st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(sess_st) = st.sessions.get_mut(&initial.name) {
@@ -1848,7 +1861,49 @@ fn run_session_iteration(
 
     let mut rc_phase = RcSwitchPhase::Idle;
 
+    // Publishes a fresh remote-control status to the session state.
+    let publish_rc = |status: crate::orchestrate::remote_control::SessionRemoteControlStatus| {
+        let snapshot = {
+            let mut st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(sess_st) = st.sessions.get_mut(&session.name) {
+                sess_st.remote_control = Some(status);
+            }
+            st.clone()
+        };
+        let _ = save_supervisor_state(state_root, &snapshot);
+        pty_input
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .notify_state_change();
+    };
+
+    // The session terminal's last reported size; the screen model is re-sized
+    // only when it changes.
+    let mut last_screen_size: (u16, u16) = (0, 0);
+
     while !shutdown.load(Ordering::SeqCst) && !paused.load(Ordering::SeqCst) {
+        // The screen model must track the session terminal's actual size:
+        // the viewer can resize the pty and the wrapping of what the detector
+        // reads follows. The first pass also reports the size, so it doubles
+        // as the creation-time size.
+        let (rows, cols) = pty_input.lock().unwrap_or_else(|e| e.into_inner()).size();
+        if (rows, cols) != last_screen_size {
+            last_screen_size = (rows, cols);
+            if let Some(o) = rc_observer.as_mut() {
+                o.set_screen_size(rows, cols);
+            }
+        }
+        // The engine's remote-control report is read on every pass of the
+        // loop, not only when the PTY is idle: the read is self-limiting
+        // (every second while a switch is in progress or the state is not
+        // settled, every 10 s otherwise), and a decision that rests on a
+        // stale report (is the turn over? is the switch applied?) is a
+        // decision made mid-turn.
+        if let Some(o) = rc_observer.as_mut() {
+            if let Some(status) = o.poll(!matches!(rc_phase, RcSwitchPhase::Idle)) {
+                publish_rc(status);
+            }
+        }
         // Live remote-control switch (requested through the sessions API
         // while the session runs): the engine's remote-control command is
         // sent as terminal input once the engine's turn ends, and only the
@@ -1924,13 +1979,10 @@ fn run_session_iteration(
                         &session.name,
                         "Remote control switch applied: already in the requested state.",
                     );
-                } else {
-                    // A switch is running: the observer polls more often
-                    // while it matters.
-                    if let Some(o) = rc_observer.as_mut() {
-                        o.note_switch();
-                    }
                 }
+                // A running switch is read every second by the poll at the
+                // top of the loop (switch_active), so the turn-end decision
+                // never rests on a stale report.
                 rc_phase = phase;
             }
         }
@@ -1938,8 +1990,10 @@ fn run_session_iteration(
         // or idle state) where it has one, then the session's turn state
         // (the engine's turn hooks); silence is only the fallback where no
         // turn has been observed yet.
-        let is_quiet = || -> bool {
-            if let Some(busy) = rc_observer.as_ref().and_then(|o| o.turn_busy()) {
+        // The observer is a parameter, not a capture: a capture would hold
+        // the immutable borrow across the `as_mut` refreshes below.
+        let is_quiet = |obs: Option<&dyn crate::engine::RemoteControlObserver>| -> bool {
+            if let Some(busy) = obs.and_then(|o| o.turn_busy()) {
                 return !busy;
             }
             match turn_state.turn_active() {
@@ -1950,34 +2004,58 @@ fn run_session_iteration(
         match rc_phase {
             RcSwitchPhase::Idle => {}
             RcSwitchPhase::SendWhenQuiet { target_on } => {
+                // The report is re-read right before the decision: "is the
+                // turn over?" must not be answered from a report that is a
+                // second or more old.
+                if let Some(o) = rc_observer.as_mut() {
+                    if let Some(status) = o.refresh_now() {
+                        publish_rc(status);
+                    }
+                }
                 // No limit while the engine's turn is still going: a long
                 // tool call is silent, but it is not the end of the turn.
-                if is_quiet() {
+                if is_quiet(rc_observer.as_deref()) {
                     // The toggle command comes from the engine's observer
                     // (the command differs per engine and per target state).
-                    let cmd = rc_observer
+                    match rc_observer
                         .as_ref()
                         .and_then(|o| o.switch_command(target_on))
-                        .unwrap_or_default();
-                    let frame = eng.frame_pty_message(cmd.as_bytes());
-                    let written = pty_input
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .write_all(&frame, Instant::now() + Duration::from_secs(10))
-                        .is_ok();
-                    log_event(
-                        &session.name,
-                        if written {
-                            "Remote control switch command sent to the engine."
-                        } else {
-                            "warning: could not send the remote control switch command to the engine."
-                        },
-                    );
-                    // The switch timeout counts only from here.
-                    rc_phase = RcSwitchPhase::Await {
-                        deadline: Instant::now() + Duration::from_secs_f64(rc_switch_durations().1),
-                        target_on,
-                    };
+                    {
+                        Some(cmd) => {
+                            let frame = eng.frame_pty_message(cmd.as_bytes());
+                            let written = pty_input
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .write_all(&frame, Instant::now() + Duration::from_secs(10))
+                                .is_ok();
+                            log_event(
+                                &session.name,
+                                if written {
+                                    "Remote control switch command sent to the engine."
+                                } else {
+                                    "warning: could not send the remote control switch command to the engine."
+                                },
+                            );
+                            // The switch timeout counts only from here.
+                            rc_phase = RcSwitchPhase::Await {
+                                deadline: Instant::now()
+                                    + Duration::from_secs_f64(rc_switch_durations().1),
+                                target_on,
+                            };
+                        }
+                        None => {
+                            // The engine has no command for this target state
+                            // (the Claude Code off target): restart the engine
+                            // process at the end of the turn, which resumes
+                            // the same conversation without the option. An
+                            // empty command is never written to the terminal.
+                            log_event(
+                                &session.name,
+                                "Remote control switch: no toggle command for this state; the engine process will be restarted.",
+                            );
+                            rc_phase = RcSwitchPhase::Restart;
+                        }
+                    }
                 }
             }
             RcSwitchPhase::Await {
@@ -2008,7 +2086,15 @@ fn run_session_iteration(
                 }
             }
             RcSwitchPhase::Restart => {
-                if is_quiet() {
+                // The report is re-read right before the kill: the restart
+                // must wait for the end of the turn, and that decision must
+                // not rest on a report that is a second or more old.
+                if let Some(o) = rc_observer.as_mut() {
+                    if let Some(status) = o.refresh_now() {
+                        publish_rc(status);
+                    }
+                }
+                if is_quiet(rc_observer.as_deref()) {
                     // Never kill in the middle of a turn: wait for it to
                     // end, then restart the engine process only.
                     log_event(
@@ -2042,18 +2128,7 @@ fn run_session_iteration(
                 // so no second reader is needed.
                 if let Some(o) = rc_observer.as_mut() {
                     if let Some(status) = o.feed(chunk) {
-                        let rc_snapshot = {
-                            let mut st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
-                            if let Some(sess_st) = st.sessions.get_mut(&session.name) {
-                                sess_st.remote_control = Some(status);
-                            }
-                            st.clone()
-                        };
-                        let _ = save_supervisor_state(state_root, &rc_snapshot);
-                        pty_input
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .notify_state_change();
+                        publish_rc(status);
                     }
                 }
                 let chunk_str = String::from_utf8_lossy(chunk);
@@ -2122,27 +2197,6 @@ fn run_session_iteration(
                     formatted.extend_from_slice(&line_buf);
                     session_logs.append(&session.name, &formatted);
                     line_buf.clear();
-                }
-
-                // Remote-control observer: an engine that reports its
-                // remote control without terminal output (Claude Code's
-                // state file) is polled here, at most once per second while
-                // it matters and once per ten seconds otherwise.
-                if let Some(o) = rc_observer.as_mut() {
-                    if let Some(status) = o.poll() {
-                        let rc_snapshot = {
-                            let mut st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
-                            if let Some(sess_st) = st.sessions.get_mut(&session.name) {
-                                sess_st.remote_control = Some(status);
-                            }
-                            st.clone()
-                        };
-                        let _ = save_supervisor_state(state_root, &rc_snapshot);
-                        pty_input
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .notify_state_change();
-                    }
                 }
 
                 // Hang detection
@@ -3542,7 +3596,7 @@ exit 0\n"
     }
 
     #[test]
-    fn test_remote_control_claude_link_is_read_from_the_terminal() {
+    fn test_remote_control_claude_link_is_read_from_the_state_file() {
         let it = start_rc_iteration(
             "rc-claude",
             "claude-code",

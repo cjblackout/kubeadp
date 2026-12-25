@@ -3788,13 +3788,6 @@ mod tests {
             "authentication is already in progress on this server",
             409,
         );
-        // ---- 403 (Forbidden) ----
-        assert_typed(
-            "remote_control_disabled",
-            ErrorKind::Forbidden,
-            "remote control is disabled on the server (set AGENT_RUN_REMOTE_CONTROL=1 or true to enable)",
-            403,
-        );
         // ---- 400 (Invalid / validation refusals) ----
         assert_typed(
             "job_id_ambiguous",

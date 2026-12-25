@@ -16,7 +16,6 @@ This document provides operational failure diagnostics, resolution steps for com
 | `auth` fails with `auth_in_progress` (409) | Another OAuth authentication process is parked on server. | Call the worker's `POST /api/v1/auth/cancel` endpoint to terminate the process and free the auth lock. |
 | `watch` fails with `too_many_streams` (503) | Server reached 64 concurrent SSE connections. | Terminate unused `kubeadp-cli job watch` streams, or monitor using `kubeadp-cli job tail`. |
 | HTTP connection refused or timeout | Daemon not listening, or network policy blocking client. | Verify pod liveness on port 8002 and inspect `CiliumNetworkPolicy` logs. |
-| `remote-control start` or `status` slow on first call | Daemon cold start after an idle period can take up to 60 s (subsequent calls take 1–2 s). Command timeouts are raised to 180 s server-side (CLI read timeout 200 s). | Allow cold start to complete; verify daemon status with `kubeadp-cli agent remote-control <agent> status`. If persistently unresponsive due to stale state, exec into the container and restart the daemon. |
 
 ## Error Code Reference
 

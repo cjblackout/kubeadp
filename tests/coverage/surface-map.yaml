@@ -145,7 +145,6 @@ worker_routes:
   "GET /api/v1/projects": { cases: [case_surfaces_04_worker_proxy_routes] }
   "GET /api/v1/jobs": { cases: [case_surfaces_04_worker_proxy_routes] }
   "GET /api/v1/auth/status": { cases: [case_surfaces_04_worker_proxy_routes] }
-  "GET /api/v1/remote-control/status": { cases: [case_surfaces_04_worker_proxy_routes] }
   "POST /api/v1/gc": { cases: [case_surfaces_04_worker_proxy_routes] }
   "POST /api/v1/init": { cases: [case_surfaces_04_worker_proxy_routes] }
   "POST /api/v1/jobs/repair": { cases: [case_surfaces_04_worker_proxy_routes] }
@@ -199,8 +198,6 @@ worker_routes:
   "GET /api/v1/jobs/{job_id}/result": { not_exercisable: "Worker-internal result endpoint, mirrored into Job status by controller" }
   "GET /api/v1/quota/decisions": { not_exercisable: "Worker-internal quota decision log, not exposed via operator REST proxy" }
   "GET /api/v1/runs/{run_id}/permissions": { not_exercisable: "Legacy /runs/{run_id} alias, not exposed via operator REST proxy" }
-  "POST /api/v1/remote-control/enable": { cases: [case_surfaces_09_worker_probes_and_remote_control] }
-  "POST /api/v1/remote-control/disable": { cases: [case_surfaces_09_worker_probes_and_remote_control] }
   "GET /healthz": { cases: [case_surfaces_09_worker_probes_and_remote_control] }
   "GET /readyz": { cases: [case_surfaces_09_worker_probes_and_remote_control] }
   "GET /api/v1/a2a/agents": { cases: [case_surfaces_10_worker_a2a_peer_routes] }

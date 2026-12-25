@@ -1347,8 +1347,7 @@ deterministically), `agent_requests_total{class="<2xx|3xx|4xx|5xx>"}`.
 `init`, `start`, `status`, `log`, `tail`, `diff`, `list`, `projects`, `info`,
 `models`, `quota`, `clean`, `kill`, `retry`, `repair`, `gc`, `wait`, `result`,
 `review`, `commit`, `files`, `cat`, `discard`, `export`, `auth`, `cancel`,
-`watch`, remote control (`enable`/`disable`/`status`), and the job
-control surface (`interrupt`/`pause`/`message`/`fork`/`compact`/`revert`/`todo`).
+`watch`, and the job control surface (`interrupt`/`pause`/`message`/`fork`/`compact`/`revert`/`todo`).
 
 **Deletion confirmation.** The deletion commands (`clean`, `discard`, `gc`
 without `--dry-run`, `session delete`, `session unshare`) ask for confirmation
@@ -2881,9 +2880,8 @@ a2a,test-hooks`.
   log/diff/commit, done/failed/quota/hang classification, no leftover
   branches/worktrees/processes, projects JOBS column, `watch` SSE exit codes and
   `--timeout`, `--max-runtime` → `killed`, no-limit default, list AGE/ACTIVITY +
-  `--json` keys, remote-control enable/status/idempotency, real-query
-  introspection, `--hindsight-query`, remote-control autostart/supervision/
-  disable, `repair` re-attaching orphaned worktrees, per-run message queue (§3.7)
+  `--json` keys, real-query
+  introspection, `--hindsight-query`, `repair` re-attaching orphaned worktrees, per-run message queue (§3.7)
   contract. Opt-in `real-antigravity-smoke.sh` against the real `antigravity`.
 - **`tests/orchestrate/` (79 tests)**: drives `fake-claude.sh` action scripts.
   start/resume args, config rewrite idempotency, readiness, crash→restart with

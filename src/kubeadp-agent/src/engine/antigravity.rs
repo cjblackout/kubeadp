@@ -558,7 +558,6 @@ impl Engine for AntigravityEngine {
         if session.remote_control.unwrap_or(true) {
             Some(Box::new(AntigravityRemoteControlObserver {
                 detector: crate::orchestrate::remote_control::RemoteControlDetector::new(
-                    "antigravity".to_string(),
                     session.remote_name.clone(),
                 ),
             }))
@@ -1310,9 +1309,16 @@ impl crate::engine::RemoteControlObserver for AntigravityRemoteControlObserver {
         self.detector.feed(chunk)
     }
 
-    fn poll(&mut self) -> Option<crate::orchestrate::remote_control::SessionRemoteControlStatus> {
+    fn poll(
+        &mut self,
+        _switch_active: bool,
+    ) -> Option<crate::orchestrate::remote_control::SessionRemoteControlStatus> {
         // Antigravity reports in the terminal; there is no file to poll.
         None
+    }
+
+    fn set_screen_size(&mut self, rows: u16, cols: u16) {
+        self.detector.resize(rows, cols);
     }
 
     fn current(&self) -> crate::orchestrate::remote_control::SessionRemoteControlStatus {

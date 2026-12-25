@@ -394,7 +394,7 @@ exit 0
 /// (`$(basename "$0") :: $*`) to `record` so a test can assert exactly which
 /// engine binary ran for which endpoint, and (b) dispatches on `$1` to emit
 /// the exact stdout each worker parser expects for `models`, `auth`,
-/// `remote-control status|start|stop`, the antigravity `-p /usage` quota probe, and
+/// the antigravity `-p /usage` quota probe, and
 /// the default job event stream (`job_lines`, which embed a todo tool step so
 /// KA-104's todo extraction sees real items for a finished job).
 fn fake_recording_engine(bin: &Path, record: &Path, job_lines: &[&str]) {

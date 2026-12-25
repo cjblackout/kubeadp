@@ -224,7 +224,6 @@ case_surfaces_04_worker_proxy_routes() {
     "/projects:/api/v1/projects"
     "/jobs:/api/v1/jobs"
     "/auth/status:/api/v1/auth/status"
-    "/remote-control/status:/api/v1/remote-control/status"
   )
   local item suffix wpath checked=0
   for item in "${get_eps[@]}"; do
@@ -534,7 +533,9 @@ EOF
   cover_surface kubeadp_io_key kubeadp.io/model
 }
 
-# Worker /healthz, /readyz probes (via kubectl exec) and remote-control enable/disable
+# Worker /healthz, /readyz probes (via kubectl exec); the worker
+# remote-control routes were removed with the remote-control daemon and now
+# answer 404
 case_surfaces_09_worker_probes_and_remote_control() {
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
   require_agent_ready "stress-worker" || return $?
@@ -552,14 +553,15 @@ case_surfaces_09_worker_probes_and_remote_control() {
     cover_surface worker_route "GET /readyz"
   fi
 
+  # The worker remote-control routes are gone: every method and path of them
+  # answers 404 (no remote control is started or stopped).
   local base="/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker"
-  local ep
-  for ep in enable disable; do
-    rest_call viewer POST "${base}/remote-control/${ep}" '{}'
-    assert_http_status "403" "remote-control/${ep} denied for viewer" || return 1
-    rest_call admin POST "${base}/remote-control/${ep}" '{}'
-    assert_http_in "200 400 501" "remote-control/${ep} returns documented status" || return 1
-    cover_surface worker_route "POST /api/v1/remote-control/${ep}"
+  local path method
+  for path in enable disable status; do
+    method="POST"
+    [[ "$path" == "status" ]] && method="GET"
+    rest_call admin "$method" "${base}/remote-control/${path}"
+    assert_http_status "404" "removed remote-control/${path} route answers 404" || return 1
   done
 }
 

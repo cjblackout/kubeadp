@@ -3,14 +3,16 @@
 //! The session's PTY forwarder feeds every raw output chunk into
 //! [`RemoteControlDetector::feed`]. The detector keeps the terminal's state
 //! in a screen model (`vt100`): cursor movement, overwrites and line wraps
-//! are handled by the model, not by hand, so the detector reads each line
-//! the way the engine's text interface left it. A line is complete once the
-//! cursor leaves it (a wrapped line continues on the next physical row).
-//! The complete banner lines are matched with regular expressions.
+//! are handled by the model, not by hand. After every line feed the
+//! detector reads the whole screen (a wrapped line continues on the next
+//! physical row), so a banner is matched while it is on the screen even
+//! when the screen scrolls, and of the banners on the screen the lowest
+//! matching one decides the state. The complete banner lines are matched
+//! with regular expressions.
 //! Conversation text printed by the model never changes the state: only the
 //! banner lines the engine itself prints are believed, and of the links it
-//! prints only the ones pointing to the engine's own host are read (Claude
-//! Code: `claude.ai`, Antigravity: the host of its own banner). Detected
+//! prints only the ones pointing to the engine's own host are read
+//! (Antigravity: the host of its own banner). Detected
 //! values are carried in the session status only: the detector never logs
 //! what it reads, and the URL it learns is redacted from log tails by
 //! [`RemoteControlDetector::redact`].
@@ -67,11 +69,11 @@ impl SessionRemoteControlStatus {
 }
 
 /// Whether the detector runs for a session: remote control must be enabled
-/// (the default when unset) and the engine must be one that reports its
-/// remote control in the terminal (Antigravity and Claude Code). OpenCode
-/// never reports it.
+/// (the default when unset) and the engine must report its remote control
+/// in the terminal (Antigravity only). OpenCode and Claude Code never do
+/// (Claude Code reports through its state file instead).
 pub fn detector_active(engine: &str, remote_control: Option<bool>) -> bool {
-    remote_control.unwrap_or(true) && (engine == "antigravity" || engine == "claude-code")
+    remote_control.unwrap_or(true) && engine == "antigravity"
 }
 
 /// The banner-line patterns of the engines. Matching is case-insensitive,
@@ -86,8 +88,6 @@ struct Patterns {
     agy_host: Regex,
     /// The Antigravity take-over line; captures the link.
     agy_takeover: Regex,
-    /// A Claude Code line mentioning remote control; captures the link.
-    claude_link: Regex,
     /// The off banner line (the engine's own line, not the word inside
     /// conversation text).
     off: Regex,
@@ -104,7 +104,6 @@ fn patterns() -> &'static Patterns {
             r"(?i)open\s+(https://\S+?)\s+on\s+another\s+device\s+to\s+take\s+over",
         )
         .unwrap(),
-        claude_link: Regex::new(r"(?i)remote\s+control.*?(https://\S+)").unwrap(),
         off: Regex::new(r"(?i)^\s*remote\s+control\s+(?:is\s+)?off\.?\s*$").unwrap(),
         unavailable: Regex::new(r"(?i)^\s*remote\s+control\s+(?:is\s+)?unavailable\s*:\s*(.*)$")
             .unwrap(),
@@ -126,17 +125,11 @@ fn host_of(url: &str) -> Option<String> {
 /// The hosts an engine's remote-control link may point to. The Antigravity
 /// banner uses `antigravity.google.com`; both it and the bare
 /// `antigravity.google` host (and their subdomains) are the engine's own.
-fn host_allowed(engine: &str, host: &str) -> bool {
-    match engine {
-        "antigravity" => {
-            host == "antigravity.google"
-                || host == "antigravity.google.com"
-                || host.ends_with(".antigravity.google")
-                || host.ends_with(".antigravity.google.com")
-        }
-        "claude-code" => host == "claude.ai" || host.ends_with(".claude.ai"),
-        _ => false,
-    }
+fn host_allowed(host: &str) -> bool {
+    host == "antigravity.google"
+        || host == "antigravity.google.com"
+        || host.ends_with(".antigravity.google")
+        || host.ends_with(".antigravity.google.com")
 }
 
 /// The link as printed, without the sentence punctuation right after it.
@@ -148,11 +141,11 @@ fn clean_url(raw: &str) -> String {
 /// A streaming detector fed from the session's PTY output. See the module
 /// docs.
 pub struct RemoteControlDetector {
-    engine: String,
     fallback_name: Option<String>,
     screen: Parser,
-    /// The row the cursor last left: everything above it has been read.
-    last_cursor_row: u16,
+    /// The rows of the screen after the last scan: a scan is skipped while
+    /// the screen text is unchanged.
+    last_screen: Vec<String>,
     state: String,
     name: Option<String>,
     url: Option<String>,
@@ -160,16 +153,15 @@ pub struct RemoteControlDetector {
 }
 
 impl RemoteControlDetector {
-    pub fn new(engine: String, fallback_name: Option<String>) -> Self {
+    pub fn new(fallback_name: Option<String>) -> Self {
         Self {
-            engine,
             fallback_name,
             screen: Parser::new(
                 NonZeroU16::new(SCREEN_ROWS).unwrap(),
                 NonZeroU16::new(SCREEN_COLS).unwrap(),
                 0,
             ),
-            last_cursor_row: 0,
+            last_screen: Vec::new(),
             state: STATE_PENDING.to_string(),
             name: None,
             url: None,
@@ -177,54 +169,82 @@ impl RemoteControlDetector {
         }
     }
 
+    /// Re-aligns the screen model to the terminal's current size (the viewer
+    /// may have resized the pty). A resize re-wraps the rows on screen, so
+    /// the next scan re-reads them from scratch.
+    pub fn resize(&mut self, rows: u16, cols: u16) {
+        let (Some(r), Some(c)) = (NonZeroU16::new(rows), NonZeroU16::new(cols)) else {
+            return;
+        };
+        self.screen.set_size(r, c);
+        self.last_screen.clear();
+    }
+
     /// Feed one raw PTY output chunk. Returns the new status only when the
     /// detected state, name, URL, or message changed.
+    ///
+    /// The chunk is fed to the screen model in pieces split after each line
+    /// feed, and after every piece the whole screen is read: a banner stays
+    /// visible while it is on the screen, a chunk longer than the screen
+    /// would otherwise lose its upper lines before they are read, and once
+    /// the screen is full and scrolls, only a whole-screen read still sees
+    /// the new lines.
     pub fn feed(&mut self, chunk: &[u8]) -> Option<SessionRemoteControlStatus> {
-        self.screen.process(chunk);
+        // `\n` can never occur inside a multi-byte UTF-8 sequence, so the
+        // chunk can be split at the line feeds byte-wise.
         let mut changed = false;
-        let cursor_row = self.screen.screen().cursor_position().0;
-        if cursor_row > self.last_cursor_row {
-            // The rows the cursor left behind are complete lines.
-            let rows: Vec<String> = self.screen.screen().rows(0, SCREEN_COLS).collect();
-            let mut row = self.last_cursor_row;
-            while row < cursor_row {
-                let mut logical = rows.get(usize::from(row)).cloned().unwrap_or_default();
-                // A wrapped row continues on the next physical row(s), once
-                // those rows are complete too (strictly below the cursor).
-                let mut consumed: u16 = 0;
-                while self.screen.screen().row_wrapped(row + consumed)
-                    && row + 1 + consumed < cursor_row
-                {
-                    match rows.get(usize::from(row + 1 + consumed)) {
-                        Some(next) => {
-                            logical.push_str(next);
-                            consumed += 1;
-                        }
-                        None => break,
-                    }
+        let mut rest = chunk;
+        loop {
+            match rest.iter().position(|b| *b == b'\n') {
+                Some(i) => {
+                    // A piece ends with its line feed: the feed finalizes
+                    // the line in the screen model.
+                    self.screen.process(&rest[..=i]);
+                    rest = &rest[i + 1..];
                 }
-                if !logical.trim().is_empty() {
-                    changed = self.on_line(&logical) || changed;
+                None => {
+                    // The final remainder (its line not fed yet) too.
+                    self.screen.process(rest);
+                    rest = &[];
                 }
-                row += 1 + consumed;
             }
-            // A wrapped row whose continuation is still the in-progress
-            // cursor row is finalized when the cursor moves below it.
-            self.last_cursor_row =
-                if cursor_row > 0 && self.screen.screen().row_wrapped(cursor_row - 1) {
-                    cursor_row - 1
-                } else {
-                    cursor_row
-                };
-        } else if cursor_row < self.last_cursor_row {
-            // The cursor moved up (a redraw); nothing new is complete.
-            self.last_cursor_row = cursor_row;
+            changed = self.scan_screen() || changed;
+            if rest.is_empty() {
+                break;
+            }
         }
-        if changed {
-            Some(self.current())
-        } else {
-            None
+        changed.then(|| self.current())
+    }
+
+    /// Reads the whole screen, top to bottom, and matches its lines. The
+    /// scan is skipped while the screen text is unchanged; the scan walks
+    /// on to the lower lines, so the lowest matching banner decides.
+    fn scan_screen(&mut self) -> bool {
+        let (rows_n, _cols_n) = self.screen.screen().size();
+        let rows: Vec<String> = self.screen.screen().rows(0, rows_n.get()).collect();
+        if rows == self.last_screen {
+            return false;
         }
+        // Cloned, not moved: the scan below walks `rows` line by line.
+        self.last_screen = rows.clone();
+        let mut changed = false;
+        let mut row = 0usize;
+        while row < rows.len() {
+            let mut logical = rows[row].clone();
+            // A wrapped row continues on the next physical row(s).
+            let mut consumed = 0usize;
+            while self.screen.screen().row_wrapped((row + consumed) as u16)
+                && row + 1 + consumed < rows.len()
+            {
+                logical.push_str(&rows[row + 1 + consumed]);
+                consumed += 1;
+            }
+            if !logical.trim().is_empty() {
+                changed = self.on_line(&logical) || changed;
+            }
+            row += 1 + consumed;
+        }
+        changed
     }
 
     /// The currently detected status.
@@ -256,7 +276,8 @@ impl RemoteControlDetector {
     fn on_line(&mut self, line: &str) -> bool {
         let line = line.trim();
         let p = patterns();
-        // Both engines: the unavailable and off banners are whole lines.
+        // The unavailable and off banners are whole lines of the engine's
+        // own output.
         if let Some(caps) = p.unavailable.captures(line) {
             let reason = caps[1].trim().chars().take(200).collect::<String>();
             return self.emit(
@@ -269,46 +290,27 @@ impl RemoteControlDetector {
         if p.off.is_match(line) {
             return self.emit(STATE_OFF.to_string(), self.name.clone(), None, None);
         }
-        match self.engine.as_str() {
-            "antigravity" => {
-                if p.agy_on.is_match(line) {
-                    // The name and the link lines follow; still pending.
-                    return false;
-                }
-                if let Some(caps) = p.agy_host.captures(line) {
-                    // Remember the name for the link line.
-                    self.name = Some(caps[1].to_string());
-                    return false;
-                }
-                if let Some(caps) = p.agy_takeover.captures(line) {
-                    let url = clean_url(&caps[1]);
-                    if host_of(&url).is_some_and(|h| host_allowed("antigravity", &h)) {
-                        return self.emit(
-                            STATE_ON.to_string(),
-                            self.name.clone().or_else(|| self.fallback_name.clone()),
-                            Some(url),
-                            None,
-                        );
-                    }
-                }
-                false
-            }
-            "claude-code" => {
-                if let Some(caps) = p.claude_link.captures(line) {
-                    let url = clean_url(&caps[1]);
-                    if host_of(&url).is_some_and(|h| host_allowed("claude-code", &h)) {
-                        return self.emit(
-                            STATE_ON.to_string(),
-                            self.fallback_name.clone(),
-                            Some(url),
-                            None,
-                        );
-                    }
-                }
-                false
-            }
-            _ => false,
+        if p.agy_on.is_match(line) {
+            // The name and the link lines follow; still pending.
+            return false;
         }
+        if let Some(caps) = p.agy_host.captures(line) {
+            // Remember the name for the link line.
+            self.name = Some(caps[1].to_string());
+            return false;
+        }
+        if let Some(caps) = p.agy_takeover.captures(line) {
+            let url = clean_url(&caps[1]);
+            if host_of(&url).is_some_and(|h| host_allowed(&h)) {
+                return self.emit(
+                    STATE_ON.to_string(),
+                    self.name.clone().or_else(|| self.fallback_name.clone()),
+                    Some(url),
+                    None,
+                );
+            }
+        }
+        false
     }
 
     /// Record a new status. Returns whether it changed.
@@ -336,11 +338,7 @@ mod tests {
     use super::*;
 
     fn agy() -> RemoteControlDetector {
-        RemoteControlDetector::new("antigravity".to_string(), Some("rc-name".to_string()))
-    }
-
-    fn cc() -> RemoteControlDetector {
-        RemoteControlDetector::new("claude-code".to_string(), Some("rc-name".to_string()))
+        RemoteControlDetector::new(Some("rc-name".to_string()))
     }
 
     #[test]
@@ -348,7 +346,9 @@ mod tests {
         assert!(detector_active("antigravity", None));
         assert!(detector_active("antigravity", Some(true)));
         assert!(!detector_active("antigravity", Some(false)));
-        assert!(detector_active("claude-code", None));
+        // Claude Code reports its remote control through its state file, not
+        // the terminal: the terminal detector never runs for it.
+        assert!(!detector_active("claude-code", None));
         assert!(!detector_active("claude-code", Some(false)));
         assert!(!detector_active("opencode", None));
         assert!(!detector_active("opencode", Some(true)));
@@ -493,30 +493,9 @@ mod tests {
     }
 
     #[test]
-    fn claude_code_link_keeps_the_original_case() {
-        let mut d = cc();
-        let s = d
-            .feed(b"\x1b[1mRemote control is active: https://claude.ai/code/r/AbC-987\x1b[0m\r\n")
-            .expect("on");
-        assert_eq!(s.state, "On");
-        assert_eq!(s.url.as_deref(), Some("https://claude.ai/code/r/AbC-987"));
-        assert_eq!(s.name.as_deref(), Some("rc-name"));
-    }
-
-    #[test]
     fn conversation_text_does_not_change_the_state() {
-        // Claude Code: the words and links of the conversation are not the
-        // engine's banner lines; only a link to claude.ai is believed.
-        let mut d = cc();
-        d.feed(b"Let me turn off the remote control for you.\r\n");
-        d.feed(b"You can read about it at https://docs.example.com/remote-control.\r\n");
-        d.feed(b"The remote control page is at https://github.com/anthropics/claude-code.\r\n");
-        d.feed(b"please note: remote control on for this session is a feature\r\n");
-        let s = d.current();
-        assert_eq!(s.state, "Pending");
-        assert!(s.name.is_none() && s.url.is_none() && s.message.is_none());
-
-        // Antigravity: the off and unavailable banners must be the engine's
+        // The words and links of the conversation are not the engine's
+        // banner lines: the off and unavailable banners must be the engine's
         // own lines, and the link must point to the engine's own host.
         let mut d = agy();
         d.feed(b"I have switched the remote control off in the config.\r\n");
@@ -618,5 +597,108 @@ mod tests {
             s.url.as_deref(),
             Some("https://antigravity.google.com/r/abc12def456")
         );
+    }
+
+    /// A banner printed after the screen is already full (and therefore
+    /// scrolls as it is printed) is still read: with the cursor-row tracking
+    /// nothing was ever read again once the cursor parked on the last row.
+    #[test]
+    fn a_banner_printed_after_the_screen_is_full_is_still_read() {
+        let mut d = agy();
+        let filler: String = (0..200).map(|i| format!("line {i}\r\n")).collect();
+        assert!(d.feed(filler.as_bytes()).is_none());
+        assert_eq!(d.current().state, "Pending");
+        let s = d
+            .feed(
+                b"Remote control on for this session.\r\n\
+                   Hostname: my-host\r\n\
+                   Open https://antigravity.google.com/r/AbC-123 on another device to take over\r\n",
+            )
+            .expect("the banner must be read even though the screen scrolls");
+        assert_eq!(s.state, "On");
+        assert_eq!(s.name.as_deref(), Some("my-host"));
+        assert_eq!(
+            s.url.as_deref(),
+            Some("https://antigravity.google.com/r/AbC-123")
+        );
+    }
+
+    /// A chunk longer than the screen keeps only its last rows, but the
+    /// banner in the middle of the chunk is read when its line is processed
+    /// (before the following lines scroll it off).
+    #[test]
+    fn a_banner_in_the_middle_of_a_chunk_longer_than_the_screen_is_read() {
+        let mut d = agy();
+        let mut chunk = String::new();
+        for i in 0..40 {
+            chunk.push_str(&format!("line {i}\r\n"));
+        }
+        chunk.push_str("Remote control on for this session.\r\n");
+        chunk.push_str("Hostname: my-host\r\n");
+        chunk.push_str(
+            "Open https://antigravity.google.com/r/AbC-123 on another device to take over\r\n",
+        );
+        for i in 40..95 {
+            chunk.push_str(&format!("tail {i}\r\n"));
+        }
+        let s = d
+            .feed(chunk.as_bytes())
+            .expect("the banner must be read while it is on the screen");
+        assert_eq!(s.state, "On");
+        assert_eq!(s.name.as_deref(), Some("my-host"));
+        assert_eq!(
+            s.url.as_deref(),
+            Some("https://antigravity.google.com/r/AbC-123")
+        );
+    }
+
+    /// Of the banners on the screen, the lowest one decides: the off line
+    /// printed after the on banner (both still visible) reports Off.
+    #[test]
+    fn the_lowest_visible_banner_decides() {
+        let mut d = agy();
+        d.feed(b"Remote control on for this session.\r\n");
+        d.feed(b"Hostname: my-host\r\n");
+        d.feed(b"Open https://antigravity.google.com/r/AbC-123 on another device to take over\r\n");
+        assert_eq!(d.current().state, "On");
+        let s = d
+            .feed(b"Remote control off\r\n")
+            .expect("the off line below the on banner decides");
+        assert_eq!(s.state, "Off");
+        assert_eq!(s.name.as_deref(), Some("my-host"));
+        assert_eq!(s.url.as_deref(), None);
+    }
+
+    /// The screen model follows the terminal size: after a resize to 200
+    /// columns, a line longer than the default width fits without wrapping
+    /// (at 80 columns the same line wraps).
+    #[test]
+    fn the_screen_model_follows_a_resize() {
+        let mut d = agy();
+        let (rows, cols) = (
+            d.screen.screen().size().0.get(),
+            d.screen.screen().size().1.get(),
+        );
+        assert_eq!((rows, cols), (SCREEN_ROWS, SCREEN_COLS));
+        d.resize(40, 200);
+        let (rows, cols) = (
+            d.screen.screen().size().0.get(),
+            d.screen.screen().size().1.get(),
+        );
+        assert_eq!((rows, cols), (40, 200));
+        // Longer than the default width, shorter than the resized width.
+        let mut line = String::from("Open https://antigravity.google.com/r/");
+        for _ in 0..120 {
+            line.push('a');
+        }
+        line.push_str(" on another device to take over\r\n");
+        assert!(line.len() > 80 && line.len() < 200);
+        let s = d.feed(line.as_bytes()).expect("the takeover banner");
+        assert!(
+            !d.screen.screen().row_wrapped(0),
+            "no wrapping at 200 columns"
+        );
+        assert_eq!(s.state, STATE_ON);
+        assert_eq!(s.name.as_deref(), Some("rc-name"));
     }
 }

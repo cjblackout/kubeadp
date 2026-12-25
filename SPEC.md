@@ -267,7 +267,7 @@ The server listens on port 2746 (in-cluster `kubeadp-server`). Route groups (det
 One binary, two planes:
 
 - **Cluster plane** (talks to the operator): `get`, `describe`, `list` (agents, jobs, templates, sessions, projects, teams, cronjobs; `-o table|wide|yaml|json|name`; `--all-namespaces` except projects/teams; `--watch`), `config` (contexts), `auth` (login), plus one group per object (`agent`, `cronjob`, `session`, `team`, `template`), `a2a` (directory, policies, audit), `job` (start, status, stop, logs, wait, result, review, commit, files, cat, discard, export, interrupt, pause, retry, kill, clean, diff, watch, tail), `quota`, `worker`. Global flags: `--server`, `--token`, `--namespace`, `--agent`.
-- **Worker plane** (talks to the agent's own API, locally or through the operator with `--agent`): `init`, `start`, `status`, `log`, `tail`, `diff`, `list`, `projects`, `info`, `models`, `quota`, `clean`, `kill`, `retry`, `repair`, `gc`, `wait`, `result`, `review`, `commit`, `files`, `cat`, `fetch`, `discard`, `export`, `auth`, `watch`, `remote-control`, `interrupt`, `pause`, `message`, `fork`, `compact`, `revert`, `todo`. The server renders the same output as the local CLI, byte-identical.
+- **Worker plane** (talks to the agent's own API, locally or through the operator with `--agent`): `init`, `start`, `status`, `log`, `tail`, `diff`, `list`, `projects`, `info`, `models`, `quota`, `clean`, `kill`, `retry`, `repair`, `gc`, `wait`, `result`, `review`, `commit`, `files`, `cat`, `fetch`, `discard`, `export`, `auth`, `watch`, `interrupt`, `pause`, `message`, `fork`, `compact`, `revert`, `todo`. The server renders the same output as the local CLI, byte-identical.
 
 ## 10. Console page by page
 

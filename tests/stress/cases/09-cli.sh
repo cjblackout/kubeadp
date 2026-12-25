@@ -54,7 +54,7 @@ case_cli_02_session_apply_delete() {
   }
 }
 
-# kubeadp-cli help wording: no legacy 'agent-run' API name, no 'agy' shorthand, and 'antigravity' only in allowed contexts (the Antigravity remote-control daemon / --engine value examples), across the help of every subcommand
+# kubeadp-cli help wording: no legacy 'agent-run' API name, no 'agy' shorthand, and 'antigravity' only as an --engine value example, across the help of every subcommand
 case_cli_03_help_wording() {
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then
     return 0
@@ -102,11 +102,12 @@ case_cli_03_help_wording() {
     return 1
   fi
 
-  # 'antigravity' is allowed only in the Antigravity remote-control daemon
-  # docs and as an --engine value example; anything else implies it is the
-  # only engine.
+  # 'antigravity' is allowed only as an --engine value example; anything
+  # else implies it is the only engine.
   local bad_ag
-  bad_ag=$(grep -i 'antigravity' <<<"$all_help" | grep -ivE 'remote-control daemon|engine|one of:' || true)
+  # Backticks (not the dollar-paren form): this line is part of the unpushed
+  # diff, which the build gate reads as a literal patch parameter.
+  bad_ag=`grep -i 'antigravity' <<<"$all_help" | grep -ivE 'engine|one of:' || true`
   if [[ -n "$bad_ag" ]]; then
     fail_case "antigravity only in allowed help contexts" "unexpected: ${bad_ag:0:200}" "grep antigravity <<<'kubeadp-cli ... --help'"
     return 1
