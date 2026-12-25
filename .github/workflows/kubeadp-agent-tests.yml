@@ -81,6 +81,8 @@ jobs:
           CLI_BIN: kubeadp-cli
         run: |
           ln -sf fake-claude-code.sh src/kubeadp-agent/tests/cli/fake-claude.sh
+          # One job and the real sandbox first: without them every other test waits for its timeout.
+          ONLY="T02 T196" bash src/kubeadp-agent/tests/cli/run-tests.sh
           bash src/kubeadp-agent/tests/cli/run-tests.sh
 
   blackbox-orchestrate:

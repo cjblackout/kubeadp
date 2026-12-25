@@ -922,13 +922,11 @@ impl MountEntry {
     }
 }
 
-/// The flags to repeat when the mount at `target` is remounted. The last
-/// entry of a mount point is the topmost mount.
+/// The flags to repeat when the mount at `target` is remounted.
 fn kept_flags(target: &Path) -> Result<libc::c_ulong, String> {
     let real = fs::canonicalize(target).unwrap_or_else(|_| target.to_path_buf());
     Ok(read_mountinfo()?
         .iter()
-        .rev()
         .find(|m| m.mount_point == real)
         .map_or(0, MountEntry::kept_flags))
 }
@@ -984,7 +982,14 @@ fn decode_mountinfo_path(s: &str) -> Result<String, String> {
 fn read_mountinfo() -> Result<Vec<MountEntry>, String> {
     let data = fs::read_to_string("/proc/self/mountinfo")
         .map_err(|e| format!("read /proc/self/mountinfo: {e}"))?;
-    let mut out = Vec::new();
+    parse_mountinfo(&data)
+}
+
+/// Returns the topmost mount of every mount point. A mount below it cannot be
+/// reached, and a remount by path always changes the topmost one: with the
+/// flags of the covered mount it is refused (autofs below binfmt_misc).
+fn parse_mountinfo(data: &str) -> Result<Vec<MountEntry>, String> {
+    let mut out: Vec<MountEntry> = Vec::new();
     for line in data.lines() {
         // Fields before " - ": id, parent_id, major:minor, root,
         // mount_point, options (comma list). The raw mount point is escaped
@@ -1009,8 +1014,10 @@ fn read_mountinfo() -> Result<Vec<MountEntry>, String> {
                 _ => {}
             }
         }
+        let mount_point = PathBuf::from(mount_point);
+        out.retain(|m| m.mount_point != mount_point);
         out.push(MountEntry {
-            mount_point: PathBuf::from(mount_point),
+            mount_point,
             rw,
             has_nosuid: nosuid,
             has_nodev: nodev,
@@ -2666,6 +2673,22 @@ mod tests {
             got.get("SECRET_BYTES"),
             None,
             "ungranted var must stay filtered"
+        );
+    }
+
+    #[test]
+    fn mountinfo_keeps_only_the_topmost_mount_of_a_path() {
+        let info = "\
+22 1 0:21 / /proc rw,nosuid,nodev,noexec,relatime shared:5 - proc proc rw
+30 22 0:28 / /proc/sys/fs/binfmt_misc rw,relatime shared:9 - autofs systemd-1 rw
+41 30 0:35 / /proc/sys/fs/binfmt_misc rw,nosuid,nodev,noexec,relatime shared:9 - binfmt_misc binfmt_misc rw
+";
+        let mounts = super::parse_mountinfo(info).unwrap();
+        assert_eq!(mounts.len(), 2);
+        assert_eq!(mounts[1].mount_point, Path::new("/proc/sys/fs/binfmt_misc"));
+        assert_eq!(
+            mounts[1].kept_flags(),
+            libc::MS_NOSUID | libc::MS_NODEV | libc::MS_NOEXEC
         );
     }
 
