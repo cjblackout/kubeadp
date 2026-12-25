@@ -88,16 +88,19 @@ The one marked `(default)` is used when `storageClassName` is omitted.
 - To retain data after Agent deletion, configure the StorageClass with `reclaimPolicy: Retain`
 - PVC specs are immutable after creation; to change size or storage class, delete and recreate the Agent
 
-### Deletion behavior and `persistence.deletionPolicy`
+### Deletion behavior and per-volume `deletionPolicy`
 
-`spec.persistence.deletionPolicy` (on both `Agent` and `AgentTemplate`) controls whether an
-Agent's PVCs are deleted with it. The default is `Delete`:
+Each volume (`spec.persistence.sessions.deletionPolicy` and
+`spec.persistence.workspace.deletionPolicy`, on both `Agent` and `AgentTemplate`) controls
+whether its PVC is deleted with the Agent. The deprecated top-level
+`spec.persistence.deletionPolicy` remains valid as a fallback for any volume that does not set
+its own policy. The default is `Delete`:
 
-- `deletionPolicy: Delete` (default) — the PVCs carry the Agent as their controller owner and
-  are garbage-collected when the Agent is deleted. This is the documented behaviour above.
-- `deletionPolicy: Retain` — the PVCs carry no owner reference and survive Agent deletion with
-  their data intact. When such an Agent is deleted, the controller emits a `VolumesRetained`
-  event to make the retention visible.
+- `deletionPolicy: Delete` (default) — the PVC carries the Agent as its controller owner and
+  is garbage-collected when the Agent is deleted.
+- `deletionPolicy: Retain` — the PVC carries no owner reference and survives Agent deletion with
+  its data intact. When such an Agent is deleted, the controller emits a `VolumesRetained`
+  event naming the retained claims.
 
 Deleting an Agent also uses a controller finalizer to order the teardown: the server pod (and
 the worker inside it) is ended first, so running Jobs observe their worker disappear and

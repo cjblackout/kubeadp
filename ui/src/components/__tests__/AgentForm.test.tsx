@@ -17,6 +17,10 @@ vi.mock('../../api/client', async () => {
       listProjects: vi.fn().mockResolvedValue({ projects: [{ name: 'web' }], total: 1 }),
       listTeams: vi.fn().mockResolvedValue({ teams: [{ group: 'default' }], total: 1 }),
       listAgentTemplates: vi.fn().mockResolvedValue({ templates: [], total: 0 }),
+      getAgentTemplate: vi.fn().mockResolvedValue(null),
+      listStorageClasses: vi.fn().mockResolvedValue({
+        items: [{ name: 'standard', provisioner: 'rancher.io/local-path', default: true }],
+      }),
       createAgent: vi.fn(),
       patchAgent: vi.fn(),
     },
@@ -155,7 +159,7 @@ describe('AgentForm', () => {
 
     fireEvent.change(screen.getByPlaceholderText('e.g. code-worker'), { target: { value: 'worker-alpha' } });
     // A create needs at least one project (there is no default project any more).
-    fireEvent.click(screen.getByRole('button', { name: /Projects:/i }));
+    fireEvent.click(document.getElementById('agent-projects')!);
     fireEvent.click(screen.getByRole('button', { name: /^web$/i }));
     fireEvent.click(screen.getByRole('button', { name: /Create Agent/i }));
 
@@ -273,7 +277,7 @@ describe('AgentForm', () => {
     fireEvent.click(screen.getByRole('button', { name: /Expand All/i }));
 
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: /Projects:/i })).not.toHaveTextContent('Loading');
+      expect(document.getElementById('agent-projects')!).not.toHaveTextContent('Loading');
     });
 
     // Submit with no project selected is refused.
@@ -287,7 +291,7 @@ describe('AgentForm', () => {
     expect(api.createAgent).not.toHaveBeenCalled();
 
     // The only offered project is the namespace project 'web', never a default.
-    fireEvent.click(screen.getByRole('button', { name: /Projects:/i }));
+    fireEvent.click(document.getElementById('agent-projects')!);
     const webBox = screen.getByRole('button', { name: /^web$/i });
     expect(webBox).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^default$/i })).not.toBeInTheDocument();
@@ -312,12 +316,12 @@ describe('AgentForm', () => {
     fireEvent.click(screen.getByRole('button', { name: /Expand All/i }));
 
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: /Projects:/i })).not.toHaveTextContent('Loading');
+      expect(document.getElementById('agent-projects')!).not.toHaveTextContent('Loading');
     });
     fireEvent.change(screen.getByPlaceholderText('e.g. code-worker'), {
       target: { value: 'worker-plugin' },
     });
-    fireEvent.click(screen.getByRole('button', { name: /Projects:/i }));
+    fireEvent.click(document.getElementById('agent-projects')!);
     fireEvent.click(screen.getByRole('button', { name: /^web$/i }));
 
     fireEvent.click(screen.getByRole('button', { name: /Add Plugin/i }));
@@ -371,12 +375,12 @@ describe('AgentForm', () => {
     fireEvent.click(screen.getByRole('button', { name: /Expand All/i }));
 
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: /Projects:/i })).not.toHaveTextContent('Loading');
+      expect(document.getElementById('agent-projects')!).not.toHaveTextContent('Loading');
     });
     fireEvent.change(screen.getByPlaceholderText('e.g. code-worker'), {
       target: { value: 'worker-mcp' },
     });
-    fireEvent.click(screen.getByRole('button', { name: /Projects:/i }));
+    fireEvent.click(document.getElementById('agent-projects')!);
     fireEvent.click(screen.getByRole('button', { name: /^web$/i }));
 
     fireEvent.click(screen.getByRole('button', { name: /Add MCP Server/i }));
@@ -424,12 +428,212 @@ describe('AgentForm', () => {
     fireEvent.click(screen.getByRole('button', { name: /Expand All/i }));
 
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: /Projects:/i })).toHaveTextContent('web');
+      expect(document.getElementById('agent-projects')!).toHaveTextContent('web');
     });
 
     fireEvent.click(screen.getByRole('button', { name: /Save Changes/i }));
     await waitFor(() => {
       expect(api.patchAgent).toHaveBeenCalled();
     });
+  });
+
+  it('inherits Retain from the chosen template on create and does not send Delete', async () => {
+    const retainTemplate = {
+      name: 'retain-tmpl',
+      namespace: 'default',
+      contextsCount: 0,
+      credentialsCount: 0,
+      skillsCount: 0,
+      pluginsCount: 0,
+      agentCount: 0,
+      createdAt: '2026-12-01T00:00:00Z',
+    };
+    vi.mocked(api.listAgentTemplates).mockResolvedValueOnce({ templates: [retainTemplate], total: 1 });
+    vi.mocked(api.getAgentTemplate).mockResolvedValue({
+      ...retainTemplate,
+      spec: {
+        persistence: {
+          deletionPolicy: 'Retain',
+          sessions: { size: '2Gi', storageClassName: 'standard' },
+        },
+      },
+    });
+    vi.mocked(api.createAgent).mockResolvedValueOnce(SAMPLE_AGENT);
+
+    renderWithProviders(<AgentForm mode="create" onSuccess={vi.fn()} onCancel={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: /Expand All/i }));
+
+    fireEvent.change(document.getElementById('agent-name')!, { target: { value: 'inheriting-agent' } });
+    fireEvent.change(screen.getByLabelText(/Workspace Directory/i), { target: { value: '/workspace' } });
+
+    await waitFor(() => {
+      expect(document.getElementById('agent-template')!).toBeInTheDocument();
+    });
+    fireEvent.click(document.getElementById('agent-template')!);
+    await waitFor(() => {
+      expect(screen.getByRole('option', { name: /retain-tmpl/i })).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole('option', { name: /retain-tmpl/i }));
+
+    await waitFor(() => {
+      expect(document.getElementById('storage-sessions-deletion-policy')).toHaveTextContent('Retain');
+      expect(document.getElementById('storage-workspace-deletion-policy')).toHaveTextContent('Retain');
+      expect(document.getElementById('storage-sessions-size')).toHaveValue('2Gi');
+      expect(screen.getAllByText('Inherited From Template').length).toBeGreaterThanOrEqual(2);
+    });
+
+    fireEvent.click(document.getElementById('agent-projects')!);
+    fireEvent.click(screen.getByText('web'));
+    fireEvent.click(screen.getByRole('button', { name: /Create Agent/i }));
+
+    await waitFor(() => {
+      expect(api.createAgent).toHaveBeenCalled();
+    });
+    const sentSpec = vi.mocked(api.createAgent).mock.calls[0][2];
+    expect(sentSpec.persistence?.sessions?.deletionPolicy).toBeUndefined();
+    expect(sentSpec.persistence?.workspace?.deletionPolicy).toBeUndefined();
+    expect(sentSpec.persistence?.deletionPolicy).toBeUndefined();
+  });
+
+  it('follows another template when the user has not changed deletion policy', async () => {
+    const tRetain = {
+      name: 'tmpl-retain',
+      namespace: 'default',
+      contextsCount: 0,
+      credentialsCount: 0,
+      skillsCount: 0,
+      pluginsCount: 0,
+      agentCount: 0,
+      createdAt: '2026-12-01T00:00:00Z',
+    };
+    const tDelete = { ...tRetain, name: 'tmpl-delete' };
+    vi.mocked(api.listAgentTemplates).mockResolvedValueOnce({ templates: [tRetain, tDelete], total: 2 });
+    vi.mocked(api.getAgentTemplate).mockImplementation(async (_ns, name) => ({
+      ...(name === 'tmpl-retain' ? tRetain : tDelete),
+      spec: {
+        persistence: {
+          sessions: { deletionPolicy: name === 'tmpl-retain' ? 'Retain' : 'Delete' },
+          workspace: { deletionPolicy: 'Retain' },
+        },
+      },
+    }));
+
+    renderWithProviders(<AgentForm mode="create" onSuccess={vi.fn()} onCancel={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: /Expand All/i }));
+
+    await waitFor(() => {
+      expect(document.getElementById('agent-template')!).toBeInTheDocument();
+    });
+    fireEvent.click(document.getElementById('agent-template')!);
+    fireEvent.click(await screen.findByRole('option', { name: /tmpl-retain/i }));
+    await waitFor(() => {
+      expect(document.getElementById('storage-sessions-deletion-policy')).toHaveTextContent('Retain');
+    });
+
+    fireEvent.click(document.getElementById('agent-template')!);
+    fireEvent.click(await screen.findByRole('option', { name: /tmpl-delete/i }));
+    await waitFor(() => {
+      expect(document.getElementById('storage-sessions-deletion-policy')).toHaveTextContent('Delete');
+      expect(document.getElementById('storage-workspace-deletion-policy')).toHaveTextContent('Retain');
+    });
+  });
+
+  it('shows inherited Retain on edit without writing Delete or dirtying changes', async () => {
+    const inheritingAgent: Agent = {
+      ...SAMPLE_AGENT,
+      spec: {
+        ...SAMPLE_AGENT.spec,
+        templateRef: { name: 'retain-tmpl' },
+      },
+    };
+    vi.mocked(api.getAgentTemplate).mockResolvedValue({
+      name: 'retain-tmpl',
+      namespace: 'default',
+      contextsCount: 0,
+      credentialsCount: 0,
+      skillsCount: 0,
+      pluginsCount: 0,
+      agentCount: 1,
+      createdAt: '2026-12-01T00:00:00Z',
+      spec: {
+        persistence: {
+          workspace: { deletionPolicy: 'Retain', size: '20Gi' },
+        },
+      },
+    });
+    vi.mocked(api.patchAgent).mockResolvedValueOnce(inheritingAgent);
+
+    renderWithProviders(
+      <AgentForm mode="edit" initial={inheritingAgent} onSuccess={vi.fn()} onCancel={vi.fn()} />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Expand All/i }));
+
+    await waitFor(() => {
+      expect(document.getElementById('storage-workspace-deletion-policy')).toHaveTextContent('Retain');
+      expect(document.getElementById('storage-workspace-size')).toHaveValue('20Gi');
+      expect(screen.getAllByText('Inherited From Template').length).toBeGreaterThanOrEqual(2);
+    });
+    expect(screen.queryByRole('button', { name: /Changes \(/ })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Save Changes/i }));
+    await waitFor(() => {
+      expect(api.patchAgent).toHaveBeenCalled();
+    });
+    const sentPatch = vi.mocked(api.patchAgent).mock.calls[0][2] as {
+      persistence?: {
+        sessions?: { deletionPolicy?: string };
+        workspace?: { deletionPolicy?: string };
+      };
+    };
+    expect(sentPatch.persistence?.workspace?.deletionPolicy).toBeUndefined();
+    expect(sentPatch.persistence?.sessions?.deletionPolicy).toBeUndefined();
+  });
+
+  it('sends explicit Delete when user intentionally overrides a Retain template', async () => {
+    const retainTemplate = {
+      name: 'retain-tmpl',
+      namespace: 'default',
+      contextsCount: 0,
+      credentialsCount: 0,
+      skillsCount: 0,
+      pluginsCount: 0,
+      agentCount: 0,
+      createdAt: '2026-12-01T00:00:00Z',
+    };
+    vi.mocked(api.listAgentTemplates).mockResolvedValueOnce({ templates: [retainTemplate], total: 1 });
+    vi.mocked(api.getAgentTemplate).mockResolvedValue({
+      ...retainTemplate,
+      spec: {
+        persistence: {
+          deletionPolicy: 'Retain',
+        },
+      },
+    });
+    vi.mocked(api.createAgent).mockResolvedValueOnce(SAMPLE_AGENT);
+
+    renderWithProviders(<AgentForm mode="create" onSuccess={vi.fn()} onCancel={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: /Expand All/i }));
+
+    fireEvent.change(document.getElementById('agent-name')!, { target: { value: 'override-delete' } });
+    fireEvent.change(screen.getByLabelText(/Workspace Directory/i), { target: { value: '/workspace' } });
+    fireEvent.click(document.getElementById('agent-template')!);
+    fireEvent.click(await screen.findByRole('option', { name: /retain-tmpl/i }));
+
+    await waitFor(() => {
+      expect(document.getElementById('storage-sessions-deletion-policy')).toHaveTextContent('Retain');
+    });
+    fireEvent.click(document.getElementById('storage-sessions-deletion-policy')!);
+    fireEvent.click(await screen.findByRole('option', { name: 'Delete' }));
+
+    fireEvent.click(document.getElementById('agent-projects')!);
+    fireEvent.click(screen.getByText('web'));
+    fireEvent.click(screen.getByRole('button', { name: /Create Agent/i }));
+
+    await waitFor(() => {
+      expect(api.createAgent).toHaveBeenCalled();
+    });
+    const sentSpec = vi.mocked(api.createAgent).mock.calls[0][2];
+    expect(sentSpec.persistence?.sessions?.deletionPolicy).toBe('Delete');
+    expect(sentSpec.persistence?.workspace?.deletionPolicy).toBeUndefined();
   });
 });

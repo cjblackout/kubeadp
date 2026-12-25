@@ -25,6 +25,9 @@ vi.mock('../../api/client', async () => {
       listAgentTemplates: vi.fn().mockResolvedValue({ templates: [] }),
       listTeams: vi.fn().mockResolvedValue({ teams: [] }),
       listProjects: vi.fn().mockResolvedValue({ projects: [] }),
+      listStorageClasses: vi.fn().mockResolvedValue({
+        items: [{ name: 'standard', provisioner: 'rancher.io/local-path', default: true }],
+      }),
       getAgentWorkerJobs: vi.fn().mockResolvedValue([]),
       createAgentTemplate: vi.fn(),
       patchAgentTemplate: vi.fn(),

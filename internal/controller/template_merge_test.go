@@ -3,6 +3,7 @@
 package controller
 
 import (
+	"fmt"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
@@ -1299,5 +1300,51 @@ func TestMergeAgentWithTemplate_MCPServers(t *testing.T) {
 	}
 	if byName["shared"].Package != "agent-version" {
 		t.Errorf("agent entry must win on the same name, got %+v", byName["shared"])
+	}
+}
+
+func TestMergePersistenceDeletionPolicyPrecedence(t *testing.T) {
+	vals := []kubeadpv1alpha1.DeletionPolicy{
+		"",
+		kubeadpv1alpha1.DeletionPolicyDelete,
+		kubeadpv1alpha1.DeletionPolicyRetain,
+	}
+	expected := func(agentVol, agentTop, tmplVol, tmplTop kubeadpv1alpha1.DeletionPolicy) kubeadpv1alpha1.DeletionPolicy {
+		for _, v := range []kubeadpv1alpha1.DeletionPolicy{agentVol, agentTop, tmplVol, tmplTop} {
+			if v != "" {
+				return v
+			}
+		}
+		return kubeadpv1alpha1.DeletionPolicyDelete
+	}
+
+	for _, agentVol := range vals {
+		for _, agentTop := range vals {
+			for _, tmplVol := range vals {
+				for _, tmplTop := range vals {
+					name := fmt.Sprintf("agentVol=%q/agentTop=%q/tmplVol=%q/tmplTop=%q", agentVol, agentTop, tmplVol, tmplTop)
+					t.Run(name, func(t *testing.T) {
+						agent := &kubeadpv1alpha1.PersistenceConfig{
+							DeletionPolicy: agentTop,
+							Sessions:       &kubeadpv1alpha1.VolumePersistence{DeletionPolicy: agentVol},
+							Workspace:      &kubeadpv1alpha1.VolumePersistence{DeletionPolicy: agentVol},
+						}
+						tmpl := &kubeadpv1alpha1.PersistenceConfig{
+							DeletionPolicy: tmplTop,
+							Sessions:       &kubeadpv1alpha1.VolumePersistence{DeletionPolicy: tmplVol},
+							Workspace:      &kubeadpv1alpha1.VolumePersistence{DeletionPolicy: tmplVol},
+						}
+						merged := mergePersistence(agent, tmpl)
+						want := expected(agentVol, agentTop, tmplVol, tmplTop)
+						if got := VolumeDeletionPolicyOf(merged, "session"); got != want {
+							t.Errorf("session: got %q, want %q", got, want)
+						}
+						if got := VolumeDeletionPolicyOf(merged, "workspace"); got != want {
+							t.Errorf("workspace: got %q, want %q", got, want)
+						}
+					})
+				}
+			}
+		}
 	}
 }

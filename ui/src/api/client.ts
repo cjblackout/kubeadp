@@ -206,6 +206,7 @@ export interface CreateJobRequest {
 }
 
 export interface CreateVolumePersistence {
+  deletionPolicy?: DeletionPolicy;
   storageClassName?: string;
   size?: string;
 }
@@ -213,9 +214,16 @@ export interface CreateVolumePersistence {
 export type DeletionPolicy = 'Delete' | 'Retain';
 
 export interface CreatePersistenceConfig {
+  /** @deprecated Use sessions.deletionPolicy and workspace.deletionPolicy. */
   deletionPolicy?: DeletionPolicy;
   sessions?: CreateVolumePersistence;
   workspace?: CreateVolumePersistence;
+}
+
+export interface StorageClassInfo {
+  name: string;
+  provisioner: string;
+  default: boolean;
 }
 
 export interface AssemblySkillInput {
@@ -2312,6 +2320,9 @@ export const api = {
     kind: 'secrets' | 'configmaps' | 'persistentvolumeclaims' | 'runtimeclasses',
   ) =>
     request<{ kind: string; items: string[] }>(`/namespaces/${namespace}/references/${kind}`),
+
+  listStorageClasses: (namespace: string) =>
+    request<{ items: StorageClassInfo[] }>(`/namespaces/${namespace}/storageclasses`),
 
   getSchema: (kind: string) =>
     request<{ kind: string; version?: string; schema?: OpenAPISchemaNode }>(`/schemas/${kind}`),

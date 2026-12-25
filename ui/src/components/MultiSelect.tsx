@@ -15,9 +15,19 @@ interface MultiSelectProps {
   onChange: (selected: string[]) => void;
   label: string;
   allLabel?: string;
+  id?: string;
+  variant?: 'filter' | 'field';
 }
 
-function MultiSelect({ options, selected, onChange, label, allLabel = 'All' }: MultiSelectProps) {
+function MultiSelect({
+  options,
+  selected,
+  onChange,
+  label,
+  allLabel = 'All',
+  id,
+  variant = 'filter',
+}: MultiSelectProps) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
   const ref = useRef<HTMLDivElement>(null);
@@ -25,9 +35,10 @@ function MultiSelect({ options, selected, onChange, label, allLabel = 'All' }: M
   const menuRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
 
+  const isField = variant === 'field';
   const { style: dropdownStyle, maxListHeight } = useDropdownPosition(buttonRef, open, {
     minWidth: 180,
-    matchWidth: false,
+    matchWidth: isField,
     maxHeight: 240,
     gap: 4,
   });
@@ -92,9 +103,22 @@ function MultiSelect({ options, selected, onChange, label, allLabel = 'All' }: M
     <div className="relative" ref={ref}>
       <button
         ref={buttonRef}
+        id={id}
         type="button"
+        aria-haspopup="listbox"
+        aria-expanded={open}
         onClick={() => setOpen(!open)}
-        className={`
+        className={
+          isField
+            ? `
+          flex items-center justify-between gap-2 w-full px-3 py-2 text-sm rounded-lg border bg-white shadow-sm text-left transition-colors
+          ${open
+            ? 'border-primary-500 ring-1 ring-primary-200'
+            : 'border-stone-200 hover:border-stone-300 focus:outline-none focus:border-primary-500 focus:ring-1 focus:ring-primary-200'
+          }
+          ${selected.length > 0 ? 'text-stone-700' : 'text-stone-400'}
+        `
+            : `
           flex items-center gap-1.5 pl-2.5 pr-2 py-1.5 rounded-md border text-xs transition-colors
           ${open
             ? 'border-primary-500 ring-1 ring-primary-200 bg-white'
@@ -102,14 +126,23 @@ function MultiSelect({ options, selected, onChange, label, allLabel = 'All' }: M
               ? 'border-primary-200 bg-primary-50/50 text-primary-700'
               : 'border-stone-200 bg-white text-stone-600 hover:border-stone-300'
           }
-        `}
+        `
+        }
       >
-        <span className="text-stone-400 font-medium">{label}:</span>
-        <span className={`${selected.length > 0 ? 'font-medium' : ''}`}>
-          {displayText}
-        </span>
+        {isField ? (
+          <span className={`truncate ${selected.length > 0 ? '' : 'text-stone-400'}`}>
+            {displayText}
+          </span>
+        ) : (
+          <>
+            <span className="text-stone-400 font-medium">{label}:</span>
+            <span className={`${selected.length > 0 ? 'font-medium' : ''}`}>
+              {displayText}
+            </span>
+          </>
+        )}
         <svg
-          className={`w-3 h-3 text-stone-400 shrink-0 transition-transform duration-200 ${open ? 'rotate-180' : ''}`}
+          className={`${isField ? 'w-4 h-4' : 'w-3 h-3'} text-stone-400 shrink-0 transition-transform duration-200 ${open ? 'rotate-180' : ''}`}
           viewBox="0 0 24 24"
           fill="none"
           stroke="currentColor"

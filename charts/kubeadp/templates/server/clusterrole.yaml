@@ -72,6 +72,11 @@ rules:
 - apiGroups: [""]
   resources: ["secrets"]
   verbs: ["get", "list", "create"]
+# Read access to StorageClasses (read by the server after checking that the
+# caller may create or update agents in the namespace)
+- apiGroups: ["storage.k8s.io"]
+  resources: ["storageclasses"]
+  verbs: ["list"]
 {{- if not .Values.server.auth.enabled }}
 # Names offered as choices in forms. With login the lists are read as the user.
 - apiGroups: [""]

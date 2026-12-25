@@ -241,3 +241,9 @@ The `kubeadp-agent` image now bundles OpenCode 2.6.7 (previously 2.5.1). No conf
 - The first start upgrades the session database of the Agent. This upgrade cannot be undone: after a rollback to `2026.12.1` the old OpenCode may not read the sessions. Back up the sessions volume first if you need them.
 - Subagents may start their own subagents by default (two levels instead of one).
 - OpenCode GUI plugins and the web interface of `opencode serve` changed; the dashboard and `kubeadp-cli` are not affected.
+
+## Per-Volume Persistence Deletion Policy
+
+`Agent` and `AgentTemplate` now support setting the deletion policy per volume via `spec.persistence.sessions.deletionPolicy` and `spec.persistence.workspace.deletionPolicy` (`Delete` or `Retain`). The existing top-level `spec.persistence.deletionPolicy` is deprecated but remains valid as a fallback for any volume that does not set its own value, so existing resources keep their behavior across the upgrade.
+
+Effective precedence is: `agent.<volume>.deletionPolicy`, then `agent.deletionPolicy`, then `template.<volume>.deletionPolicy`, then `template.deletionPolicy`, then `Delete`. Saving the Agent or Agent Template form writes the per-volume fields instead of the deprecated top-level field (leaving them omitted when inherited from a template).

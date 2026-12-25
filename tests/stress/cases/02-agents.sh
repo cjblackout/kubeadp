@@ -783,3 +783,59 @@ case_agents_23_list_limit_capped_at_100() {
   assert_http_status "200" "list agents with the default page size" || return 1
   assert_jq "$REST_BODY" '.pagination.limit == 20' "the default page size is 20" || return 1
 }
+
+# Per-volume persistence deletionPolicy: Retain on workspace, Delete on sessions.
+case_agents_24_per_volume_deletion_policy() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then
+    return 0
+  fi
+  cleanup_init
+  trap cleanup_run RETURN
+
+  local mixed="stress-agent-mixed-policy"
+  cleanup_k8s pvc "${mixed}-server-sessions" "$STRESS_NS"
+  cleanup_k8s pvc "${mixed}-server-workspace" "$STRESS_NS"
+  cleanup_k8s agents.kubeadp.io "$mixed" "$STRESS_NS"
+  ensure_project "$mixed"
+  kctl -n "$STRESS_NS" apply -f - <<EOF >/dev/null
+apiVersion: kubeadp.io/v1alpha1
+kind: Agent
+metadata:
+  name: ${mixed}
+  namespace: ${STRESS_NS}
+spec:
+  projects:
+  - name: ${mixed}
+  teamRef:
+    name: default
+  workspaceDir: /workspace
+  persistence:
+    sessions:
+      size: 100Mi
+      deletionPolicy: Delete
+    workspace:
+      size: 1Gi
+      deletionPolicy: Retain
+EOF
+  _mixed_pvcs_ready() {
+    local s w
+    s="$(kctl -n "$STRESS_NS" get pvc "${mixed}-server-sessions" -o jsonpath='{.metadata.ownerReferences[0].kind}' 2>/dev/null || true)"
+    w="$(kctl -n "$STRESS_NS" get pvc "${mixed}-server-workspace" -o jsonpath='{.metadata.ownerReferences[0].uid}' 2>/dev/null || true)"
+    [[ -n "$(kctl -n "$STRESS_NS" get pvc "${mixed}-server-workspace" -o name 2>/dev/null || true)" \
+       && "$s" == "Agent" && -z "$w" ]]
+  }
+  poll_until 60 3 "mixed-policy PVCs reflect per-volume owners" _mixed_pvcs_ready || return 1
+  kctl -n "$STRESS_NS" delete agents.kubeadp.io "$mixed" --wait=true >/dev/null
+  if ! kctl -n "$STRESS_NS" get pvc "${mixed}-server-workspace" >/dev/null 2>&1; then
+    fail_case "retained workspace PVC survives deletion" "deleted" "kubectl -n $STRESS_NS get pvc ${mixed}-server-workspace"
+    return 1
+  fi
+  _mixed_session_gone() {
+    [[ -z "$(kctl -n "$STRESS_NS" get pvc "${mixed}-server-sessions" -o name 2>/dev/null || true)" ]]
+  }
+  poll_until 60 3 "delete-policy sessions PVC garbage-collected" _mixed_session_gone || {
+    fail_case "delete-policy sessions PVC garbage-collected" "still present" "kubectl -n $STRESS_NS get pvc ${mixed}-server-sessions"
+    return 1
+  }
+  kctl -n "$STRESS_NS" delete pvc "${mixed}-server-workspace" --ignore-not-found >/dev/null 2>&1 || true
+}

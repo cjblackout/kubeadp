@@ -1259,15 +1259,13 @@ func (r *AgentReconciler) finalizeAgent(ctx context.Context, agent *kubeadpv1alp
 		return ctrl.Result{}, fmt.Errorf("end the server pod: %w", err)
 	}
 
-	policy, err := r.deletionPolicy(ctx, agent)
+	persistence, err := r.mergedPersistence(ctx, agent)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-	var retained []string
-	if policy == kubeadpv1alpha1.DeletionPolicyRetain {
-		if retained, err = r.retainExistingClaims(ctx, agent); err != nil {
-			return ctrl.Result{}, err
-		}
+	retained, err := r.retainExistingClaims(ctx, agent, persistence)
+	if err != nil {
+		return ctrl.Result{}, err
 	}
 
 	// Terminating pods count: the worker runs until its pod is gone.
@@ -1293,23 +1291,24 @@ func (r *AgentReconciler) finalizeAgent(ctx context.Context, agent *kubeadpv1alp
 	return ctrl.Result{}, nil
 }
 
-// deletionPolicy returns the policy to apply to the claims of an Agent that is
-// being deleted. When its template is already gone (both deleted together, or the
-// whole namespace) the claims stay as the last reconcile left them, which has
-// applied the policy: the Agent must not wait for a template that never returns.
-func (r *AgentReconciler) deletionPolicy(ctx context.Context, agent *kubeadpv1alpha1.Agent) (kubeadpv1alpha1.DeletionPolicy, error) {
+// mergedPersistence returns the persistence configuration for an Agent that is
+// being deleted, merged over its template. When its template is already gone (both
+// deleted together, or the whole namespace) the claims stay as the last reconcile
+// left them, which has applied the policy: the Agent must not wait for a template
+// that never returns.
+func (r *AgentReconciler) mergedPersistence(ctx context.Context, agent *kubeadpv1alpha1.Agent) (*kubeadpv1alpha1.PersistenceConfig, error) {
 	persistence := agent.Spec.Persistence
 	if agent.Spec.TemplateRef != nil {
 		var tmpl kubeadpv1alpha1.AgentTemplate
 		err := r.Get(ctx, types.NamespacedName{Name: agent.Spec.TemplateRef.Name, Namespace: agent.Namespace}, &tmpl)
 		if client.IgnoreNotFound(err) != nil {
-			return "", fmt.Errorf("resolve AgentTemplate %q: %w", agent.Spec.TemplateRef.Name, err)
+			return nil, fmt.Errorf("resolve AgentTemplate %q: %w", agent.Spec.TemplateRef.Name, err)
 		}
 		if err == nil {
 			persistence = mergePersistence(persistence, tmpl.Spec.Persistence)
 		}
 	}
-	return DeletionPolicyOf(persistence), nil
+	return persistence, nil
 }
 
 // endServerPod ends the Agent's server Deployment during deletion, which stops the
@@ -1347,20 +1346,41 @@ func DeletionPolicyOf(p *kubeadpv1alpha1.PersistenceConfig) kubeadpv1alpha1.Dele
 	return kubeadpv1alpha1.DeletionPolicyDelete
 }
 
-// retainExistingClaims applies a Retain policy to the Agent's existing claims during
-// deletion: it removes the Agent as controller owner from each claim that still carries
-// it, so the claims survive the deletion with their data. It returns the names of all
-// claims that stay. Only claims carrying this Agent's labels are touched.
-func (r *AgentReconciler) retainExistingClaims(ctx context.Context, agent *kubeadpv1alpha1.Agent) ([]string, error) {
+// VolumeDeletionPolicyOf returns the effective deletion policy for one volume
+// ("session" or "workspace") of a (merged) persistence config: the volume's own
+// policy, falling back to the deprecated top-level DeletionPolicy, then Delete.
+func VolumeDeletionPolicyOf(p *kubeadpv1alpha1.PersistenceConfig, label string) kubeadpv1alpha1.DeletionPolicy {
+	if vol := persistenceVol(p, label); vol.DeletionPolicy != "" {
+		return vol.DeletionPolicy
+	}
+	return DeletionPolicyOf(p)
+}
+
+// retainExistingClaims applies the per-volume Retain policy to the Agent's existing
+// claims during deletion: for each volume whose effective policy is Retain, it
+// removes the Agent as controller owner from the claim that still carries it, so the
+// claim survives the deletion with its data. It returns the names of all claims that
+// stay. Only claims carrying this Agent's labels are touched.
+func (r *AgentReconciler) retainExistingClaims(ctx context.Context, agent *kubeadpv1alpha1.Agent, persistence *kubeadpv1alpha1.PersistenceConfig) ([]string, error) {
 	var retained []string
-	for _, name := range []string{ServerSessionPVCName(agent.Name), ServerWorkspacePVCName(agent.Name)} {
+	vols := []struct {
+		label string
+		name  string
+	}{
+		{"session", ServerSessionPVCName(agent.Name)},
+		{"workspace", ServerWorkspacePVCName(agent.Name)},
+	}
+	for _, v := range vols {
+		if VolumeDeletionPolicyOf(persistence, v.label) != kubeadpv1alpha1.DeletionPolicyRetain {
+			continue
+		}
 		var existing corev1.PersistentVolumeClaim
-		err := r.Get(ctx, client.ObjectKey{Namespace: agent.Namespace, Name: name}, &existing)
+		err := r.Get(ctx, client.ObjectKey{Namespace: agent.Namespace, Name: v.name}, &existing)
 		if err != nil {
 			if apierrors.IsNotFound(err) {
 				continue
 			}
-			return retained, fmt.Errorf("failed to get PVC %s during deletion: %w", name, err)
+			return retained, fmt.Errorf("failed to get PVC %s during deletion: %w", v.name, err)
 		}
 		if !labelsMatchAgent(&existing, agent.Name) {
 			continue
@@ -1375,10 +1395,10 @@ func (r *AgentReconciler) retainExistingClaims(ctx context.Context, agent *kubea
 		}
 		if changed {
 			if err := r.Update(ctx, &existing); err != nil {
-				return retained, fmt.Errorf("failed to remove owner from PVC %s during deletion: %w", name, err)
+				return retained, fmt.Errorf("failed to remove owner from PVC %s during deletion: %w", v.name, err)
 			}
 		}
-		retained = append(retained, name)
+		retained = append(retained, v.name)
 	}
 	return retained, nil
 }
@@ -1403,7 +1423,7 @@ func (r *AgentReconciler) retainExistingClaims(ctx context.Context, agent *kubea
 func (r *AgentReconciler) reconcilePVC(ctx context.Context, agent *kubeadpv1alpha1.Agent, persistence *kubeadpv1alpha1.PersistenceConfig, label string, create bool) error {
 	logger := log.FromContext(ctx)
 
-	policy := DeletionPolicyOf(persistence)
+	policy := VolumeDeletionPolicyOf(persistence, label)
 
 	var desired *corev1.PersistentVolumeClaim
 	var err error

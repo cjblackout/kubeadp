@@ -154,6 +154,14 @@ def _enum_patch(kind, path, value):
         return [setp(prefix + "persistence", {"deletionPolicy": value,
                                               "sessions": {"size": "1Gi"},
                                               "workspace": {"size": "1Gi"}})]
+    if path.endswith("persistence.sessions.deletionPolicy"):
+        prefix = path[: -len("persistence.sessions.deletionPolicy")]
+        return [setp(prefix + "persistence", {"sessions": {"size": "1Gi", "deletionPolicy": value},
+                                              "workspace": {"size": "1Gi"}})]
+    if path.endswith("persistence.workspace.deletionPolicy"):
+        prefix = path[: -len("persistence.workspace.deletionPolicy")]
+        return [setp(prefix + "persistence", {"sessions": {"size": "1Gi"},
+                                              "workspace": {"size": "1Gi", "deletionPolicy": value}})]
     if path.endswith("plugins[].target"):
         prefix = path[: -len("plugins[].target")]
         return [setp(prefix + "plugins", [{"name": "gen-plugin", "target": value}])]

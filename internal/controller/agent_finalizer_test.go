@@ -204,12 +204,240 @@ func TestReconcileAgentDeletionRetainEmitsEvent(t *testing.T) {
 
 	select {
 	case ev := <-fr.Events:
-		if !strings.Contains(ev, "Retain") || !strings.Contains(ev, ServerSessionPVCName(agent.Name)) ||
+		if !strings.Contains(ev, "VolumesRetained") || !strings.Contains(ev, ServerSessionPVCName(agent.Name)) ||
 			!strings.Contains(ev, ServerWorkspacePVCName(agent.Name)) {
 			t.Fatalf("expected a VolumesRetained event naming both claims, got %q", ev)
 		}
 	default:
 		t.Fatalf("expected a VolumesRetained event for a Retain-policy Agent deletion, but none was emitted")
+	}
+}
+
+func TestReconcileAgentDeletionPerVolumeRetain(t *testing.T) {
+	scheme := newTestAgentReconcilerScheme(t)
+	agent := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:              "per-vol-retain-agent",
+			Namespace:         "default",
+			UID:               types.UID("per-vol-retain-uid"),
+			Finalizers:        []string{AgentFinalizer},
+			DeletionTimestamp: &metav1.Time{Time: time.Now()},
+		},
+		Spec: kubeadpv1alpha1.AgentSpec{
+			TeamRef:      &kubeadpv1alpha1.TeamReference{Name: "default"},
+			WorkspaceDir: "/workspace",
+			Persistence: &kubeadpv1alpha1.PersistenceConfig{
+				Sessions:  &kubeadpv1alpha1.VolumePersistence{DeletionPolicy: kubeadpv1alpha1.DeletionPolicyRetain},
+				Workspace: &kubeadpv1alpha1.VolumePersistence{DeletionPolicy: kubeadpv1alpha1.DeletionPolicyRetain},
+			},
+		},
+	}
+	sessionPVC := &corev1.PersistentVolumeClaim{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      ServerSessionPVCName(agent.Name),
+			Namespace: "default",
+			Labels:    getServerLabels(agent.Name),
+			OwnerReferences: []metav1.OwnerReference{
+				*metav1.NewControllerRef(agent, kubeadpv1alpha1.GroupVersion.WithKind("Agent")),
+			},
+		},
+	}
+	workspacePVC := &corev1.PersistentVolumeClaim{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      ServerWorkspacePVCName(agent.Name),
+			Namespace: "default",
+			Labels:    getServerLabels(agent.Name),
+			OwnerReferences: []metav1.OwnerReference{
+				*metav1.NewControllerRef(agent, kubeadpv1alpha1.GroupVersion.WithKind("Agent")),
+			},
+		},
+	}
+	c := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(agent, sessionPVC, workspacePVC).
+		WithStatusSubresource(agent).
+		Build()
+
+	fr := events.NewFakeRecorder(10)
+	r := &AgentReconciler{Client: c, Scheme: scheme, Recorder: fr}
+	req := ctrl.Request{NamespacedName: types.NamespacedName{Name: agent.Name, Namespace: agent.Namespace}}
+	if _, err := r.Reconcile(context.Background(), req); err != nil {
+		t.Fatalf("reconcile: %v", err)
+	}
+
+	for _, name := range []string{ServerSessionPVCName(agent.Name), ServerWorkspacePVCName(agent.Name)} {
+		var pvc corev1.PersistentVolumeClaim
+		if err := c.Get(context.Background(), types.NamespacedName{Name: name, Namespace: "default"}, &pvc); err != nil {
+			t.Fatalf("expected retained PVC %s: %v", name, err)
+		}
+		if len(pvc.OwnerReferences) != 0 {
+			t.Fatalf("expected owner reference removed from retained PVC %s, got %+v", name, pvc.OwnerReferences)
+		}
+	}
+
+	select {
+	case ev := <-fr.Events:
+		if !strings.Contains(ev, "VolumesRetained") || !strings.Contains(ev, ServerSessionPVCName(agent.Name)) ||
+			!strings.Contains(ev, ServerWorkspacePVCName(agent.Name)) {
+			t.Fatalf("expected a VolumesRetained event naming both claims, got %q", ev)
+		}
+	default:
+		t.Fatalf("expected a VolumesRetained event, but none was emitted")
+	}
+}
+
+func TestReconcileAgentDeletionMixedPolicies(t *testing.T) {
+	scheme := newTestAgentReconcilerScheme(t)
+	agent := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:              "mixed-policy-agent",
+			Namespace:         "default",
+			UID:               types.UID("mixed-policy-uid"),
+			Finalizers:        []string{AgentFinalizer},
+			DeletionTimestamp: &metav1.Time{Time: time.Now()},
+		},
+		Spec: kubeadpv1alpha1.AgentSpec{
+			TeamRef:      &kubeadpv1alpha1.TeamReference{Name: "default"},
+			WorkspaceDir: "/workspace",
+			Persistence: &kubeadpv1alpha1.PersistenceConfig{
+				// Deprecated top-level Retain is overridden by sessions: Delete.
+				DeletionPolicy: kubeadpv1alpha1.DeletionPolicyRetain,
+				Sessions:       &kubeadpv1alpha1.VolumePersistence{DeletionPolicy: kubeadpv1alpha1.DeletionPolicyDelete},
+			},
+		},
+	}
+	sessionPVC := &corev1.PersistentVolumeClaim{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      ServerSessionPVCName(agent.Name),
+			Namespace: "default",
+			Labels:    getServerLabels(agent.Name),
+			OwnerReferences: []metav1.OwnerReference{
+				*metav1.NewControllerRef(agent, kubeadpv1alpha1.GroupVersion.WithKind("Agent")),
+			},
+		},
+	}
+	workspacePVC := &corev1.PersistentVolumeClaim{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      ServerWorkspacePVCName(agent.Name),
+			Namespace: "default",
+			Labels:    getServerLabels(agent.Name),
+			OwnerReferences: []metav1.OwnerReference{
+				*metav1.NewControllerRef(agent, kubeadpv1alpha1.GroupVersion.WithKind("Agent")),
+			},
+		},
+	}
+	c := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(agent, sessionPVC, workspacePVC).
+		WithStatusSubresource(agent).
+		Build()
+
+	fr := events.NewFakeRecorder(10)
+	r := &AgentReconciler{Client: c, Scheme: scheme, Recorder: fr}
+	req := ctrl.Request{NamespacedName: types.NamespacedName{Name: agent.Name, Namespace: agent.Namespace}}
+	if _, err := r.Reconcile(context.Background(), req); err != nil {
+		t.Fatalf("reconcile: %v", err)
+	}
+
+	var gotSession corev1.PersistentVolumeClaim
+	if err := c.Get(context.Background(), types.NamespacedName{Name: ServerSessionPVCName(agent.Name), Namespace: "default"}, &gotSession); err != nil {
+		t.Fatalf("get session PVC: %v", err)
+	}
+	if len(gotSession.OwnerReferences) != 1 || gotSession.OwnerReferences[0].UID != agent.UID {
+		t.Fatalf("expected session PVC to keep owner reference for Delete, got %+v", gotSession.OwnerReferences)
+	}
+
+	var gotWorkspace corev1.PersistentVolumeClaim
+	if err := c.Get(context.Background(), types.NamespacedName{Name: ServerWorkspacePVCName(agent.Name), Namespace: "default"}, &gotWorkspace); err != nil {
+		t.Fatalf("get workspace PVC: %v", err)
+	}
+	if len(gotWorkspace.OwnerReferences) != 0 {
+		t.Fatalf("expected workspace PVC owner reference removed for Retain, got %+v", gotWorkspace.OwnerReferences)
+	}
+
+	select {
+	case ev := <-fr.Events:
+		if !strings.Contains(ev, ServerWorkspacePVCName(agent.Name)) || strings.Contains(ev, ServerSessionPVCName(agent.Name)) {
+			t.Fatalf("expected VolumesRetained event naming only workspace PVC, got %q", ev)
+		}
+	default:
+		t.Fatalf("expected a VolumesRetained event, but none was emitted")
+	}
+}
+
+// TestReconcileAgentDeletionAgentOldRetainBeatsTemplateSessionDelete ensures that
+// an Agent's deprecated top-level Retain beats a template's per-volume Delete.
+func TestReconcileAgentDeletionAgentOldRetainBeatsTemplateSessionDelete(t *testing.T) {
+	scheme := newTestAgentReconcilerScheme(t)
+	tmpl := &kubeadpv1alpha1.AgentTemplate{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "delete-sessions-tmpl",
+			Namespace: "default",
+		},
+		Spec: kubeadpv1alpha1.AgentTemplateSpec{
+			Persistence: &kubeadpv1alpha1.PersistenceConfig{
+				Sessions: &kubeadpv1alpha1.VolumePersistence{DeletionPolicy: kubeadpv1alpha1.DeletionPolicyDelete},
+			},
+		},
+	}
+	agent := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:              "old-retain-agent",
+			Namespace:         "default",
+			UID:               types.UID("old-retain-uid"),
+			Finalizers:        []string{AgentFinalizer},
+			DeletionTimestamp: &metav1.Time{Time: time.Now()},
+		},
+		Spec: kubeadpv1alpha1.AgentSpec{
+			TemplateRef:  &kubeadpv1alpha1.AgentTemplateReference{Name: tmpl.Name},
+			TeamRef:      &kubeadpv1alpha1.TeamReference{Name: "default"},
+			WorkspaceDir: "/workspace",
+			Persistence: &kubeadpv1alpha1.PersistenceConfig{
+				DeletionPolicy: kubeadpv1alpha1.DeletionPolicyRetain,
+			},
+		},
+	}
+	sessionPVC := &corev1.PersistentVolumeClaim{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      ServerSessionPVCName(agent.Name),
+			Namespace: "default",
+			Labels:    getServerLabels(agent.Name),
+			OwnerReferences: []metav1.OwnerReference{
+				*metav1.NewControllerRef(agent, kubeadpv1alpha1.GroupVersion.WithKind("Agent")),
+			},
+		},
+	}
+	workspacePVC := &corev1.PersistentVolumeClaim{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      ServerWorkspacePVCName(agent.Name),
+			Namespace: "default",
+			Labels:    getServerLabels(agent.Name),
+			OwnerReferences: []metav1.OwnerReference{
+				*metav1.NewControllerRef(agent, kubeadpv1alpha1.GroupVersion.WithKind("Agent")),
+			},
+		},
+	}
+	c := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(tmpl, agent, sessionPVC, workspacePVC).
+		WithStatusSubresource(agent).
+		Build()
+
+	fr := events.NewFakeRecorder(10)
+	r := &AgentReconciler{Client: c, Scheme: scheme, Recorder: fr}
+	req := ctrl.Request{NamespacedName: types.NamespacedName{Name: agent.Name, Namespace: agent.Namespace}}
+	if _, err := r.Reconcile(context.Background(), req); err != nil {
+		t.Fatalf("reconcile: %v", err)
+	}
+
+	for _, name := range []string{ServerSessionPVCName(agent.Name), ServerWorkspacePVCName(agent.Name)} {
+		var pvc corev1.PersistentVolumeClaim
+		if err := c.Get(context.Background(), types.NamespacedName{Name: name, Namespace: "default"}, &pvc); err != nil {
+			t.Fatalf("get PVC %s: %v", name, err)
+		}
+		if len(pvc.OwnerReferences) != 0 {
+			t.Fatalf("expected owner reference removed from %s (agent Retain beats template Delete), got %+v", name, pvc.OwnerReferences)
+		}
 	}
 }
 

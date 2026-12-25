@@ -865,6 +865,8 @@ spec:
                     description: |-
                       DeletionPolicy controls what happens to the Agent's persistent volumes when the
                       Agent is deleted. Defaults to "Delete".
+                      Deprecated: use Sessions.DeletionPolicy and Workspace.DeletionPolicy instead.
+                      Still used as the fallback for any volume that does not set its own DeletionPolicy.
                     enum:
                     - Delete
                     - Retain
@@ -873,6 +875,14 @@ spec:
                     description: Sessions configures the PVC for OpenCode/worker session
                       data (state, SQLite DB).
                     properties:
+                      deletionPolicy:
+                        description: |-
+                          DeletionPolicy controls what happens to this volume's PVC when the Agent is
+                          deleted. Falls back to PersistenceConfig.DeletionPolicy, then "Delete".
+                        enum:
+                        - Delete
+                        - Retain
+                        type: string
                       size:
                         description: |-
                           Size of the PVC.
@@ -892,6 +902,14 @@ spec:
                   workspace:
                     description: Workspace configures the PVC for the workspace directory.
                     properties:
+                      deletionPolicy:
+                        description: |-
+                          DeletionPolicy controls what happens to this volume's PVC when the Agent is
+                          deleted. Falls back to PersistenceConfig.DeletionPolicy, then "Delete".
+                        enum:
+                        - Delete
+                        - Retain
+                        type: string
                       size:
                         description: |-
                           Size of the PVC.
