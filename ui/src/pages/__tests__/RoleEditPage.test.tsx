@@ -1,6 +1,6 @@
 // Copyright Contributors to the kubeadp project
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { screen } from '@testing-library/react';
+import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { Routes, Route } from 'react-router-dom';
@@ -73,5 +73,60 @@ describe('RoleEditPage', () => {
     // No refetch happened, so the typed input survived the focus event.
     expect(requests).toBe(1);
     expect(screen.getByLabelText('Let sessions, jobs and cron jobs request this role')).toBeChecked();
+  });
+
+  it('keeps the form and the message on a conflict until a reload succeeds', async () => {
+    const user = userEvent.setup();
+    const reader = {
+      kind: 'Role',
+      name: 'reader',
+      namespace: 'default',
+      scope: 'namespace',
+      system: false,
+      availableForAccess: false,
+      releasedHere: true,
+      usedBy: [],
+      creationTimestamp: '2026-01-01T00:00:00Z',
+      resourceVersion: '1',
+      rules: [],
+      object: {},
+    };
+    let failReload = false;
+    let version = 1;
+    server.use(
+      http.get('/api/v1/namespaces/default/roles/reader', () =>
+        failReload
+          ? HttpResponse.json({ error: 'boom' }, { status: 500 })
+          : HttpResponse.json({ ...reader, resourceVersion: String(version) }),
+      ),
+      http.put('/api/v1/namespaces/default/roles/reader', () =>
+        HttpResponse.json({ error: 'conflict' }, { status: 409 }),
+      ),
+    );
+
+    renderWithProviders(
+      <Routes>
+        <Route path="/roles/:namespace/:name/edit" element={<RoleEditPage />} />
+      </Routes>,
+      { initialEntries: ['/roles/default/reader/edit'] },
+    );
+    const save = await screen.findByRole('button', { name: 'Save Changes' });
+    const toggleAll = screen.queryByRole('button', { name: 'Expand All' });
+    if (toggleAll) await user.click(toggleAll);
+    const label = 'Let sessions, jobs and cron jobs request this role';
+    await user.click(screen.getByLabelText(label));
+    await user.click(save);
+    expect(await screen.findByText(/This role was changed/)).toBeInTheDocument();
+
+    failReload = true;
+    await user.click(screen.getByRole('button', { name: 'Reload' }));
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(screen.getByText(/This role was changed/)).toBeInTheDocument();
+    expect(screen.getByLabelText(label)).toBeChecked();
+
+    failReload = false;
+    version = 2;
+    await user.click(screen.getByRole('button', { name: 'Reload' }));
+    await waitFor(() => expect(screen.queryByText(/This role was changed/)).toBeNull());
   });
 });

@@ -33,6 +33,8 @@ export default function RoleEditPage() {
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
     staleTime: Infinity,
+    // Opening the page again always starts from the server's present state.
+    gcTime: 0,
   });
 
   if (query.isLoading) {
@@ -43,7 +45,9 @@ export default function RoleEditPage() {
     );
   }
 
-  if (query.isError || !query.data) {
+  // A failed reload keeps the loaded role and the input; only a first load
+  // without a result shows the error page.
+  if (!query.data) {
     return (
       <ErrorState
         error={query.error}
@@ -68,7 +72,9 @@ export default function RoleEditPage() {
             type="button"
             onClick={() => {
               // On a failed reload the conflict stays visible.
-              void query.refetch().then(() => setConflict(false));
+              void query.refetch().then((result) => {
+                if (!result.isError) setConflict(false);
+              });
             }}
             className="shrink-0 rounded-md border border-amber-400 bg-white px-3 py-1.5 font-medium text-amber-800 hover:bg-amber-100"
           >
