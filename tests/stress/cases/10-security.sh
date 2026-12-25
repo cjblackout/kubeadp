@@ -796,7 +796,7 @@ case_security_10_jobs_run_token_path() {
   local mesh_token
   mesh_token="$(kctl -n "$STRESS_NS" create token stress-viewer --audience=kubeadp-mesh --duration=10m 2>/dev/null || true)"
   if [[ -n "$mesh_token" && "$STRESS_DRY_RUN" != "1" ]]; then
-    rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/jobs" \
+    rest_call none POST "/api/v1/namespaces/${STRESS_NS}/jobs" \
       '{"name":"stress-job-mesh-bad","agentRef":{"name":"stress-worker"},"project":"stress-worker","description":"mesh path"}' \
       "Authorization: Bearer ${mesh_token}"
     assert_http_status "403" "unusable mesh credential cannot start a job" || return 1

@@ -65,8 +65,9 @@ spec:
 EOF
 }
 
-_q_job() { # name agent description [annotation-value]
-  local annotations=""
+_q_job() { # name agent description [annotation-value] [model, "default" = the one of the engine]
+  local annotations="" model="model: ${5:-mock/mock-model}"
+  [[ "${5:-}" == "default" ]] && model=""
   if [[ -n "${4:-}" ]]; then
     annotations="
   annotations:
@@ -82,17 +83,37 @@ spec:
   agentRef:
     name: ${2}
   project: ${2}
-  model: mock/mock-model
   description: "${3}"
+  ${model}
 EOF
 }
 
-# _q_agent_url is _q_agent with a configurable provider endpoint: the unreadable
-# cases point it at a dead address so the provider quota cannot be read while
-# the worker itself stays ready.
-_q_agent_url() { # name enforcement base-url
-  local cfg
-  cfg=`mock_config`
+# The unreadable case needs a provider quota that is really read from the
+# program (an own token budget is counted by kubeadp and always readable): a
+# stand-in for Claude Code that runs every job and reports the usage windows
+# only in its "live" form.
+_q_standins() {
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<'EOF'
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: stress-quota-standins
+  namespace: kubeadp-stress
+data:
+  dead: |
+    #!/bin/sh
+    [ "$1" = auth ] && { echo '{"loggedIn": true}'; exit 0; }
+    echo '{"type":"result","subtype":"success","is_error":false,"result":"ok","session_id":"stress-quota"}'
+  live: |
+    #!/bin/sh
+    [ "$1" = auth ] && { echo '{"loggedIn": true}'; exit 0; }
+    reset=$(( $(date +%s) + 7200 ))
+    echo '{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","unifiedWindows":{"five_hour":{"utilization":0.1,"resetsAt":'$reset',"status":"allowed"}}}}'
+    echo '{"type":"result","subtype":"success","is_error":false,"result":"ok","session_id":"stress-quota"}'
+EOF
+}
+
+_q_standin_agent() { # name enforcement
   ensure_project "$1"
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
@@ -101,21 +122,18 @@ metadata:
   name: ${1}
   namespace: ${STRESS_NS}
 spec:
+  hosts: [jobs]
   projects:
   - name: ${1}
   teamRef:
     name: default
   workspaceDir: /workspace
-  engine: opencode
-  config: ${cfg}
+  engine: claude-code
   quota:
     provider:
       enforcement: ${2}
       accountKey: ${1}
       minRefreshInterval: "10s"
-      budgets:
-        fiveHour:
-          tokens: 3
       windows:
         fiveHour:
           minRemainingPercent: 50
@@ -127,19 +145,23 @@ spec:
       limits:
         cpu: ${STRESS_POD_CPU_LIMIT}
         memory: ${STRESS_POD_MEMORY_LIMIT}
-    extraEnv:
-    - name: OPENAI_API_KEY
-      value: "mock-key"
-    - name: OPENAI_BASE_URL
-      value: "${3}"
+    extraVolumes:
+    - name: standins
+      configMap:
+        name: stress-quota-standins
+        defaultMode: 0755
+    extraVolumeMounts:
+    - name: standins
+      mountPath: /usr/local/bin/claude
+      subPath: dead
+      readOnly: true
 EOF
 }
 
-# _q_agent_url_live restores the live provider endpoint of a case agent (the
-# JSON merge patch replaces the extraEnv list, so both variables are given).
-_q_agent_url_live() { # name
-  kctl -n "$STRESS_NS" patch agents.kubeadp.io "$1" --type merge \
-    -p '{"spec":{"podSpec":{"extraEnv":[{"name":"OPENAI_API_KEY","value":"mock-key"},{"name":"OPENAI_BASE_URL","value":"http://mock-llm.'"$STRESS_NS"'.svc.cluster.local:8000/v1"}]}}}' >/dev/null
+# _q_standin_live lets the program of a case agent report its quota again.
+_q_standin_live() { # name
+  kctl -n "$STRESS_NS" patch agents.kubeadp.io "$1" --type json \
+    -p '[{"op":"replace","path":"/spec/podSpec/extraVolumeMounts/0/subPath","value":"live"}]' >/dev/null
 }
 
 # Provider enforcement: the first Job of a fresh agent fills the small five-hour
@@ -327,13 +349,15 @@ case_quota_06_provider_unreadable() {
   cleanup_k8s agents.kubeadp.io stress-agent-qstrict6 "$STRESS_NS"
   cleanup_k8s jobs.kubeadp.io stress-job-qwarn6 "$STRESS_NS"
   cleanup_k8s jobs.kubeadp.io stress-job-qstrict6 "$STRESS_NS"
-  _q_agent_url stress-agent-qwarn6 Warn "http://127.0.0.2:9/v1"
-  _q_agent_url stress-agent-qstrict6 Strict "http://127.0.0.2:9/v1"
+  _q_standins || return 1
+  cleanup_k8s configmap stress-quota-standins "$STRESS_NS"
+  _q_standin_agent stress-agent-qwarn6 Warn || return 1
+  _q_standin_agent stress-agent-qstrict6 Strict || return 1
   require_agent_ready "stress-agent-qwarn6" || return $?
   require_agent_ready "stress-agent-qstrict6" || return $?
 
   # --- Warn: the Job is held for the unreadable quota ---
-  _q_job stress-job-qwarn6 stress-agent-qwarn6 "say hello"
+  _q_job stress-job-qwarn6 stress-agent-qwarn6 "say hello" "" default
   _qwarn6_held() {
     local phase reason
     phase="`kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-job-qwarn6 -o jsonpath='{.status.phase}' 2>/dev/null || true`"
@@ -368,7 +392,6 @@ spec:
   agentRef:
     name: stress-agent-qstrict6
   project: stress-agent-qstrict6
-  model: mock/mock-model
   description: "say hello"
 EOF
 `" || rc=$?
@@ -385,8 +408,7 @@ EOF
   fi
 
   # --- Recovery: the provider answers again and the held Warn Job starts by itself ---
-  _q_agent_url_live stress-agent-qwarn6
+  _q_standin_live stress-agent-qwarn6 || return 1
   require_agent_ready "stress-agent-qwarn6" || return $?
-  wait_job_phase stress-job-qwarn6 Running 900 || return 1
-  wait_job_phase stress-job-qwarn6 Completed 300 || return 1
+  wait_job_phase stress-job-qwarn6 Completed 600 || return 1
 }

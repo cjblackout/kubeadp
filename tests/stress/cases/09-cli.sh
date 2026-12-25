@@ -210,7 +210,7 @@ case_cli_05_server_only_roles() {
     fail_case "kubeadp-cli available" "not found ($KUBEADP_CLI_BIN)" "fetch_cli in run.sh"
     return 1
   }
-  local srv="http://${STRESS_SERVER_SVC}.${STRESS_OPERATOR_NS}.svc:${STRESS_SERVER_PORT}"
+  local srv="$STRESS_BASE_URL"
   local role out rc
   local viewer_job=""
   cleanup_init
@@ -218,6 +218,8 @@ case_cli_05_server_only_roles() {
 
   for role in admin editor viewer none; do
     local tok="${ROLE_TOKENS[$role]:-}"
+    [[ "$role" == "editor" ]] && tok="${ROLE_TOKENS[web-user]}"
+    [[ "$role" == "none" ]] && tok="${ROLE_TOKENS[no-perm]}"
     # Read verbs: admin/editor/viewer succeed, none is refused with missing right.
     out=$(KUBEADP_SERVER="$srv" KUBEADP_TOKEN="$tok" "$KUBEADP_CLI_BIN" job list -n "$STRESS_NS" -o name 2>&1); rc=$?
     if [[ "$role" == "none" ]]; then
@@ -363,7 +365,7 @@ case_cli_06_single_job_under_controller_restart() {
     fail_case "kubeadp-cli available" "not found ($KUBEADP_CLI_BIN)" "fetch_cli in run.sh"
     return 1
   }
-  local srv="http://${STRESS_SERVER_SVC}.${STRESS_OPERATOR_NS}.svc:${STRESS_SERVER_PORT}"
+  local srv="$STRESS_BASE_URL"
   local marker="stress-single-start-$$"
   local out_dir
   out_dir=$(mktemp -d)

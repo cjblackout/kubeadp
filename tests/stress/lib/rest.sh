@@ -87,7 +87,7 @@ rules:
   resources: ["jobs", "cronjobs", "agents", "agenttemplates", "agentsessions", "projects"]
   verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
 - apiGroups: ["kubeadp.io"]
-  resources: ["jobs/retry", "jobs/kill", "jobs/interrupt", "jobs/pause", "jobs/resume", "jobs/message", "jobs/compact", "jobs/fork", "jobs/revert", "jobs/unrevert", "jobs/commit", "jobs/discard", "jobs/review", "jobs/clean", "cronjobs/trigger", "cronjobs/suspend", "cronjobs/resume", "agents/suspend", "agents/resume"]
+  resources: ["jobs/stop", "jobs/logs", "jobs/retry", "jobs/kill", "jobs/interrupt", "jobs/pause", "jobs/resume", "jobs/message", "jobs/compact", "jobs/fork", "jobs/revert", "jobs/unrevert", "jobs/commit", "jobs/discard", "jobs/review", "jobs/clean", "cronjobs/trigger", "cronjobs/suspend", "cronjobs/resume", "agents/suspend", "agents/resume"]
   verbs: ["create", "update", "get"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -151,6 +151,10 @@ rules:
 - apiGroups: ["kubeadp.io"]
   resources: ["*", "*/*"]
   verbs: ["get", "list", "watch"]
+# The Roles pages read as the caller.
+- apiGroups: ["rbac.authorization.k8s.io"]
+  resources: ["roles", "clusterroles"]
+  verbs: ["get", "list"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
