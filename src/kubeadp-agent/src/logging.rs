@@ -521,11 +521,6 @@ pub fn succeeded(key: &str) {
     }
 }
 
-#[cfg(test)]
-fn reset_rates() {
-    rate_map().lock().unwrap_or_else(|e| e.into_inner()).clear();
-}
-
 /// Derives a concise component name from a tracing metadata target.
 fn component_from_target(target: &str) -> String {
     let trimmed = target
@@ -841,7 +836,6 @@ mod tests {
 
     #[test]
     fn fail_event_three_failures_then_success_logs_once_and_closing_line() {
-        reset_rates();
         let ctx = FailureContext {
             component: "a2a",
             msg: "operator policy refresh failed",
@@ -882,31 +876,38 @@ mod tests {
 
     #[test]
     fn fail_event_per_loop_keys_emit_once_and_close_on_recovery() {
-        reset_rates();
         let loops = [
-            ("mesh-token:agent-a", "a2a", "mesh token renewal failed"),
             (
-                "quota:refresh:claude-code:default",
+                "test:mesh-token:agent-a",
+                "a2a",
+                "mesh token renewal failed",
+            ),
+            (
+                "test:quota:refresh:claude-code:default",
                 "quota",
                 "quota refresh failed",
             ),
             (
-                "hindsight:retain-queue",
+                "test:hindsight:retain-queue",
                 "hindsight",
                 "hindsight retain queue flush failed",
             ),
-            ("stall-watch:job-1", "worker", "stall watch check failed"),
             (
-                "session:crash:sess-1",
+                "test:stall-watch:job-1",
+                "worker",
+                "stall watch check failed",
+            ),
+            (
+                "test:session:crash:sess-1",
                 "supervisor",
                 "session marked failed",
             ),
             (
-                "access-token:dir",
+                "test:access-token:dir",
                 "worker",
                 "cannot create the directory for access tokens",
             ),
-            ("gc:periodic", "gc", "periodic GC task was cancelled"),
+            ("test:gc:periodic", "gc", "periodic GC task was cancelled"),
         ];
         let lines = lines_of("info", || {
             for (key, component, msg) in loops {
