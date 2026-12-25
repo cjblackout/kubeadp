@@ -21,8 +21,12 @@ RUN apt_update() { for i in 1 2 3 4 5 6; do apt-get -o Acquire::Retries=5 update
 # The crate's tests drive real git repositories (worktrees, commits) and a python3 child (pty tests): git, a commit identity and python3 are needed. The black-box suites have jobs of their own in the workflow.
 ENV GIT_AUTHOR_NAME=ci GIT_AUTHOR_EMAIL=ci@localhost GIT_COMMITTER_NAME=ci GIT_COMMITTER_EMAIL=ci@localhost
 
-WORKDIR /build/kubeadp-agent
-COPY src/kubeadp-agent /build/kubeadp-agent
+# The tests read files they share with the operator, so the layout of the repository is kept.
+WORKDIR /build/src/kubeadp-agent
+COPY src/kubeadp-agent /build/src/kubeadp-agent
+COPY tests/run-creds-policy.json /build/tests/run-creds-policy.json
+COPY tests/testdata /build/tests/testdata
+COPY internal/kubeadp/auth.go /build/internal/kubeadp/auth.go
 
 ENV CARGO_BUILD_JOBS=2
 ENV CARGO_INCREMENTAL=0

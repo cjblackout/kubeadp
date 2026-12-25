@@ -343,11 +343,16 @@ fn run_child_namespace_probe() -> (
         let uid = libc::getuid();
         let gid = libc::getgid();
         if libc::unshare(libc::CLONE_NEWUSER) == 0 {
-            // Write setgroups deny + uid_map + gid_map
-            let _ = fs::write("/proc/self/setgroups", "deny\n");
-            let _ = fs::write("/proc/self/uid_map", format!("{uid} {uid} 1\n"));
-            let _ = fs::write("/proc/self/gid_map", format!("{gid} {gid} 1\n"));
-            MechanismStatus::ok()
+            // A namespace without its id mapping is of no use.
+            let mapped = fs::write("/proc/self/setgroups", "deny\n")
+                .and_then(|()| fs::write("/proc/self/uid_map", format!("{uid} {uid} 1\n")))
+                .and_then(|()| fs::write("/proc/self/gid_map", format!("{gid} {gid} 1\n")));
+            match mapped {
+                Ok(()) => MechanismStatus::ok(),
+                Err(e) => MechanismStatus::failed(format!(
+                    "id mapping of the user namespace refused (AppArmor?): {e}"
+                )),
+            }
         } else {
             let err = std::io::Error::last_os_error();
             let reason = match err.raw_os_error() {

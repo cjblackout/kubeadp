@@ -885,6 +885,47 @@ fn kata_unshare_user_ns(context: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Runs `step` in a forked child and returns its result, so that what it changes
+/// on the process (namespaces, credentials) does not reach the caller.
+fn in_throwaway_child(step: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+    use std::io::{Read, Write};
+    let (mut reader, mut writer) =
+        std::io::pipe().map_err(|e| format!("pipe for the trial process failed: {e}"))?;
+    let pid = unsafe { libc::fork() };
+    if pid < 0 {
+        let err = std::io::Error::last_os_error();
+        return Err(format!("fork of the trial process failed: {err}"));
+    }
+    if pid == 0 {
+        drop(reader);
+        let code = match step() {
+            Ok(()) => 0,
+            Err(e) => {
+                let _ = writer.write_all(e.as_bytes());
+                1
+            }
+        };
+        unsafe { libc::_exit(code) };
+    }
+    drop(writer);
+    let mut reason = String::new();
+    let _ = reader.read_to_string(&mut reason);
+    let mut status: libc::c_int = 0;
+    while unsafe { libc::waitpid(pid, &mut status, 0) } < 0 {
+        let err = std::io::Error::last_os_error();
+        if err.raw_os_error() != Some(libc::EINTR) {
+            return Err(format!("waitpid on the trial process failed: {err}"));
+        }
+    }
+    if libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0 {
+        Ok(())
+    } else if reason.is_empty() {
+        Err(format!("the trial process ended with status {status}"))
+    } else {
+        Err(reason)
+    }
+}
+
 /// Prepares a private per-session `/dev/shm` tmpfs mount inside the Kata child.
 ///
 /// Unshares `CLONE_NEWUSER` (if not already unshared by relay setup) mapped 1:1,
@@ -894,6 +935,11 @@ fn kata_unshare_user_ns(context: &str) -> Result<(), String> {
 /// Fails closed on any error.
 pub fn kata_prepare_private_shm(user_ns_already_unshared: bool) -> Result<(), String> {
     if !user_ns_already_unshared {
+        // Some systems allow the unshare and then refuse the id mapping
+        // (AppArmor's restriction of unprivileged user namespaces). A process in
+        // an unmapped namespace owns none of its files any more and there is no
+        // way back, so a throwaway child tries it first.
+        in_throwaway_child(|| kata_unshare_user_ns("/dev/shm"))?;
         kata_unshare_user_ns("/dev/shm")?;
     }
 
@@ -2083,6 +2129,19 @@ mod tests {
             secret,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn test_in_throwaway_child_reports_the_result_and_keeps_the_caller() {
+        let before = fs::read_link("/proc/self/ns/user").unwrap();
+        assert_eq!(in_throwaway_child(|| Ok(())), Ok(()));
+        assert_eq!(
+            in_throwaway_child(|| Err("write uid_map failed".to_string())),
+            Err("write uid_map failed".to_string())
+        );
+        // Whatever this system answers, the caller stays in its namespace.
+        let _ = in_throwaway_child(|| kata_unshare_user_ns("test"));
+        assert_eq!(fs::read_link("/proc/self/ns/user").unwrap(), before);
     }
 
     #[test]

@@ -69,6 +69,9 @@ skip() {
 }
 
 TEST_TMP=$(mktemp -d -t agent-orchestrate-tests-XXXXXX)
+# The default home of the agent exists in its image only.
+export KUBEADP_SANDBOX_HOME="${TEST_TMP}/agent-home"
+mkdir -p "$KUBEADP_SANDBOX_HOME"
 FAKE_CLAUDE="${SCRIPT_DIR}/fake-claude-code.sh"
 chmod +x "$FAKE_CLAUDE"
 FAKE_OPENCODE="${SCRIPT_DIR}/fake-opencode.sh"
