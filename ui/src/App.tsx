@@ -73,12 +73,10 @@ function App() {
           <Route path="messaging" element={<AgentMessagingPage />} />
           <Route path="a2a" element={<Navigate to="/messaging" replace />} />
           <Route path="teams/create" element={<TeamCreatePage />} />
-          <Route path="teams/new" element={<TeamCreatePage />} />
           <Route path="teams/:namespace/:group" element={<TeamDetailPage />} />
           <Route path="teams/:namespace/:group/edit" element={<TeamEditPage />} />
           <Route path="projects" element={<ProjectsPage />} />
           <Route path="projects/create" element={<ProjectCreatePage />} />
-          <Route path="projects/new" element={<ProjectCreatePage />} />
           <Route path="projects/:namespace/:name" element={<ProjectDetailPage />} />
           <Route path="projects/:namespace/:name/edit" element={<ProjectEditPage />} />
           <Route path="templates" element={<AgentTemplatesPage />} />

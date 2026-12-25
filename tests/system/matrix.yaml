@@ -2013,11 +2013,6 @@ rows:
     status: deferred
     note: KA-106 phase 2 (Playwright dashboard suite runs in-cluster)
   - kind: dashboard
-    surface: teams/new
-    capability: unproven.dashboard.new
-    status: deferred
-    note: KA-106 phase 2 (Playwright dashboard suite runs in-cluster)
-  - kind: dashboard
     surface: teams/:namespace/:group
     capability: unproven.dashboard.:group
     status: deferred
@@ -2035,11 +2030,6 @@ rows:
   - kind: dashboard
     surface: projects/create
     capability: unproven.dashboard.create
-    status: deferred
-    note: KA-106 phase 2 (Playwright dashboard suite runs in-cluster)
-  - kind: dashboard
-    surface: projects/new
-    capability: unproven.dashboard.new
     status: deferred
     note: KA-106 phase 2 (Playwright dashboard suite runs in-cluster)
   - kind: dashboard
