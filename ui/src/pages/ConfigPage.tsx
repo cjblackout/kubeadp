@@ -253,7 +253,7 @@ function ConfigPage() {
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   {config.workerDefaults && (
                     <div className="bg-stone-50 border border-stone-200 rounded-lg p-4 space-y-2">
-                      <h4 className="text-xs font-semibold text-stone-800">Job Defaults</h4>
+                      <h4 className="text-xs font-semibold text-stone-800">Job Execution</h4>
                       <dl className="text-xs space-y-1 font-mono text-stone-600">
                         {config.workerDefaults.defaultModel && (
                           <div className="flex justify-between">
