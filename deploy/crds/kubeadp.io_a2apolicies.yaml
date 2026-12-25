@@ -106,8 +106,10 @@ spec:
                           - job
                           type: string
                         role:
-                          description: Role matches the hosting Agent's role (worker
-                            or orchestrator).
+                          description: |-
+                            Role matches a job or session principal by its kind and an agent principal
+                            by what it hosts: jobs or sessions. The older names worker and orchestrator
+                            are still accepted.
                           type: string
                         spiffe:
                           description: |-
@@ -153,8 +155,10 @@ spec:
                           - job
                           type: string
                         role:
-                          description: Role matches the hosting Agent's role (worker
-                            or orchestrator).
+                          description: |-
+                            Role matches a job or session principal by its kind and an agent principal
+                            by what it hosts: jobs or sessions. The older names worker and orchestrator
+                            are still accepted.
                           type: string
                         spiffe:
                           description: |-

@@ -41,7 +41,9 @@ type A2APrincipalSelector struct {
 	// +optional
 	Agent string `json:"agent,omitempty"`
 
-	// Role matches the hosting Agent's role (worker or orchestrator).
+	// Role matches a job or session principal by its kind and an agent principal
+	// by what it hosts: jobs or sessions. The older names worker and orchestrator
+	// are still accepted.
 	// +optional
 	Role string `json:"role,omitempty"`
 
