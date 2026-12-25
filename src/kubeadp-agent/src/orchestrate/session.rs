@@ -1051,9 +1051,11 @@ fn run_session_iteration(
     let eng = match resolve_session_engine(&core_config) {
         Ok(e) => e,
         Err(e) => {
-            log_event(
+            log_error(
                 &session.name,
-                &format!("failed to resolve session engine: {}", e),
+                "retry",
+                &e.to_string(),
+                "failed to resolve the session engine",
             );
             handle_spawn_error(
                 &ctx,
@@ -1073,9 +1075,11 @@ fn run_session_iteration(
     // needs none of those (its prompts travel as stream-json lines, and A2A
     // delivery uses the typed user events below).
     if let Err(e) = eng.prepare_session(session, cfg_path, settings_path) {
-        log_event(
+        log_error(
             &session.name,
-            &format!("Failed to prepare session configuration: {}", e),
+            "retry",
+            &e.to_string(),
+            "failed to prepare the session configuration",
         );
     }
 
@@ -1155,13 +1159,11 @@ fn run_session_iteration(
                 None
             }
             ReadOutcome::Unreadable { path, reason } => {
-                log_event(
+                log_error(
                     &session.name,
-                    &format!(
-                        "ERROR: instructions: global file {} cannot be read: {} (continuing without it)",
-                        path.display(),
-                        reason
-                    ),
+                    "degraded",
+                    &format!("{}: {reason}", path.display()),
+                    "instructions: global file cannot be read, continuing without it",
                 );
                 None
             }
@@ -1197,13 +1199,11 @@ fn run_session_iteration(
                 None
             }
             ReadOutcome::Unreadable { path, reason } => {
-                log_event(
+                log_error(
                     &session.name,
-                    &format!(
-                        "ERROR: instructions: per-session file {} cannot be read: {} (continuing without it)",
-                        path.display(),
-                        reason
-                    ),
+                    "degraded",
+                    &format!("{}: {reason}", path.display()),
+                    "instructions: per-session file cannot be read, continuing without it",
                 );
                 None
             }
@@ -1233,14 +1233,7 @@ fn run_session_iteration(
                             None
                         }
                         ReadOutcome::Unreadable { path, reason } => {
-                            log_event(
-                                &session.name,
-                                &format!(
-                                    "ERROR: instructions: legacy memory_file {} cannot be read: {} (continuing without it)",
-                                    path.display(),
-                                    reason
-                                ),
-                            );
+                            log_error(&session.name, "degraded", &format!("{}: {reason}", path.display()), "instructions: legacy memory_file cannot be read, continuing without it");
                             None
                         }
                         ReadOutcome::None => None,
@@ -1276,9 +1269,11 @@ fn run_session_iteration(
                         );
                     }
                     Err(e) => {
-                        log_event(
+                        log_error(
                             &session.name,
-                            &format!("Failed to quarantine unusable session transcript: {}", e),
+                            "degraded",
+                            &e.to_string(),
+                            "failed to quarantine an unusable session transcript",
                         );
                     }
                 }
@@ -1346,9 +1341,11 @@ fn run_session_iteration(
     let mut launch_plan = match eng.session_command(&session_for_cmd, resume_mode) {
         Ok(p) => p,
         Err(e) => {
-            log_event(
+            log_error(
                 &session.name,
-                &format!("failed to build session launch plan: {}", e),
+                "retry",
+                &e.to_string(),
+                "failed to build the session launch plan",
             );
             handle_spawn_error(
                 &ctx,
@@ -1718,9 +1715,11 @@ fn run_session_iteration(
                             .push(crate::core::access_token::KUBECONFIG_ENV.to_string());
                     }
                     Err(e) => {
-                        log_event(
+                        log_error(
                             &session.name,
-                            &format!("failed to prepare the session's access directory: {e}"),
+                            "retry",
+                            &e.to_string(),
+                            "failed to prepare the access directory of the session",
                         );
                     }
                 }
@@ -1786,13 +1785,11 @@ fn run_session_iteration(
             // A session whose policy file cannot be written must not start
             // unsandboxed: fail the launch with a clear reason like every other
             // pre-exec failure below.
-            log_event(
+            log_error(
                 &session.name,
-                &format!(
-                    "failed to write session sandbox policy '{}': {}",
-                    policy_path.display(),
-                    e
-                ),
+                "retry",
+                &format!("{}: {e}", policy_path.display()),
+                "failed to write the sandbox policy of the session",
             );
             handle_spawn_error(
                 &ctx,
@@ -1941,9 +1938,11 @@ fn run_session_iteration(
     };
 
     if let Err(e) = pty.set_master_nonblocking() {
-        log_event(
+        log_error(
             &session.name,
-            &format!("Failed to set PTY non-blocking: {}", e),
+            "retry",
+            &e.to_string(),
+            "failed to set the terminal of the session to non-blocking",
         );
         handle_spawn_error(
             &ctx,
@@ -1962,15 +1961,15 @@ fn run_session_iteration(
     let mut child = match spawn_in_pty(cmd, &pty) {
         Ok(c) => c,
         Err(e) => {
-            log_event(
+            log_error(
                 &session.name,
+                "retry",
                 &format!(
-                    "Failed to spawn {} (program '{}', workdir '{}'): {}",
-                    eng.id(),
+                    "program '{}', workdir '{}': {e}",
                     launch_plan.program.display(),
-                    session.workdir.display(),
-                    e
+                    session.workdir.display()
                 ),
+                &format!("failed to start {}", eng.id()),
             );
             handle_spawn_error(
                 &ctx,
@@ -2759,12 +2758,11 @@ fn run_session_iteration(
                                 resume_fail_tracker.reset();
                             }
                             Err(e) => {
-                                log_event(
+                                log_error(
                                     &session.name,
-                                    &format!(
-                                        "Failed to quarantine stuck session transcript: {}",
-                                        e
-                                    ),
+                                    "degraded",
+                                    &e.to_string(),
+                                    "failed to quarantine a stuck session transcript",
                                 );
                             }
                         }

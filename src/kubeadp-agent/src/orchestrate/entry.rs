@@ -11,7 +11,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::orchestrate::config::SupervisorConfig;
-use crate::orchestrate::logging::log_event;
+use crate::orchestrate::logging::{log_error, log_event};
 use crate::orchestrate::session::run_session_loop;
 use crate::orchestrate::session_control::{take_restart, SessionControl, SessionControlRegistry};
 use crate::orchestrate::session_log::SessionLogs;
@@ -322,12 +322,17 @@ fn load_base_config(config_path: Option<PathBuf>) -> SupervisorConfig {
     ) {
         Ok(c) => c,
         Err(e) => {
-            log_event("supervisor", &format!("Configuration error: {}", e));
+            log_error(
+                "supervisor",
+                "gave-up",
+                &e.to_string(),
+                "configuration error",
+            );
             std::process::exit(1);
         }
     };
     if let Err(e) = cfg.validate_durations() {
-        log_event("supervisor", &e);
+        log_error("supervisor", "gave-up", &e, "configuration error");
         std::process::exit(1);
     }
     // The antigravity binary for cross-engine sessions (E5): env wins over the
@@ -339,7 +344,7 @@ fn load_base_config(config_path: Option<PathBuf>) -> SupervisorConfig {
     }
     for s in &mut cfg.sessions {
         if let Err(e) = s.validate_durations() {
-            log_event("supervisor", &e);
+            log_error("supervisor", "gave-up", &e, "configuration error");
             std::process::exit(1);
         }
         // A forbidden grant is dropped, not fatal: the session still starts.
@@ -420,9 +425,11 @@ fn spawn_session_thread(
         Ok(h) => Some(h),
         Err(e) => {
             control.running.store(false, Ordering::SeqCst);
-            log_event(
+            log_error(
                 "supervisor",
-                &format!("Failed to spawn thread for session {name}: {e}"),
+                "gave-up",
+                &e.to_string(),
+                "failed to spawn the session thread",
             );
             None
         }
@@ -565,7 +572,12 @@ fn run_supervisor(config_path: Option<PathBuf>, hosts: crate::daemon::Hosts) {
     let config = match crate::orchestrate::workspaces::resolve_supervisor_config(base_config) {
         Ok(c) => c,
         Err(e) => {
-            log_event("supervisor", &format!("Configuration error: {}", e));
+            log_error(
+                "supervisor",
+                "gave-up",
+                &e.to_string(),
+                "configuration error",
+            );
             std::process::exit(1);
         }
     };
@@ -596,14 +608,19 @@ fn run_supervisor(config_path: Option<PathBuf>, hosts: crate::daemon::Hosts) {
     let core_config = match loaded {
         Ok(c) => c,
         Err(e) => {
-            let mut msg = format!("Failed to open the state store: {e:#}");
+            let mut msg = format!("{e:#}");
             if let Some(hint) = crate::core::job::permission_denied_hint(
                 &e,
                 std::path::Path::new("the state directory"),
             ) {
                 msg.push_str(&format!(" ({hint})"));
             }
-            log_event("supervisor", &msg);
+            log_error(
+                "supervisor",
+                "gave-up",
+                &msg,
+                "failed to open the state store",
+            );
             std::process::exit(1);
         }
     };
@@ -649,7 +666,7 @@ fn run_supervisor(config_path: Option<PathBuf>, hosts: crate::daemon::Hosts) {
                             );
                         }
                         Err(e) => {
-                            log_event("supervisor", &format!("Periodic engine log sweep failed: {e}"));
+                            log_error("supervisor", "retry", &e.to_string(), "engine log sweep failed");
                         }
                         _ => {}
                     }
@@ -686,7 +703,12 @@ fn run_supervisor(config_path: Option<PathBuf>, hosts: crate::daemon::Hosts) {
         }
         Ok(None) => {}
         Err(e) => {
-            log_event("supervisor", &format!("Legacy state import skipped: {}", e));
+            log_error(
+                "supervisor",
+                "ignored",
+                &e.to_string(),
+                "legacy state import skipped",
+            );
         }
     }
 
@@ -704,8 +726,12 @@ fn run_supervisor(config_path: Option<PathBuf>, hosts: crate::daemon::Hosts) {
             }
             Ok(None) => SupervisorState::new(std::process::id()),
             Err(e) => {
-                let msg = format!("Failed to read the supervisor state: {}", e);
-                log_event("supervisor", &msg);
+                log_error(
+                    "supervisor",
+                    "gave-up",
+                    &e.to_string(),
+                    "failed to read the supervisor state",
+                );
                 std::process::exit(1);
             }
         };
@@ -765,9 +791,11 @@ fn run_supervisor(config_path: Option<PathBuf>, hosts: crate::daemon::Hosts) {
     let session_store = crate::state::StateDb::open(&state_root)
         .map(|db| Arc::new(crate::state::sessions::SessionStore::new(db)))
         .map_err(|e| {
-            log_event(
+            log_error(
                 "supervisor",
-                &format!("Failed to open session store: {e:#}"),
+                "degraded",
+                &format!("{e:#}"),
+                "failed to open the session store; applied sessions are not restored",
             );
             e
         })
@@ -826,21 +854,22 @@ fn run_supervisor(config_path: Option<PathBuf>, hosts: crate::daemon::Hosts) {
                             ));
                         }
                         Err(e) => {
-                            log_event(
+                            log_error(
                                 "supervisor",
-                                &format!(
-                                    "Failed to deserialize persisted session '{}': {}; skipping",
-                                    row.name, e
-                                ),
+                                "gave-up",
+                                &format!("session '{}': {e}", row.name),
+                                "failed to read a persisted session; it is skipped",
                             );
                         }
                     }
                 }
             }
             Err(e) => {
-                log_event(
+                log_error(
                     "supervisor",
-                    &format!("Failed to load persisted applied_sessions: {e}"),
+                    "degraded",
+                    &e.to_string(),
+                    "failed to load the persisted sessions",
                 );
             }
         }

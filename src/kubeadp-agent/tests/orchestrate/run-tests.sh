@@ -2602,7 +2602,7 @@ test_t39() {
     local expected_slug=$(echo "$canonical_target" | sed 's/[^A-Za-z0-9]/-/g')
 
     local has_expected_slug=$(echo "$out" | grep -q -- "$expected_slug" && echo 1 || echo 0)
-    local has_symlink_warn=$(grep -q "symlink target changes" "$warn_log" && echo 1 || echo 0)
+    local has_symlink_warn=$(grep -q "workdir is a symlink" "$warn_log" && echo 1 || echo 0)
 
     if [ "$has_expected_slug" -eq 1 ] && [ "$has_symlink_warn" -eq 1 ]; then
         rec "T39" "PASS" "canonical slug replaces non-alphanumerics with '-', warns on symlink workdir"
@@ -5340,6 +5340,11 @@ test_t79() {
     # The supervised `opencode serve` is listening (bound) but still cold.
     local up=0
     opencode_wait_log "listening port=" 160 "$log_file" && up=1
+    # The API starts next to the session and may come up after the engine.
+    for _ in $(seq 1 200); do
+        curl -s -o /dev/null "http://${listen}/healthz" && break
+        sleep 0.05
+    done
 
     # (a) The first message sent during the slow start gets 503 not_ready.
     local first_code="" first_body=""
