@@ -87,8 +87,9 @@ case_projects_05_agent_token_not_shared_between_members() {
     local orch_pod
     orch_pod=`kctl -n "$STRESS_NS" get pods -l "kubeadp.io/agent=stress-orch" -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true`
     [[ -n "$orch_pod" ]] || { fail_case "stress-orch pod found" "empty" "get pod"; return 1; }
-    local wrong_code
-    wrong_code=`kctl -n "$STRESS_NS" exec "$orch_pod" -- curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:`pod_port "$orch_pod"`/api/v1/info" -H "Authorization: Bearer ${worker_token}" 2>/dev/null || echo "000"`
+    local wrong_code port
+    port="$(pod_port "$orch_pod")"
+    wrong_code="$(kctl -n "$STRESS_NS" exec "$orch_pod" -- curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:${port}/api/v1/info" -H "Authorization: Bearer ${worker_token}" 2>/dev/null || echo "000")"
     if [[ "$wrong_code" != "401" && "$wrong_code" != "403" ]]; then
       fail_case "another Agent's token refused on this Agent's worker" "got ${wrong_code}" "exec curl with foreign token"
       return 1
