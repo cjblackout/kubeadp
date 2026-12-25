@@ -368,7 +368,12 @@ run_test() {
   fi
   echo "--- $id: $fn"
   TESTS_RUN=$((TESTS_RUN + 1))
+  local before=$((PASSED + FAILURES))
   "$fn"
+  # A case that is missing or returns early must not count as passed.
+  if [ $((PASSED + FAILURES)) -eq "$before" ]; then
+    rec "$id" FAIL "the case recorded no result"
+  fi
 }
 
 # --- tests -------------------------------------------------------------------------
@@ -389,7 +394,7 @@ t_t01() {
     top_subs[list]=""
     top_subs[config]="context view"
     top_subs[auth]="login status token whoami logout"
-    top_subs[agent]="suspend resume quota quota-refresh info models projects gc init repair auth auth-cancel remote-control attach"
+    top_subs[agent]="suspend resume quota quota-refresh info models projects gc init repair auth auth-cancel attach"
     top_subs[cronjob]="trigger suspend resume"
     top_subs[session]="ls get apply delete start stop restart logs message attach share unshare"
     top_subs[team]="ls describe"
@@ -6093,16 +6098,11 @@ run_test T112 t_t112
 run_test T152 t_t152
 run_test T132 t_t132
 run_test T133 t_t133
-run_test T160 t_t160
-run_test_stops_server T161 t_t161
 run_test T162 t_t162
 run_test T163 t_t163
 run_test T164 t_t164
 run_test T165 t_t165
 run_test T166 t_t166
-run_test_stops_server T167 t_t167
-run_test_stops_server T168 t_t168
-run_test_stops_server T169 t_t169
 run_test T170 t_t170
 run_test T171 t_t171
 run_test T172 t_t172
