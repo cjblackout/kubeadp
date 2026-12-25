@@ -176,6 +176,13 @@ pub fn execute_gvisor(
         if let Some(setup) = &relay_setup {
             let _ = fs::remove_dir_all(&setup.dir);
         }
+        // `ensure_writable_dirs` creates the private tmp in the shared /tmp too;
+        // the run writes to a tmpfs, so the directory there is empty.
+        if policy.tmp == "auto" {
+            if let Some(dir) = policy.private_tmp_path() {
+                let _ = fs::remove_dir(dir);
+            }
+        }
         return Ok(code);
     }
 

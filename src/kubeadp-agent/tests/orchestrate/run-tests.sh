@@ -313,12 +313,13 @@ EOF
 # ==============================================================================
 test_t04() {
     local tdir="${TEST_TMP}/t04"
-    mkdir -p "$tdir/home" "$tdir/work" "$tdir/control"
+    mkdir -p "$tdir/home" "$tdir/work" "$tdir/home/control"
     local log_file="$tdir/fake-claude.log"
     local state_file="$tdir/state.json"
     local cfg_file="$tdir/config.json"
 
-    touch "$tdir/control/auth_not_logged_in"
+    # The sandbox of the sign-in check hides /tmp except for HOME.
+    touch "$tdir/home/control/auth_not_logged_in"
 
     cat <<EOF > "$cfg_file"
 {
@@ -333,14 +334,14 @@ test_t04() {
             "readiness_poll_secs": 0.2,
             "env": {
                 "FAKE_CLAUDE_LOG": "$log_file",
-                "FAKE_CLAUDE_CONTROL_DIR": "$tdir/control"
+                "FAKE_CLAUDE_CONTROL_DIR": "$tdir/home/control"
             }
         }
     ]
 }
 EOF
 
-    HOME="$tdir/home" "$BIN" run --config "$cfg_file" >/dev/null 2>&1 &
+    HOME="$tdir/home" "$BIN" run --config "$cfg_file" >"$tdir/supervisor.log" 2>&1 &
     local spid=$!
     ACTIVE_PIDS+=("$spid")
 
@@ -351,7 +352,7 @@ EOF
     fi
 
     # Make auth ok
-    rm -f "$tdir/control/auth_not_logged_in"
+    rm -f "$tdir/home/control/auth_not_logged_in"
 
     for _ in $(seq 1 40); do
         if [ -s "$log_file" ]; then break; fi
@@ -363,7 +364,7 @@ EOF
     if [ "$not_started" -eq 1 ] && [ -s "$log_file" ]; then
         rec "T04" "PASS" "readiness wait pauses until auth succeeds"
     else
-        rec "T04" "FAIL" "readiness wait failed"
+        rec "T04" "FAIL" "readiness wait failed (not_started=$not_started log: $(cat "$log_file" 2>/dev/null); supervisor: $(tail -5 "$tdir/supervisor.log" 2>/dev/null))"
     fi
 }
 
