@@ -81,7 +81,7 @@ fn harden_git(cmd: &mut Command) -> &mut Command {
 
 /// Builds a hardened `git` command (see [`harden_git`]). No `-C`, no guard:
 /// the building block behind [`hardened_git`], [`fresh_worktree_git`] and
-/// [`hardened_git_unguarded`].
+/// the plain arm of [`worktree_git_command`].
 fn hardened_git_inner() -> Command {
     let mut cmd = Command::new("git");
     harden_git(&mut cmd);
@@ -112,42 +112,87 @@ pub fn is_under_jobs_root(config: &crate::core::config::Config, dir: &Path) -> b
     d.starts_with(&r)
 }
 
-/// The id of the job whose worktree `dir` is, when `dir` is below the jobs
-/// root: the first path component after the root (worktrees are
-/// `<jobs_root>/<job_id>`).
-fn job_id_for_worktree(config: &crate::core::config::Config, dir: &Path) -> Option<String> {
+/// The project and the id of the job whose worktree `dir` is (or lies in):
+/// worktrees are `<jobs_root>/<project>/<job_id>`.
+fn job_for_worktree(config: &crate::core::config::Config, dir: &Path) -> Option<(String, String)> {
     let jobs_root = config.workspace_root.join(&config.jobs_dir_name);
     let d = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
     let r = jobs_root.canonicalize().unwrap_or(jobs_root);
-    let rel = d.strip_prefix(&r).ok()?;
-    let first = rel.components().next()?.as_os_str().to_str()?;
-    Some(first.to_string())
+    let mut parts = d.strip_prefix(&r).ok()?.components();
+    let mut next = || Some(parts.next()?.as_os_str().to_str()?.to_string());
+    Some((next()?, next()?))
 }
 
-/// True when a run can write `dir` right now: a job worktree whose job's
-/// sandbox policy file still exists, or any directory a session currently
-/// owns (its session policy file exists). A finished job's worktree (policy
-/// file removed by retention) is no longer writable by any run.
-pub fn dir_run_writable(config: &crate::core::config::Config, dir: &Path) -> bool {
-    if let Some(job_id) = job_id_for_worktree(config, dir) {
-        if job_policy_path(&config.state_root, &job_id).is_file() {
-            return true;
-        }
+/// The admin entry of the linked worktree at `worktree` in `repo`, the
+/// private repository of its project (both canonical), or `None`.
+///
+/// A run can write the `.git` file of its worktree and everything in its own
+/// admin entry, but nothing else of the repository. So the file only NAMES a
+/// candidate, and the entry counts only when it lies directly in
+/// `<repo>/worktrees` and points back at this worktree. A pointer to a secret
+/// directory, to another project or to the entry of another job yields
+/// `None`: sandbox grants are built from the result, and a grant uncovers a
+/// path even below a hidden directory.
+pub(crate) fn own_worktree_entry(repo: &Path, worktree: &Path) -> Option<(PathBuf, PathBuf)> {
+    let repo = repo.canonicalize().ok()?;
+    let worktree = worktree.canonicalize().ok()?;
+    let entry = worktree
+        .join(worktree_gitdir_target(&worktree)?)
+        .canonicalize()
+        .ok()?;
+    if entry.parent()? != repo.join("worktrees") {
+        return None;
     }
-    session_policy_path(&config.state_root, dir).is_file()
+    let back = std::fs::read_to_string(entry.join("gitdir")).ok()?;
+    let back = entry.join(back.trim());
+    let back = back.parent()?.canonicalize().ok()?;
+    (back == worktree).then_some((repo, entry))
+}
+
+/// True when `dir` lies below the sessions root
+/// (`<workspace_root>/sessions`), where session workdirs live: the operator
+/// renders every session workdir as `<workspace_dir>/sessions/<session>`, so
+/// the sessions root is a reserved, run-writable place like the jobs root.
+pub fn is_under_sessions_root(config: &crate::core::config::Config, dir: &Path) -> bool {
+    let sessions_root = config
+        .workspace_root
+        .join(crate::core::config::SESSIONS_DIR_NAME);
+    let d = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+    let r = sessions_root.canonicalize().unwrap_or(sessions_root);
+    d.starts_with(&r)
+}
+
+/// True when a run can write `dir` -- by PLACE, not by time: anywhere below
+/// the jobs root (job worktrees) or in the sessions root (session workdirs).
+/// It stays true after the run has ended: what a run planted in its worktree
+/// and its `.git` (fsmonitor, hooks, textconv/ext-diff drivers, a tampered
+/// `.git` pointer) survives the run, and a git command in the place must
+/// never run at worker privilege, with or without the run's policy file.
+pub fn dir_run_writable(config: &crate::core::config::Config, dir: &Path) -> bool {
+    is_under_jobs_root(config, dir) || is_under_sessions_root(config, dir)
 }
 
 /// Builds the hardened `git` command for `dir` (`git -C <dir> ...`),
-/// refusing to run at worker privilege in a directory a run can write
-/// (see [`dir_run_writable`]): a git command there must go through
-/// [`worktree_git_command`] with the owning run's policy (the run's
-/// sandbox), or -- for a worktree in which no run has started yet --
-/// through [`fresh_worktree_git`].
+/// refusing to run at worker privilege in a place a run can write
+/// ([`dir_run_writable`]: below the jobs root or in the sessions root,
+/// always -- the place, not the presence of a policy file): a git command
+/// there must run in the owning run's sandbox ([`worktree_git_command`] with
+/// the run's policy), in a one-command sandbox ([`one_command_git`]) when no
+/// run is live in the place, or -- for a worktree in which no run has
+/// started yet -- through [`fresh_worktree_git`].
 pub fn hardened_git(dir: &Path) -> Result<Command> {
-    let config = worker_config()?;
+    hardened_git_with_config(worker_config()?, dir)
+}
+
+/// The guarded plain command, with the worker configuration injected (the
+/// public [`hardened_git`] loads it once).
+pub(crate) fn hardened_git_with_config(
+    config: &crate::core::config::Config,
+    dir: &Path,
+) -> Result<Command> {
     if dir_run_writable(config, dir) {
         bail!(
-            "refusing plain git in {}: a run can write this directory; git there must run in the run's sandbox (worktree_git_command with the run's policy) or, before any run starts in it, through fresh_worktree_git",
+            "refusing plain git in {}: the place is run-writable (below the jobs root or in the sessions root); git there must run in the run's sandbox (worktree_git_command with the run's policy), in a one-command sandbox (one_command_git) or, before any run starts in it, through fresh_worktree_git",
             dir.display()
         );
     }
@@ -174,43 +219,162 @@ pub fn fresh_worktree_git(dir: &Path) -> Result<Command> {
 }
 
 /// An UNGUARDED hardened `git` command for `dir`. Only for commands that
-/// execute no repository program -- the inert worktree-gitdir consistency
-/// probe (`rev-parse --git-dir`), which the repair path runs for live and
-/// finished job worktrees alike. Never a command that runs a filter, hook,
-/// fsmonitor, gpg program or ext transport (status/diff/apply/add/commit/
-/// checkout/fetch): those must go through [`worktree_git_command`] with the
-/// owning run's policy.
+/// execute no repository program (`rev-parse --git-dir`, `--git-path`). Never
+/// for a command that runs a filter, hook, fsmonitor, gpg program or ext
+/// transport: those go through [`worktree_git_command`].
 pub(crate) fn hardened_git_unguarded(dir: &Path) -> Command {
     let mut cmd = hardened_git_inner();
     cmd.arg("-C").arg(dir);
     cmd
 }
 
+/// The policy file of the one-command sandbox for `dir`:
+/// `<state_root>/logs/one-command-<key>.policy.json`, with the key the
+/// canonicalised path of `dir` with every `/` replaced by `-`. One file per
+/// probed place, rewritten on every use (a stale file is inert: only this
+/// worker's own `sandbox-exec` invocations read it, and a policy file is
+/// data, not a credential).
+pub fn one_command_policy_path(state_root: &Path, dir: &Path) -> PathBuf {
+    let key = dir
+        .canonicalize()
+        .unwrap_or_else(|_| dir.to_path_buf())
+        .to_string_lossy()
+        .replace('/', "-");
+    crate::core::job::JobMetadata::log_dir(state_root)
+        .join(format!("one-command-{key}.policy.json"))
+}
+
+/// The read-only worker-side git command for a worktree or checkout: the
+/// plain hardened command where no run can write the place (see
+/// [`dir_run_writable`]), and -- in a place a run can write (a job worktree,
+/// a session workdir), live or finished -- the command in a one-command
+/// sandbox: a policy made for this one invocation only, with the place and
+/// its git dir readable and nothing else, no network and no environment
+/// beyond `PATH` (see [`SandboxPolicy::for_one_command`]). A filter,
+/// fsmonitor, hook or `.git` pointer a run planted in the repository config
+/// can then execute -- if at all -- only inside that sandbox, never at
+/// worker privilege. This is the only worker-side git entry point for
+/// places a run can write; [`hardened_git`] refuses them.
+pub fn one_command_git(dir: &Path) -> Result<Command> {
+    one_command_git_with_config(worker_config()?, dir)
+}
+
+/// The one-command entry point, with the worker configuration injected (the
+/// public [`one_command_git`] loads it once).
+pub(crate) fn one_command_git_with_config(
+    config: &crate::core::config::Config,
+    dir: &Path,
+) -> Result<Command> {
+    one_command_git_for(config, dir, false)
+}
+
+/// The git command for the post-repair steps of a reattached job worktree
+/// (the re-index `git reset` and the verification `git status`): the
+/// one-command sandbox extended with the worktree's own repository grants
+/// (see [`SandboxPolicy::for_one_command`]) so the index can be rebuilt
+/// inside the sandbox. By the time it is called the reattach has already
+/// swapped the worktree's `.git` file to a fresh worker-created admin dir --
+/// and whatever repository program a run planted that is still reachable
+/// from the config path executes inside this sandbox, without credentials or
+/// network, never at worker privilege.
+pub(crate) fn repair_git(config: &crate::core::config::Config, dir: &Path) -> Result<Command> {
+    one_command_git_for(config, dir, true)
+}
+
+fn one_command_git_for(
+    config: &crate::core::config::Config,
+    dir: &Path,
+    write: bool,
+) -> Result<Command> {
+    if !dir_run_writable(config, dir) {
+        return hardened_git_with_config(config, dir);
+    }
+    // The repository comes from the place, never from a file a run can write.
+    // A session workdir carries its repository inside, so it needs no grant.
+    let own = job_for_worktree(config, dir).and_then(|(project, _)| {
+        own_worktree_entry(
+            &crate::core::repos::private_repo_path(config, &project),
+            dir,
+        )
+    });
+    let policy = crate::sandbox::SandboxPolicy::for_one_command(config, dir, own.as_ref(), write);
+    let path = one_command_policy_path(&config.state_root, dir);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).with_context(|| {
+            format!(
+                "cannot create the state log directory for the one-command policy of {}",
+                dir.display()
+            )
+        })?;
+    }
+    if let Err(e) = crate::sandbox::SandboxPolicy::write_policy_file(&policy, &path) {
+        bail!(
+            "cannot write the one-command sandbox policy for {}: {e}",
+            dir.display()
+        );
+    }
+    worktree_git_command_with_config(config, Some(&path), dir)
+}
+
 /// The hardened `git` command for a checkout that a session can write
-/// (a project checkout under the workspace): when a session currently owns
-/// the directory (its session policy file exists) the command runs in that
-/// session's sandbox, so a `.git` file or repository config the session
-/// planted cannot execute at worker privilege; when no session owns the
-/// directory no run can write it, and the guarded plain command applies.
+/// (a project checkout under the workspace, or a session workdir): when a
+/// session is live in the directory (its session policy file exists) the
+/// command runs in that session's sandbox; when the directory is a session
+/// workdir of a finished session it runs in a one-command sandbox (the
+/// session's plants survive in the place); when no session can write it the
+/// guarded plain command applies.
 pub fn session_owned_git(dir: &Path) -> Result<Command> {
-    let config = worker_config()?;
+    session_owned_git_with_config(worker_config()?, dir)
+}
+
+/// The session-owned entry point, with the worker configuration injected
+/// (the public [`session_owned_git`] loads it once).
+pub(crate) fn session_owned_git_with_config(
+    config: &crate::core::config::Config,
+    dir: &Path,
+) -> Result<Command> {
     let p = session_policy_path(&config.state_root, dir);
     if p.is_file() {
         worktree_git_command(Some(p.as_path()), dir)
+    } else if is_under_sessions_root(config, dir) {
+        one_command_git_with_config(config, dir)
     } else {
-        hardened_git(dir)
+        hardened_git_with_config(config, dir)
     }
 }
 
-/// Refuses `dir` for worker-side git when a run can write it (see
-/// [`dir_run_writable`]). The external-worktree flows call it before any
-/// plain git there: an external worktree must lie outside of everything a
-/// run can write.
-pub fn assert_worktree_run_unwritable(dir: &Path) -> Result<()> {
-    let config = worker_config()?;
-    if dir_run_writable(config, dir) {
+/// Refuses to adopt `dir` as an external worktree while a run is live in
+/// the place: a live job's worktree (its job's sandbox policy file exists)
+/// or a live session's workdir (its session policy file exists) is still
+/// written by its run and must not be adopted (a fork from a live job reads
+/// it through the BranchFromJob flow, in the run's own sandbox). A finished
+/// run's worktree (policy file gone) may be adopted: the worker-side git
+/// that reads it afterwards runs in the one-command sandbox
+/// ([`one_command_git`]), never at worker privilege.
+pub fn assert_worktree_adoptable(dir: &Path) -> Result<()> {
+    assert_worktree_adoptable_with_config(worker_config()?, dir)
+}
+
+/// The adoption check, with the worker configuration injected (the public
+/// [`assert_worktree_adoptable`] loads it once).
+pub(crate) fn assert_worktree_adoptable_with_config(
+    config: &crate::core::config::Config,
+    dir: &Path,
+) -> Result<()> {
+    if is_under_jobs_root(config, dir) {
+        if let Some((_, job_id)) = job_for_worktree(config, dir) {
+            if job_policy_path(&config.state_root, &job_id).is_file() {
+                bail!(
+                    "refusing to adopt {} as an external worktree: the job {job_id} is live in it (its sandbox policy exists); adopt it after the job has finished",
+                    dir.display()
+                );
+            }
+        }
+    } else if is_under_sessions_root(config, dir)
+        && session_policy_path(&config.state_root, dir).is_file()
+    {
         bail!(
-            "refusing to use {} as an external worktree: a run can write it (a job worktree of a live job, or a session's workdir); an external worktree must lie outside of everything a run can write",
+            "refusing to adopt {} as an external worktree: a session is live in this workdir (its sandbox policy exists); adopt it after the session has ended",
             dir.display()
         );
     }
@@ -320,10 +484,23 @@ fn sandbox_exec_binary() -> Result<PathBuf> {
 /// the run's own paths. A missing policy file is a hard error (fail closed):
 /// the command must not fall back to running unsandboxed.
 ///
-/// `policy` is `None` only for worktrees no run can write (a fresh
-/// worker-created worktree, an external user worktree) or for git calls that
-/// predate the run's launch; those keep the plain hardened `git`.
+/// `policy` is `None` when the caller does not pass a run's policy: the
+/// worker then picks -- the plain hardened `git` where no run can write the
+/// worktree, and the one-command sandbox ([`one_command_git`]) where a run
+/// can write it (a job worktree, a session workdir), live or finished. A
+/// `Some(p)` asserts a run owns the worktree and its policy file must exist
+/// (fail-closed).
 pub fn worktree_git_command(policy: Option<&Path>, worktree: &Path) -> Result<Command> {
+    worktree_git_command_with_config(worker_config()?, policy, worktree)
+}
+
+/// The worktree git command, with the worker configuration injected (the
+/// public [`worktree_git_command`] loads it once).
+pub(crate) fn worktree_git_command_with_config(
+    config: &crate::core::config::Config,
+    policy: Option<&Path>,
+    worktree: &Path,
+) -> Result<Command> {
     match policy {
         Some(p) => {
             if !p.is_file() {
@@ -344,6 +521,9 @@ pub fn worktree_git_command(policy: Option<&Path>, worktree: &Path) -> Result<Co
             Ok(cmd)
         }
         None => {
+            if dir_run_writable(config, worktree) {
+                return one_command_git_with_config(config, worktree);
+            }
             let mut cmd = Command::new("git");
             harden_git(&mut cmd);
             cmd.arg("-C").arg(worktree);
@@ -833,11 +1013,12 @@ pub fn validate_external_worktree_with_repos(
     // The git common dir (real .git of the main worktree) uniquely identifies a
     // repository across worktrees; both must resolve to the same location.
     let common_dir = |dir: &Path| -> Result<PathBuf> {
-        // Inert probe (rev-parse executes no repository program): it verifies
-        // the repository identity for pre-launch validation, including a
-        // fork's source job worktree, so it uses the unguarded builder.
+        // The probe reads the place's `.git` file and config, which a run can
+        // have planted: in a place a run can write it runs in the one-command
+        // sandbox (see one_command_git), elsewhere in the plain hardened git.
+        let mut c = one_command_git(dir)
+            .with_context(|| format!("cannot build the git probe for {}", dir.display()))?;
         let out = crate::core::reaper::output_tracked(&mut {
-            let mut c = hardened_git_unguarded(dir);
             c.args(["rev-parse", "--git-common-dir"]);
             c
         })
@@ -2441,7 +2622,7 @@ pub fn commit_selected(
 /// Test support shared by the unit tests of several modules.
 #[cfg(test)]
 pub(crate) mod test_support {
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
     /// The agent binary the `cargo test` build placed in the target directory
     /// (next to the harness's `deps` directory): the sandbox launcher the
@@ -2472,6 +2653,86 @@ pub(crate) mod test_support {
         static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
         LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
+
+    /// Points the sandbox launcher at the built agent binary. Call while
+    /// holding [`launcher_guard`] for the whole test body: any git command
+    /// in a run-writable place (a job worktree) then runs in the sandbox
+    /// instead of at harness privilege.
+    pub fn point_launcher_at_agent_binary_for_tests() {
+        std::env::set_var("KUBEADP_SANDBOX_LAUNCHER", agent_binary_for_tests());
+    }
+
+    /// Writes the sandbox policy file of a fixture job so the sandboxed git
+    /// paths (tracked checks, dirty checks, fork reads) can run at all:
+    /// they refuse when the job's policy file is gone, and the sandbox
+    /// preserves only granted paths under /tmp, so the policy grants rw to
+    /// the worktree and -- when it is a linked worktree -- to the
+    /// repository hosting its git admin dir. Returns the policy path.
+    pub fn write_job_policy_file_for_tests(
+        state_root: &Path,
+        job_id: &str,
+        worktree: &Path,
+        repo: Option<&Path>,
+    ) -> PathBuf {
+        let mut policy =
+            crate::sandbox::SandboxPolicy::for_job(job_id, worktree, None, None, Some(Vec::new()));
+        if let Some(r) = repo {
+            policy.rw.push(r.to_path_buf());
+        }
+        let log_dir = crate::core::job::JobMetadata::log_dir(state_root);
+        std::fs::create_dir_all(&log_dir).expect("create the fixture log directory");
+        let path = super::job_policy_path(state_root, job_id);
+        crate::sandbox::SandboxPolicy::write_policy_file(&policy, &path)
+            .expect("write the fixture policy file");
+        path
+    }
+
+    /// Whether this environment can run a `net=relay` sandbox at all: relay
+    /// needs unprivileged user namespaces (`unshare(CLONE_NEWUSER)`), which
+    /// a plain runc container (such as the CI gate) may not provide. The
+    /// probe runs the launcher itself with a minimal relay policy, so the
+    /// answer is exactly what the production path would hit. Cached per
+    /// process: the capability cannot change under a running test binary.
+    /// (Call it after pointing the launcher at the agent binary.)
+    pub fn one_command_relay_available() -> bool {
+        static PROBE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *PROBE.get_or_init(|| {
+            let Ok(tmp) = tempfile::tempdir() else {
+                return false;
+            };
+            let policy_path = tmp.path().join("relay-probe.policy.json");
+            let mut policy = crate::sandbox::SandboxPolicy {
+                net: "relay".to_string(),
+                ..Default::default()
+            };
+            policy.rw.clear();
+            policy.shared_rw.clear();
+            if crate::sandbox::SandboxPolicy::write_policy_file(&policy, &policy_path).is_err() {
+                return false;
+            }
+            let Ok(launcher) = super::sandbox_exec_binary() else {
+                return false;
+            };
+            let policy_arg = policy_path.to_string_lossy().into_owned();
+            std::process::Command::new(launcher)
+                .args([
+                    "sandbox-exec",
+                    "--policy",
+                    policy_arg.as_str(),
+                    "--",
+                    "/bin/true",
+                ])
+                .output()
+                .map(|o| {
+                    if o.status.success() {
+                        return true;
+                    }
+                    let err = String::from_utf8_lossy(&o.stderr);
+                    !err.contains("user namespaces unavailable")
+                })
+                .unwrap_or(false)
+        })
+    }
 }
 
 #[cfg(test)]
@@ -2494,6 +2755,79 @@ mod tests {
         std::fs::write(path.join("file.txt"), "hello").unwrap();
         run_cmd(&["add", "file.txt"]);
         run_cmd(&["commit", "-m", "initial commit"]);
+    }
+
+    /// `.git` and the admin entry of a worktree are written by its run: what
+    /// they name counts only when it is the worktree's own entry in the
+    /// repository of its project.
+    #[test]
+    fn own_worktree_entry_believes_no_planted_pointer() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let entry_of = |project: &str, job: &str| {
+            let entry = root.join(format!("repos/{project}.git/worktrees/{job}"));
+            let worktree = root.join(format!("jobs/{project}/{job}"));
+            std::fs::create_dir_all(&entry).unwrap();
+            std::fs::create_dir_all(&worktree).unwrap();
+            let back = worktree.join(".git");
+            std::fs::write(entry.join("gitdir"), format!("{}\n", back.display())).unwrap();
+            std::fs::write(&back, format!("gitdir: {}\n", entry.display())).unwrap();
+            (worktree, entry)
+        };
+        let (worktree, entry) = entry_of("proj", "j1");
+        let (_, sibling) = entry_of("proj", "j2");
+        let (_, foreign) = entry_of("other", "j1");
+        let repo = root.join("repos/proj.git");
+        assert_eq!(
+            own_worktree_entry(&repo, &worktree),
+            Some((repo.clone(), entry.clone()))
+        );
+
+        // A secret directory, a repository the run built itself, an entry of
+        // another job and one of another project.
+        let secret = root.join("secret");
+        std::fs::create_dir_all(&secret).unwrap();
+        let built = worktree.join("evil/worktrees/j1");
+        std::fs::create_dir_all(&built).unwrap();
+        std::fs::write(
+            built.join("gitdir"),
+            worktree.join(".git").display().to_string(),
+        )
+        .unwrap();
+        for target in [&secret, &built, &sibling, &foreign, &repo, &root] {
+            std::fs::write(
+                worktree.join(".git"),
+                format!("gitdir: {}\n", target.display()),
+            )
+            .unwrap();
+            assert_eq!(own_worktree_entry(&repo, &worktree), None, "{target:?}");
+        }
+
+        // A symbolic link or a directory in place of the file.
+        std::fs::remove_file(worktree.join(".git")).unwrap();
+        std::os::unix::fs::symlink(&secret, worktree.join(".git")).unwrap();
+        assert_eq!(own_worktree_entry(&repo, &worktree), None);
+    }
+
+    /// Worktrees lie at `<jobs_root>/<project>/<job>`: the policy file of the
+    /// job, not of its project, says that it is live.
+    #[test]
+    fn the_worktree_of_a_live_job_is_not_adoptable() {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = crate::core::config::Config {
+            workspace_root: tmp.path().to_path_buf(),
+            jobs_dir_name: ".agent-jobs".to_string(),
+            state_root: tmp.path().join("state"),
+            ..Default::default()
+        };
+        let worktree = tmp.path().join(".agent-jobs/proj/j1");
+        std::fs::create_dir_all(&worktree).unwrap();
+        assert!(assert_worktree_adoptable_with_config(&config, &worktree).is_ok());
+        let policy = job_policy_path(&config.state_root, "j1");
+        std::fs::create_dir_all(policy.parent().unwrap()).unwrap();
+        std::fs::write(&policy, "{}").unwrap();
+        let err = assert_worktree_adoptable_with_config(&config, &worktree).unwrap_err();
+        assert!(err.to_string().contains("the job j1 is live"), "{err}");
     }
 
     #[test]

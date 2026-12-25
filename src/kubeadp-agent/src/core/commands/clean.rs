@@ -537,6 +537,12 @@ mod tests {
 
     #[test]
     fn test_clean_refuses_on_unpushed_commits_and_removes_nothing() {
+        // The dirt check runs `git status` in the job sandbox: point the
+        // launcher at the built agent binary and hold the guard for the whole
+        // body.
+        let _launcher_guard = crate::core::git::test_support::launcher_guard();
+        crate::core::git::test_support::point_launcher_at_agent_binary_for_tests();
+
         let temp = tempdir().unwrap();
         let repo_dir = temp.path().join("ws").join("p");
         std::fs::create_dir_all(&repo_dir).unwrap();
@@ -571,6 +577,12 @@ mod tests {
             "j-unpushed",
             &wt,
             "agent-run/j-unpushed",
+        );
+        crate::core::git::test_support::write_job_policy_file_for_tests(
+            &config.state_root,
+            "j-unpushed",
+            &wt,
+            Some(&repo_dir),
         );
         let log_path = JobMetadata::log_path(&config.state_root, "j-unpushed");
         std::fs::create_dir_all(log_path.parent().unwrap()).unwrap();

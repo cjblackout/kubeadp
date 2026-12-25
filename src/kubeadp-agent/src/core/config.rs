@@ -11,6 +11,10 @@ static STARTUP_SCAN_DONE: AtomicBool = AtomicBool::new(false);
 
 pub const DEFAULT_WORKSPACE_ROOT: &str = "/workspace";
 pub const DEFAULT_JOBS_DIR_NAME: &str = ".agent-jobs";
+/// Directory (below the workspace root) where session workdirs live: the
+/// operator renders every session workdir as `<workspace_dir>/sessions/<session>`,
+/// so the sessions root is a reserved, run-writable place like the jobs root.
+pub const SESSIONS_DIR_NAME: &str = "sessions";
 /// Default root of the per-project private bare repositories that host job
 /// worktrees: next to the job directories, under the workspace root. The
 /// literal `{workspace_root}` is expanded against the resolved workspace

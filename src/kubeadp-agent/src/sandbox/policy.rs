@@ -287,6 +287,66 @@ impl SandboxPolicy {
         }
     }
 
+    /// Builds the policy for ONE worker-side git command in a place a run can
+    /// write (a job worktree, a session workdir) after the run's own policy is
+    /// gone or the command is a worker-side probe of such a place: the
+    /// worktree and its git dir are readable, nothing else is writable, there
+    /// is no private tmp, the environment carries nothing but `PATH`, and the
+    /// network is relay-only. A filter, fsmonitor or hook a run planted in
+    /// the repository's config can then execute -- if at all -- only inside
+    /// this sandbox (no credentials, no network, no writes), never at worker
+    /// privilege.
+    ///
+    /// `dir` is the worktree (or checkout) the command runs in. `own` is its
+    /// private repository and its admin entry there, as
+    /// `core::git::own_worktree_entry` verified them: never a path read from
+    /// a file a run can write, because every grant uncovers its target even
+    /// below a hidden directory. Without `own` a linked worktree fails with
+    /// "not a git repository"; a checkout with its own `.git` directory is
+    /// covered by `dir`. The jobs root and the sessions root are hidden, so
+    /// the command sees no other run.
+    ///
+    /// `write` is for the repair of a worktree, whose re-index must write:
+    /// the worktree, and in the repository exactly what a job may write there
+    /// (`core::runner::project_repo_grants`).
+    pub fn for_one_command(
+        config: &crate::core::config::Config,
+        dir: &Path,
+        own: Option<&(PathBuf, PathBuf)>,
+        write: bool,
+    ) -> Self {
+        let mut policy = SandboxPolicy {
+            agent_id: Some("one-command".to_string()),
+            tmp: String::new(),
+            env_allow: vec!["PATH".to_string()],
+            net: "relay".to_string(),
+            ..Default::default()
+        };
+        policy.rw.clear();
+        policy.shared_rw.clear();
+        let mut writable = vec![dir.to_path_buf()];
+        if let Some((repo, entry)) = own {
+            let (rw, ro) = crate::core::runner::project_repo_grants(repo, entry);
+            writable.extend(rw);
+            policy.ro.extend(ro);
+        }
+        if write {
+            policy.rw = writable;
+        } else {
+            policy.ro.extend(writable);
+        }
+        policy
+            .with_hidden_path(Some(&config.workspace_root.join(&config.jobs_dir_name)))
+            .with_hidden_path(Some(
+                &config
+                    .workspace_root
+                    .join(crate::core::config::SESSIONS_DIR_NAME),
+            ))
+            .hide_agent_credentials()
+    }
+}
+
+impl SandboxPolicy {
     /// Validates the policy and its grants.
     /// Fails closed (returns Err) if:
     /// - `net` is not one of the accepted values (`host`, `shared`, `relay`).
@@ -1985,5 +2045,69 @@ mod tests {
         let with_root = base.clone().with_program_ro_paths(Path::new("/opencode"));
         assert!(with_root.ro.contains(&PathBuf::from("/opencode")));
         assert!(!with_root.ro.contains(&PathBuf::from("/")));
+    }
+
+    fn one_command_config(root: &Path) -> crate::core::config::Config {
+        crate::core::config::Config {
+            workspace_root: root.to_path_buf(),
+            jobs_dir_name: ".agent-jobs".to_string(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn one_command_policy_reads_the_place_and_its_repository_only() {
+        let root = Path::new("/w");
+        let dir = root.join(".agent-jobs/proj/j1");
+        let repo = root.join(".agent-repos/proj.git");
+        let own = (repo.clone(), repo.join("worktrees/j1"));
+        let p = SandboxPolicy::for_one_command(&one_command_config(root), &dir, Some(&own), false);
+        assert!(p.rw.is_empty() && p.shared_rw.is_empty() && p.tmp.is_empty());
+        assert_eq!(p.env_allow, ["PATH"]);
+        assert_eq!(p.net, "relay");
+        for want in [&dir, &own.1, &repo.join("objects"), &repo.join("config")] {
+            assert!(p.ro.contains(want), "{want:?} must be readable: {:?}", p.ro);
+        }
+        assert!(!p.ro.contains(&repo), "never the repository as a whole");
+        for hidden in [".agent-jobs", "sessions"] {
+            assert!(
+                p.hide.contains(&root.join(hidden)),
+                "{hidden}: {:?}",
+                p.hide
+            );
+        }
+    }
+
+    #[test]
+    fn one_command_policy_without_a_repository_grants_the_place_only() {
+        let root = Path::new("/w");
+        let dir = root.join("sessions/s1");
+        let p = SandboxPolicy::for_one_command(&one_command_config(root), &dir, None, false);
+        let mut want = SandboxPolicy::default().ro;
+        want.push(dir);
+        assert_eq!(p.ro, want);
+        assert!(p.rw.is_empty());
+    }
+
+    #[test]
+    fn one_command_policy_for_a_repair_writes_what_a_job_may_write() {
+        let root = Path::new("/w");
+        let dir = root.join(".agent-jobs/proj/j1");
+        let repo = root.join(".agent-repos/proj.git");
+        let own = (repo.clone(), repo.join("worktrees/j1"));
+        let p = SandboxPolicy::for_one_command(&one_command_config(root), &dir, Some(&own), true);
+        assert_eq!(
+            p.rw,
+            [
+                dir,
+                repo.join("objects"),
+                repo.join("refs"),
+                repo.join("logs"),
+                own.1
+            ]
+        );
+        for sub in ["config", "hooks", "info"] {
+            assert!(p.ro.contains(&repo.join(sub)));
+        }
     }
 }

@@ -34,20 +34,18 @@ pub fn fallback_note(meta: &JobMetadata) -> String {
 /// if there are none -- the committed diff against the job's base ref.
 /// Returns the text and whether the committed fallback was used.
 pub fn job_diff_text(meta: &JobMetadata, state_root: &Path) -> Result<(String, bool)> {
-    // Git in the job's worktree runs in the job's sandbox (its own policy
-    // file; fail-closed when it is missing).
+    // Git in the job's worktree runs in the job's sandbox while the job's
+    // policy file is available; after the job's policy is gone (retention)
+    // the read runs in the one-command sandbox (the `None` arm of
+    // `worktree_git_command` picks it for the run-writable place), never at
+    // worker privilege.
     let policy = crate::core::git::job_policy_path(state_root, &meta.job_id);
-    let uncommitted = run_diff(&meta.worktree_path, None, &[], &[], Some(&policy))?;
+    let policy = policy.is_file().then_some(policy.as_path());
+    let uncommitted = run_diff(&meta.worktree_path, None, &[], &[], policy)?;
     if uncommitted.is_empty() {
         // If no uncommitted changes, check committed diff against base_ref
         Ok((
-            run_diff(
-                &meta.worktree_path,
-                Some(&meta.base_ref),
-                &[],
-                &[],
-                Some(&policy),
-            )?,
+            run_diff(&meta.worktree_path, Some(&meta.base_ref), &[], &[], policy)?,
             true,
         ))
     } else {
@@ -123,9 +121,12 @@ pub fn run(config: &Config, args: &DiffArgs) -> Result<CommandOutput> {
             &crate::core::git::expected_worktree_roots(config, &meta.project),
         )?;
     }
-    // Git in the job's worktree runs in the job's sandbox (its own policy
-    // file; fail-closed when it is missing).
+    // Git in the job's worktree runs in the job's sandbox while the job's
+    // policy file is available; after the job's policy is gone (retention)
+    // the read runs in the one-command sandbox (see `job_diff_text`), never
+    // at worker privilege.
     let policy = crate::core::git::job_policy_path(&config.state_root, &meta.job_id);
+    let policy = policy.is_file().then_some(policy.as_path());
 
     if args.stat {
         let files = if args.base {
@@ -137,15 +138,10 @@ pub fn run(config: &Config, args: &DiffArgs) -> Result<CommandOutput> {
                 &meta.base_ref,
                 &args.only,
                 &args.exclude,
-                Some(&policy),
+                policy,
             )?
         } else {
-            worktree_status(
-                &meta.worktree_path,
-                &args.only,
-                &args.exclude,
-                Some(&policy),
-            )?
+            worktree_status(&meta.worktree_path, &args.only, &args.exclude, policy)?
         };
         // The `data["diff"]` field is a PATCH-ALIKE TEXT, so it is
         // newline-terminated exactly like the non-stat raw diff: one trailing
@@ -179,7 +175,7 @@ pub fn run(config: &Config, args: &DiffArgs) -> Result<CommandOutput> {
                 Some(&meta.base_ref),
                 &args.only,
                 &args.exclude,
-                Some(&policy),
+                policy,
             )?,
             false,
         )
@@ -189,13 +185,7 @@ pub fn run(config: &Config, args: &DiffArgs) -> Result<CommandOutput> {
         // Selection: same fallback as the unselected path (empty uncommitted
         // diff -> the committed diff against the base ref), restricted to the
         // selection in both directions.
-        let uncommitted = run_diff(
-            &meta.worktree_path,
-            None,
-            &args.only,
-            &args.exclude,
-            Some(&policy),
-        )?;
+        let uncommitted = run_diff(&meta.worktree_path, None, &args.only, &args.exclude, policy)?;
         if uncommitted.is_empty() {
             (
                 run_diff(
@@ -203,7 +193,7 @@ pub fn run(config: &Config, args: &DiffArgs) -> Result<CommandOutput> {
                     Some(&meta.base_ref),
                     &args.only,
                     &args.exclude,
-                    Some(&policy),
+                    policy,
                 )?,
                 true,
             )

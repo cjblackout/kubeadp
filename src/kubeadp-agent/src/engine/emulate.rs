@@ -1813,6 +1813,16 @@ mod tests {
             continuation_count: 0,
         };
         source.insert_new(&state_root, None).unwrap();
+        // The fork reads the source's uncommitted state in the source's
+        // sandbox (the policy-gone check refuses a gone policy), so the
+        // fixture source job needs its policy file: the for_job shape plus
+        // the repo rw grant (the worktree's admin dir lives in the repo).
+        crate::core::git::test_support::write_job_policy_file_for_tests(
+            &state_root,
+            job_id,
+            &src,
+            Some(&repo),
+        );
 
         let config = crate::core::config::Config {
             state_root,
@@ -1834,9 +1844,19 @@ mod tests {
     /// A job fork builds a REAL git worktree on `agent-run/<id>` at the source
     /// HEAD and carries the source's uncommitted state (tracked diff + untracked
     /// files) over; it also writes a finished/idle job record.
+    // The launcher guard deliberately spans the awaited fixture: it
+    // serializes the process-global KUBEADP_SANDBOX_LAUNCHER env against the
+    // other launcher tests (which may remove the variable mid-run).
+    #[allow(clippy::await_holding_lock)]
     #[tokio::test]
     async fn emulated_fork_of_a_job_creates_a_git_worktree_and_job_record() {
         use crate::core::job::{JobMetadata, JobStatus};
+
+        // The fork reads the source's uncommitted state through the source's
+        // sandbox: point the launcher at the built agent binary and hold the
+        // guard for the whole body.
+        let _launcher_guard = crate::core::git::test_support::launcher_guard();
+        crate::core::git::test_support::point_launcher_at_agent_binary_for_tests();
 
         let (runs, engine, _tmp, state_root, src, repo, src_head) =
             fork_job_fixture("r-fork").await;
@@ -1931,8 +1951,17 @@ mod tests {
 
     /// A commit on the fork's branch lands on the fork only: the source
     /// worktree, its branch and its uncommitted state are untouched.
+    // The launcher guard deliberately spans the awaited fixture (see the
+    // first fork test above).
+    #[allow(clippy::await_holding_lock)]
     #[tokio::test]
     async fn emulated_fork_commit_is_isolated_from_the_source() {
+        // The fork reads the source's uncommitted state through the source's
+        // sandbox: point the launcher at the built agent binary and hold the
+        // guard for the whole body.
+        let _launcher_guard = crate::core::git::test_support::launcher_guard();
+        crate::core::git::test_support::point_launcher_at_agent_binary_for_tests();
+
         let (_runs, engine, _tmp, _state_root, src, repo, src_head) =
             fork_job_fixture("r-fork").await;
         std::fs::write(src.join("a.txt"), "a\nforked\n").unwrap();
@@ -2001,9 +2030,18 @@ mod tests {
 
     /// `clean <fork> --force` removes the fork worktree and its branch, and the
     /// source job's worktree, branch and record survive.
+    // The launcher guard deliberately spans the awaited fixture (see the
+    // first fork test above).
+    #[allow(clippy::await_holding_lock)]
     #[tokio::test]
     async fn emulated_fork_clean_removes_only_the_fork() {
         use crate::core::job::JobMetadata;
+
+        // The fork reads the source's uncommitted state through the source's
+        // sandbox: point the launcher at the built agent binary and hold the
+        // guard for the whole body.
+        let _launcher_guard = crate::core::git::test_support::launcher_guard();
+        crate::core::git::test_support::point_launcher_at_agent_binary_for_tests();
 
         let (_runs, engine, _tmp, state_root, src, repo, _src_head) =
             fork_job_fixture("r-fork").await;
@@ -2069,9 +2107,18 @@ mod tests {
 
     /// A job whose worktree is not a git worktree cannot be forked as a job: a
     /// clear, actionable error.
+    // The launcher guard deliberately spans the awaited fork (see the first
+    // fork test above).
+    #[allow(clippy::await_holding_lock)]
     #[tokio::test]
     async fn emulated_fork_of_a_non_git_source_is_an_error() {
         use crate::core::job::{JobMetadata, JobStatus};
+
+        // The fork's source-read runs in the source's sandbox (it must fail
+        // with the non-git error, not a launcher one): point the launcher at
+        // the built agent binary and hold the guard for the whole body.
+        let _launcher_guard = crate::core::git::test_support::launcher_guard();
+        crate::core::git::test_support::point_launcher_at_agent_binary_for_tests();
 
         let tmp = tempfile::tempdir().unwrap();
         let state_root = tmp.path().to_path_buf();
@@ -2120,6 +2167,14 @@ mod tests {
             continuation_count: 0,
         };
         source.insert_new(&state_root, None).unwrap();
+        // The fork must pass the source's policy-gone check to reach the
+        // non-git refusal: give the plain source its (repo-less) policy file.
+        crate::core::git::test_support::write_job_policy_file_for_tests(
+            &state_root,
+            "r-plain",
+            &src,
+            None,
+        );
 
         let runs = Arc::new(EngineRunRegistry::default());
         let calls: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));

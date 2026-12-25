@@ -202,39 +202,6 @@ pub fn build_command_and_args(
     (config.antigravity_path.clone(), antigravity_args)
 }
 
-/// Builds the `std::process::Command` according to configuration and job metadata.
-///
-/// Every job (and every retry attempt, which goes through the same function)
-/// is launched through `sandbox-exec` with a freshly written policy file in
-/// the job's log directory. The sandbox isolation is ALWAYS applied and the
-/// runtime is auto-detected inside the pod (`sandbox-exec` -- Contract v1.3):
-/// there is no `--runtime` flag and no user-facing runtime override. A policy
-/// file that cannot be written makes the launch fail here -- the command must
-/// never run without isolation.
-///
-/// On success the returned `Command` wraps `sandbox-exec ... -- <antigravity> ...`;
-/// the policy file path is also reported back in `policy_path` so callers can
-/// surface it in job status/info output.
-/// The private bare repository a job worktree is linked to, and the
-/// worktree's entry in it: the `gitdir:` pointer of the worktree's `.git`
-/// file (`<repos_root>/<project>.git/worktrees/<id>`) resolved, and only when
-/// the repo lies directly under `repos_root`. `None` for a self-contained
-/// worktree, a missing or malformed pointer, or a pointer outside the
-/// repositories agent-run manages.
-fn job_project_repo(
-    worktree: &std::path::Path,
-    repos_root: &std::path::Path,
-) -> Option<(std::path::PathBuf, std::path::PathBuf)> {
-    let target = crate::core::git::worktree_gitdir_target(worktree)?;
-    let gitdir = std::fs::canonicalize(&target).ok()?;
-    let repo = gitdir.parent()?.parent()?.to_path_buf();
-    if gitdir.parent()?.file_name()? != "worktrees" {
-        return None;
-    }
-    let root = std::fs::canonicalize(repos_root).ok()?;
-    (repo.parent()? == root).then_some((repo, gitdir))
-}
-
 /// The policy grants for a job's own project bare repo: everything git needs
 /// to write (the object store, the refs, the reflogs, the packed-refs file
 /// when it exists, and the job's own worktree entry) writable, and the repo
@@ -243,7 +210,7 @@ fn job_project_repo(
 /// git (fetch, worktree, gc) must never read them from a job-writable place.
 /// A filter the job plants in its own per-worktree config can then only ever
 /// run inside the job sandbox, where it has no credentials.
-fn project_repo_grants(
+pub(crate) fn project_repo_grants(
     repo: &std::path::Path,
     entry: &std::path::Path,
 ) -> (Vec<std::path::PathBuf>, Vec<std::path::PathBuf>) {
@@ -284,7 +251,10 @@ pub fn sandboxed(
     // filter, hook or gpg.program the job plants can only ever run inside the
     // job sandbox (without credentials), and the worker-side repo git never
     // reads them from a job-writable place.
-    if let Some((repo, entry)) = job_project_repo(&meta.worktree_path, &config.repos_root) {
+    if let Some((repo, entry)) = crate::core::git::own_worktree_entry(
+        &crate::core::repos::private_repo_path(config, &meta.project),
+        &meta.worktree_path,
+    ) {
         let (rw, ro) = project_repo_grants(&repo, &entry);
         base_policy.rw.extend(rw);
         base_policy.ro.extend(ro);
@@ -1782,9 +1752,12 @@ fn retain_job_memory(
 ) {
     let final_response =
         crate::engine::EngineRegistry::job_response(config, meta, log_content).unwrap_or_default();
-    let repository = job_project_repo(&meta.worktree_path, &config.repos_root)
-        .and_then(|(repo, _)| repo.file_name().map(|s| s.to_string_lossy().into_owned()))
-        .unwrap_or_default();
+    let repository = crate::core::git::own_worktree_entry(
+        &crate::core::repos::private_repo_path(config, &meta.project),
+        &meta.worktree_path,
+    )
+    .map(|_| format!("{}.git", meta.project))
+    .unwrap_or_default();
     let agent = std::env::var("KUBEADP_AGENT_NAME").unwrap_or_default();
     let engine = meta.engine.clone().unwrap_or_default();
     // The post-job status runs in the job's sandbox: `git status` executes
@@ -1972,45 +1945,6 @@ fn poll_conversation_id(
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn job_project_repo_resolves_only_the_projects_own_bare_repo() {
-        let tmp = tempfile::tempdir().unwrap();
-        let repos = tmp.path().join("repos");
-        let repo = repos.join("proj.git");
-        std::fs::create_dir_all(repo.join("worktrees").join("j1")).unwrap();
-        let wt = tmp.path().join("jobs").join("j1");
-        std::fs::create_dir_all(&wt).unwrap();
-        std::fs::write(
-            wt.join(".git"),
-            format!("gitdir: {}\n", repo.join("worktrees").join("j1").display()),
-        )
-        .unwrap();
-        let (got_repo, got_entry) = job_project_repo(&wt, &repos).unwrap();
-        assert_eq!(got_repo, std::fs::canonicalize(&repo).unwrap());
-        assert_eq!(
-            got_entry,
-            std::fs::canonicalize(repo.join("worktrees").join("j1")).unwrap()
-        );
-        // A pointer outside repos_root yields no grant.
-        let other = tmp.path().join("elsewhere");
-        std::fs::create_dir_all(other.join("x.git").join("worktrees").join("j2")).unwrap();
-        let wt2 = tmp.path().join("jobs").join("j2");
-        std::fs::create_dir_all(&wt2).unwrap();
-        std::fs::write(
-            wt2.join(".git"),
-            format!(
-                "gitdir: {}\n",
-                other.join("x.git").join("worktrees").join("j2").display()
-            ),
-        )
-        .unwrap();
-        assert!(job_project_repo(&wt2, &repos).is_none());
-        // A self-contained worktree (.git directory) yields none.
-        let wt3 = tmp.path().join("jobs").join("j3");
-        std::fs::create_dir_all(wt3.join(".git")).unwrap();
-        assert!(job_project_repo(&wt3, &repos).is_none());
-    }
-
     #[test]
     fn project_repo_grants_are_the_writable_parts_only() {
         let tmp = tempfile::tempdir().unwrap();

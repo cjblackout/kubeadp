@@ -403,6 +403,16 @@ mod tests {
             continuation_count: 0,
         };
         meta.save(&state_dir).unwrap();
+        // The run's sandbox policy file must exist for the sandboxed
+        // tracked check to run at all; grant the repository too, because
+        // the sandbox only preserves granted paths under /tmp and the
+        // worktree's git admin dir lives in it.
+        crate::core::git::test_support::write_job_policy_file_for_tests(
+            &state_dir,
+            "discardjob",
+            &wt,
+            Some(&repo_dir),
+        );
         (state_dir, wt)
     }
 
@@ -509,6 +519,8 @@ mod tests {
 
     #[test]
     fn test_discard_refuses_symlinked_parent_directory() {
+        let _launcher_guard = crate::core::git::test_support::launcher_guard();
+        crate::core::git::test_support::point_launcher_at_agent_binary_for_tests();
         // The high-severity repro: an UNTRACKED parent-directory symlink that
         // points at a TRACKED directory. The final component is a regular file
         // and the parent canonicalizes inside the worktree, so the old guards
@@ -557,6 +569,8 @@ mod tests {
 
     #[test]
     fn test_discard_refuses_nested_symlink_component() {
+        let _launcher_guard = crate::core::git::test_support::launcher_guard();
+        crate::core::git::test_support::point_launcher_at_agent_binary_for_tests();
         // A symlink as an INTERMEDIATE component several levels deep
         // (a/b/link where link -> realdir holding c) must also be refused,
         // even though the final component is a regular file.
@@ -580,6 +594,8 @@ mod tests {
 
     #[test]
     fn test_discard_refuses_symlinked_parent_pointing_outside() {
+        let _launcher_guard = crate::core::git::test_support::launcher_guard();
+        crate::core::git::test_support::point_launcher_at_agent_binary_for_tests();
         // An untracked parent symlink pointing OUTSIDE the worktree (to a dir
         // that happens to hold a regular file) must be refused for the same
         // reason -- even though the old parent-canonicalize guard would catch
@@ -607,6 +623,8 @@ mod tests {
 
     #[test]
     fn test_discard_refuses_symlink_to_tracked_file() {
+        let _launcher_guard = crate::core::git::test_support::launcher_guard();
+        crate::core::git::test_support::point_launcher_at_agent_binary_for_tests();
         // End-to-end guard: discard through an untracked in-worktree symlink
         // must be refused, and the TRACKED target it points at must survive.
         let temp = tempdir().unwrap();
@@ -646,6 +664,8 @@ mod tests {
 
     #[test]
     fn test_discard_removes_only_the_named_untracked_files() {
+        let _launcher_guard = crate::core::git::test_support::launcher_guard();
+        crate::core::git::test_support::point_launcher_at_agent_binary_for_tests();
         let temp = tempdir().unwrap();
         let (state_dir, wt) = discard_fixture(temp.path(), None);
         std::fs::write(wt.join("keep.txt"), "keep\n").unwrap();
@@ -672,6 +692,8 @@ mod tests {
 
     #[test]
     fn test_discard_refuses_tracked_file_and_leaves_it() {
+        let _launcher_guard = crate::core::git::test_support::launcher_guard();
+        crate::core::git::test_support::point_launcher_at_agent_binary_for_tests();
         let temp = tempdir().unwrap();
         let (state_dir, wt) = discard_fixture(temp.path(), None);
 
@@ -703,6 +725,8 @@ mod tests {
 
     #[test]
     fn test_discard_refuses_running_job() {
+        let _launcher_guard = crate::core::git::test_support::launcher_guard();
+        crate::core::git::test_support::point_launcher_at_agent_binary_for_tests();
         let temp = tempdir().unwrap();
         let (state_dir, wt) = discard_fixture(temp.path(), Some(std::process::id()));
 
@@ -727,6 +751,8 @@ mod tests {
 
     #[test]
     fn test_discard_refuses_glob_at_run_level() {
+        let _launcher_guard = crate::core::git::test_support::launcher_guard();
+        crate::core::git::test_support::point_launcher_at_agent_binary_for_tests();
         let temp = tempdir().unwrap();
         let (state_dir, _wt) = discard_fixture(temp.path(), None);
         let config = Config {
