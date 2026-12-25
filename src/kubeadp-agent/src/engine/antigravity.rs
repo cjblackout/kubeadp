@@ -1659,24 +1659,6 @@ impl Engine for AntigravityEngine {
         crate::engine::setup::prepare_antigravity_home(home, workdir, terms)
     }
 
-    fn prepare_session(
-        &self,
-        session: &SessionDef,
-        _cfg_path: &std::path::Path,
-        _settings_path: &std::path::Path,
-    ) -> Result<(), String> {
-        let home = session
-            .env
-            .iter()
-            .find(|(k, _)| k.as_str() == "HOME")
-            .map(|(_, v)| std::path::PathBuf::from(v))
-            .unwrap_or_else(|| self.config.home.clone());
-        match self.prepare_home(&home, &session.workdir, self.config.engine_terms.as_ref())? {
-            crate::engine::setup::EngineSetupOutcome::Ready => Ok(()),
-            crate::engine::setup::EngineSetupOutcome::Required(reason) => Err(reason),
-        }
-    }
-
     fn readiness(
         &self,
         session: &SessionDef,

@@ -1018,6 +1018,7 @@ pub fn launch_background_job_with_timeout(
     let thread_config = config.clone();
     let thread_job_id = meta.job_id.clone();
     let thread_handshake = Arc::clone(&handshake);
+    let (failed, failure) = std::sync::mpsc::channel();
     thread::Builder::new()
         .name(format!("agent-run-job-{}", meta.job_id))
         .spawn(move || {
@@ -1034,6 +1035,7 @@ pub fn launch_background_job_with_timeout(
                     action = "gave-up",
                     "job monitor exited with error"
                 );
+                let _ = failed.send(e);
             }
         })
         .context("Failed to spawn job monitor thread")?;
@@ -1055,7 +1057,16 @@ pub fn launch_background_job_with_timeout(
                 return Ok(pid);
             }
         }
-        thread::sleep(poll_interval);
+        match failure.recv_timeout(poll_interval) {
+            // The monitor gave up before it started the engine.
+            Ok(e) if handshake.load(Ordering::SeqCst) == LAUNCH_STATE_PENDING => {
+                handshake.store(LAUNCH_STATE_CANCELLED, Ordering::SeqCst);
+                return Err(e);
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            // The monitor is done, so its last row is on disk.
+            _ => thread::sleep(poll_interval),
+        }
     }
 
     // 5. The confirmation window elapsed without a confirmed PID.
@@ -1274,13 +1285,16 @@ pub fn run_internal_runner(
             );
         }
         Ok(crate::engine::setup::EngineSetupOutcome::Required(reason)) => {
-            let msg = format!("EngineSetupRequired: {reason}");
             crate::engine::setup::record_engine_setup_for(
                 crate::engine::setup::JOBS_KEY,
                 crate::engine::setup::EngineSetupState::Required,
-                Some(reason),
+                Some(reason.clone()),
             );
-            return Err(anyhow::anyhow!("{msg}"));
+            return Err(crate::core::error::AgentRunError::conflict(
+                "engine_setup_required",
+                reason,
+            )
+            .into());
         }
         Err(e) => {
             tracing::warn!(
@@ -2837,6 +2851,38 @@ mod tests {
             !log.contains("Recovered conversation ID"),
             "no recovery note may be written for an ambiguous match, got: {log}"
         );
+    }
+
+    #[test]
+    fn a_launch_without_accepted_terms_says_so_at_once() {
+        let tmp = tempdir().unwrap();
+        let program = tmp.path().join("fake-antigravity");
+        fs::write(&program, "#!/bin/sh\nexit 0\n").unwrap();
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+        let config = Config {
+            workspace_root: tmp.path().join("ws"),
+            state_root: tmp.path().join("state"),
+            home: tmp.path().join("home"),
+            sandbox_home: tmp.path().join("home"),
+            antigravity_path: program,
+            engine_terms: None,
+            ..Default::default()
+        };
+        let mut meta = test_meta_overrides();
+        meta.job_id = format!("terms{}", std::process::id());
+        meta.worktree_path = tmp.path().join("wt");
+        fs::create_dir_all(&meta.worktree_path).unwrap();
+
+        let started = std::time::Instant::now();
+        let err = launch_background_job_with_timeout(
+            &config,
+            &mut meta,
+            Duration::from_secs(20),
+            Duration::from_millis(25),
+        )
+        .expect_err("the terms are not accepted");
+        assert!(started.elapsed() < Duration::from_secs(10));
+        assert!(err.to_string().contains("engineTerms.accepted"), "{err}");
     }
 
     #[test]

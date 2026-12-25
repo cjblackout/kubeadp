@@ -1323,7 +1323,7 @@ fn run_session_iteration(
             let msg = format!("failed to prepare the Antigravity state of the session: {e:#}");
             log_error(&session.name, "retry", &msg, "the session cannot start");
             handle_spawn_error(&ctx, swb, crash_tracker, restart_count, msg);
-            return false;
+            return true;
         }
     }
     let prep_home = if is_antigravity {

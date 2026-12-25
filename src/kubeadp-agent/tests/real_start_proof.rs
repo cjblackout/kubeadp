@@ -354,6 +354,7 @@ exit 0
             .env("KUBEADP_API_ALLOW_OPEN", "true")
             .env("KUBEADP_ACCESS_ROOT", &self.access_root)
             .env("KUBEADP_ANTIGRAVITY_HOME", &self.home)
+            .env("KUBEADP_ENGINE_TERMS_ACCEPTED", "true")
             .env("KUBEADP_SANDBOX_HOME", &self.home)
             .env("KUBEADP_PLUGINS_DIR", &self.plugins_dir)
             .env("OPENCODE_CONFIG", &self.opencode_config_path)
