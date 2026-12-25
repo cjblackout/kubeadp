@@ -57,10 +57,6 @@ func Compute(in ScopeInput) map[string]FeatureState {
 			Enabled:    isWorker && in.Agent.Status.Ready,
 			ConfigFlow: "enable-terminal",
 		}
-		out["agent.share"] = FeatureState{
-			Enabled:    in.Agent.Spec.Share != nil && in.Agent.Spec.Share.Enabled,
-			ConfigFlow: "enable-share",
-		}
 		out["agent.persistence"] = FeatureState{
 			Enabled:    in.Agent.Spec.Persistence != nil,
 			ConfigFlow: "enable-persistence",

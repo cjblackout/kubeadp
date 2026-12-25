@@ -37,7 +37,7 @@ func (r *AgentTemplateReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 		if apierrors.IsNotFound(err) {
 			return ctrl.Result{}, nil
 		}
-		logger.Error(err, "Failed to get AgentTemplate")
+		logReconcileFailure(logger, err, "get the AgentTemplate", &tmpl)
 		return ctrl.Result{}, err
 	}
 
@@ -55,7 +55,7 @@ func (r *AgentTemplateReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 		})
 
 		if err := r.Status().Update(ctx, &tmpl); err != nil {
-			logger.Error(err, "Failed to update AgentTemplate status")
+			logReconcileFailure(logger, err, "update the AgentTemplate status", &tmpl)
 			return ctrl.Result{}, err
 		}
 	}

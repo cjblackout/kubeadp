@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -16,6 +15,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/go-logr/logr"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	k8sfake "k8s.io/client-go/kubernetes/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -23,33 +23,35 @@ import (
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	"github.com/cjblackout/kubeadp/internal/a2a"
+	"github.com/cjblackout/kubeadp/internal/logging"
 	authmiddleware "github.com/cjblackout/kubeadp/internal/server/middleware"
 )
 
-// countHandler is a slog.Handler that counts records matching one message and
+// countingSink is a logr sink that counts warn lines matching one message and
 // discards the rest, so a test can assert on how often a line is logged.
-type countHandler struct {
+type countingSink struct {
 	match string
 	count *atomic.Int64
 }
 
-func (h countHandler) Enabled(context.Context, slog.Level) bool { return true }
-func (h countHandler) Handle(_ context.Context, r slog.Record) error {
-	if r.Message == h.match && r.Level >= slog.LevelWarn {
+func (h *countingSink) Init(logr.RuntimeInfo) {}
+func (h *countingSink) Enabled(int) bool      { return true }
+func (h *countingSink) Info(level int, msg string, _ ...any) {
+	if level < 0 && msg == h.match { // warn is logr level -1
 		h.count.Add(1)
 	}
-	return nil
 }
-func (h countHandler) WithAttrs([]slog.Attr) slog.Handler { return h }
-func (h countHandler) WithGroup(string) slog.Handler      { return h }
+func (h *countingSink) Error(error, string, ...any)    {}
+func (h *countingSink) WithValues(...any) logr.LogSink { return h }
+func (h *countingSink) WithName(string) logr.LogSink   { return h }
 
-// useCountingLog swaps the default slog logger for one that counts the named
-// message and restores the previous logger on cleanup.
+// useCountingLog installs a logger that counts the named warn message and
+// restores the previous logger on cleanup.
 func useCountingLog(t *testing.T, match string, count *atomic.Int64) {
 	t.Helper()
-	old := slog.Default()
-	t.Cleanup(func() { slog.SetDefault(old) })
-	slog.SetDefault(slog.New(countHandler{match: match, count: count}))
+	old := logging.Base()
+	t.Cleanup(func() { logging.SetBase(old) })
+	logging.SetBase(logr.New(&countingSink{match: match, count: count}))
 }
 
 // agentWithUnknownTeam returns an Agent whose teamRef names a team that does not

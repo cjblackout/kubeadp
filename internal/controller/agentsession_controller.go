@@ -32,6 +32,7 @@ import (
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	"github.com/cjblackout/kubeadp/internal/a2a"
 	"github.com/cjblackout/kubeadp/internal/kubeadp"
+	"github.com/cjblackout/kubeadp/internal/logging"
 )
 
 // AgentSessionReconciler reconciles AgentSession resources.
@@ -92,9 +93,12 @@ func (r *AgentSessionReconciler) reconcileAgentSession(ctx context.Context, req 
 			}
 		}
 		if err := a2a.ReconcileLineagePolicy(ctx, r.Client, r.Scheme, &session, rootUID); err != nil {
-			logger.Error(err, "failed to reconcile lineage A2APolicy for AgentSession")
-			if r.Recorder != nil {
+			logReconcileFailure(logger, err, "failed to reconcile lineage A2APolicy for AgentSession", &session)
+			if !isHarmlessWriteError(err) && r.Recorder != nil {
 				r.Recorder.Eventf(&session, nil, corev1.EventTypeWarning, "LineagePolicyFailed", "ReconcileLineagePolicy", "Failed to reconcile lineage A2APolicy: %v", err)
+			}
+			if isHarmlessWriteError(err) {
+				return ctrl.Result{}, nil
 			}
 			return ctrl.Result{}, err
 		}
@@ -263,7 +267,7 @@ func (r *AgentSessionReconciler) reconcileAgentSession(ctx context.Context, req 
 
 	r.mirrorSessionStatus(&session, wSession)
 	if suspendErr != nil {
-		logger.Error(suspendErr, "Failed to apply session suspend state", "session", session.Name, "action", suspendAction)
+		logReconcileFailure(logger, suspendErr, "apply the session suspend state", &session, logging.Str("action", suspendAction), logging.Action("retry"), logging.NextRetry(10*time.Second))
 		if r.Recorder != nil {
 			r.Recorder.Eventf(&session, nil, corev1.EventTypeWarning, "Session"+suspendAction+"Failed", suspendAction,
 				"Failed to %s session on supervisor: %v", strings.ToLower(suspendAction), suspendErr)
@@ -278,10 +282,13 @@ func (r *AgentSessionReconciler) reconcileAgentSession(ctx context.Context, req 
 	}
 	shareRequeueAfter, shareErr := r.reconcileShare(ctx, &session)
 	if shareErr != nil {
-		logger.Error(shareErr, "Failed to reconcile share link for AgentSession", "session", session.Name)
+		logReconcileFailure(logger, shareErr, "Failed to reconcile share link for AgentSession", &session)
 	}
 	if err := r.Status().Update(ctx, &session); err != nil {
-		logger.Error(err, "Failed to update AgentSession status")
+		if isHarmlessWriteError(err) {
+			return ctrl.Result{Requeue: true}, nil
+		}
+		logReconcileFailure(logger, err, "update the AgentSession status", &session)
 		return ctrl.Result{}, err
 	}
 	requeueAfter := 10 * time.Second

@@ -3,7 +3,7 @@
 package handlers
 
 import (
-	"log/slog"
+	"errors"
 	"net/http"
 	"strconv"
 	"sync"
@@ -13,6 +13,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/cjblackout/kubeadp/internal/a2a"
+	"github.com/cjblackout/kubeadp/internal/logging"
 	authmiddleware "github.com/cjblackout/kubeadp/internal/server/middleware"
 )
 
@@ -71,14 +72,14 @@ func (h *A2APolicyHandler) GetPolicy(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		if isCallerAbort(err) {
 			// The caller gave up; nothing to answer and not a fault to log loudly.
-			slog.Debug("a2a policy request aborted", "error", err)
+			logging.RequestLog(r, logging.LevelDebug, "a2a policy request aborted", err)
 			return
 		}
-		slog.Error("failed to load a2a policy bundle", "error", err)
+		logging.RequestFail(r, logging.LevelError, "a2a policy bundle load", "failed to load a2a policy bundle", err)
 		writeK8sError(w, "Failed to compile A2A policy bundle", err)
 		return
 	}
-	h.logProblems(bundle.Revision, problems)
+	h.logProblems(r, bundle.Revision, problems)
 
 	if sinceRaw := r.URL.Query().Get("since"); sinceRaw != "" {
 		since, perr := strconv.ParseInt(sinceRaw, 10, 64)
@@ -96,7 +97,7 @@ func (h *A2APolicyHandler) GetPolicy(w http.ResponseWriter, r *http.Request) {
 
 // logProblems reports the bundle's compile problems, once per bundle revision.
 // The bundle is polled by every agent, so logging per request floods the log.
-func (h *A2APolicyHandler) logProblems(revision int64, problems []string) {
+func (h *A2APolicyHandler) logProblems(r *http.Request, revision int64, problems []string) {
 	if len(problems) == 0 {
 		return
 	}
@@ -107,6 +108,6 @@ func (h *A2APolicyHandler) logProblems(revision int64, problems []string) {
 	}
 	h.lastLoggedRev = revision
 	for _, p := range problems {
-		slog.Warn("a2a policy compile problem", "problem", p, "revision", revision)
+		logging.RequestLog(r, logging.LevelWarn, "a2a policy compile problem", errors.New(p), logging.Raw("revision", revision))
 	}
 }

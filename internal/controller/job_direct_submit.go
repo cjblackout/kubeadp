@@ -21,6 +21,7 @@ import (
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	"github.com/cjblackout/kubeadp/internal/kubeadp"
+	"github.com/cjblackout/kubeadp/internal/logging"
 )
 
 const (
@@ -231,7 +232,13 @@ func (r *JobReconciler) submitJobToWorker(
 	}
 	agent := &kubeadpv1alpha1.Agent{}
 	if err := r.Get(ctx, types.NamespacedName{Name: job.Spec.AgentRef.Name, Namespace: job.Namespace}, agent); err != nil {
-		logger.V(1).Info("reading the agent for the submit failed, requeuing", "error", err)
+		if apierrors.IsNotFound(err) {
+			logging.Log(logger, logging.LevelInfo, "read the agent to submit the job", err, logging.Object("Job", job.Namespace, job.Name),
+				logging.Action("retry"), logging.NextRetry(directSubmitBaseBackoff))
+		} else {
+			logging.Fail(logger, logging.LevelWarn, "job-submit-agent:"+job.Namespace+"/"+job.Name, "read the agent to submit the job", err,
+				logging.Object("Job", job.Namespace, job.Name), logging.Action("retry"), logging.NextRetry(directSubmitBaseBackoff))
+		}
 		return ctrl.Result{RequeueAfter: directSubmitBaseBackoff}, nil
 	}
 	if cond := meta.FindStatusCondition(agent.Status.Conditions, kubeadpv1alpha1.ConditionTypeWorkerReachable); cond != nil && cond.Status == metav1.ConditionFalse {
@@ -254,7 +261,8 @@ func (r *JobReconciler) submitJobToWorker(
 		if reason := projectErrorReason(err); reason != "" {
 			return r.updateJobFailed(ctx, job, reason, err)
 		}
-		logger.V(1).Info("resolving the job repository failed, requeuing", "error", err)
+		logging.Fail(logger, logging.LevelWarn, "job-submit-repository:"+job.Namespace+"/"+job.Name, "resolve the job repository", err,
+			logging.Object("Job", job.Namespace, job.Name), logging.Action("retry"), logging.NextRetry(directSubmitBaseBackoff))
 		return ctrl.Result{RequeueAfter: directSubmitBaseBackoff}, nil
 	}
 
@@ -273,7 +281,8 @@ func (r *JobReconciler) submitJobToWorker(
 
 	wclient, err := r.workerClientForJob(ctx, job)
 	if err != nil {
-		logger.V(1).Info("worker client not ready for direct submit, requeuing", "error", err)
+		logging.Fail(logger, logging.LevelWarn, "job-submit-client:"+job.Namespace+"/"+job.Name, "build the worker client to submit the job", err,
+			logging.Object("Job", job.Namespace, job.Name), logging.Action("retry"), logging.NextRetry(directSubmitBaseBackoff))
 		return ctrl.Result{RequeueAfter: directSubmitBaseBackoff}, nil
 	}
 
@@ -295,7 +304,8 @@ func (r *JobReconciler) submitJobToWorker(
 	if accessEnabled(job.Spec.Access) {
 		spec, err := r.issueJobAccessToken(ctx, job, agent)
 		if err != nil {
-			logger.Error(err, "requesting the access token of the job failed")
+			logging.Fail(logger, logging.LevelError, "job-access-token:"+job.Namespace+"/"+job.Name, "request the access token of the job", err,
+				logging.Object("Job", job.Namespace, job.Name), logging.Action("retry"), logging.NextRetry(accessTokenRetryBackoff))
 			if statusErr := r.Status().Update(ctx, job); statusErr != nil && !apierrors.IsConflict(statusErr) {
 				return ctrl.Result{}, statusErr
 			}
@@ -432,7 +442,8 @@ func (r *JobReconciler) submitJobToWorker(
 			delete(job.Annotations, directSubmitAttemptsAnnotation)
 			delete(job.Annotations, directSubmitNextRetryAnnotation)
 			if patchErr := r.Patch(ctx, job, client.MergeFrom(orig)); patchErr != nil && !apierrors.IsConflict(patchErr) {
-				logger.V(1).Info("unable to clear direct submit retry annotations", "error", patchErr)
+				logging.Fail(logger, logging.LevelWarn, "job-submit-clear-annotations:"+job.Namespace+"/"+job.Name, "clear the direct submit retry annotations", patchErr,
+					logging.Object("Job", job.Namespace, job.Name), logging.Action("ignored"), logging.Hint("the stale annotations are cleared on the next submit"))
 			}
 		}
 	}
@@ -442,7 +453,8 @@ func (r *JobReconciler) submitJobToWorker(
 		run := jobAccessTokenRun(job)
 		run.setIssued()
 		if err := run.record(ctx, r.Client, req.Access, agentBootID(agent)); err != nil {
-			logger.V(1).Info("recording the access token annotations failed", "error", err)
+			logging.Fail(logger, logging.LevelWarn, "job-access-token-record:"+job.Namespace+"/"+job.Name, "record the access token annotations", err,
+				logging.Object("Job", job.Namespace, job.Name), logging.Action("degraded"), logging.Hint("the token is delivered; its issuance is recorded on the next reconcile"))
 		}
 	}
 	job.Status.Phase = kubeadpv1alpha1.JobPhaseRunning
@@ -465,7 +477,7 @@ func (r *JobReconciler) submitJobToWorker(
 		return ctrl.Result{}, err
 	}
 	if err := r.recordJobStart(ctx, agent, job, cfg.quota); err != nil {
-		logger.Error(err, "unable to record the start of the job for the quota")
+		logReconcileFailure(logger, err, "record the start of the job for the quota", job, logging.Action("degraded"), logging.Hint("the job runs without the quota start being recorded"))
 	}
 
 	if r.Recorder != nil {

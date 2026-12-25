@@ -18,6 +18,7 @@ import (
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	"github.com/cjblackout/kubeadp/internal/kubeadp"
+	"github.com/cjblackout/kubeadp/internal/logging"
 )
 
 // heldQuotaRefreshInterval bounds the provider refreshes issued for held
@@ -609,7 +610,9 @@ func (g *QuotaGate) Check(ctx context.Context, worker *kubeadp.Client, agent *ku
 			// the claim so a later admit in this interval may retry it.
 			readErr = err
 			g.forgetRefresh(refreshKey)
-			logger.V(1).Info("quota refresh failed, falling back to cached snapshot", "agent", agent.Name, "error", err)
+			logging.Fail(logger, logging.LevelWarn, "quota-refresh:"+agent.Namespace+"/"+agent.Name, "refresh the provider quota", err,
+				logging.Object("Agent", agent.Namespace, agent.Name), logging.Str("accountKey", provider.AccountKey), logging.Action("degraded"),
+				logging.Hint("admission continues with the cached snapshot until the quota can be read again"))
 		}
 	}
 
@@ -622,7 +625,9 @@ func (g *QuotaGate) Check(ctx context.Context, worker *kubeadp.Client, agent *ku
 			if readErr == nil {
 				readErr = err
 			}
-			logger.V(1).Info("cached quota read failed, treating the quota as unreadable", "agent", agent.Name, "error", err)
+			logging.Fail(logger, logging.LevelWarn, "quota-cached-read:"+agent.Namespace+"/"+agent.Name, "read the cached quota snapshot", err,
+				logging.Object("Agent", agent.Namespace, agent.Name), logging.Str("accountKey", provider.AccountKey), logging.Action("degraded"),
+				logging.Hint("admission continues treating the quota as unreadable"))
 		}
 		if snap == nil {
 			snap = cached

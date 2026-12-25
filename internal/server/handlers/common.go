@@ -27,6 +27,7 @@ import (
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	"github.com/cjblackout/kubeadp/internal/controller"
 	"github.com/cjblackout/kubeadp/internal/kubeadp"
+	"github.com/cjblackout/kubeadp/internal/logging"
 	"github.com/cjblackout/kubeadp/internal/server/types"
 )
 
@@ -37,8 +38,10 @@ func writeJSON(w http.ResponseWriter, status int, data interface{}) {
 	_ = json.NewEncoder(w).Encode(data)
 }
 
-// writeError writes an error response
+// writeError writes an error response and logs the failure at the handling
+// point, so the cause the caller receives is the cause the log carries.
 func writeError(w http.ResponseWriter, status int, err string, message string) {
+	logging.LogRequestFailure(w, status, err, message)
 	writeJSON(w, status, types.ErrorResponse{
 		Error:   err,
 		Message: message,
@@ -51,6 +54,7 @@ func writeError(w http.ResponseWriter, status int, err string, message string) {
 // "repository_unknown") so clients can branch on the cause without parsing the
 // message.
 func writeProjectError(w http.ResponseWriter, code, message string) {
+	logging.LogRequestFailure(w, http.StatusBadRequest, "invalid project", message)
 	writeJSON(w, http.StatusBadRequest, types.ErrorResponse{
 		Error:   "InvalidProject",
 		Message: message,
@@ -182,7 +186,14 @@ func writeK8sError(w http.ResponseWriter, title string, err error) {
 		status = http.StatusTooManyRequests
 	}
 	msg := strings.ReplaceAll(err.Error(), "<nil>: ", "")
-	writeError(w, status, title, msg)
+	// The original error is logged with its complete cause chain; the caller
+	// receives the stripped message.
+	logging.LogRequestFailureErr(w, status, title, err)
+	writeJSON(w, status, types.ErrorResponse{
+		Error:   title,
+		Message: msg,
+		Code:    status,
+	})
 }
 
 // isCallerAbort reports whether the error is the caller abandoning the request
@@ -210,6 +221,7 @@ func writeWorkerError(w http.ResponseWriter, err error) {
 			// Surface the worker's machine-readable error code (e.g.
 			// "unsupported") instead of the numeric HTTP status so clients can
 			// branch on it without parsing the message.
+			logging.LogRequestFailureErr(w, apiErr.Status, "worker call failed", err)
 			writeJSON(w, apiErr.Status, types.ErrorResponse{
 				Error:   "WorkerError",
 				Message: err.Error(),
@@ -217,10 +229,20 @@ func writeWorkerError(w http.ResponseWriter, err error) {
 			})
 			return
 		}
-		writeError(w, apiErr.Status, "WorkerError", err.Error())
+		logging.LogRequestFailureErr(w, apiErr.Status, "worker call failed", err)
+		writeJSON(w, apiErr.Status, types.ErrorResponse{
+			Error:   "WorkerError",
+			Message: err.Error(),
+			Code:    apiErr.Status,
+		})
 		return
 	}
-	writeError(w, http.StatusBadGateway, "WorkerError", err.Error())
+	logging.LogRequestFailureErr(w, http.StatusBadGateway, "worker call failed", err)
+	writeJSON(w, http.StatusBadGateway, types.ErrorResponse{
+		Error:   "WorkerError",
+		Message: err.Error(),
+		Code:    http.StatusBadGateway,
+	})
 }
 
 // clientFromContext returns the impersonated client from context or falls back to the default.

@@ -18,6 +18,7 @@ import (
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	"github.com/cjblackout/kubeadp/internal/kubeadp"
+	"github.com/cjblackout/kubeadp/internal/logging"
 )
 
 // webhookAgentTimeout bounds the provider refresh issued by the admission
@@ -69,7 +70,7 @@ func (w *JobQuotaWebhook) Handle(ctx context.Context, req cradmission.Request) c
 	}
 	var job kubeadpv1alpha1.Job
 	if err := decodeJob(&req.Object, &job); err != nil {
-		log.Error(err, "quota webhook: cannot decode Job, allowing")
+		logging.Log(log, logging.LevelWarn, "decode the Job for the quota check", err, logging.Object("Job", req.Namespace, req.Name), logging.Action("ignored"), logging.Hint("the quota check is skipped and the job is allowed"))
 		return cradmission.Allowed("")
 	}
 	if job.Spec.AgentRef == nil {

@@ -12,6 +12,7 @@ import (
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
@@ -190,8 +191,8 @@ func TestResolveJobGitRefOrder(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default"},
 		Spec: kubeadpv1alpha1.ProjectSpec{
 			Repos: []kubeadpv1alpha1.ProjectRepo{
-				{Name: "api", BaseBranch: "develop", Git: kubeadpv1alpha1.GitContext{URL: "https://example.com/api.git"}},
-				{Name: "ui", Git: kubeadpv1alpha1.GitContext{URL: "https://example.com/ui.git"}},
+				{Name: "api", BaseBranch: "develop", Git: kubeadpv1alpha1.GitContext{Repository: "https://example.com/api.git"}},
+				{Name: "ui", Git: kubeadpv1alpha1.GitContext{Repository: "https://example.com/ui.git"}},
 			},
 		},
 	}

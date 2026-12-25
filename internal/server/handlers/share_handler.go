@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+
 	"github.com/gorilla/websocket"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -28,6 +29,8 @@ import (
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	"github.com/cjblackout/kubeadp/internal/controller"
 	servertypes "github.com/cjblackout/kubeadp/internal/server/types"
+
+	"github.com/cjblackout/kubeadp/internal/logging"
 )
 
 var shareLog = ctrl.Log.WithName("share")
@@ -301,7 +304,8 @@ func (h *ShareHandler) ServeShareTerminal(w http.ResponseWriter, r *http.Request
 		Namespace: sc.agent.Namespace,
 		Name:      controller.KubeadpSecretNameFor(sc.agent),
 	}, &secret); err != nil {
-		shareLog.Error(err, "share terminal: failed to read agent API token secret", "agent", sc.agent.Name)
+		logging.RequestFail(r, logging.LevelError, "read the agent token of the share link:"+sc.session.Namespace+"/"+sc.session.Name,
+			"read the agent API token secret", err, logging.Object("AgentSession", sc.session.Namespace, sc.session.Name), logging.Action("gave-up"))
 		http.Error(w, "Orchestrator credentials unavailable", http.StatusServiceUnavailable)
 		return
 	}
@@ -336,7 +340,8 @@ func (h *ShareHandler) ServeShareTerminal(w http.ResponseWriter, r *http.Request
 
 	ws, err := shareUpgrader.Upgrade(w, r, nil)
 	if err != nil {
-		shareLog.Error(err, "share terminal: websocket upgrade failed")
+		logging.RequestFail(r, logging.LevelError, "upgrade the shared terminal to a websocket:"+sc.session.Namespace+"/"+sc.session.Name,
+			"upgrade the shared terminal to a websocket", err, logging.Object("AgentSession", sc.session.Namespace, sc.session.Name), logging.Action("gave-up"))
 		return
 	}
 	defer func() { _ = ws.Close() }()

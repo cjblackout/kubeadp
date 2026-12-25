@@ -3,7 +3,6 @@
 package handlers
 
 import (
-	"log/slog"
 	"net/http"
 	"time"
 
@@ -11,6 +10,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/cjblackout/kubeadp/internal/a2a"
+	"github.com/cjblackout/kubeadp/internal/logging"
 	"github.com/cjblackout/kubeadp/internal/server/types"
 )
 
@@ -102,7 +102,7 @@ func (h *A2ACanMessageHandler) Get(w http.ResponseWriter, r *http.Request) {
 	bundle, index, _, err := h.store.Snapshot(r.Context(), h.cache, now)
 	if err != nil {
 		if isCallerAbort(err) {
-			slog.Debug("a2a can-message request aborted", "error", err)
+			logging.RequestLog(r, logging.LevelDebug, "a2a can-message request aborted", err)
 			return
 		}
 		writeK8sError(w, "Failed to evaluate the messaging rules", err)

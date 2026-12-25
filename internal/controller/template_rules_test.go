@@ -42,7 +42,6 @@ func TestCheckTemplate(t *testing.T) {
 		{"same engine", v1.AgentSpec{Engine: &antigravity}, v1.AgentTemplateSpec{Engine: &antigravity}, ""},
 		{"engine of the template", v1.AgentSpec{}, v1.AgentTemplateSpec{Engine: &antigravity}, ""},
 		{"other engine", v1.AgentSpec{Engine: &opencode}, v1.AgentTemplateSpec{Engine: &antigravity}, "EngineMismatch"},
-		{"other engine in the worker block", v1.AgentSpec{Worker: &v1.WorkerConfig{DefaultEngine: &opencode}}, v1.AgentTemplateSpec{Engine: &antigravity}, "EngineMismatch"},
 		{"a template without an engine is for the default one", v1.AgentSpec{Engine: &antigravity}, v1.AgentTemplateSpec{}, "EngineMismatch"},
 		{"other role", v1.AgentSpec{Role: v1.AgentRoleOrchestrator}, v1.AgentTemplateSpec{Role: v1.AgentRoleWorker}, "RoleMismatch"},
 		{"role of the template", v1.AgentSpec{}, v1.AgentTemplateSpec{Role: v1.AgentRoleOrchestrator}, ""},
