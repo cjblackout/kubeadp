@@ -393,6 +393,9 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 		}
 		r.Recorder.Eventf(&agent, nil, corev1.EventTypeNormal, "HostsMigrated", "Upgrade",
 			"Migrated removed spec.role=%s from existing Deployment to spec.hosts=%v", legacyRole, migratedHosts)
+		// The patch replaced the object in memory, and with it the merged
+		// defaults: start again so that no pod is built from half a spec.
+		return ctrl.Result{RequeueAfter: time.Second}, nil
 	}
 
 	// Resolve effective hosts (Agent wins over template; empty defaults to both

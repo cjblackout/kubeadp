@@ -135,6 +135,11 @@ spec:
                   - type
                   type: object
                 type: array
+              jobAgents:
+                description: JobAgents is the count of Agents in this Team that host
+                  jobs.
+                format: int32
+                type: integer
               members:
                 description: Members lists the Agents currently belonging to this
                   Team.
@@ -150,18 +155,20 @@ spec:
                     agent:
                       description: Agent is the name of the Agent resource.
                       type: string
-                    ready:
-                      description: Ready indicates whether the Agent is ready.
-                      type: boolean
                     hosts:
                       description: Hosts lists the workload kinds hosted by this Agent
                         (jobs, sessions, or both).
                       items:
+                        description: AgentHost names one workload kind an Agent can
+                          host.
                         enum:
                         - jobs
                         - sessions
                         type: string
                       type: array
+                    ready:
+                      description: Ready indicates whether the Agent is ready.
+                      type: boolean
                     sessions:
                       description: Sessions is the number of active sessions on this
                         Agent.
@@ -179,11 +186,6 @@ spec:
                 description: ObservedGeneration is the most recent generation observed
                   by the controller.
                 format: int64
-                type: integer
-              jobAgents:
-                description: JobAgents is the count of Agents in this Team that host
-                  jobs.
-                format: int32
                 type: integer
               sessionAgents:
                 description: SessionAgents is the count of Agents in this Team that

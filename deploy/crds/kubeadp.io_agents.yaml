@@ -658,6 +658,20 @@ spec:
                   - port
                   type: object
                 type: array
+              hosts:
+                description: |-
+                  Hosts selects which workloads the Agent hosts: jobs, sessions, or both.
+                  Without a value on the Agent and its template, the Agent hosts both.
+                items:
+                  description: AgentHost names one workload kind an Agent can host.
+                  enum:
+                  - jobs
+                  - sessions
+                  type: string
+                maxItems: 2
+                minItems: 1
+                type: array
+                x-kubernetes-list-type: set
               imagePullSecrets:
                 description: |-
                   ImagePullSecrets is a list of references to secrets for pulling container images
@@ -692,10 +706,10 @@ spec:
                 type: array
               instructions:
                 description: |-
-                  Instructions mounts the global instruction file for worker jobs read-only
+                  Instructions mounts the global instruction file for jobs read-only
                   at /etc/kubeadp-agent/instructions/global.md. Only the Global key is used;
-                  SessionsFrom is ignored for a worker Agent. Orchestrators keep using
-                  orchestrator.instructions.
+                  SessionsFrom is ignored for jobs. Sessions keep using
+                  sessions.instructions.
                 properties:
                   global:
                     description: Global selects the key mounted as global.md.
@@ -841,137 +855,11 @@ spec:
                 x-kubernetes-list-map-keys:
                 - name
                 x-kubernetes-list-type: map
-              sessions:
-                description: Orchestrator configures an orchestrator Agent; only allowed
-                  when role=orchestrator.
-                properties:
-                  a2a:
-                    description: A2A configures the agent-to-agent surface and the
-                      orchestrator listen port.
-                    properties:
-                      enabled:
-                        default: true
-                        description: Enabled exposes the A2A surface (default true).
-                        type: boolean
-                      labels:
-                        additionalProperties:
-                          type: string
-                        description: |-
-                          Labels are added to the Agent Service (peer discovery, for example
-                          a2a.example.com/agent: "true").
-                        maxProperties: 16
-                        type: object
-                      port:
-                        default: 8002
-                        description: |-
-                          Port is the listen port of the orchestrator API and A2A surface (default 8002).
-                          Exported as AGENT_ORCHESTRATE_LISTEN=0.0.0.0:<port> and exposed on the Agent Service.
-                        format: int32
-                        maximum: 65535
-                        minimum: 1
-                        type: integer
-                    type: object
-                  instructions:
-                    description: Instructions mounts the global and per-session instruction
-                      files.
-                    properties:
-                      global:
-                        description: Global selects the key mounted as global.md.
-                        properties:
-                          key:
-                            description: The key to select.
-                            type: string
-                          name:
-                            default: ""
-                            description: |-
-                              Name of the referent.
-                              This field is effectively required, but due to backwards compatibility is
-                              allowed to be empty. Instances of this type with an empty value here are
-                              almost certainly wrong.
-                              More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
-                            type: string
-                          optional:
-                            description: Specify whether the ConfigMap or its key
-                              must be defined
-                            type: boolean
-                        required:
-                        - key
-                        type: object
-                        x-kubernetes-map-type: atomic
-                      sessionsFrom:
-                        description: |-
-                          SessionsFrom references a ConfigMap whose keys session-<name>.md are
-                          projected to sessions/<name>.md (a ConfigMap key may not contain '/').
-                        properties:
-                          name:
-                            description: Name of the ConfigMap.
-                            maxLength: 253
-                            minLength: 1
-                            type: string
-                        required:
-                        - name
-                        type: object
-                    type: object
-                  preview:
-                    description: Preview exposes a port range on the Service <agent>-preview.
-                    properties:
-                      portEnd:
-                        description: PortEnd is the last port of the range (inclusive).
-                        format: int32
-                        maximum: 65535
-                        minimum: 1
-                        type: integer
-                      portStart:
-                        description: PortStart is the first port of the range.
-                        format: int32
-                        maximum: 65535
-                        minimum: 1
-                        type: integer
-                    required:
-                    - portEnd
-                    - portStart
-                    type: object
-                    x-kubernetes-validations:
-                    - message: portEnd must be >= portStart
-                      rule: self.portEnd >= self.portStart
-                    - message: at most 100 preview ports
-                      rule: self.portEnd - self.portStart < 100
-                  supervisor:
-                    description: Supervisor holds the global supervisor options.
-                    properties:
-                      claudeSessionArgs:
-                        description: |-
-                          ClaudeSessionArgs are extra arguments appended to every session invocation
-                          (CLAUDE_SESSION_ARGS).
-                        maxLength: 1024
-                        type: string
-                      defaultSandbox:
-                        description: DefaultSandbox is the sandbox setting of generated
-                          sessions.
-                        type: boolean
-                      heartbeatIntervalSecs:
-                        description: HeartbeatIntervalSecs is the heartbeat write
-                          interval.
-                        format: int32
-                        minimum: 1
-                        type: integer
-                      shutdownGraceSecs:
-                        description: ShutdownGraceSecs is the grace before SIGKILL
-                          on supervisor shutdown.
-                        format: int32
-                        minimum: 1
-                        type: integer
-                      staleHeartbeatSecs:
-                        description: StaleHeartbeatSecs is the heartbeat age after
-                          which the status probe reports stale.
-                        format: int32
-                        minimum: 1
-                        type: integer
-                    type: object
-                type: object
               orchestrator:
-                description: Orchestrator configures an orchestrator Agent; only allowed
-                  when role=orchestrator.
+                description: |-
+                  Orchestrator is the deprecated alias of Sessions. Read only when Sessions
+                  is unset so upgraded objects keep their settings. Cannot be set together
+                  with Sessions.
                 properties:
                   a2a:
                     description: A2A configures the agent-to-agent surface and the
@@ -6292,19 +6180,135 @@ spec:
                 - message: spec.quota requires either the (maxJobStarts, windowSeconds)
                     pair or a provider
                   rule: has(self.maxJobStarts) || has(self.windowSeconds) || has(self.provider)
-              hosts:
+              sessions:
                 description: |-
-                  Hosts selects which workloads the Agent hosts: jobs, sessions, or both.
-                  Without a value on the Agent and its template, the Agent hosts both.
-                items:
-                  enum:
-                  - jobs
-                  - sessions
-                  type: string
-                maxItems: 2
-                minItems: 1
-                type: array
-                x-kubernetes-list-type: set
+                  Sessions configures session hosting (A2A, web terminal, preview ports,
+                  instructions, supervisor options); allowed when sessions are hosted.
+                properties:
+                  a2a:
+                    description: A2A configures the agent-to-agent surface and the
+                      orchestrator listen port.
+                    properties:
+                      enabled:
+                        default: true
+                        description: Enabled exposes the A2A surface (default true).
+                        type: boolean
+                      labels:
+                        additionalProperties:
+                          type: string
+                        description: |-
+                          Labels are added to the Agent Service (peer discovery, for example
+                          a2a.example.com/agent: "true").
+                        maxProperties: 16
+                        type: object
+                      port:
+                        default: 8002
+                        description: |-
+                          Port is the listen port of the orchestrator API and A2A surface (default 8002).
+                          Exported as AGENT_ORCHESTRATE_LISTEN=0.0.0.0:<port> and exposed on the Agent Service.
+                        format: int32
+                        maximum: 65535
+                        minimum: 1
+                        type: integer
+                    type: object
+                  instructions:
+                    description: Instructions mounts the global and per-session instruction
+                      files.
+                    properties:
+                      global:
+                        description: Global selects the key mounted as global.md.
+                        properties:
+                          key:
+                            description: The key to select.
+                            type: string
+                          name:
+                            default: ""
+                            description: |-
+                              Name of the referent.
+                              This field is effectively required, but due to backwards compatibility is
+                              allowed to be empty. Instances of this type with an empty value here are
+                              almost certainly wrong.
+                              More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                            type: string
+                          optional:
+                            description: Specify whether the ConfigMap or its key
+                              must be defined
+                            type: boolean
+                        required:
+                        - key
+                        type: object
+                        x-kubernetes-map-type: atomic
+                      sessionsFrom:
+                        description: |-
+                          SessionsFrom references a ConfigMap whose keys session-<name>.md are
+                          projected to sessions/<name>.md (a ConfigMap key may not contain '/').
+                        properties:
+                          name:
+                            description: Name of the ConfigMap.
+                            maxLength: 253
+                            minLength: 1
+                            type: string
+                        required:
+                        - name
+                        type: object
+                    type: object
+                  preview:
+                    description: Preview exposes a port range on the Service <agent>-preview.
+                    properties:
+                      portEnd:
+                        description: PortEnd is the last port of the range (inclusive).
+                        format: int32
+                        maximum: 65535
+                        minimum: 1
+                        type: integer
+                      portStart:
+                        description: PortStart is the first port of the range.
+                        format: int32
+                        maximum: 65535
+                        minimum: 1
+                        type: integer
+                    required:
+                    - portEnd
+                    - portStart
+                    type: object
+                    x-kubernetes-validations:
+                    - message: portEnd must be >= portStart
+                      rule: self.portEnd >= self.portStart
+                    - message: at most 100 preview ports
+                      rule: self.portEnd - self.portStart < 100
+                  supervisor:
+                    description: Supervisor holds the global supervisor options.
+                    properties:
+                      claudeSessionArgs:
+                        description: |-
+                          ClaudeSessionArgs are extra arguments appended to every session invocation
+                          (CLAUDE_SESSION_ARGS).
+                        maxLength: 1024
+                        type: string
+                      defaultSandbox:
+                        description: DefaultSandbox is the sandbox setting of generated
+                          sessions.
+                        type: boolean
+                      heartbeatIntervalSecs:
+                        description: HeartbeatIntervalSecs is the heartbeat write
+                          interval.
+                        format: int32
+                        minimum: 1
+                        type: integer
+                      shutdownGraceSecs:
+                        description: ShutdownGraceSecs is the grace before SIGKILL
+                          on supervisor shutdown.
+                        format: int32
+                        minimum: 1
+                        type: integer
+                      staleHeartbeatSecs:
+                        description: StaleHeartbeatSecs is the heartbeat age after
+                          which the status probe reports stale.
+                        format: int32
+                        minimum: 1
+                        type: integer
+                    type: object
+                type: object
               skills:
                 description: |-
                   Skills defines external skill sources for the Agent.
@@ -7001,6 +7005,17 @@ spec:
                       be sent.
                     type: integer
                 type: object
+              hosts:
+                description: Hosts reports the effective workload kinds hosted by
+                  this Agent.
+                items:
+                  description: AgentHost names one workload kind an Agent can host.
+                  enum:
+                  - jobs
+                  - sessions
+                  type: string
+                type: array
+                x-kubernetes-list-type: set
               idleSince:
                 description: |-
                   IdleSince records when the Agent became idle (no running or queued Jobs).
@@ -7302,15 +7317,6 @@ spec:
                 description: Ready indicates whether the Agent's Deployment is ready
                   to accept jobs.
                 type: boolean
-              hosts:
-                description: Hosts reports the effective workload kinds hosted by this Agent.
-                items:
-                  enum:
-                  - jobs
-                  - sessions
-                  type: string
-                type: array
-                x-kubernetes-list-type: set
               serviceName:
                 description: |-
                   ServiceName is the name of the Kubernetes Service exposing the Agent.
@@ -7336,6 +7342,18 @@ spec:
                     items:
                       description: TeamMember describes one member of a peer group.
                       properties:
+                        hosts:
+                          description: Hosts lists the workload kinds hosted by this
+                            member (jobs, sessions, or both).
+                          items:
+                            description: AgentHost names one workload kind an Agent
+                              can host.
+                            enum:
+                            - jobs
+                            - sessions
+                            type: string
+                          type: array
+                          x-kubernetes-list-type: set
                         name:
                           description: Name is the Agent name.
                           type: string
@@ -7343,15 +7361,6 @@ spec:
                           description: Ready indicates whether the member's server
                             Deployment is ready.
                           type: boolean
-                        hosts:
-                          description: Hosts lists the workload kinds hosted by this member (jobs, sessions, or both).
-                          items:
-                            enum:
-                            - jobs
-                            - sessions
-                            type: string
-                          type: array
-                          x-kubernetes-list-type: set
                       required:
                       - name
                       type: object
@@ -7670,8 +7679,8 @@ spec:
         - message: spec.sessions and deprecated spec.orchestrator cannot both be set
           rule: '!(has(self.spec.sessions) && has(self.spec.orchestrator))'
         - message: spec.sessions requires sessions in spec.hosts
-          rule: '(!has(self.spec.sessions) && !has(self.spec.orchestrator)) || !has(self.spec.hosts)
-            || size(self.spec.hosts) == 0 || ''sessions'' in self.spec.hosts'
+          rule: (!has(self.spec.sessions) && !has(self.spec.orchestrator)) || !has(self.spec.hosts)
+            || size(self.spec.hosts) == 0 || 'sessions' in self.spec.hosts
         - message: spec.config and spec.configRef are mutually exclusive
           rule: '!has(self.spec.config) || !has(self.spec.configRef)'
     served: true
