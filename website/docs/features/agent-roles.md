@@ -7,7 +7,7 @@ An Agent's server pod hosts `jobs`, `sessions`, or both, chosen by `spec.hosts` 
 | `jobs` | The work of [Jobs](job-actions.md): worktrees, conversations, the job API |
 | `sessions` | **Interactive sessions** (`AgentSession`): long-lived engine sessions with a terminal, agent-to-agent (A2A) messaging, preview ports |
 
-Without a value an Agent hosts both. Every Agent runs the same daemon, `kubeadp-agent run`; the controller tells it what to host. Jobs and sessions of one Agent share its API, its engines and its volumes, but no conversation, access token or terminal. When the pod restarts, sessions come back and interrupted jobs continue.
+Without a value an Agent hosts both. Every Agent pod runs the same daemon (`kubeadp-agent run`); whether it hosts sessions, jobs, or both comes from `spec.hosts` and the environment. Jobs and sessions of one Agent share its API, its engines and its volumes, but no conversation, access token or terminal. When the pod restarts, sessions come back and interrupted jobs continue.
 
 ## Agent with sessions
 
@@ -17,16 +17,13 @@ kind: Agent
 metadata: {name: orchestrator, namespace: agents}
 spec:
   hosts: [sessions]
-  engine: claude-code                # default session engine
+  teamRef: {name: platform}
+  projects: [{name: web-app}]
+  engine: claude-code
   workspaceDir: /workspace
   persistence:
     sessions: {size: 50Gi}
     workspace: {size: 50Gi}
-  contexts:                       # synced by the repo-sync sidecar (read-only)
-    - name: homepage
-      type: Git
-      git: {repository: https://github.com/org/repo.git, ref: main, sync: {enabled: true}}
-      mountPath: repos/homepage
   sessions:
     a2a:
       enabled: true
@@ -35,11 +32,19 @@ spec:
     preview: {portStart: 18080, portEnd: 18099} # extra Service <agent>-preview
     instructions:
       global: {name: orchestrator-instructions, key: global.md}
-      sessionsFrom: {name: orchestrator-instructions}   # keys session-<name>.md
     supervisor:
       defaultSandbox: true
       heartbeatIntervalSecs: 30
-      # legacySessionPrefix: old-prefix   # keep pre-scheme session ids/prefixes for old workspaces
+---
+apiVersion: kubeadp.io/v1alpha1
+kind: Project
+metadata: {name: web-app, namespace: agents}
+spec:
+  displayName: Web App
+  repos:
+    - name: homepage
+      git: {repository: https://github.com/org/repo.git, ref: main}
+      baseBranch: main
 ```
 
 The controller manages the pieces of an Agent that hosts sessions and keeps them in step with the spec:
@@ -61,6 +66,7 @@ kind: AgentSession
 metadata: {name: homepage, namespace: agents}
 spec:
   agentRef: {name: orchestrator}      # immutable
+  project: web-app                    # immutable, attached to the Agent
   repo: {url: https://github.com/org/repo.git, ref: main}   # a real clone used as the session's workdir
   sandbox: true
   grants:                             # what a sandboxed session may still use
@@ -90,10 +96,6 @@ A **stop** persists: stopping a session (dashboard or `kubeadp-cli session stop`
 API) records the desired state, and the supervisor does not respawn the session after a
 crash or an orchestrator restart until it is started again.
 
-### Legacy session prefix
-
-A workspace that stored its transcripts and state under a pre-scheme prefix can keep its old session id and remote prefix after an upgrade: set `sessions.supervisor.legacySessionPrefix` on the Agent to the prefix the workspace used. New workspaces always use the current derivation, so only set this on Agents whose sessions were created before the current scheme. The field is unset by default and has no effect on new sessions.
-
 ### Remote control
 
 Claude Code and Antigravity sessions support the engine's own remote control: one setting per session, `spec.remoteControl` on the `AgentSession`, on by default. OpenCode sessions have no remote control.
@@ -120,7 +122,7 @@ spec:
 
 Every Agent has its own API token Secret `<name>-kubeadp` (key `api-token`), created once and read only by the controller, the server and that Agent; rotate it by deleting the Secret. There is no shared team Secret. A2A between members of a team authenticates through the kubeadp server as the central authority using those per-Agent tokens.
 
-A session of the orchestrator starts jobs by creating a `Job` object through the kubeadp server with its own service account; the server checks the right to start jobs and records the starter on the Job. The API token of the Agent is never exposed to a session or a job, so the session has nothing to grant: the meaning that `grants.team: true` used to carry is gone, and starting a job no longer needs a worker token.
+A session of the orchestrator starts jobs by creating a `Job` object through the kubeadp server with its own service account; the server checks the right to start jobs and records the starter on the Job. The API token of the Agent is never exposed to a session or a job.
 
 ### Team status
 

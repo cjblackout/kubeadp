@@ -32,28 +32,47 @@ spec:
   profile: "Team development agent"
   kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:latest
   workspaceDir: /workspace
-  port: 4096                      # OpenCode server port (default: 4096)
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
   persistence:
     sessions:
       size: "2Gi"                 # Persist conversation history
-  contexts:
-    - name: codebase
-      type: Git
-      git:
-        repository: https://github.com/your-org/your-repo.git
-        ref: main
-      mountPath: code
   credentials:
     - name: api-key
       secretRef:
         name: ai-credentials
         key: api-key
       env: OPENCODE_API_KEY
+---
+apiVersion: kubeadp.io/v1alpha1
+kind: Project
+metadata:
+  name: web-app
+spec:
+  displayName: Web App
+  description: The web application codebase
+  repos:
+    - name: web-app
+      description: Application source
+      git:
+        repository: https://github.com/your-org/your-repo.git
+        ref: main
+      baseBranch: main
 ```
 
+The project's repository is synced into the Agent workspace; every run that
+names the project sees it.
+
 The controller automatically creates:
-- A **Deployment** running `kubeadp-agent run` (a persistent server that starts the engine harness, `opencode serve` for the opencode engine, and runs the Agent's jobs)
-- A **Service** for in-cluster access to the worker API (e.g., `http://team-agent.kubeadp-system.svc.cluster.local:4096`)
+- A **Deployment** running `kubeadp-agent run`. Every Agent pod runs this
+  daemon; whether it hosts sessions, jobs, or both comes from `spec.hosts` and
+  the environment, not from a different subcommand.
+- A **Service** for in-cluster access to the Agent API. An Agent that hosts
+  sessions listens on `spec.sessions.a2a.port` (default `8002`); one that hosts
+  only jobs listens on `spec.port` (default `4096`). The example above hosts
+  sessions, so the Service is `http://team-agent.kubeadp-system.svc.cluster.local:8002`.
 
 ## Interacting with Live Agents
 
@@ -65,7 +84,7 @@ kubeadp-cli agent attach team-agent -n kubeadp-system
 
 **Web Terminal**: Access the agent's OpenCode TUI directly from the kubeadp dashboard at `http://localhost:2746`.
 
-**Programmatic Jobs**: Submit Jobs referencing the Agent — the operator starts a job on the persistent worker, and the Job stays bound to it (`status.jobId`):
+**Programmatic Jobs**: Submit Jobs referencing the Agent — the operator starts a job on the persistent agent, and the Job stays bound to it (`status.jobId`):
 
 ```bash
 kubectl apply -f job.yaml
@@ -75,7 +94,7 @@ kubectl apply -f job.yaml
 
 | Aspect | Behavior |
 |--------|----------|
-| Where it runs | On the worker of the referenced Agent (persistent Deployment) |
+| Where it runs | On the referenced Agent (persistent Deployment) |
 | Cold start | No (the server is already running) |
 | Context sharing | Shared across Jobs via the server |
 | Interaction | Web Terminal, CLI attach, API |
@@ -96,7 +115,7 @@ The Agent status includes deployment details:
 status:
   deploymentName: team-agent-server
   serviceName: team-agent
-  url: http://team-agent.kubeadp-system.svc.cluster.local:4096
+  url: http://team-agent.kubeadp-system.svc.cluster.local:8002
   ready: true
   conditions:
     - type: ServerReady
@@ -129,16 +148,16 @@ state. The condition mirrors that state:
 ### Mount visibility condition (`MountsVisible`)
 
 Jobs run inside a sandbox with their own `HOME` and a private `/tmp`, so a file
-mounted into the worker pod is only visible to jobs if the mount is *also* made
-visible through `worker.sandbox.roPaths` / `worker.sandbox.envAllow` — see
-[Job Sandbox Visibility (roPaths and envAllow)](agent-configuration.md). The
+mounted into the worker pod is only visible to jobs when the run's grants make
+it visible — see
+[Job Sandbox Visibility (granting access)](agent-configuration.md). The
 controller inspects the Agent's (and its template's) `podSpec.extraVolumeMounts`,
 `extraEnv`, and credentials, and reports:
 
 | Condition state | `status` / `reason` | Explanation |
 |---|---|---|
 | Everything visible | `True` / `Visible` | All mounted files and environment variables are reachable from jobs. |
-| Something hidden | `False` / `Invisible` | Some mounted file or environment variable is invisible to jobs (e.g. mounted under `/tmp`, which jobs replace with a private tmpfs, without a matching `roPaths` entry). The message names each offending mount / env var and the fix. Emits a `Warning` event `MountsInvisible`. |
+| Something hidden | `False` / `Invisible` | Some mounted file or environment variable is invisible to jobs (e.g. mounted under `/tmp`, which jobs replace with a private tmpfs, without a matching grant entry). The message names each offending mount / env var and the fix. Emits a `Warning` event `MountsInvisible`. |
 
 The dashboard Agent page renders these conditions in plain words.
 

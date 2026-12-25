@@ -52,8 +52,8 @@ The server proxies the terminal at
 | Write attach | `update` on `agentsessions/terminal` |
 
 Every attach is audited with the `X-Kubeadp-Caller` header, which the proxy sets to your
-identity. The Agent page shell remains for [worker Agents](agent-roles.md) only; the session
-terminal lives inside the session's section on the owning Agent's page.
+identity. The terminal lives inside the session's section on the owning Agent's page (the
+**Sessions** tab of an Agent that hosts `sessions`), not as a standalone shell.
 
 ## CLI
 

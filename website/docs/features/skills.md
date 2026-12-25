@@ -32,25 +32,29 @@ kubeadp-agent/
         └── tiny-refactor/SKILL.md
 ```
 
-Mount the repo to your workspace root via a Git context, and all skills are loaded automatically:
+A Project's repositories are checked out into the Agent workspace, so skills
+shipped in the standard `.opencode/skills/` directory are discovered
+automatically when OpenCode starts — no extra CRD configuration needed:
 
 ```yaml
 apiVersion: kubeadp.io/v1alpha1
-kind: Agent
+kind: Project
 metadata:
-  name: my-agent
+  name: web-app
 spec:
-  workspaceDir: /workspace
-  contexts:
-  - name: my-project
-    type: Git
-    git:
-      repository: https://github.com/example/kubeadp-agent.git
-      ref: main
-    mountPath: .    # mounts to /workspace
+  displayName: Web App
+  description: The web application repository
+  repos:
+    - name: web-app
+      git:
+        repository: https://github.com/example/web-app.git
+        ref: main
+      baseBranch: main
 ```
 
-Since the repo is mounted at the workspace root (`/workspace`), the `.opencode/skills/` directory ends up at `/workspace/.opencode/skills/` — exactly where OpenCode expects it. All standard OpenCode configurations (`.opencode/`, `.agents/`, `AGENTS.md`, etc.) work the same way.
+The project's repository is synced into the workspace, so its `.opencode/skills/`
+directory ends up where skill discovery expects it. All standard OpenCode
+configurations (`.opencode/`, `.agents/`, `AGENTS.md`, etc.) work the same way.
 
 ### External skills (CRD `skills[]` field)
 

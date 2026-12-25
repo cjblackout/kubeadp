@@ -18,6 +18,7 @@ spec:
     spec:
       agentRef:
         name: security-agent
+      project: web-app
       description: |
         Scan all Go dependencies for CVEs.
         If critical/high found, create a PR with the fix.

@@ -1,6 +1,6 @@
 # Projects
 
-A **Project** (`kubeadp.io/v1alpha1`, namespaced) bundles configuration that several Agents in one namespace share: metadata, Git repositories, contexts, skills, plugins, credentials and ExternalSecrets. Every Agent names at least one project (`spec.projects`, required); there is no default project, so the Projects must exist before the Agent is created.
+A **Project** (`kubeadp.io/v1alpha1`, namespaced) holds what the runs of a project work with — contexts, skills, grants, instructions, credentials, ExternalSecrets and hindsight — while its Git repositories and plugins go into the shared Agent pod. Every Agent names at least one project (`spec.projects`, required); there is no default project, so the Projects must exist before the Agent is created.
 
 ## Spec
 
@@ -18,16 +18,21 @@ spec:
       git:
         repository: https://git.example.com/org/platform-docs.git
         ref: main
-  contexts: []        # Text/ConfigMap/Git/URL/Runtime contexts, like on an Agent
+  contexts: []        # Text/ConfigMap/Git/URL/Runtime contexts for every run of the project
   skills: []          # SKILL.md sources from Git repositories
   plugins: []         # OpenCode plugins
-  credentials:        # environment variables passed to job sandboxes like Agent credentials
+  credentials:        # environment variables passed to job sandboxes
     - name: gh-token
       secretRef: {name: platform-secrets, key: token}
       env: GH_TOKEN
   externalSecrets:    # requires External Secrets Operator in the cluster
     - name: gh-token
-      remoteRef: {key: platform/gh-token}
+      storeRef:
+        name: vault           # a SecretStore or ClusterSecretStore
+        kind: ClusterSecretStore
+      data:
+        - secretKey: token
+          key: platform/gh-token
   hindsight:
     bank: platform    # Hindsight memory bank for this Project's jobs and sessions (defaults to Project name)
 ```
@@ -38,7 +43,7 @@ spec:
 
 ## Injection into Agents
 
-The Project's own status is maintained by its controller (the `Valid` condition reports `Valid` or `InvalidConfiguration`); the **Agent controller** injects the configuration. Project contexts, skills, plugins and credentials are **prepended** to the Agent's own, so an Agent can override project entries. `Project.status.agents` lists the attached Agents.
+The Project's own status is maintained by its controller (the `Valid` condition reports `Valid` or `InvalidConfiguration`). The Project's repositories and plugins go into the shared Agent pod; the rest of the Project configuration (contexts, skills, grants, instructions, credentials, ExternalSecrets, hindsight) is handed to the single run that names the project. `Project.status.agents` lists the attached Agents.
 
 ## The projects directory
 

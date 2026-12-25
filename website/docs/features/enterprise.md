@@ -17,6 +17,10 @@ spec:
   profile: "Agent with custom CA for internal services"
   kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:latest
   workspaceDir: /workspace
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
   caBundle:
     configMapRef:
       name: custom-ca-bundle       # ConfigMap containing the CA certificate
@@ -34,6 +38,10 @@ spec:
   profile: "Agent with custom CA from Secret"
   kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:latest
   workspaceDir: /workspace
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
   caBundle:
     secretRef:
       name: custom-ca-secret       # Secret containing the CA certificate
@@ -99,6 +107,10 @@ spec:
   profile: "Agent with corporate proxy configuration"
   kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:latest
   workspaceDir: /workspace
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
   proxy:
     httpProxy: "http://proxy.corp.example.com:8080"
     httpsProxy: "http://proxy.corp.example.com:8080"
@@ -141,6 +153,10 @@ spec:
   profile: "Agent using images from private registries"
   kubeadpImage: registry.corp.example.com/kubeadp/kubeadp-agent:latest
   workspaceDir: /workspace
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
   imagePullSecrets:
     - name: harbor-registry-secret
     - name: gcr-secret
@@ -161,4 +177,4 @@ kubectl create secret docker-registry harbor-registry-secret \
   -n kubeadp-system
 ```
 
-The `imagePullSecrets` are added to the Pod spec of all generated Pods, enabling Kubernetes to authenticate when pulling `kubeadpImage` or `kubeadpImage` from private registries.
+The `imagePullSecrets` are added to the Pod spec of all generated Pods, enabling Kubernetes to authenticate when pulling the `kubeadpImage` from a private registry.

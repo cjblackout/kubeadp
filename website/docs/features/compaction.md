@@ -14,6 +14,10 @@ kind: Agent
 metadata:
   name: compacting-agent
 spec:
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
   compaction:
     auto: true
     thresholdTokens: 100000
@@ -67,6 +71,7 @@ metadata:
 spec:
   agentRef:
     name: compacting-agent
+  project: web-app
   compaction:
     beforeRetry: false
 ```

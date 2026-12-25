@@ -28,8 +28,8 @@ metadata:
 spec:
   hosts: [sessions]
   teamRef: {name: platform}
-  teamRef:
-    name: platform
+  projects:
+    - name: web-app
 ---
 apiVersion: kubeadp.io/v1alpha1
 kind: Agent
@@ -38,8 +38,8 @@ metadata:
 spec:
   hosts: [jobs]
   teamRef: {name: platform}
-  teamRef:
-    name: platform
+  projects:
+    - name: web-app
 ```
 
 ## Team spec
@@ -95,9 +95,7 @@ The REST API can rewrite an Agent's `spec.teamRef` to another Team:
 POST /api/v1/namespaces/{ns}/teams/{team}/members/{agent}/move   # body: {"targetTeam": "..."}
 ```
 
-The move updates only the Team membership record; it does not change the Agent's
-`spec.teamRef`. Agents that should share credentials must keep the same `teamRef`
-(see [peer groups](agent-roles.md#orchestrator-and-workers-peergroup)).
+The move rewrites the Agent's `spec.teamRef` to the target Team, so the Agent's membership moves with it. Agents of a team do not share credentials: every Agent keeps its own API token Secret, so moving an Agent never changes its credentials.
 
 ## The Teams page
 
@@ -127,7 +125,3 @@ From the CLI:
 kubeadp-cli team ls [-n ns]                 # list teams
 kubeadp-cli team describe <group> [-n ns]   # members, sessions, jobs and health of one team
 ```
-
-## Upgrading from `spec.peerGroup`
-
-> **Breaking change:** `Agent.spec.peerGroup` has been removed and `Agent.spec.teamRef` is now mandatory. Before upgrading, create the corresponding `Team` resource in the namespace and set `spec.teamRef.name` on each `Agent`.

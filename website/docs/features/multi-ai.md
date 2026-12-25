@@ -12,6 +12,10 @@ spec:
   profile: "Standard OpenCode agent with kubeadp-agent environment"
   kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:latest
   workspaceDir: /workspace
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
 ---
 # Job sent to a running Agent
 apiVersion: kubeadp.io/v1alpha1
@@ -21,6 +25,7 @@ metadata:
 spec:
   agentRef:
     name: opencode-kubeadp-agent
+  project: web-app
   description: "Update dependencies and create a PR"
 ```
 
@@ -34,6 +39,7 @@ metadata:
 spec:
   agentRef:
     name: opencode-kubeadp-agent
+  project: web-app
   description: "Run linting and formatting checks"
 ```
 

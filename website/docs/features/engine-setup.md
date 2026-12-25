@@ -56,7 +56,7 @@ spec:
   teamRef:
     name: platform
   projects:
-    - name: default
+    - name: web-app
   engine: antigravity
   engineTerms:
     accepted: true
@@ -78,7 +78,7 @@ spec:
   teamRef:
     name: platform
   projects:
-    - name: default
+    - name: web-app
   engine: claude-code
 ```
 
@@ -95,7 +95,7 @@ spec:
   teamRef:
     name: platform
   projects:
-    - name: default
+    - name: web-app
   engine: opencode
 ```
 

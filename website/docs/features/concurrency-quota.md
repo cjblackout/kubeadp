@@ -10,6 +10,8 @@ kind: Agent
 metadata:
   name: rate-limited-agent
 spec:
+  teamRef: {name: platform}
+  projects: [{name: web-app}]
   profile: "Rate-limited agent for API-quota-constrained backends"
   kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:latest
   workspaceDir: /workspace
@@ -31,6 +33,8 @@ kind: Agent
 metadata:
   name: rate-limited-agent
 spec:
+  teamRef: {name: platform}
+  projects: [{name: web-app}]
   profile: "Rate-limited agent with sliding window quota"
   kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:latest
   workspaceDir: /workspace
@@ -75,6 +79,8 @@ kind: Agent
 metadata:
   name: rate-limited-agent
 spec:
+  teamRef: {name: platform}
+  projects: [{name: web-app}]
   quota:
     maxJobStarts: 10
     windowSeconds: 3600
@@ -252,11 +258,8 @@ were used to 95%, `can-use%` would be `min(5, 80) - 10 = -5` and the start would
 - **The dashboard never refreshes by itself**: the quota panel renders the last recorded
   snapshot with its age (`staleAfter` decides when data counts as stale).
 
-> **Upgrade note**: `spec.quota.provider.onStale` was removed. Existing objects
-> keep working — the API server drops the field — but a stale or unreadable
-> provider quota now always blocks a start in `Warn` (held, auto-starting when
-> a fresh reading allows it) and `Strict` (refused). The `onStale: Allow`
-> behaviour no longer exists, and the worker config key `on_stale` is ignored
-> with one log line.
+> A stale or unreadable provider quota never starts a Job: `Warn` holds the Job
+> and starts it by itself when a refresh brings the current period and the quota
+> allows it, and `Strict` refuses the start.
 - Defence in depth: beyond the operator decision, the worker API independently refuses
   starts with HTTP 429 `provider_quota_denied` when provider quota is exhausted.

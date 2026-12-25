@@ -54,6 +54,7 @@ metadata:
 spec:
   agentRef:
     name: kubeadp-agent
+  project: web-app
   actionRequests:
     - id: act-1
       type: message

@@ -20,10 +20,6 @@ spec:
       secretRef:
         name: model-creds
         key: api-key
-  contexts:
-    - name: coding-standards
-      type: Text
-      text: "Follow the coding standards of the team."
   plugins:
     - name: cc-safety-net
   config:
@@ -53,9 +49,11 @@ metadata:
 spec:
   templateRef:
     name: opencode-worker
-    omit: ["coding-standards"]   # entries of the template this Agent does not take
+    omit: ["model-key"]   # entries of the template this Agent does not take
   teamRef:
     name: platform
+  projects:
+    - name: web-app
   persistence:
     workspace:
       size: 20Gi
@@ -81,9 +79,9 @@ The order is: Agent, template, platform defaults (`KubeadpConfig.spec.agentDefau
 | Kind of value | Rule |
 |---------------|------|
 | Single values (`workspaceDir`, `kubeadpImage`, `proxy`, `caBundle`, ...) | the first one that is set |
-| Lists with named entries (`credentials`, `contexts`, `skills`, `plugins`, `extraPorts`, `imagePullSecrets`) | combined; on the same name the Agent's entry is used |
+| Lists with named entries (`credentials`, `plugins`, `extraPorts`, `imagePullSecrets`) | combined; on the same name the Agent's entry is used |
 | `config`, `configRef` | the Agent's own engine configuration replaces the one of the template completely |
-| `podSpec`, `persistence`, `quota`, `worker`, `orchestrator` | field by field |
+| `podSpec`, `persistence`, `quota`, `worker`, `sessions` | field by field |
 
 Two entries are also the same when they need the same place in the pod: credentials for one environment variable or path, contexts with one mount path, ports with one number. Plugins are compared without their version, so an Agent can use another version of a plugin of its template.
 
@@ -121,7 +119,7 @@ A change of the defaults or of a template reaches every Agent that uses it; Agen
 
 ## Fields Only an Agent Has
 
-`templateRef`, `teamRef` (membership), `projects`, `profile`, `port`, `suspend`, `standby`, `share`, `access`.
+`templateRef`, its own `teamRef` (membership) and `projects`, `profile`, `port`, `suspend`, `standby`.
 
 ## Finding the Agents of a Template
 

@@ -27,6 +27,10 @@ spec:
   profile: "Security-hardened agent with strict container settings"
   kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:latest
   workspaceDir: /workspace
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
   podSpec:
     securityContext:
       runAsNonRoot: true
@@ -54,6 +58,10 @@ spec:
   profile: "Agent running as specific user and group"
   kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:latest
   workspaceDir: /workspace
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
   podSpec:
     podSecurityContext:
       runAsUser: 1000
@@ -79,6 +87,10 @@ spec:
   profile: "Advanced agent with gVisor isolation and GPU scheduling"
   kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:latest
   workspaceDir: /workspace
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
   podSpec:
     # Labels for NetworkPolicy, monitoring, etc.
     labels:
@@ -109,6 +121,10 @@ spec:
   profile: "Development agent with extra port exposure"
   kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:latest
   workspaceDir: /workspace
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
   port: 4096
   extraPorts:
     - name: webapp
@@ -151,6 +167,10 @@ metadata:
   name: corp-agent
 spec:
   workspaceDir: /workspace
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
   podSpec:
     extraEnv:
       # Plain value
@@ -170,15 +190,12 @@ spec:
             key: environment
 ```
 
-### Variables for the job process: `extraEnv` and `envAllow`
+### Variables for the job process: `extraEnv`
 
 An environment variable set with `podSpec.extraEnv` is in the **worker's** environment. A
-job runs in a sandbox that starts from a filtered environment, so the variable only
-reaches the job process when its name is on the sandbox allow-list as well.
-
-Since this release the names of the variables you set with `podSpec.extraEnv` are added to
-the sandbox allow-list **automatically** — you no longer need to repeat them in
-`worker.sandbox.envAllow`:
+job runs in a sandbox (its own home and a private `/tmp`) that starts from a filtered
+environment. The names of the variables you set with `podSpec.extraEnv` are added to the
+sandbox allow-list automatically:
 
 ```yaml
 spec:
@@ -186,21 +203,6 @@ spec:
     extraEnv:
       - name: A2A_PEERS
         value: orchestrator.team.svc
-```
-
-Use `worker.sandbox.envAllow` only for names that are **not** set as pod environment
-variables on the Agent, for example variables injected by some other mechanism (a secret
-store, an admission webhook or an `envFrom` shorthand for many sibling agents):
-
-```yaml
-spec:
-  podSpec:
-    extraEnv:
-      - name: A2A_PEERS
-        value: orchestrator.team.svc
-  worker:
-    sandbox:
-      envAllow: [SOMETHING_ELSE]   # names or trailing-star patterns such as MY_*
 ```
 
 `OPENCODE_*`, the names of `credentials` with an `env` and the proxy variables of
@@ -233,9 +235,9 @@ directory in `/etc/passwd`. This caused `repo-sync` containers to crash with
 `"failed to setup authentication: exit status 255"` when trying to write `~/.gitconfig`.
 
 kubeadp automatically sets `HOME=/tmp` on the `repo-sync` containers (the same fix already
-applied to the agent container since v0.1.0).
+applied to the agent container).
 
-If you are running an older version or a custom system image, you can apply the fix via
+If a custom system image does not inherit the fix, you can apply it via
 `podSpec.systemContainers`:
 
 ```yaml
@@ -277,7 +279,7 @@ pod to that UID with `podSpec.podSecurityContext` so the entry always matches:
 
 ```yaml
 spec:
-  kubeadpImage: registry.example.com/my-executor:latest
+  kubeadpImage: registry.example.com/my-agent:latest
   podSpec:
     podSecurityContext:
       runAsUser: 1000
@@ -296,6 +298,10 @@ metadata:
   name: corp-git-agent
 spec:
   workspaceDir: /workspace
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
   podSpec:
     extraVolumes:
       - name: corp-ca
@@ -315,7 +321,7 @@ spec:
           - name: corp-ca
             mountPath: /etc/ssl/corp
             readOnly: true
-    # Also mount on the executor if needed
+    # Also mount on the agent container if needed
     extraVolumeMounts:
       - name: corp-ca
         mountPath: /etc/ssl/corp
@@ -324,7 +330,7 @@ spec:
 
 #### Private npm Registry for Plugin Init
 
-Inject npm authentication only into the `plugin-init` container without exposing it to the executor:
+Inject npm authentication only into the `plugin-init` container without exposing it to the agent container:
 
 ```yaml
 apiVersion: kubeadp.io/v1alpha1
@@ -333,6 +339,10 @@ metadata:
   name: plugin-agent
 spec:
   workspaceDir: /workspace
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
   plugins:
     - name: "@corp/opencode-plugin@1.0.0"
   podSpec:
@@ -379,6 +389,10 @@ metadata:
 spec:
   templateRef:
     name: ocp-base
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
   # No podSpec here — template's podSpec is inherited in full
 
 ---
@@ -390,6 +404,10 @@ metadata:
 spec:
   templateRef:
     name: ocp-base
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
   podSpec:
     resources:
       limits:

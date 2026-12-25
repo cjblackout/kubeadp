@@ -18,6 +18,10 @@ metadata:
   name: my-agent
 spec:
   workspaceDir: /workspace
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
   plugins:
     - name: "cc-safety-net"
     - name: "@nicholasgriffintn/opencode-plugin-otel"
@@ -67,6 +71,10 @@ metadata:
   name: slack-agent
 spec:
   workspaceDir: /workspace
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
   plugins:
     - name: "@kubeadp/opencode-slack-plugin"
   credentials:

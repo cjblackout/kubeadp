@@ -324,7 +324,7 @@ No action is needed during the upgrade. To let an upgraded Agent host both workl
 - **New Helm values**: `controller.access.grantAny` (default `false`) and `controller.access.grantableRoles` (default `[]`) control what the operator may grant. `grantAny: true` makes the operator as powerful as a cluster administrator, so leave it `false` unless you need it. On a cluster with its own service account issuer (EKS, GKE and others) set `controller.access.apiAudiences` to the issuer, so runs with access can get their token.
 - **New endpoint**: `GET /api/v1/namespaces/{namespace}/access/roles` lists the roles you may grant to a run. The web user clusterrole is updated to allow it.
 
-See [Run Access (spec.access)](security.md#run-access-specaccess) for the full reference.
+See [Run Access (spec.access)](../security.md#run-access-specaccess) for the full reference.
 
 ## Breaking Change: Duplicate and Unused Fields Removed, `baseBranch` and `share` Moved
 

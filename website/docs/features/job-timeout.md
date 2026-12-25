@@ -12,6 +12,7 @@ metadata:
 spec:
   agentRef:
     name: my-agent
+  project: web-app
   description: "Fix the null pointer exception in auth module"
   timeout: 30m
 ```
@@ -57,6 +58,7 @@ spec:
     spec:
       agentRef:
         name: code-reviewer
+      project: web-app
       description: "Review yesterday's PRs"
       timeout: 1h
 ```
