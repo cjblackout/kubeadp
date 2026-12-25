@@ -1,5 +1,5 @@
 //! HTTP API for kubeadp-agent: every command of the `kubeadp-cli`, served over
-//! HTTP for `kubeadp-cli --remote <url>` clients.
+//! HTTP for the kubeadp server and operator control plane.
 //!
 //! Handlers deserialize requests into the core's clap arg structs and call
 //! the same `commands::<x>::run(config, args)` the local CLI uses, so the job

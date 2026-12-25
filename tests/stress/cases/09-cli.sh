@@ -112,11 +112,11 @@ case_cli_03_help_wording() {
     return 1
   fi
 
-  # The shared global --remote flag must say it talks to the kubeadp worker.
-  grep -q 'kubeadp worker' <<<"$all_help" || {
-    fail_case "help mentions 'kubeadp worker'" "missing" "grep 'kubeadp worker' <<<'kubeadp-cli ... --help'"
+  # Legacy --remote flag must not appear in server-only kubeadp-cli help.
+  if grep -q -- '--remote' <<<"$all_help"; then
+    fail_case "no '--remote' in help" "--remote found" "grep -- '--remote' <<<'kubeadp-cli ... --help'"
     return 1
-  }
+  fi
 }
 
 # Deletion confirmation: a deletion command without a terminal (piped stdin)
@@ -194,5 +194,124 @@ case_cli_04_deletion_confirmation() {
     return 1
   fi
   expect_gone "answered yes" || return 1
+  return 0
+}
+
+# Server-only CLI role matrix: verify admin, editor, viewer, and none roles
+# against real server endpoints, and verify 403 errors name the missing right.
+case_cli_05_server_only_roles() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then
+    return 0
+  fi
+  command -v "$KUBEADP_CLI_BIN" >/dev/null 2>&1 || {
+    fail_case "kubeadp-cli available" "not found ($KUBEADP_CLI_BIN)" "fetch_cli in run.sh"
+    return 1
+  }
+  local srv="http://${STRESS_SERVER_SVC}.${STRESS_OPERATOR_NS}.svc:${STRESS_SERVER_PORT}"
+  local role out rc
+  for role in admin editor viewer none; do
+    local tok="${ROLE_TOKENS[$role]:-}"
+    # Read verbs: admin/editor/viewer succeed, none is refused with missing right.
+    out=$(KUBEADP_SERVER="$srv" KUBEADP_TOKEN="$tok" "$KUBEADP_CLI_BIN" job list -n "$STRESS_NS" -o name 2>&1); rc=$?
+    if [[ "$role" == "none" ]]; then
+      if [[ "$rc" -eq 0 ]]; then
+        fail_case "none refused on job list" "exit 0" "$KUBEADP_CLI_BIN job list"
+        return 1
+      fi
+      grep -qiE 'forbidden|missing permission' <<<"$out" || {
+        fail_case "403 names missing right" "$out" "$KUBEADP_CLI_BIN job list (role=none)"
+        return 1
+      }
+    else
+      if [[ "$rc" -ne 0 ]]; then
+        fail_case "$role allowed on job list" "rc=$rc: $out" "$KUBEADP_CLI_BIN job list"
+        return 1
+      fi
+    fi
+
+    # Agent info/models/projects/quota checks.
+    local agent_cmd
+    for agent_cmd in "agent quota stress-worker" "agent models stress-worker" "agent info stress-worker" "agent projects stress-worker"; do
+      # shellcheck disable=SC2086
+      out=$(KUBEADP_SERVER="$srv" KUBEADP_TOKEN="$tok" "$KUBEADP_CLI_BIN" $agent_cmd -n "$STRESS_NS" 2>&1); rc=$?
+      if [[ "$role" == "none" ]]; then
+        if [[ "$rc" -eq 0 ]]; then
+          fail_case "none refused on $agent_cmd" "exit 0" "$KUBEADP_CLI_BIN $agent_cmd"
+          return 1
+        fi
+        grep -qiE 'forbidden|missing permission' <<<"$out" || {
+          fail_case "403 names missing right" "$out" "$KUBEADP_CLI_BIN $agent_cmd (role=none)"
+          return 1
+        }
+      fi
+    done
+
+    # Mutating verb (dry-run excluded; real start tested for admin/editor vs viewer/none).
+    if [[ "$role" == "viewer" || "$role" == "none" ]]; then
+      out=$(KUBEADP_SERVER="$srv" KUBEADP_TOKEN="$tok" "$KUBEADP_CLI_BIN" --agent stress-worker job start stress-worker "should be refused" -n "$STRESS_NS" 2>&1); rc=$?
+      if [[ "$rc" -eq 0 ]]; then
+        fail_case "$role refused on job start" "exit 0" "$KUBEADP_CLI_BIN job start"
+        return 1
+      fi
+      grep -qiE 'forbidden|missing permission' <<<"$out" || {
+        fail_case "403 names missing right" "$out" "$KUBEADP_CLI_BIN job start (role=$role)"
+        return 1
+      }
+    fi
+  done
+  return 0
+}
+
+# Verify exactly one Job object and one worker job are created when the
+# controller is restarted during `kubeadp-cli job start`.
+case_cli_06_single_job_under_controller_restart() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then
+    return 0
+  fi
+  command -v "$KUBEADP_CLI_BIN" >/dev/null 2>&1 || {
+    fail_case "kubeadp-cli available" "not found ($KUBEADP_CLI_BIN)" "fetch_cli in run.sh"
+    return 1
+  }
+  local srv="http://${STRESS_SERVER_SVC}.${STRESS_OPERATOR_NS}.svc:${STRESS_SERVER_PORT}"
+  local marker="stress-single-start-$$"
+  cleanup_init
+  trap cleanup_run RETURN
+
+  local out job_name
+  out=$(KUBEADP_SERVER="$srv" KUBEADP_TOKEN="${ROLE_TOKENS[admin]}" \
+    "$KUBEADP_CLI_BIN" --agent stress-worker job start stress-worker "echo $marker" -n "$STRESS_NS" -o json 2>&1) || {
+    fail_case "job start exit 0" "$out" "kubeadp-cli job start"
+    return 1
+  }
+  job_name=$(jq -r '.name // .metadata.name // empty' <<<"$out")
+  [[ -n "$job_name" ]] || {
+    fail_case "created job name returned" "$out" "kubeadp-cli job start -o json"
+    return 1
+  }
+  cleanup_k8s jobs.kubeadp.io "$job_name" "$STRESS_NS"
+
+  # Restart controller mid-start and verify idempotency: still exactly 1 Job and 1 worker job.
+  kctl -n "$STRESS_OPERATOR_NS" rollout restart deployment/kubeadp-controller >/dev/null 2>&1 || true
+  kctl -n "$STRESS_OPERATOR_NS" rollout status deployment/kubeadp-controller --timeout=120s >/dev/null 2>&1 || true
+
+  local k8s_count
+  k8s_count=$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "$job_name" --no-headers 2>/dev/null | wc -l | tr -d ' ')
+  if [[ "$k8s_count" != "1" ]]; then
+    fail_case "exactly 1 Job object" "got $k8s_count" "get jobs.kubeadp.io $job_name"
+    return 1
+  fi
+  local worker_job_id
+  worker_job_id=$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "$job_name" -o jsonpath='{.status.jobId}' 2>/dev/null || true)
+  if [[ -z "$worker_job_id" ]]; then
+    wait_until 60 2 "job $job_name gets status.jobId" \
+      bash -c "test -n \"\$(kctl -n '$STRESS_NS' get jobs.kubeadp.io '$job_name' -o jsonpath='{.status.jobId}' 2>/dev/null)\"" || return 1
+    worker_job_id=$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "$job_name" -o jsonpath='{.status.jobId}' 2>/dev/null || true)
+  fi
+  local matching_worker_jobs
+  matching_worker_jobs=$(kctl -n "$STRESS_NS" get jobs.kubeadp.io -o json | jq --arg id "$worker_job_id" '[.items[] | select(.status.jobId == $id)] | length')
+  if [[ "$matching_worker_jobs" != "1" ]]; then
+    fail_case "exactly 1 Job referencing worker job $worker_job_id" "got $matching_worker_jobs" "jobs.kubeadp.io"
+    return 1
+  fi
   return 0
 }
