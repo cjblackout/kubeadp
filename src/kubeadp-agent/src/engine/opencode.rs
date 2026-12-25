@@ -948,6 +948,10 @@ impl Engine for OpenCodeEngine {
             .map_err(|e| EngineError::Internal(format!("opencode auth list: {e}")))?;
         cmd.args(["auth", "list", "--standalone"])
             .stdin(std::process::Stdio::null());
+        // Each start needs some 300 MB: never at the same time as the model list.
+        let _flight = models_flight_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let output = crate::core::reaper::output_tracked_timeout(
             &mut cmd,
             "opencode auth list",
