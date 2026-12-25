@@ -134,7 +134,7 @@ kubeadp-cli get session team-session -n platform -o json | jq -r '.status.share.
 
 ### Monitoring
 
-Share link access is logged in the kubeadp server access log.
+Share link access is logged in the kubeadp server's logs: the server writes a line with the session, the agent, the mode and the client IP when a shared terminal connection starts, and a line for every denial (expired token, unknown share, IP not allowed). No Kubernetes Events are recorded.
 
 ## Related
 

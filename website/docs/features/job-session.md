@@ -15,7 +15,7 @@ Jobs and AgentSessions also support **display names** (`spec.displayName`): a hu
 The controller populates the `status.session` field when the worker reports a session for the Job:
 
 ```bash
-kubectl get job my-job -o jsonpath='{.status.session}'
+kubectl get job.kubeadp.io my-job -o jsonpath='{.status.session}'
 ```
 
 ```json
@@ -55,25 +55,25 @@ The `summary` field is populated after the Job completes. It is not available du
 ### Get session details
 
 ```bash
-kubectl get job my-job -o jsonpath='{.status.session}' | jq
+kubectl get job.kubeadp.io my-job -o jsonpath='{.status.session}' | jq
 ```
 
 ### Get token usage
 
 ```bash
-kubectl get job my-job -o jsonpath='{.status.session.summary.tokenUsage}'
+kubectl get job.kubeadp.io my-job -o jsonpath='{.status.session.summary.tokenUsage}'
 ```
 
 ### Get cost
 
 ```bash
-kubectl get job my-job -o jsonpath='{.status.session.summary.cost}'
+kubectl get job.kubeadp.io my-job -o jsonpath='{.status.session.summary.cost}'
 ```
 
 ### List jobs sorted by cost
 
 ```bash
-kubectl get jobs -o custom-columns=NAME:.metadata.name,COST:.status.session.summary.cost
+kubectl get jobs.kubeadp.io -o custom-columns=NAME:.metadata.name,COST:.status.session.summary.cost
 ```
 
 ## Related

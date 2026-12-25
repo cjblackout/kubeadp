@@ -48,7 +48,7 @@ Trigger a CronJob to create a Job immediately:
 
 ```bash
 # Via annotation (kubectl)
-kubectl annotate cronjob daily-vuln-scan kubeadp.io/trigger=true
+kubectl annotate cronjob.kubeadp.io daily-vuln-scan kubeadp.io/trigger=true
 
 # Via API (UI uses this)
 POST /api/v1/namespaces/{ns}/cronjobs/{name}/trigger
@@ -71,10 +71,10 @@ so it cannot fire later after a resume.
 
 ```bash
 # Suspend (stop creating new Jobs, existing ones continue)
-kubectl patch cronjob daily-vuln-scan --type merge -p '{"spec":{"suspend":true}}'
+kubectl patch cronjob.kubeadp.io daily-vuln-scan --type merge -p '{"spec":{"suspend":true}}'
 
 # Resume
-kubectl patch cronjob daily-vuln-scan --type merge -p '{"spec":{"suspend":false}}'
+kubectl patch cronjob.kubeadp.io daily-vuln-scan --type merge -p '{"spec":{"suspend":false}}'
 ```
 
 ## Generated Job Naming
@@ -102,7 +102,7 @@ Each generated Job includes:
 The CronJob status provides information about scheduled execution:
 
 ```bash
-kubectl get cronjob daily-vuln-scan -o yaml
+kubectl get cronjob.kubeadp.io daily-vuln-scan -o yaml
 ```
 
 ```yaml

@@ -133,7 +133,7 @@ Run a quick smoke test to ensure the upgrade was successful:
 kubectl get agents -A
 
 # List jobs
-kubectl get jobs -A
+kubectl get jobs.kubeadp.io -A
 
 # Check controller logs for errors
 kubectl logs -n kubeadp-system deployment/kubeadp-controller --tail=50

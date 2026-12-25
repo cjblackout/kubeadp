@@ -39,7 +39,7 @@ This release renames every public name from `kubeopencode` to `kubeadp`. The old
 
 Steps:
 
-1. **Back up** every object: `kubectl get agents,agenttemplates,jobs,cronjobs,agentsessions,registries -A -o yaml` for the group `kubeopencode.io`, and `kubeopencodeconfigs`.
+1. **Back up** every object of the old group: `kubectl get agents.kubeopencode.io,agenttemplates.kubeopencode.io,jobs.kubeopencode.io,cronjobs.kubeopencode.io,agentsessions.kubeopencode.io,registries.kubeopencode.io,kubeopencodeconfigs.kubeopencode.io -A -o yaml`.
 2. **Convert the manifests** you keep in Git: replace `kubeopencode.io` by `kubeadp.io`, `KubeOpenCodeConfig` by `KubeadpConfig`, `kubeopencode-system` by `kubeadp-system`. Finished Jobs are history and need no migration.
 3. **Install the new release next to the old one**: apply the CRDs of this release (`charts/kubeadp/crds`) and `helm install kubeadp charts/kubeadp -n kubeadp-system --create-namespace` with your values (rename the `kubeopencodeConfig` key; set `server.trustedProxyCIDRs` and the OIDC settings as before). Both controllers can run at the same time because they watch different groups.
 4. **Recreate the Agents first** (same names, so persistent volumes with the same names are reused), then AgentTemplates and CronJobs. Wait until the Agents are `Ready`; run a small Job on each to check.
@@ -328,7 +328,7 @@ Run a quick smoke test to ensure the upgrade was successful:
 kubectl get agents -A
 
 # List jobs
-kubectl get jobs -A
+kubectl get jobs.kubeadp.io -A
 
 # Check controller logs for errors
 kubectl logs -n kubeadp-system deployment/kubeadp-controller --tail=50
@@ -350,7 +350,7 @@ This section tracks which releases include CRD changes, so operators know when m
 
 | Version | CRD Changes | Description |
 |---------|-------------|-------------|
-| 2026.12.2 | Yes | Run access: `spec.access`/`status.access` on Agent/AgentSession/Job (and `cronjobs` via `jobTemplate`); new `GET /api/v1/namespaces/{namespace}/access/roles` endpoint; new chart values `controller.access.grantAny`/`grantableRoles`; removed the `Registry` CRD (`registries.kubeadp.io`) — delete the definition after the update. See [upgrading-2026.12.2](upgrading-2026.12.2.md). |
+| 2026.12.2 | Yes (breaking) | New: `Team` and `A2APolicy`; `teamRef` and `projects` are required on an Agent, `project` on a Job, `agentRef` instead of `templateRef` on a Job; `hosts` replaces `role`, `sessions` replaces `orchestrator`; `spec.access` on AgentSession, Job and `CronJob.spec.jobTemplate`; contexts, skills and MCP servers move from the Agent to projects and runs; `compaction`, `engineTerms`; the `Registry` CRD is removed. See [Upgrading to 2026.12.2](upgrading-2026.12.2.md). |
 | 2026.12.1 | Yes | Hindsight bank resolution per run (Project `spec.hindsight.bank`, `status.hindsightBank`/`hindsightBankSource` on Project/Agent/Job/AgentSession); agent-level worker logs endpoint (`plane` query); OpenCode 2.5.1 in the agent image. See the release section above. |
 | v0.2.0-fork.24 | Yes | Job stall policy (Job/Agent/AgentTemplate/KubeadpConfig), orchestrator `legacySessionPrefix`, `status.worker.instructions`/`bootId` and orchestrator readiness fields, `status.stall` on Jobs; removed `spec.engine` from AgentSession |
 | v0.0.28 | Yes         | Added `status.session` fields (sessionID, url) to Job CRD for OpenCode session integration |

@@ -147,7 +147,7 @@ The `ShareReady` condition reflects the current state:
 | **IP restriction** | Optional CIDR allowlist via `allowedIPs` |
 | **Expiry** | Optional time-based expiration via `expiresAt` |
 | **Cleanup** | Secret has an OwnerReference — deleted when the session is deleted |
-| **Audit** | Terminal access logged via Kubernetes Events on the session |
+| **Audit** | The server writes a log line (session, agent, mode, client IP) when a shared terminal connection starts, and a line for every denial; nothing is recorded as a Kubernetes Event |
 
 > **Important**: The token in the URL is the sole credential. Anyone with the
 > URL has terminal access. Share it through secure channels, and use

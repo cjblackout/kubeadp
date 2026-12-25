@@ -102,7 +102,7 @@ kubectl apply -f deploy/crds/
 Check Job status:
 
 ```bash
-kubectl describe job <job-name> -n <namespace>
+kubectl describe job.kubeadp.io <job-name> -n <namespace>
 ```
 
 Common causes:
@@ -258,13 +258,13 @@ Common causes:
 ### Get All kubeadp Resources
 
 ```bash
-kubectl get jobs,agents,kubeadpconfigs --all-namespaces
+kubectl get jobs.kubeadp.io,agents,kubeadpconfigs --all-namespaces
 ```
 
 ### Watch Job Status Changes
 
 ```bash
-kubectl get jobs -w
+kubectl get jobs.kubeadp.io -w
 ```
 
 ### Check Controller Logs with Debug Level

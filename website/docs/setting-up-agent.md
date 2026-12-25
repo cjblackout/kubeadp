@@ -209,18 +209,15 @@ spec:
 For local development (Kind clusters):
 
 ```bash
-# Build executor containers
-make agent-build AGENT=kubeadp-agent
-
-# Customize registry and version
-make agent-build AGENT=kubeadp-agent IMG_REGISTRY=docker.io IMG_ORG=myorg VERSION=v1.0.0
+# Build context: the repository root
+docker build -f docker/kubeadp-agent/Dockerfile -t ghcr.io/cjblackout/kubeadp-agent:dev .
 ```
 
 For remote/production clusters (OpenShift, EKS, GKE, etc.):
 
 ```bash
 # Multi-arch build and push
-make agent-buildx AGENT=kubeadp-agent
+docker buildx build --platform linux/amd64,linux/arm64 --push -f docker/kubeadp-agent/Dockerfile -t registry.example.com/my-org/kubeadp-agent:v1.0.0 .
 ```
 
 For detailed guidance on building custom agent images, see the [Agent Developer Guide](https://github.com/cjblackout/kubeadp/tree/main/agents).
@@ -340,7 +337,7 @@ spec:
         ref: main
       mountPath: code/         # Relative to the run's worktree
 
-    # Inline text context (written to .kubeadp/context.md)
+    # Inline text context (without a mountPath it is added to the run's prompt)
     - name: coding-standards
       description: "Team coding guidelines"
       type: Text
@@ -574,7 +571,7 @@ spec:
 EOF
 
 # Watch progress
-kubectl get job -n my-team -w
+kubectl get job.kubeadp.io -n my-team -w
 ```
 
 ## Further Reading: Repo-as-Agent Pattern

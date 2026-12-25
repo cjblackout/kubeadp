@@ -268,7 +268,7 @@ spec:
     Update go.mod to Go 1.25 and run go mod tidy.
     Ensure all tests pass after the upgrade.
   contexts:
-    # Additional context from a ConfigMap (added to the job's instructions)
+    # Additional context from a ConfigMap (without a mountPath it is added to the job's prompt)
     - type: ConfigMap
       name: workflow-guide
       configMap:
@@ -316,10 +316,10 @@ helm template my-jobs ./chart | kubectl apply -f -
 
 ```bash
 # Watch Job status
-kubectl get jobs -n kubeadp-system -w
+kubectl get jobs.kubeadp.io -n kubeadp-system -w
 
 # View detailed status with events
-kubectl describe job update-deps -n kubeadp-system
+kubectl describe job.kubeadp.io update-deps -n kubeadp-system
 
 # View job logs via CLI
 kubeadp-cli job logs update-deps -n kubeadp-system
@@ -369,23 +369,23 @@ kubectl delete namespace kubeadp-system
 kubectl logs -n kubeadp-system deployment/kubeadp-controller
 
 # Check RBAC permissions
-kubectl auth can-i create jobs --as=system:serviceaccount:kubeadp-system:kubeadp-controller -n kubeadp-system
+kubectl auth can-i create jobs.kubeadp.io --as=system:serviceaccount:kubeadp-system:kubeadp-controller -n kubeadp-system
 ```
 
 ### Jobs failing
 
 ```bash
 # List failed Jobs
-kubectl get jobs -n kubeadp-system --field-selector status.phase=Failed
+kubectl get jobs.kubeadp.io -n kubeadp-system --field-selector status.phase=Failed
 
 # Check Job conditions for error details
-kubectl get job <job-name> -n kubeadp-system -o jsonpath='{.status.conditions}' | jq .
+kubectl get job.kubeadp.io <job-name> -n kubeadp-system -o jsonpath='{.status.conditions}' | jq .
 
 # View the log of a Job
 kubeadp-cli job logs <job-name> -n kubeadp-system
 
 # Describe Job for events
-kubectl describe job <job-name> -n kubeadp-system
+kubectl describe job.kubeadp.io <job-name> -n kubeadp-system
 ```
 
 A Job failed with reason `JobStalled` was retried automatically and aborted after

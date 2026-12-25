@@ -164,7 +164,7 @@ spec:
 
 ```bash
 kubectl apply -f job.yaml
-kubectl get jobs fix-bug-1 -n default -w     # JOB ID is the worker job; WORKER its state
+kubectl get jobs.kubeadp.io fix-bug-1 -n default -w     # JOB ID is the worker job; WORKER its state
 ```
 
 ### 5.3 Supervised Interactive Session
@@ -204,7 +204,7 @@ Open `http://localhost:2746` in your browser and sign in with a Kubernetes token
 - [ ] Agent deployment becomes `Ready` (`/readyz` probe on the agent port succeeds).
 - [ ] Submitting a test Job initiates a job worktree and logs progress in `status.worker`.
 - [ ] Job diff and file inspection endpoints respond with patch statistics.
-- [ ] Stopping a job (`kubectl annotate job <name> kubeadp.io/stop=true`) gracefully aborts the worker job.
+- [ ] Stopping a job (`kubectl annotate job.kubeadp.io <name> kubeadp.io/stop=true`) gracefully aborts the worker job.
 - [ ] Session supervisor allows sending interactive messages and displays ring logs.
 
 ---

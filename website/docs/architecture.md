@@ -101,7 +101,7 @@ flowchart LR
 
 Every Job names the Agent it runs on (`spec.agentRef`, required); the Job and the job on that Agent's worker are bound one to one and share one lifecycle:
 
-- **Identity.** The controller submits the job to the worker over HTTP (the Job UID is the idempotency key); the worker assigns the job id, which the controller stores in `status.jobId` (a `kubectl get jobs` column). The controller mirrors the worker's state (status, engine, model, times, branch, commit, diff, todo, usage, result) into `status.worker`.
+- **Identity.** The controller submits the job to the worker over HTTP (the Job UID is the idempotency key); the worker assigns the job id, which the controller stores in `status.jobId` (a `kubectl get jobs.kubeadp.io` column). The controller mirrors the worker's state (status, engine, model, times, branch, commit, diff, todo, usage, result) into `status.worker`.
 - **Control.** `spec.actionRequests` carries declarative actions (retry, kill, message, commit, fork, ...). The controller executes each request once, in order, and records the outcome in `status.actions`. The REST API and the UI write the same requests, so `kubectl` and the dashboard behave identically. A fork becomes its own Job when the worker has a job record for it.
 - **Deletion.** A finalizer (`kubeadp.io/worker-job`) kills the worker job if it is running and cleans it up; the annotation `kubeadp.io/retain-worker-job: "true"` keeps it.
 - **Loss.** If the worker no longer knows the job (for example a pod restart without persistence), the Job fails with worker status `lost`. Enable Agent persistence (`sessions` for the job records, `workspace` for worktrees) to keep jobs across restarts.
@@ -335,7 +335,7 @@ type ContextItem struct {
     Name        string            // Optional identifier for logging, XML tags, deduplication
     Description string            // Human-readable documentation (no functional effect)
     Type        ContextType       // Text, ConfigMap, Git, Runtime, or URL
-    MountPath   string            // Path below the run's worktree (empty = added to the instructions)
+    MountPath   string            // Path below the run's worktree (empty = content added to the run's prompt; URL goes to .kubeadp/contexts/<name>)
     FileMode    *int32            // Optional file permission mode (e.g., 0755 for executable)
     Text        string            // Content when Type is Text
     ConfigMap   *ConfigMapContext // ConfigMap when Type is ConfigMap
@@ -722,10 +722,10 @@ kubectl port-forward -n kubeadp-system svc/kubeadp-server 2746:2746
 ```bash
 # Job operations
 kubectl apply -f job.yaml
-kubectl get jobs -A
-kubectl get job update-service-a -w
+kubectl get jobs.kubeadp.io -A
+kubectl get job.kubeadp.io update-service-a -w
 kubectl logs -l kubeadp.io/agent=my-agent -c kubeadp-agent   # a job's log is its worker's log
-kubectl annotate job my-job kubeadp.io/stop=true
+kubectl annotate job.kubeadp.io my-job kubeadp.io/stop=true
 
 # Agent operations
 kubectl get agents -A
@@ -733,8 +733,8 @@ kubectl apply -f agent.yaml
 kubectl get agent my-agent -o yaml
 
 # CronJob operations
-kubectl get cronjobs -A
-kubectl annotate cronjob daily-scan kubeadp.io/trigger=true
+kubectl get cronjobs.kubeadp.io -A
+kubectl annotate cronjob.kubeadp.io daily-scan kubeadp.io/trigger=true
 
 # Batch operations with Helm
 helm template my-jobs ./chart | kubectl apply -f -

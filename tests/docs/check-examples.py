@@ -3,7 +3,7 @@
 
 Every fenced yaml block with a kubeadp.io object is checked for unknown fields,
 missing required fields, wrong types and values outside an enum. A block that shows
-the state before an upgrade is skipped with `<!-- example: old -->` above it.
+the state before an upgrade is skipped with `{/* example: old */}` above it.
 """
 import glob
 import re
@@ -62,7 +62,7 @@ def main(root):
             text = fh.read()
         for match in FENCE.finditer(text):
             line = text.count("\n", 0, match.start()) + 1
-            if text[: match.start()].rstrip().endswith("<!-- example: old -->"):
+            if text[: match.start()].rstrip().endswith("{/* example: old */}"):
                 continue
             indent = match.group(1)
             block = "\n".join(l.removeprefix(indent) for l in match.group(2).split("\n"))

@@ -28,7 +28,7 @@ The `timeout` field accepts Go duration strings: `"30m"`, `"1h"`, `"2h30m"`, etc
 ## Checking timeout status
 
 ```bash
-kubectl describe job fix-bug
+kubectl describe job.kubeadp.io fix-bug
 ```
 
 A timed-out Job shows:

@@ -181,7 +181,7 @@ kubectl get agentsessions -A -o json | jq -r '.items[] | select(.spec.grants.ser
 
 Copy the `roles` or `rules` block from the Agent onto each `AgentSession`, `Job`, or `CronJob.spec.jobTemplate` that actually needs those permissions, then remove `spec.access` from your Agent manifest:
 
-<!-- example: old -->
+{/* example: old */}
 ```yaml
 # Before (removed in 2026.12.2)
 apiVersion: kubeadp.io/v1alpha1

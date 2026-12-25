@@ -155,7 +155,7 @@ spec:
 EOF
 
 # Watch the job (the JOB ID column is the worker job it is bound to)
-kubectl get jobs -n test -w
+kubectl get jobs.kubeadp.io -n test -w
 ```
 
 ### Using a Paid Model

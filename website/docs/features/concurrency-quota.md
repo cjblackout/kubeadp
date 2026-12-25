@@ -201,7 +201,7 @@ is informational only; use the per-window `costUSD` for an actual cost cap.
 3. A human decides:
    - **Override** — patch the override annotation; the Job proceeds:
      ```bash
-     kubectl annotate job my-job kubeadp.io/quota-override="true"
+     kubectl annotate job.kubeadp.io my-job kubeadp.io/quota-override="true"
      ```
      (In the dashboard this is the override button, which calls the
      `jobs/quota-override` API — see [Security](../security.md).)
@@ -210,7 +210,7 @@ is informational only; use the per-window `costUSD` for an actual cost cap.
 
    The override is a `Warn`-mode escape hatch: under `Strict` a denied Job is failed
    and the annotation does not start it.
-4. If nothing is done, the Job stays held; `kubectl get jobs -l kubeadp.io/quota-warning`
+4. If nothing is done, the Job stays held; `kubectl get jobs.kubeadp.io -l kubeadp.io/quota-warning`
    lists the held Jobs.
 
 In `Strict` mode there is no step 3: a violating start fails immediately with reason

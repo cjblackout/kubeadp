@@ -34,7 +34,7 @@ helm upgrade --install kubeadp oci://ghcr.io/cjblackout/helm-charts/kubeadp \
   --set agent.image.digest=sha256:<digest>
 ```
 
-An explicit `Agent.spec.kubeadpImage` still overrides the cluster default, and is not exposed in the dashboard UI.
+An explicit `Agent.spec.kubeadpImage` still overrides the cluster default; it is editable in the dashboard.
 
 ## Building Agent Images
 
@@ -104,7 +104,7 @@ COPY .bashrc /home/agent/.bashrc
 
 ## Next Steps
 
-- [Getting Started](getting-started.md) - Installation and basic usage
-- [Features](features.md) - Context system, concurrency, and more
-- [Security](security.md) - RBAC, credential management, and best practices
+- [Getting Started](../website/docs/getting-started.md) - Installation and basic usage
+- [Features](../website/docs/features.md) - Context system, concurrency, and more
+- [Security](../website/docs/security.md) - RBAC, credential management, and best practices
 - [Agent Developer Guide](../agents/README.md) - Detailed agent development

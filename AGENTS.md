@@ -41,7 +41,7 @@ Agent workspaces keep repository checkouts under `<workspaceDir>/projects/` (`re
 
 A `Job` is bound one to one to a job on its Agent's `kubeadp-agent` worker, and the two share one lifecycle:
 
-- **Start:** the controller submits the job directly to the worker over its HTTP API (`job_direct_submit.go`; the Job UID is the idempotency key), with all start options of the Job spec (`project`, `gitRef`, `model`, `effort`, `sandbox`, `addDirs`, `plan`, `printTimeout`, `proxy`, `jobset`, `hindsight`, `fromWorktree`, `fromPatch`, `maxRuntime`, `timeout`, `contexts`, ...). The worker job id is stored in `status.jobId` (shown by `kubectl get jobs` as `JOB ID`); the worker's state is mirrored in `status.worker`.
+- **Start:** the controller submits the job directly to the worker over its HTTP API (`job_direct_submit.go`; the Job UID is the idempotency key), with all start options of the Job spec (`project`, `gitRef`, `model`, `effort`, `sandbox`, `addDirs`, `plan`, `printTimeout`, `proxy`, `jobset`, `hindsight`, `fromWorktree`, `fromPatch`, `maxRuntime`, `timeout`, `contexts`, ...). The worker job id is stored in `status.jobId` (shown by `kubectl get jobs.kubeadp.io` as `JOB ID`); the worker's state is mirrored in `status.worker`.
 - **Delete:** the finalizer `kubeadp.io/worker-job` kills (if running) and cleans the worker job; `kubeadp.io/retain-worker-job: "true"` keeps it. A worker that is down does not block the deletion.
 - **Actions:** `spec.actionRequests` (append-only, executed once per `id`, results in `status.actions`): retry, kill, interrupt, pause, resume, message, compact, fork, revert, unrevert, commit, discard, review, clean. Shortcut annotations: `kubeadp.io/retry=<nonce>` (+ `kubeadp.io/retry-prompt`) and `kubeadp.io/stop=true`. `resume` is the worker's pause with `paused:false`, `unrevert` is revert with an empty commit; a fork becomes its own Job when the worker has a job record for it.
 - **Lost:** if the worker no longer knows the job (for example a restart without persistence) the Job fails with worker status `lost`; enable Agent persistence to keep jobs across restarts.
@@ -130,7 +130,7 @@ Jobs support an optional `timeout` field (Go duration string, e.g., `"30m"`, `"1
 
 ### Job Stop
 
-Stop running Jobs via annotation: `kubectl annotate job <name> kubeadp.io/stop=true`. Prefer this over `kubectl delete job`. Logs are lost when stopped.
+Stop running Jobs via annotation: `kubectl annotate job.kubeadp.io <name> kubeadp.io/stop=true`. Prefer this over `kubectl delete job.kubeadp.io`. Logs are lost when stopped.
 
 ### Job Cleanup
 
@@ -444,7 +444,7 @@ Rules:
 1. Keep reconcile loops idempotent
 2. Use owner references for garbage collection
 3. Never log sensitive data (tokens, credentials)
-4. Use `kubectl annotate job <name> kubeadp.io/stop=true` to stop Jobs (not `kubectl delete`)
+4. Use `kubectl annotate job.kubeadp.io <name> kubeadp.io/stop=true` to stop Jobs (not `kubectl delete`)
 
 ## Project Status
 

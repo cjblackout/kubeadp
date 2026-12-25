@@ -6,14 +6,14 @@ description: Stop running jobs via annotation
 
 # Job Stop
 
-Stop a running Job using an annotation. This is the recommended way to terminate a Job — prefer this over `kubectl delete job`.
+Stop a running Job using an annotation. This is the recommended way to terminate a Job — prefer this over `kubectl delete job.kubeadp.io`.
 
 ## Stopping a Job
 
 The annotation stops the Job's worker job (the worker job is killed, its worktree and log are kept until the Job is deleted). The same applies when a Job times out.
 
 ```bash
-kubectl annotate job my-job kubeadp.io/stop=true
+kubectl annotate job.kubeadp.io my-job kubeadp.io/stop=true
 ```
 
 When this annotation is detected:
@@ -25,11 +25,11 @@ When this annotation is detected:
 
 ```bash
 # Check the job phase
-kubectl get job my-job -o jsonpath='{.status.phase}'
+kubectl get job.kubeadp.io my-job -o jsonpath='{.status.phase}'
 # Output: Completed
 
 # Check the stopped condition
-kubectl get job my-job -o jsonpath='{.status.conditions[?(@.type=="Stopped")]}'
+kubectl get job.kubeadp.io my-job -o jsonpath='{.status.conditions[?(@.type=="Stopped")]}'
 ```
 
 ## Important Notes
@@ -38,7 +38,7 @@ kubectl get job my-job -o jsonpath='{.status.conditions[?(@.type=="Stopped")]}'
 When a Job is stopped, the worker keeps the Job log and worktree until the Job is deleted, so the log can still be read through the [job log endpoint](logs.md). The log is lost when the Job is deleted, or when the worker restarts without persistence. For durable log persistence, use an external log aggregation system (Fluentd, Loki, etc.) or Agent persistence.
 :::
 
-:::tip Prefer `kubectl annotate job` over `kubectl delete job`
+:::tip Prefer `kubectl annotate job.kubeadp.io` over `kubectl delete job.kubeadp.io`
 Using the stop annotation preserves the Job object for status inspection and auditing. Deleting the Job removes it entirely.
 :::
 
