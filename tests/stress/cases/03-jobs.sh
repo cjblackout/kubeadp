@@ -840,7 +840,7 @@ EOF
   # request, so the mock answers with a short body and the action fails with the
   # text of the program.
   rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/jobs/${name}/compact" ''
-  assert_http_in "200 202" "POST compact" || return 1
+  assert_http_in "202 409" "POST compact" || return 1
   _compact_failed() {
     kctl -n "$STRESS_NS" get jobs.kubeadp.io "$name" \
       -o jsonpath='{.status.actions[?(@.type=="compact")].error}' 2>/dev/null | grep -q "did not match"
