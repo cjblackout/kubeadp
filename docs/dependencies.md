@@ -12,7 +12,7 @@ All Dockerfiles pin base images to specific versions to avoid non-reproducible b
 | `alpine` | `3.24` | `Dockerfile` (runtime stage) | Runtime image for kubeadp controller |
 | `rust` | `1.99.0-slim-bookworm` | `docker/kubeadp-agent/Dockerfile` | Build the `kubeadp-agent` binary (Rust) |
 | `node` | `26.11.1-bookworm-slim` | `docker/kubeadp-agent/Dockerfile` | Download OpenCode CLI + prebake `@opencode/plugin` deps |
-| `debian` | `bookworm-slim` | `docker/kubeadp-agent/Dockerfile` | Runtime image for the worker/orchestrator |
+| `debian` | `bookworm-slim` | `docker/kubeadp-agent/Dockerfile` | Runtime image for the kubeadp-agent daemon |
 | `debian` | `bookworm-20260713-slim` | `docker/kubeadp-agent/Dockerfile` | Universal development environment |
 | `debian` | `bookworm-20260316-slim` | `agents/echo/Dockerfile` | Minimal echo agent for testing |
 
@@ -36,7 +36,6 @@ When updating base images:
 |------|---------|----------|---------|
 | Go | `1.26.0` | `go.mod` | Project Go version |
 | Go (Dockerfile) | `1.26` | `Dockerfile` | Build image Go version |
-| Go (kubeadp-agent) | `1.25.5` | `docker/kubeadp-agent/Dockerfile` (`GO_VERSION` ARG) | Agent runtime Go version |
 | controller-gen | `v0.16.5` | `Makefile` (`CONTROLLER_GEN_VERSION`) | CRD and deepcopy code generation |
 | golangci-lint | auto-detected | `ci/lint/run-lint.sh` (by Go version) | Go linter |
 | envtest (K8s) | auto-detected | `ci/envtest/ensure-envtest.sh` (by `go.mod`) | Integration test K8s API server |
@@ -56,7 +55,7 @@ When updating base images:
 
 The UI uses pnpm as package manager. Run `cd ui && pnpm install` to install dependencies.
 
-## Agent Agent — Unpinned Runtime Tools
+## Agent Image — Unpinned Runtime Tools
 
 The following tools in `docker/kubeadp-agent/Dockerfile` are installed at their **latest version at build time** (not pinned). This is intentional as the kubeadp-agent is a development environment where users generally want current tools:
 
@@ -92,7 +91,7 @@ The following tools in `docker/kubeadp-agent/Dockerfile` are installed at their 
 | `docker/login-action` | `v4` | Container registry login |
 | `docker/build-push-action` | `v7` | Build and push images |
 
-`.github/workflows/build-kubeadp-agent.yml` builds the worker/orchestrator image and pins `actions/checkout@v4` and `docker/login-action@v3`; it reads `OPENCODE_VERSION` from `agents/Makefile` and passes it as a build arg.
+`.github/workflows/build-kubeadp-agent.yml` builds the agent image and pins `actions/checkout@v4` and `docker/login-action@v3`; it reads `OPENCODE_VERSION` from `agents/Makefile` and passes it as a build arg.
 
 > **Note**: GitHub Actions use major version tags (e.g., `@v7`) which float to the latest minor/patch within that major. This is standard practice for GitHub Actions.
 

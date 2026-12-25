@@ -107,7 +107,7 @@ make e2e-teardown && make e2e-setup && make e2e-test
 cargo test --manifest-path src/kubeadp-agent/Cargo.toml --test conformance
 
 # Run kubeadp-agent black-box CLI and orchestrate suites
-bash src/kubeadp-agent/tests/cli/run-tests.sh
+bash src/kubeadp-agent/tests/cli/run-all.sh
 bash src/kubeadp-agent/tests/orchestrate/run-tests.sh
 
 # Run opencode smoke v2 (requires opencode binary; skips if absent)
@@ -118,7 +118,7 @@ OPENCODE_BIN=/path/to/opencode bash src/kubeadp-agent/tests/smoke/opencode-smoke
 
 When modifying CRD definitions:
 
-1. Update `api/v1alpha1/types.go`
+1. Update the type in `api/v1alpha1/` (the matching `*_types.go` file)
 2. Run `make update` to regenerate CRDs and deepcopy
 3. Run `make verify` to ensure everything is correct
 4. Update documentation in `website/docs/architecture.md`
@@ -135,7 +135,7 @@ This section describes how to set up a local development environment using Kind 
 - [Kind](https://kind.sigs.k8s.io/) (`brew install kind` on macOS)
 - [kubectl](https://kubernetes.io/docs/tasks/tools/)
 - [Helm](https://helm.sh/) 3.8+
-- [Go](https://go.dev/) 1.25+
+- [Go](https://go.dev/) 1.26+
 
 ### One-Command Setup (Recommended)
 
@@ -159,7 +159,7 @@ make local-dev-setup
 
 This single command performs all of the steps below automatically:
 1. Creates a Kind cluster named `kubeadp`
-2. Builds the controller image and all agent images
+2. Builds the controller image and the test agent image
 3. Tags and loads all images into Kind with the `:dev` tag
 4. Installs via Helm with correct image tags and pull policies
 5. Deploys test resources (`deploy/local-dev/`) via Kustomize
@@ -200,34 +200,23 @@ kubectl config current-context
 #### 2. Build Images
 
 ```bash
-# Build the controller image
-make docker-build
+# Controller/server image (tagged :dev)
+make docker-build IMG_ORG=cjblackout
 
-# Build all agent images (opencode, kubeadp-agent, attach)
-make agent-build-all
+# The image every Agent runs (bundles kubeadp-agent, kubeadp-cli and the engines)
+docker build -f docker/kubeadp-agent/Dockerfile -t ghcr.io/cjblackout/kubeadp-agent:dev .
+
+# Test echo agent image
+make agent-build AGENT=echo IMG_ORG=cjblackout
 ```
-
-Or build individual agent images:
-
-```bash
-make agent-build AGENT=opencode    # OpenCode init container
-make agent-build AGENT=kubeadp-agent      # Executor container (development environment)
-make agent-build AGENT=attach      # Attach image (required for agentRef Jobs)
-```
-
-> **Note:** The `attach` image is required for Jobs that reference Agents via `agentRef`. `make agent-build-all` is recommended to avoid missing images.
 
 #### 3. Load Images to Kind
 
 ```bash
-# Load controller image (use :dev tag, not :latest, to avoid PullAlways in Kind)
+# Use the :dev tag, not :latest, to avoid PullAlways in Kind
 kind load docker-image ghcr.io/cjblackout/kubeadp:dev --name kubeadp
-
-# Tag and load all agent images with :dev tag
-for img in opencode kubeadp-agent attach; do
-  docker tag ghcr.io/cjblackout/kubeadp-${img}:$(make -s print-version) ghcr.io/cjblackout/kubeadp-${img}:dev
-  kind load docker-image ghcr.io/cjblackout/kubeadp-${img}:dev --name kubeadp
-done
+kind load docker-image ghcr.io/cjblackout/kubeadp-agent:dev --name kubeadp
+kind load docker-image ghcr.io/cjblackout/kubeadp-echo:dev --name kubeadp
 ```
 
 > **Important: Avoid `:latest` tag in Kind clusters.** The controller sets `imagePullPolicy: Always` for images with the `:latest` tag (standard Kubernetes convention). In Kind, this causes `ErrImagePull` because the cluster cannot pull from remote registries. All local-dev images use the `:dev` tag to avoid this.
@@ -281,11 +270,15 @@ The `deploy/local-dev/` directory provides pre-configured resources for testing:
 | Resource | Name | Description |
 |----------|------|-------------|
 | Namespace | `test` | Isolated namespace for testing |
-| AgentTemplate | `team-base` | Shared base configuration (images, model, workspace) |
-| Agent | `team-agent` | Persistent agent with session + workspace storage, standby, concurrency control |
-| Agent | `dev-agent` | Lightweight agent with ephemeral storage |
+| Projects | `team`, `plugins` | Project bundles attached to the test agents |
+| AgentTemplate | `team-base` | Shared base configuration (image, model, workspace) |
+| Agent | `team-agent` | Agent from `team-base` with session + workspace persistence, standby, concurrency control |
+| Agent | `plugin-test-agent` | Agent with OpenCode plugins (plugin-init container) |
+| Agent | `dind-agent` | Agent image with Docker (Docker-in-Docker) |
+| Agent | `vscode-agent` | Agent with VS Code in the browser |
+| CronJob | `workspace-report` | Scheduled Job example |
 
-These demonstrate key features: template inheritance, persistence, suspend/resume, and concurrency control. The default setup uses the free `opencode/big-pickle` model — **no API key required**.
+These demonstrate key features: template inheritance, projects, persistence, suspend/resume, concurrency control, plugins and DinD. The default setup uses the free `opencode/big-pickle` model — **no API key required**.
 
 #### Using a Paid Model
 
@@ -335,7 +328,7 @@ If you see `ErrImagePull` or `ImagePullBackOff`:
 
 1. Verify images are loaded: `docker exec kubeadp-control-plane crictl images | grep kubeadp`
 2. Check `imagePullPolicy` is `Never` in Helm values
-3. Ensure the `attach` image is loaded (required for `agentRef` Jobs)
+3. Ensure the `kubeadp-agent` image is loaded (every Agent runs it)
 
 #### Controller Not Starting
 

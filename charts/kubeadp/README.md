@@ -33,7 +33,7 @@ cat > my-values.yaml <<EOF
 controller:
   image:
     repository: ghcr.io/cjblackout/kubeadp
-    tag: 2026.12.1
+    tag: 2026.12.2
 
   resources:
     limits:
@@ -202,7 +202,34 @@ spec:
 
 ## Usage Examples
 
-### Creating an Agent
+### Creating a Team, a Project and an Agent
+
+An Agent belongs to a Team and to at least one Project; both must exist before the Agent. The Project's repository is what a Job runs on.
+
+```yaml
+apiVersion: kubeadp.io/v1alpha1
+kind: Team
+metadata:
+  name: platform
+  namespace: kubeadp-system
+spec:
+  displayName: Platform
+```
+
+```yaml
+apiVersion: kubeadp.io/v1alpha1
+kind: Project
+metadata:
+  name: web-app
+  namespace: kubeadp-system
+spec:
+  displayName: Web App
+  repos:
+    - name: web-app
+      git:
+        repository: https://github.com/example/web-app.git
+        ref: main
+```
 
 ```yaml
 apiVersion: kubeadp.io/v1alpha1
@@ -211,7 +238,11 @@ metadata:
   name: default
   namespace: kubeadp-system
 spec:
-  kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:latest
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
+  kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:2026.12.2
   workspaceDir: /workspace
   credentials:
     - name: anthropic-key
@@ -232,19 +263,12 @@ metadata:
 spec:
   agentRef:
     name: default
+  project: web-app
   description: |
     Update go.mod to Go 1.25 and run go mod tidy.
     Ensure all tests pass after the upgrade.
   contexts:
-    # Git repository to work on
-    - type: Git
-      name: source-code
-      git:
-        repository: https://github.com/example/my-project.git
-        ref: main
-      mountPath: /workspace/my-project
-
-    # Additional context from ConfigMap
+    # Additional context from a ConfigMap (added to the job's instructions)
     - type: ConfigMap
       name: workflow-guide
       configMap:
@@ -254,7 +278,7 @@ spec:
 
 ### Batch Operations with Helm
 
-For running the same job across multiple targets, use Helm templating:
+For running the same job across multiple targets, use Helm templating. A values file names the targets:
 
 ```yaml
 # values.yaml
@@ -263,7 +287,11 @@ jobs:
     repo: service-a
   - name: update-service-b
     repo: service-b
+```
 
+A `templates/jobs.yaml` in your chart renders one Job per entry:
+
+```text
 # templates/jobs.yaml
 {{- range .Values.jobs }}
 ---
@@ -274,14 +302,8 @@ metadata:
 spec:
   agentRef:
     name: default
+  project: web-app
   description: "Update dependencies for {{ .repo }}"
-  contexts:
-    - type: Git
-      name: source
-      git:
-        repository: "https://github.com/example/{{ .repo }}.git"
-        ref: main
-      mountPath: /workspace/{{ .repo }}
 {{- end }}
 ```
 
@@ -392,7 +414,7 @@ See the main project [README](../../README.md) for contribution guidelines.
 
 Copyright Contributors to the kubeadp project. Licensed under the MIT License.
 
-## Lifecycle Hooks & Upgrading to 2026.12.1
+## Lifecycle Hooks & Upgrading to 2026.12.2
 
 | Parameter | Description | Default |
 |---|---|---|
@@ -403,7 +425,7 @@ Copyright Contributors to the kubeadp project. Licensed under the MIT License.
 | `hooks.preDelete.activeDeadlineSeconds` | Timeout for pre-delete hook Job | `120` |
 | `hooks.preDelete.backoffLimit` | Retry limit for pre-delete hook Job | `1` |
 
-See `website/docs/operations/upgrading-2026.12.1.md` for the full 2026.12.1 upgrade, rollback, and uninstall procedure.
+See `website/docs/operations/upgrading-2026.12.2.md` for the full 2026.12.2 upgrade, rollback, and uninstall procedure.
 
 ### Upgrading with `--reuse-values`
 

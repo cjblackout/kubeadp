@@ -160,6 +160,10 @@ kind: Agent
 metadata:
   name: dind-agent
 spec:
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
   profile: "Agent with Docker-in-Docker support via Sysbox"
   kubeadpImage: your-registry/kubeadp-agent-dind:latest
   workspaceDir: /workspace
@@ -186,7 +190,8 @@ metadata:
 spec:
   agentRef:
     name: dind-agent
-  prompt: |
+  project: web-app
+  description: |
     Run the following commands and report the output:
     1. docker info
     2. docker run --rm hello-world
@@ -207,6 +212,10 @@ kind: Agent
 metadata:
   name: dind-privileged-agent
 spec:
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
   profile: "Agent with privileged DinD (dev/test only)"
   kubeadpImage: your-registry/kubeadp-agent-dind:latest
   workspaceDir: /workspace
@@ -285,6 +294,10 @@ kind: Agent
 metadata:
   name: dind-rootless-agent
 spec:
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
   profile: "Agent with rootless DinD"
   kubeadpImage: your-registry/kubeadp-agent-dind-rootless:latest
   workspaceDir: /workspace

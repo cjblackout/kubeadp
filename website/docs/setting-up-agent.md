@@ -17,7 +17,7 @@ Make sure kubeadp is installed on your cluster. See [Getting Started](getting-st
 An Agent in kubeadp is a persistent, running AI service on Kubernetes. Configuring one involves:
 
 1. **Model & Provider** — Which AI model powers the agent (most important)
-2. **Images** — The runtime environment (init container + executor)
+2. **Image** — The runtime environment (`spec.kubeadpImage`)
 3. **Workspace** — Where the agent works
 4. **Features** — Persistence, standby, and more
 
@@ -33,6 +33,10 @@ kind: Agent
 metadata:
   name: my-agent
 spec:
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
   workspaceDir: /workspace
   config:
     $schema: https://opencode.ai/config.json
@@ -81,6 +85,10 @@ kind: Agent
 metadata:
   name: my-agent
 spec:
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
   workspaceDir: /workspace
   config:
     $schema: https://opencode.ai/config.json
@@ -121,7 +129,7 @@ Every Agent runs one image, `spec.kubeadpImage`. Its server container runs `kube
 
 | Image | Description |
 |-------|-------------|
-| `kubeadp-agent` | Runs every Agent, worker or orchestrator; contains `kubeadp-agent`, `kubeadp-cli` and the engines (see `docker/kubeadp-agent/`) |
+| `kubeadp-agent` | Runs every Agent; contains `kubeadp-agent`, `kubeadp-cli` and the engines (see `docker/kubeadp-agent/`) |
 | `echo` | Minimal Alpine image for E2E testing |
 
 ### Default Images
@@ -135,9 +143,9 @@ The default image is set for the whole cluster in the Helm chart (`agent.image` 
 | Set | That image |
 | Not set | The cluster default (`agent.image` of the Helm chart) |
 
-### Deprecated Fields
+### How Jobs Reach the Agent
 
-The operator submits a Job directly to the Agent's `kubeadp-agent` worker over its HTTP API.
+The operator submits a Job directly to the Agent's `kubeadp-agent` daemon over its HTTP API.
 
 ### System Containers and Extra Environment Variables
 
@@ -226,7 +234,7 @@ spec:
   workspaceDir: /workspace
 ```
 
-**Relationship with Context:** When a Project has [Git contexts](#context), they are cloned into subdirectories of `workspaceDir`. For example, a Git context with `mountPath: my-repo` will be available at `/workspace/my-repo`.
+**Relationship with Projects:** The repositories of the Projects attached to the Agent are cloned and kept current under `<workspaceDir>/projects/`, one directory per repository.
 
 **Relationship with Persistence:** If you enable [workspace persistence](#persistence), the `workspaceDir` is backed by a PersistentVolumeClaim. Files in this directory survive pod restarts.
 
@@ -330,7 +338,7 @@ spec:
       git:
         repository: https://github.com/your-org/your-repo.git
         ref: main
-      mountPath: code/         # Available at /workspace/code/
+      mountPath: code/         # Relative to the run's worktree
 
     # Inline text context (written to .kubeadp/context.md)
     - name: coding-standards
@@ -437,7 +445,7 @@ See [Concurrency & Quota](features/concurrency-quota.md) for details.
 
 ### Memory
 
-The agent container requests 2 Gi and is limited to 4 Gi by default, sized for the worker's default parallelism of three jobs (an idle worker takes ~660 MiB, every parallel engine run adds ~500 MiB). Override per Agent with `podSpec.resources`. When the kernel kills the server container for exceeding its limit, the Agent shows it: the ServerHealthy condition turns False with the reason `OOM Killed` while the container is down, every kill is recorded on the Agent (status `worker.oomKillCount` and `lastOOMKillAt`, shown on the Agent page) and a warning event is emitted.
+The agent container requests 1 Gi and is limited to 4 Gi by default, sized for the default parallelism of three jobs (an idle worker takes ~660 MiB, every parallel engine run adds ~500 MiB). Override per Agent with `podSpec.resources`. When the kernel kills the server container for exceeding its limit, the Agent shows it: the ServerHealthy condition turns False with the reason `OOM Killed` while the container is down, every kill is recorded on the Agent (status `worker.oomKillCount` and `lastOOMKillAt`, shown on the Agent page) and a warning event is emitted.
 
 ## Complete Example
 
@@ -459,6 +467,11 @@ metadata:
   name: team-agent
   namespace: my-team
 spec:
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
+
   # Profile: human-readable description (informational only)
   profile: "Full-stack development agent for the platform team"
 
@@ -474,9 +487,8 @@ spec:
       secretRef:
         name: ai-credentials
 
-  # Step 2: Images (optional — defaults work for most cases)
-  # kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:2026.12.4
-  # kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:latest
+  # Step 2: Image (optional — the cluster default works for most cases)
+  # kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:2026.12.2
 
   # Step 3: Workspace
   workspaceDir: /workspace
@@ -508,7 +520,7 @@ metadata:
   name: team-base
   namespace: my-team
 spec:
-  kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:latest
+  kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:2026.12.2
   workspaceDir: /workspace
   config:
     $schema: https://opencode.ai/config.json
@@ -527,6 +539,10 @@ metadata:
 spec:
   templateRef:
     name: team-base
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
   profile: "Frontend development specialist"
   # Override or extend template settings
   persistence:
@@ -553,6 +569,7 @@ metadata:
 spec:
   agentRef:
     name: team-agent
+  project: web-app
   description: "Fix the login timeout bug in src/auth/handler.go"
 EOF
 

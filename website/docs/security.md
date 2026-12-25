@@ -12,8 +12,8 @@ This document covers security considerations and best practices for kubeadp.
 
 kubeadp follows the principle of least privilege:
 
-- **Controller**: ClusterRole with minimal permissions for Jobs, Agents, Pods, ConfigMaps, Secrets, and Events
-- **Agent ServiceAccount**: Namespace-scoped Role with read/update access to Jobs and read-only access to related resources
+- **Controller**: ClusterRole with the permissions it needs for its reconciles (Jobs, Agents, Pods, ConfigMaps, Secrets, Events, ...)
+- **Agent ServiceAccount**: the operator creates one ServiceAccount per Agent (`kubeadp-agent-<name>`) and runs the Agent pod with it, with token automount disabled. kubeadp binds nothing to it; grant extra rights by binding a Role to it yourself
 
 ### Web UI User Permissions
 
@@ -21,25 +21,31 @@ Every REST API route is protected by a default-deny authorization table (`RouteA
 
 | Permission | Resource | Verbs | Used By |
 |-----------|----------|-------|---------|
-| View resources | `kubeadp.io` `jobs`, `cronjobs`, `agents`, `agenttemplates`, `projects`, `agentsessions` | get, list, watch | Dashboard, list/detail views |
-| Manage jobs | `kubeadp.io` `jobs` | create, delete, patch | Job creation, stop, delete |
-| Manage cronjobs | `kubeadp.io` `cronjobs` | create, update, delete, patch | CronJob management |
-| Manage agents | `kubeadp.io` `agents` | create, update, patch, delete | Agent management, suspend/resume, heartbeat |
+| View resources | `kubeadp.io` `jobs`, `cronjobs`, `agents`, `agenttemplates`, `projects`, `agentsessions`, `teams`, `a2apolicies` | get, list, watch | Dashboard, list/detail views |
+| Manage jobs | `kubeadp.io` `jobs` | create, update, delete, patch | Job creation, actions, delete |
+| Manage cronjobs | `kubeadp.io` `cronjobs` | create, update, delete, patch | CronJob management, suspend/resume |
+| Manage agents | `kubeadp.io` `agents` | create, update, patch, delete | Agent management, suspend/resume |
+| Manage teams | `kubeadp.io` `teams` | create, update, delete | Teams page, moving members |
+| Manage A2A policies | `kubeadp.io` `a2apolicies` | create, update, delete | Messaging page rules |
 | Manage templates | `kubeadp.io` `agenttemplates` | create, update, delete | AgentTemplate management |
-| Manage sessions | `kubeadp.io` `agentsessions` | create, update, delete, patch | Interactive AgentSession management |
-| Cluster config | `kubeadp.io` `kubeadpconfigs` | get, list, watch, update | Cluster config page |
+| Manage sessions | `kubeadp.io` `agentsessions` | create, update, delete, patch | Interactive AgentSession management, start/stop, message |
+| Cluster config | `kubeadp.io` `kubeadpconfigs` | get | Cluster config page (read-only) |
+| List grantable roles | `kubeadp.io` `access/roles`, `access/discovery` | list | Access sections of a Job, session or Cron Job |
+| Manage roles | `kubeadp.io` `roles`, `clusterroles` | get, list, create, update, delete | Console Roles page |
+| Role availability switch | `kubeadp.io` `roles/available`, `clusterroles/available` | update | **Available for Access** switch on the Roles page |
 | Inspect jobs | `kubeadp.io` `jobs/logs`, `jobs/session`, `jobs/export`, `jobs/diff`, `jobs/files`, `jobs/events`, `jobs/todo`, `jobs/permissions` | get | Job detail tabs, export |
-| Job actions | `kubeadp.io` `jobs/stop`, `jobs/retry`, `jobs/kill`, `jobs/commit`, `jobs/discard`, `jobs/clean`, `jobs/review`, `jobs/message`, `jobs/interrupt`, `jobs/pause`, `jobs/resume`, `jobs/compact`, `jobs/fork`, `jobs/revert`, `jobs/unrevert` | update | Job action bar |
+| Job actions | `kubeadp.io` `jobs/stop`, `jobs/retry`, `jobs/kill`, `jobs/commit`, `jobs/discard`, `jobs/clean`, `jobs/review`, `jobs/message`, `jobs/interrupt`, `jobs/pause`, `jobs/resume`, `jobs/compact`, `jobs/fork`, `jobs/revert`, `jobs/unrevert`, `jobs/quota-override` | update | Job action bar, quota override |
 | Trigger cronjobs | `kubeadp.io` `cronjobs/trigger` | create | Manual CronJob trigger |
-| Agent share & terminal | `kubeadp.io` `agents/share` (`get`, `update`), `agents/terminal` (`create`) | get, update, create | Share links, web terminal |
-| Agent contexts | `kubeadp.io` `agents/contexts` (`get`) | get | Context sources and content on agent, template, project, job, Cron Job and session pages; the referenced ConfigMap is read as the caller |
-| Agent worker proxy | `kubeadp.io` `agents/worker/info`, `capabilities`, `models`, `quota`, `projects`, `jobs`, `auth` (`get`); `auth`, `maintenance`, `jobs` (`update`) | get, update | Agent worker tabs |
-| Session logs & input | `kubeadp.io` `agentsessions/logs` (`get`), `agentsessions/input` (`update`) | get, update | AgentSession detail page |
-| Session terminal | `kubeadp.io` `agentsessions/terminal` (`get`; read-write attach additionally requires `update`) | get, update | Session terminal cockpit, `kubeadp-cli session attach` |
-| Provider quota | `kubeadp.io` `agents/quota` (`get`, `update`), `jobs/quota-override` (`update`) | get, update | Quota panel, quota refresh, quota override |
-| Teams | `kubeadp.io` `agents/teams` (`get`, `list`) | get, list | Teams overview and detail pages |
-| A2A mesh audit | `kubeadp.io` `agents/a2a/audit` (`get`) | get | A2A audit view (`GET /api/v1/a2a/v1/audit`, off by default via `KubeadpConfig.spec.a2a.audit.enabled: false`); the ingest route (`POST`) is mesh-token only |
-| View pods & logs | `""` `pods` (`get`, `list`), `pods/log` (`get`) | get, list | Pod status, log viewer |
+| Session share | `kubeadp.io` `agentsessions/share` | get, update | Share links |
+| Agent terminal | `kubeadp.io` `agents/terminal` | create | Web terminal to the agent pod |
+| Contexts | `kubeadp.io` `agents/contexts`, `agenttemplates/contexts`, `projects/contexts` | get | Context sources and content on agent, template and project pages; the referenced ConfigMap is read as the caller |
+| Agent worker proxy | `kubeadp.io` `agents/worker/info`, `worker/capabilities`, `worker/models`, `worker/quota`, `worker/projects`, `worker/jobs`, `worker/auth`, `agents/pods`, `agents/pods/log` (get); `agents/worker/auth`, `agents/worker/maintenance`, `agents/worker/jobs`, `agents/quota` (update) | get, update | Agent worker tabs, pod and log view |
+| Provider quota | `kubeadp.io` `agents/quota` | get, update | Quota panel, quota refresh |
+| Session logs & input | `kubeadp.io` `agentsessions/logs` (get), `agentsessions/input` (update) | get, update | AgentSession detail page |
+| Session terminal | `kubeadp.io` `agentsessions/terminal` (get; read-write attach additionally requires update) | get, update | Session terminal cockpit, `kubeadp-cli session attach` |
+| Teams overview | `kubeadp.io` `agents/teams` | get, list | Teams overview and detail pages |
+| A2A mesh audit | `kubeadp.io` `agents/a2a/audit` | get | A2A audit view (`GET /api/v1/a2a/v1/audit`, off by default via `KubeadpConfig.spec.a2a.audit.enabled: false`); the ingest route (`POST`) is mesh-token only |
+| View pods & logs | `""` `pods` (get, list), `pods/log` (get) | get, list | Pod status, log viewer |
 | Web terminal exec | `""` `pods/exec` | create | Terminal to agent server pods |
 
 **Example: Grant access to a team in their namespace**
@@ -112,7 +118,7 @@ The `kubeadp-cli` talks to the operator server REST API (with a bearer token) in
 
 ## Run Access (spec.access)
 
-Every Job, AgentSession and Agent can declare the Kubernetes access its run needs, through its own ServiceAccount. The operator creates one ServiceAccount per run (`kubeadp-agent-<name>` for an Agent, `kubeadp-session-<name>` for a session, `kubeadp-job-<name>` for a Job) and grants it the requested roles and own rules. The rights belong to the run, not to the Agent: an Agent's access is never inherited by its sessions or jobs.
+Every Job, AgentSession and CronJob (through `jobTemplate`) can declare the Kubernetes access its run needs, through its own ServiceAccount. The operator creates one ServiceAccount per run (`kubeadp-session-<name>` for a session, `kubeadp-job-<name>` for a Job) and grants it the requested roles and own rules. The Agent pod runs with its own ServiceAccount `kubeadp-agent-<name>`, but kubeadp binds nothing to it. The rights belong to the run, not to the Agent.
 
 ```yaml
 apiVersion: kubeadp.io/v1alpha1
@@ -122,12 +128,13 @@ metadata:
   namespace: team-a
 spec:
   agentRef: {name: dev-agent}
+  project: web-app
   access:
     # Bind existing roles to the run's ServiceAccount.
     roles:
       - kind: Role
         name: configmap-reader      # a namespaced Role in team-a
-        # namespace defaults to the run's namespace
+        namespace: team-a           # required for a Role
       - kind: ClusterRole
         name: view
         # no namespace: bound cluster-wide
@@ -146,7 +153,7 @@ The person who creates or changes an object may only give what they themselves h
 - for `access.roles` they need the `bind` verb on the named Role/ClusterRole (in the binding's namespace, or cluster-wide when `namespace` is omitted);
 - for `access.rules` they need the `escalate` verb on `roles` (in the rule's namespace) or `clusterroles` (cluster-wide); without `escalate`, name an existing role in `access.roles` for which you hold `bind`.
 
-Both `access.roles` and `access.rules` accept at most 12 entries each. This is enforced by the `ValidatingAdmissionPolicy` `*-access-policy` (`failurePolicy: Fail`) in the Helm chart for `CREATE` and `UPDATE` of `agents`, `agentsessions`, `jobs`, and `cronjobs` (`jobTemplate`), with one validation expression per list position so each expression stays within Kubernetes' CEL authorizer cost budget. It holds for `kubectl` and the console alike. Unchanged `spec.access` on update is not re-checked, and Jobs created by the CronJob controller are exempt because the CronJob itself was already checked.
+Both `access.roles` and `access.rules` accept at most 12 entries each. This is enforced by the `ValidatingAdmissionPolicy` `*-access-policy` (`failurePolicy: Fail`) in the Helm chart for `CREATE` and `UPDATE` of `agentsessions`, `jobs`, and `cronjobs` (`jobTemplate`), with one validation expression per list position so each expression stays within Kubernetes' CEL authorizer cost budget. It holds for `kubectl` and the console alike. Unchanged `spec.access` on update is not re-checked, and Jobs created by the CronJob controller are exempt because the CronJob itself was already checked.
 
 What the *operator* may grant is configured by the chart value `controller.access`:
 
@@ -299,7 +306,11 @@ kind: Agent
 metadata:
   name: internal-agent
 spec:
-  kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:latest
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
+  kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:2026.12.2
   workspaceDir: /workspace
   caBundle:
     configMapRef:
@@ -404,7 +415,11 @@ kind: Agent
 metadata:
   name: secure-agent
 spec:
-  kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:latest
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
+  kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:2026.12.2
   workspaceDir: /workspace
   podSpec:
     # Enhanced isolation with gVisor
@@ -447,14 +462,15 @@ See [HTTP/HTTPS Proxy Configuration](features/enterprise.md#httphttps-proxy-conf
 
 ## Share Link Security
 
-When [Agent Share Links](features/share-link.md) are enabled, the controller generates a cryptographic token stored in a Secret:
+When [Session Share Links](features/share-link.md) are enabled on an `AgentSession` (`spec.share.enabled: true`), the controller generates a cryptographic token stored in a Secret:
 
 - **Token**: 32-byte random value, base64url-encoded (no padding)
-- **Storage**: Secret `{agent-name}-share` in the Agent's namespace
+- **Storage**: Secret `{session-name}-share` in the session's namespace
 - **Authentication**: Token-based, no Kubernetes credentials required
 - **Authorization**: Optional CIDR allowlist (`allowedIPs`) and expiry (`expiresAt`). The client IP is the direct peer address; behind a reverse proxy or gateway set `server.trustedProxyCIDRs` (chart) / `--trusted-proxy-cidrs` to the proxy addresses so `X-Forwarded-For` is honoured for requests from them (otherwise every client appears with the proxy address and a forged header is never trusted)
+- **Read-only**: shared links are read-only unless `spec.share.readOnly` is `false`
 - **Audit**: All share link access is logged in the server access log
-- **Cleanup**: Secret and corresponding Deployment volume are removed when `share.enabled` is set to `false`
+- **Cleanup**: the Secret is removed when the session is deleted or `spec.share.enabled` is set to `false`
 
 > **Security note**: Share links bypass Kubernetes RBAC by design. Use `allowedIPs` to restrict access to trusted networks, and set `expiresAt` to limit the lifetime of the token. See [Share Link](features/share-link.md) for full security details.
 
@@ -484,9 +500,9 @@ When adding custom RBAC, ensure the controller has `agents/finalizers` permissio
 - [Setting Up an Agent](setting-up-agent.md) - Agent configuration, images, and features
 - [Architecture](architecture.md) - System design and API reference
 
-## kubeadp-agent worker credentials
+## Agent API credentials
 
-The controller creates one Secret per Agent, `<agent>-kubeadp`, owned by the Agent, with a single random key `api-token` (the bearer token of the worker's `/api/v1` API). The Secret is generated once and never rotated or overwritten by reconcile; it is read only by the controller, the kubeadp server and that Agent. There is no shared team or peer-group Secret.
+The controller creates one Secret per Agent, `<agent>-kubeadp`, owned by the Agent, with a single random key `api-token` (the bearer token of that Agent's `/api/v1` API). The Secret is generated once and never rotated or overwritten by reconcile; it is read only by the controller, the kubeadp server and that Agent. There is no shared team or peer-group Secret.
 
 | Caller | Target | Credential | Allowed Endpoints |
 |---|---|---|---|
@@ -497,11 +513,11 @@ The controller creates one Secret per Agent, `<agent>-kubeadp`, owned by the Age
 | User / `kubeadp-cli` | kubeadp server `/api/v1/*` | Kubernetes bearer token or OIDC session cookie + CSRF header | Routes authorized by `SubjectAccessReview` (`RouteAuthzTable`) |
 | Probes | Agent `/healthz`, `/readyz` | None | Liveness and readiness only |
 
-- The server Pod (the worker) mounts both keys read-only at `/etc/kubeadp` (`KUBEADP_API_TOKEN_FILE`, `KUBEADP_JOBSET_ROOT_KEY_FILE`). A Job is one job on the worker, so the `api-token` is only ever held by the server Pod; the jobset root key never leaves it.
+- The Agent pod mounts the Secret read-only at `/etc/kubeadp` and exports the path as `KUBEADP_API_TOKEN_FILE`. A Job is one job on the daemon, so the `api-token` is only ever held by the Agent pod.
 - **Jobset peer file reads**: members of the same jobset may read-only inspect each other's job worktrees via `GET /api/v1/jobs/{job_id}/files`, `/cat`, and `/diff` (or the `peer_files` / `peer_cat` MCP tools). Cross-jobset requests are refused (`403 jobset_route_forbidden`), path traversal is rejected, responses are size-capped and secret-masked, every read is audit-logged without content, and the sandbox continues to deny direct disk access to sibling worktrees.
 - The controller and the kubeadp server read the token from the Secret to query job results and to proxy requests to the worker. The server adds the bearer header itself; the token is never forwarded to the browser, written to logs, events or status.
 - Agents get no Kubernetes API rights, as before.
-- The sandbox of a worker job only passes through environment variables on its allow-list (`default_env_allow`: for example `PATH`, `HOME`, `A2A_*`, `KUBEADP_JOBSET_ID`, `KUBEADP_JOBSET_CREDENTIALS_FILE`, `KUBEADP_SANDBOX_HOME`; extra names come from `worker.sandbox.envAllow`). The operator secret variables (`KUBEADP_API_TOKEN*`, `KUBEADP_JOBSET_ROOT_KEY*`, `KUBEADP_GIT_*`, `*_TOKEN_FILE`, `*_ROOT_KEY_FILE`, and any variable whose value is the path of the token or root key file) are hard-denied regardless of wildcard patterns or extra entries. Git host credentials (`KUBEADP_GIT_TOKEN_<n>`, `KUBEADP_GIT_USERNAME_<n>`, `KUBEADP_GIT_CREDENTIALS`) therefore never reach a job; they exist once per Git host in the worker and repo-sync only. Before the fork release that introduced the deny-list the wildcard `KUBEADP_*` passed them to jobs: rotate any Git token an Agent held at that time.
+- The sandbox of a worker job only passes through environment variables on its allow-list (`default_env_allow`: for example `PATH`, `HOME`, `A2A_*`, `KUBEADP_JOBSET_ID`, `KUBEADP_JOBSET_CREDENTIALS_FILE`, `KUBEADP_SANDBOX_HOME`; the operator adds `OPENCODE_*`, the Agent's credential `env` names, the proxy variables when `proxy` is set, and the `podSpec.extraEnv` names). The operator secret variables (`KUBEADP_API_TOKEN*`, `KUBEADP_JOBSET_ROOT_KEY*`, `KUBEADP_GIT_*`, `*_TOKEN_FILE`, `*_ROOT_KEY_FILE`, and any variable whose value is the path of the token or root key file) are hard-denied regardless of wildcard patterns or extra entries. Git host credentials (`KUBEADP_GIT_TOKEN_<n>`, `KUBEADP_GIT_USERNAME_<n>`, `KUBEADP_GIT_CREDENTIALS`) therefore never reach a job; they exist once per Git host in the worker and repo-sync only. Before the fork release that introduced the deny-list the wildcard `KUBEADP_*` passed them to jobs: rotate any Git token an Agent held at that time.
 - A secret file that the policy hides (the API token and the jobset root key) is replaced inside the job's sandbox by `/dev/null` (gVisor and Kata/runc backends alike): `ls` shows a character device (1, 3), `test -r` says readable, and a read returns 0 bytes. That is the masking working, not an exposure; check the size or read the content to tell. Right before the job process starts, the sandbox verifies that no hidden file still returns data and refuses to start (exit 125) otherwise, so an unsupported runtime fails closed instead of running unprotected.
 
 ## REST API Authorization Matrix
@@ -512,18 +528,22 @@ Two endpoints are exempt from the SAR gate by design: `GET /api/v1/info` and `GE
 
 Job actions (`retry`, `kill`, `message`, `commit`, ...) append `actionRequests`; the server does this with its own client after the per-capability check, so a caller holding only `jobs/kill` can kill without holding `update` on `jobs`. The caller's identity is recorded in the request.
 
-The same pattern covers `jobs/quota-override`: the server patches the `kubeadp.io/quota-override="true"` annotation with its own client after the per-capability check, so a caller can release a quota-held Job without holding `update` on `jobs` itself. The session terminal is a WebSocket proxied to the orchestrator daemon at `/api/v1/namespaces/{namespace}/agentsessions/{name}/terminal`: `get` on `agentsessions/terminal` attaches read-only, `update` attaches with write (one writer per session). Every attach is audited with the `X-Kubeadp-Caller` header, which the proxy sets to the caller's identity. `agents/quota` gates reading the Agent's unified provider quota snapshot.
+The same pattern covers `jobs/quota-override`: the server patches the `kubeadp.io/quota-override="true"` annotation with its own client after the per-capability check, so a caller can release a quota-held Job without holding `update` on `jobs` itself. The session terminal is a WebSocket proxied to the session's Agent daemon at `/api/v1/namespaces/{namespace}/agentsessions/{name}/terminal`: `get` on `agentsessions/terminal` attaches read-only, `update` attaches with write (one writer per session). Every attach is audited with the `X-Kubeadp-Caller` header, which the proxy sets to the caller's identity. `agents/quota` gates reading the Agent's unified provider quota snapshot.
 
 The system control-plane log endpoints (`GET /api/v1/system/logs`, `GET /api/v1/system/logs/{pod}`) are cluster-scoped and require `get` on the `kubeadpconfigs/logs` subresource, so they are for administrators only (the example `admin` ClusterRole grants it; the web-user role does not). The server reads the release's controller/server/tracker pods with its own ServiceAccount, limited to its own namespace and this release; a pod that is not one of them is refused with `404`. The server additionally holds a namespaced `Role` (`<release>-server-logs`) in its own namespace for `pods` (`get`, `list`) and `pods/log` (`get`).
 
 | Method & Path | Resource | Verb | Subresource |
 | :--- | :--- | :--- | :--- |
 | `GET /api/v1/info` | — (authenticated only, no SAR) | — | — |
+| `GET /api/v1/features` | — (authenticated only, no SAR) | — | — |
 | `GET /api/v1/namespaces` | `jobs` | `list` | — |
 | `GET /api/v1/jobs` | `jobs` | `list` | — |
 | `GET /api/v1/namespaces/{namespace}/jobs` | `jobs` | `list` | — |
 | `POST /api/v1/namespaces/{namespace}/jobs` | `jobs` | `create` | — |
+| `POST /api/v1/namespaces/{namespace}/jobs/name-preview` | `jobs` | `create` | — |
 | `GET /api/v1/namespaces/{namespace}/jobs/{name}` | `jobs` | `get` | — |
+| `PATCH /api/v1/namespaces/{namespace}/jobs/{name}` | `jobs` | `update` | — |
+| `PUT /api/v1/namespaces/{namespace}/jobs/{name}/access` | `jobs` | `update` | — |
 | `DELETE /api/v1/namespaces/{namespace}/jobs/{name}` | `jobs` | `delete` | — |
 | `POST /api/v1/namespaces/{namespace}/jobs/{name}/stop` | `jobs` | `update` | `stop` |
 | `GET /api/v1/namespaces/{namespace}/jobs/{name}/logs` | `jobs` | `get` | `logs` |
@@ -544,6 +564,7 @@ The system control-plane log endpoints (`GET /api/v1/system/logs`, `GET /api/v1/
 | `POST /api/v1/namespaces/{namespace}/jobs/{name}/fork` | `jobs` | `update` | `fork` |
 | `POST /api/v1/namespaces/{namespace}/jobs/{name}/revert` | `jobs` | `update` | `revert` |
 | `POST /api/v1/namespaces/{namespace}/jobs/{name}/quota-override` | `jobs` | `update` | `quota-override` |
+| `GET /api/v1/namespaces/{namespace}/jobs/{name}/quota-override/right` | `jobs` | `get` | — |
 | `GET /api/v1/namespaces/{namespace}/jobs/{name}/export` | `jobs` | `get` | `export` |
 | `GET /api/v1/namespaces/{namespace}/jobs/{name}/diff` | `jobs` | `get` | `diff` |
 | `GET /api/v1/namespaces/{namespace}/jobs/{name}/files` | `jobs` | `get` | `files` |
@@ -558,6 +579,7 @@ The system control-plane log endpoints (`GET /api/v1/system/logs`, `GET /api/v1/
 | `POST /api/v1/namespaces/{namespace}/cronjobs` | `cronjobs` | `create` | — |
 | `GET /api/v1/namespaces/{namespace}/cronjobs/{name}` | `cronjobs` | `get` | — |
 | `PUT /api/v1/namespaces/{namespace}/cronjobs/{name}` | `cronjobs` | `update` | — |
+| `PATCH /api/v1/namespaces/{namespace}/cronjobs/{name}` | `cronjobs` | `update` | — |
 | `DELETE /api/v1/namespaces/{namespace}/cronjobs/{name}` | `cronjobs` | `delete` | — |
 | `POST /api/v1/namespaces/{namespace}/cronjobs/{name}/suspend` | `cronjobs` | `update` | — |
 | `POST /api/v1/namespaces/{namespace}/cronjobs/{name}/resume` | `cronjobs` | `update` | — |
@@ -573,17 +595,22 @@ The system control-plane log endpoints (`GET /api/v1/system/logs`, `GET /api/v1/
 | `GET /api/v1/agentsessions` | `agentsessions` | `list` | — |
 | `GET /api/v1/namespaces/{namespace}/agentsessions` | `agentsessions` | `list` | — |
 | `POST /api/v1/namespaces/{namespace}/agentsessions` | `agentsessions` | `create` | — |
+| `POST /api/v1/namespaces/{namespace}/agentsessions/name-preview` | `agentsessions` | `create` | — |
 | `GET /api/v1/namespaces/{namespace}/agentsessions/{name}` | `agentsessions` | `get` | — |
+| `PATCH /api/v1/namespaces/{namespace}/agentsessions/{name}` | `agentsessions` | `update` | — |
+| `PUT /api/v1/namespaces/{namespace}/agentsessions/{name}/access` | `agentsessions` | `update` | — |
 | `DELETE /api/v1/namespaces/{namespace}/agentsessions/{name}` | `agentsessions` | `delete` | — |
 | `POST /api/v1/namespaces/{namespace}/agentsessions/{name}/start` | `agentsessions` | `update` | — |
 | `POST /api/v1/namespaces/{namespace}/agentsessions/{name}/stop` | `agentsessions` | `update` | — |
 | `POST /api/v1/namespaces/{namespace}/agentsessions/{name}/restart` | `agentsessions` | `update` | — |
 | `GET /api/v1/namespaces/{namespace}/agentsessions/{name}/log` | `agentsessions` | `get` | `logs` |
 | `POST /api/v1/namespaces/{namespace}/agentsessions/{name}/message` | `agentsessions` | `update` | `input` |
-| `GET /api/v1/namespaces/{namespace}/agentsessions/{name}/terminal` (read-only) | `agentsessions` | `get` | `terminal` |
-| `GET /api/v1/namespaces/{namespace}/agentsessions/{name}/terminal` (write) | `agentsessions` | `update` | `terminal` |
+| `GET /api/v1/namespaces/{namespace}/agentsessions/{name}/terminal` | `agentsessions` | `get` | `terminal` |
+| `GET /api/v1/namespaces/{namespace}/teams` | `agents` | `list` | `teams` |
+| `GET /api/v1/namespaces/{namespace}/teams/{group}` | `agents` | `get` | `teams` |
 | `GET /api/v1/config` | `kubeadpconfigs` | `get` | — |
 | `PUT /api/v1/config` | `kubeadpconfigs` | `update` | — |
+| `PATCH /api/v1/config` | `kubeadpconfigs` | `update` | — |
 | `GET /api/v1/system/logs` | `kubeadpconfigs` | `get` | `logs` |
 | `GET /api/v1/system/logs/{pod}` | `kubeadpconfigs` | `get` | `logs` |
 | `GET /api/v1/agents` | `agents` | `list` | — |
@@ -595,14 +622,13 @@ The system control-plane log endpoints (`GET /api/v1/system/logs`, `GET /api/v1/
 | `DELETE /api/v1/namespaces/{namespace}/agents/{name}` | `agents` | `delete` | — |
 | `POST /api/v1/namespaces/{namespace}/agents/{name}/suspend` | `agents` | `update` | — |
 | `POST /api/v1/namespaces/{namespace}/agents/{name}/resume` | `agents` | `update` | — |
-| `GET /api/v1/namespaces/{namespace}/agents/{name}/share` | `agents` | `get` | `share` |
-| `POST /api/v1/namespaces/{namespace}/agents/{name}/share` | `agents` | `update` | `share` |
-| `DELETE /api/v1/namespaces/{namespace}/agents/{name}/share` | `agents` | `update` | `share` |
+| `POST /api/v1/namespaces/{namespace}/agents/{name}/update-now` | `agents` | `update` | — |
+| `GET /api/v1/namespaces/{namespace}/agentsessions/{name}/share` | `agentsessions` | `get` | `share` |
+| `POST /api/v1/namespaces/{namespace}/agentsessions/{name}/share` | `agentsessions` | `update` | `share` |
+| `DELETE /api/v1/namespaces/{namespace}/agentsessions/{name}/share` | `agentsessions` | `update` | `share` |
 | `GET /api/v1/namespaces/{namespace}/agents/{name}/terminal` | `agents` | `create` | `terminal` |
 | `GET /api/v1/namespaces/{namespace}/agents/{name}/quota` | `agents` | `get` | `quota` |
 | `POST /api/v1/namespaces/{namespace}/agents/{name}/quota/refresh` | `agents` | `update` | `quota` |
-| `GET /api/v1/namespaces/{namespace}/teams/` | `agents` | `list` | `teams` |
-| `GET /api/v1/namespaces/{namespace}/teams/{group}` | `agents` | `get` | `teams` |
 | `GET /api/v1/namespaces/{namespace}/agents/{name}/worker/info` | `agents` | `get` | `worker/info` |
 | `GET /api/v1/namespaces/{namespace}/agents/{name}/worker/capabilities` | `agents` | `get` | `worker/capabilities` |
 | `GET /api/v1/namespaces/{namespace}/agents/{name}/worker/models` | `agents` | `get` | `worker/models` |
@@ -610,23 +636,55 @@ The system control-plane log endpoints (`GET /api/v1/system/logs`, `GET /api/v1/
 | `GET /api/v1/namespaces/{namespace}/agents/{name}/worker/projects` | `agents` | `get` | `worker/projects` |
 | `GET /api/v1/namespaces/{namespace}/agents/{name}/pods` | `agents` | `get` | `pods` |
 | `GET /api/v1/namespaces/{namespace}/agents/{name}/pods/{pod}/logs` | `agents` | `get` | `pods/log` |
-| `GET /api/v1/namespaces/{namespace}/projects` | `projects` | `list` | — |
-| `GET /api/v1/namespaces/{namespace}/projects/{name}` | `projects` | `get` | — |
-| `GET /api/v1/namespaces/{namespace}/projects/{name}/repos/{repo}/branches` | `projects` | `get` | — |
-| `GET /api/v1/namespaces/{namespace}/access/roles` | `access` | `list` | `roles` |
-| `GET /api/v1/namespaces/{namespace}/access/discovery` | `access` | `list` | `discovery` |
-| `PUT /api/v1/namespaces/{namespace}/agents/{name}/access` | `agents` | `update` | — |
-| `PUT /api/v1/namespaces/{namespace}/agentsessions/{name}/access` | `agentsessions` | `update` | — |
-| `PUT /api/v1/namespaces/{namespace}/jobs/{name}/access` | `jobs` | `update` | — |
 | `GET /api/v1/namespaces/{namespace}/agents/{name}/worker/jobs` | `agents` | `get` | `worker/jobs` |
+| `POST /api/v1/namespaces/{namespace}/agents/{name}/worker/jobs` | `agents` | `update` | `worker/jobs` |
 | `GET /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/status` | `agents` | `get` | `worker/auth` |
+| `GET /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/methods` | `agents` | `get` | `worker/auth` |
 | `POST /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/start` | `agents` | `update` | `worker/auth` |
 | `POST /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/code` | `agents` | `update` | `worker/auth` |
 | `POST /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/cancel` | `agents` | `update` | `worker/auth` |
+| `PUT /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/credentials` | `agents` | `update` | `worker/auth` |
+| `DELETE /api/v1/namespaces/{namespace}/agents/{name}/worker/auth/credentials/{provider}` | `agents` | `update` | `worker/auth` |
 | `POST /api/v1/namespaces/{namespace}/agents/{name}/worker/gc` | `agents` | `update` | `worker/maintenance` |
 | `POST /api/v1/namespaces/{namespace}/agents/{name}/worker/init` | `agents` | `update` | `worker/maintenance` |
 | `POST /api/v1/namespaces/{namespace}/agents/{name}/worker/jobs/repair` | `agents` | `update` | `worker/jobs` |
-| `POST /api/v1/namespaces/{namespace}/agents/{name}/worker/jobsets/{id}/end` | `agents` | `update` | `worker/jobs` |
+| `GET /api/v1/namespaces/{namespace}/projects` | `projects` | `list` | — |
+| `POST /api/v1/namespaces/{namespace}/projects` | `projects` | `create` | — |
+| `GET /api/v1/namespaces/{namespace}/projects/{name}` | `projects` | `get` | — |
+| `PUT /api/v1/namespaces/{namespace}/projects/{name}` | `projects` | `update` | — |
+| `PATCH /api/v1/namespaces/{namespace}/projects/{name}` | `projects` | `update` | — |
+| `DELETE /api/v1/namespaces/{namespace}/projects/{name}` | `projects` | `delete` | — |
+| `GET /api/v1/namespaces/{namespace}/projects/{name}/repos/{repo}/branches` | `projects` | `get` | — |
+| `GET /api/v1/namespaces/{namespace}/projects/{name}/contexts/{context}` | `projects` | `get` | `contexts` |
+| `POST /api/v1/namespaces/{namespace}/teams` | `teams` | `create` | — |
+| `PUT /api/v1/namespaces/{namespace}/teams/{group}` | `teams` | `update` | — |
+| `DELETE /api/v1/namespaces/{namespace}/teams/{group}` | `teams` | `delete` | — |
+| `POST /api/v1/namespaces/{namespace}/teams/{group}/members/{agent}/move` | `teams` | `update` | — |
+| `GET /api/v1/schemas/{kind}` | `agents` | `list` | — |
+| `GET /api/v1/namespaces/{namespace}/references/{kind}` | `agents` | `list` | — |
+| `GET /api/v1/namespaces/{namespace}/storageclasses` | `agents` | `create` | — |
+| `GET /api/v1/a2a/v1/directory` | `agents` | `list` | — |
+| `GET /api/v1/a2a/v1/audit` | `agents` | `get` | `a2a/audit` |
+| `GET /api/v1/namespaces/{namespace}/a2apolicies` | `a2apolicies` | `list` | — |
+| `GET /api/v1/namespaces/{namespace}/a2apolicies/{name}` | `a2apolicies` | `get` | — |
+| `POST /api/v1/namespaces/{namespace}/a2apolicies` | `a2apolicies` | `create` | — |
+| `PUT /api/v1/namespaces/{namespace}/a2apolicies/{name}` | `a2apolicies` | `update` | — |
+| `DELETE /api/v1/namespaces/{namespace}/a2apolicies/{name}` | `a2apolicies` | `delete` | — |
+| `GET /api/v1/namespaces/{namespace}/a2a/can-message` | `a2apolicies` | `get` | — |
+| `GET /api/v1/namespaces/{namespace}/access/roles` | `access` | `list` | `roles` |
+| `GET /api/v1/namespaces/{namespace}/access/discovery` | `access` | `list` | `discovery` |
+| `GET /api/v1/namespaces/{namespace}/roles` | `roles` | `list` | — |
+| `POST /api/v1/namespaces/{namespace}/roles` | `roles` | `create` | — |
+| `GET /api/v1/namespaces/{namespace}/roles/{name}` | `roles` | `get` | — |
+| `PUT /api/v1/namespaces/{namespace}/roles/{name}` | `roles` | `update` | — |
+| `DELETE /api/v1/namespaces/{namespace}/roles/{name}` | `roles` | `delete` | — |
+| `POST /api/v1/namespaces/{namespace}/roles/{name}/available` | `roles` | `update` | `available` |
+| `GET /api/v1/clusterroles` | `clusterroles` | `list` | — |
+| `POST /api/v1/clusterroles` | `clusterroles` | `create` | — |
+| `GET /api/v1/clusterroles/{name}` | `clusterroles` | `get` | — |
+| `PUT /api/v1/clusterroles/{name}` | `clusterroles` | `update` | — |
+| `DELETE /api/v1/clusterroles/{name}` | `clusterroles` | `delete` | — |
+| `POST /api/v1/clusterroles/{name}/available` | `clusterroles` | `update` | `available` |
 
 ## Login with an external OIDC provider (Authelia)
 

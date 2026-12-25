@@ -30,8 +30,6 @@ Update the builder base image:
 FROM golang:1.XX-alpine AS builder
 ```
 
-> **Note**: `docker/kubeadp-agent/Dockerfile` pins its own Go toolchain via `ARG GO_VERSION` (used inside the kubeadp-agent image, not for building kubeadp). Update it only if the kubeadp-agent toolchain should track the new Go version.
-
 ## Post-Update Steps
 
 Run these commands **in order**:

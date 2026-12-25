@@ -22,7 +22,7 @@ kubeadp runs AI coding agents as Kubernetes workloads. Each agent is a long-runn
 - **Jobs**: Describe the work; an agent does it in its own Git worktree and returns a diff to review.
 - **Engines**: Run OpenCode, Claude Code and Antigravity side by side, with the same jobs, API and dashboard.
 - **Sessions**: Work live with an agent in the browser terminal or from the command line.
-- **Teams**: Orchestrators hand work to workers, and agents message each other within the rules you set.
+- **Teams**: Group agents under one name with a declared A2A policy; runs start jobs on other agents and message each other within the rules you set.
 - **Projects**: Define repositories, context, skills and credentials once, and share them across agents.
 - **Scheduling**: Run recurring jobs on a cron schedule; stalled runs are detected and retried.
 - **Persistence**: Conversations and worktrees survive restarts, and idle agents suspend until the next job arrives.
@@ -32,7 +32,7 @@ kubeadp runs AI coding agents as Kubernetes workloads. Each agent is a long-runn
 
 ## Installation
 
-Requirements: Kubernetes 1.25+, Helm 3.8+.
+Requirements: Kubernetes 1.28+, Helm 3.8+.
 
 ```bash
 helm install kubeadp oci://ghcr.io/cjblackout/helm-charts/kubeadp \

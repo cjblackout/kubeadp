@@ -47,7 +47,7 @@ kubeadp uses calendar versioning (`YYYY.M.N`) computed automatically by CI (`.gi
 
 ### kubeadp-agent Image Versioning
 
-The kubeadp-agent server image (`agent.image` in `charts/kubeadp/values.yaml`, with `FallbackKubeadpImage` in `internal/controller/pod_builder.go`) is versioned **separately** by `.github/workflows/build-kubeadp-agent.yml` as `YYYY.MM.<X>`:
+The kubeadp-agent daemon image (`agent.image` in `charts/kubeadp/values.yaml`, with `FallbackKubeadpImage` in `internal/controller/pod_builder.go`) is versioned **separately** by `.github/workflows/build-kubeadp-agent.yml` as `YYYY.MM.<X>`:
 
 - Pull request builds do not create a git tag; their image is tagged `pr-<number>-<shortsha>` (matching `.github/workflows/build.yaml`) so commits never overwrite each other on a stuck `rc1` tag.
 - A push to `main` (of `src/kubeadp-agent/` or `docker/kubeadp-agent/`) computes the next stable `YYYY.MM.<X>` for the month, pushes the image, and git-tags it `kubeadp-agent-<version>`.
@@ -179,7 +179,7 @@ cd ..
 The bundled agent image is released by its own pipeline, independent of the operator release:
 
 1. Merge the kubeadp-agent changes (`src/kubeadp-agent/`, `docker/kubeadp-agent/`) to `main`. `.github/workflows/build-kubeadp-agent.yml` builds, smoke-tests and pushes `ghcr.io/cjblackout/kubeadp-agent:YYYY.MM.<X>` and git-tags `kubeadp-agent-YYYY.MM.<X>`.
-2. To make the new image the default for Agent Deployments, update `DefaultKubeadpImage` in `internal/controller/pod_builder.go` to the released tag and ship it with the next operator release.
+2. To make the new image the default for Agent Deployments, pin its digest in `agent.image.digest` in `charts/kubeadp/values.yaml` and in `FallbackKubeadpImage` in `internal/controller/pod_builder.go`, and ship it with the next operator release (see [kubeadp-agent Image Versioning](#kubeadp-agent-image-versioning)).
 
 ## Troubleshooting
 
@@ -211,7 +211,7 @@ The `tag` job treats HTTP 201 (created) and 422 (already exists) as success. Any
 | `.github/workflows/build.yaml` | Automated release on push to `main`: images, kubeadp-cli assets, chart, git tag, GitHub Release |
 | `.github/workflows/build-kubeadp-agent.yml` | kubeadp-agent image pipeline (`YYYY.MM.<X>`, tags `kubeadp-agent-<version>`) |
 | `src/kubeadp-agent/src/cli/kubeadp_cli.rs` | `kubeadp-cli` parser; version from the `KUBEADP_VERSION` build-time env var (`dev` otherwise) |
-| `docker/kubeadp-agent/Dockerfile` | kubeadp-agent image: builds `kubeadp-cli` (`KUBEADP_VERSION` build arg) next to `agent-run` |
+| `docker/kubeadp-agent/Dockerfile` | kubeadp-agent image: builds `kubeadp-cli` (`KUBEADP_VERSION` build arg) next to `kubeadp-agent` |
 | `internal/controller/pod_builder.go` | `DefaultKubeadpImage` (bundled agent image default) |
 
 ## CRD Change Reminder

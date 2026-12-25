@@ -15,14 +15,33 @@ These tests verify that standby auto-suspend is deferred while users have active
 **Precondition**: Agent with `standby.idleTimeout` configured, no active Jobs.
 
 ```bash
-# 1. Create Agent
+# 1. Create Team, Project and Agent
 kubectl apply -f - <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Team
+metadata:
+  name: platform
+  namespace: default
+spec: {}
+---
+apiVersion: kubeadp.io/v1alpha1
+kind: Project
+metadata:
+  name: web-app
+  namespace: default
+spec:
+  displayName: Web App
+---
 apiVersion: kubeadp.io/v1alpha1
 kind: Agent
 metadata:
   name: test-heartbeat
   namespace: default
 spec:
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
   kubeadpImage: "ghcr.io/cjblackout/kubeadp-agent:latest"
   workspaceDir: /workspace
   port: 4096
@@ -154,6 +173,10 @@ metadata:
   name: test-short-timeout
   namespace: default
 spec:
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
   kubeadpImage: "ghcr.io/cjblackout/kubeadp-agent:latest"
   workspaceDir: /workspace
   port: 4096

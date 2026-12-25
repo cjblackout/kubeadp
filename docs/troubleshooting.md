@@ -40,29 +40,27 @@ If denied, check the ClusterRole and ClusterRoleBinding are properly installed.
 If controller logs show:
 
 ```
-configmaps "xxx-server-context" is forbidden: cannot set blockOwnerDeletion
+configmaps "dev-agent-repo-sync" is forbidden: cannot set blockOwnerDeletion
 if an ownerReference refers to a resource you can't set finalizers on
 ```
 
-This means the controller ClusterRole is missing `agents/finalizers` permission. This is required for creating ConfigMaps and Deployments with `blockOwnerDeletion` OwnerReferences pointing to Agent resources.
+This means the controller ClusterRole is missing `agents/finalizers` permission. This is required for creating ConfigMaps, Deployments and Services with `blockOwnerDeletion` OwnerReferences pointing to Agent resources.
 
-**Fix**: Ensure the controller ClusterRole includes `agents/finalizers`:
+**Fix**: Ensure the controller ClusterRole includes an `update` rule on the `*/finalizers` subresources:
 
 ```yaml
 - apiGroups:
   - kubeadp.io
   resources:
+  - a2apolicies/finalizers
   - jobs/finalizers
+  - cronjobs/finalizers
   - agents/finalizers    # Required for Agent Deployments
+  - agenttemplates/finalizers
+  - agentsessions/finalizers
+  - teams/finalizers
   verbs:
   - update
-```
-
-Or patch it directly:
-
-```bash
-kubectl patch clusterrole kubeadp-controller --type='json' \
-  -p='[{"op": "replace", "path": "/rules/2/resources", "value": ["jobs/finalizers", "agents/finalizers"]}]'
 ```
 
 > **Note**: This issue is more likely to surface on OpenShift clusters, which enforce `blockOwnerDeletion` RBAC checks more strictly than Kind or vanilla Kubernetes clusters.
@@ -78,9 +76,15 @@ kubectl get crds | grep kubeadp
 Expected output:
 
 ```
-agents.kubeadp.io                <timestamp>
-kubeadpconfigs.kubeadp.io   <timestamp>
-jobs.kubeadp.io                 <timestamp>
+a2apolicies.kubeadp.io            <timestamp>
+agents.kubeadp.io                 <timestamp>
+agentsessions.kubeadp.io          <timestamp>
+agenttemplates.kubeadp.io         <timestamp>
+cronjobs.kubeadp.io               <timestamp>
+jobs.kubeadp.io                   <timestamp>
+kubeadpconfigs.kubeadp.io         <timestamp>
+projects.kubeadp.io               <timestamp>
+teams.kubeadp.io                  <timestamp>
 ```
 
 If missing, reinstall with Helm or apply manually:

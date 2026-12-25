@@ -9,7 +9,7 @@ Run a full VS Code editor alongside your AI agent, accessible from any browser. 
 ```mermaid
 graph TB
     subgraph pod["Agent Pod"]
-        opencode["opencode serve :4096"]
+        opencode["kubeadp-agent :4096"]
         codeserver["code-server :8080"]
     end
 
@@ -54,7 +54,7 @@ EOF
 RUN chmod +x /usr/local/bin/start-code-server.sh
 
 # Ensure /tools is in PATH for all shell types so that the OpenCode binary
-# (copied by the init container) is discoverable from VS Code's terminal.
+# (bundled in the image) is discoverable from VS Code's terminal.
 # /etc/profile hardcodes PATH and overrides container env vars,
 # so we must re-add /tools via profile.d (loaded after /etc/profile).
 RUN echo 'export PATH="/tools:$PATH"' > /etc/profile.d/tools-path.sh && \
@@ -88,6 +88,10 @@ kind: Agent
 metadata:
   name: dev-agent
 spec:
+  teamRef:
+    name: platform
+  projects:
+    - name: web-app
   profile: "Development agent with VS Code in browser"
   kubeadpImage: your-registry/kubeadp-agent-vscode:latest
   workspaceDir: /workspace
