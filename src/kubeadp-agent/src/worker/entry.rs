@@ -446,8 +446,7 @@ pub async fn run() -> Result<()> {
     };
     tracing::info!(component = "worker", listen = %listen, "worker listening");
 
-    let listener = tokio::net::TcpListener::bind(listen)
-        .await
+    let listeners = crate::server::bind::bind_listen(&listen.to_string())
         .with_context(|| format!("failed to bind {listen}"))?;
 
     let (start_supervisor, warning) = supervisor::should_start_supervisor(
@@ -476,25 +475,35 @@ pub async fn run() -> Result<()> {
     // SIGKILL -- the pod's own termination grace period does that if needed.
     let _tap_port = crate::core::quota::tap::spawn_opencode_tap_if_enabled(&state).await;
 
-    axum::serve(listener, app)
-        .with_graceful_shutdown(async {
-            #[cfg(unix)]
-            {
-                use tokio::signal::unix::{signal, SignalKind};
-                let mut sigterm =
-                    signal(SignalKind::terminate()).expect("failed to register SIGTERM handler");
-                tokio::select! {
-                    _ = sigterm.recv() => {}
-                    _ = tokio::signal::ctrl_c() => {}
-                }
+    let mut server_tasks = Vec::new();
+    for listener in listeners {
+        server_tasks.push(tokio::spawn({
+            let app = app.clone();
+            async move {
+                axum::serve(listener, app)
+                    .with_graceful_shutdown(async {
+                        #[cfg(unix)]
+                        {
+                            use tokio::signal::unix::{signal, SignalKind};
+                            let mut sigterm = signal(SignalKind::terminate())
+                                .expect("failed to register SIGTERM handler");
+                            tokio::select! {
+                                _ = sigterm.recv() => {}
+                                _ = tokio::signal::ctrl_c() => {}
+                            }
+                        }
+                        #[cfg(not(unix))]
+                        {
+                            let _ = tokio::signal::ctrl_c().await;
+                        }
+                    })
+                    .await
             }
-            #[cfg(not(unix))]
-            {
-                let _ = tokio::signal::ctrl_c().await;
-            }
-        })
-        .await
-        .context("server error")?;
+        }));
+    }
+    for task in server_tasks {
+        task.await.context("worker server task panicked")??;
+    }
 
     if let Some(handle) = supervisor_handle {
         handle.abort();

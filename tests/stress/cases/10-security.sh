@@ -747,3 +747,42 @@ EOF
   }
   poll_until 90 3 "${sa} and its use right are gone" _sess_sa_gone || return 1
 }
+
+# The operator's job-create endpoint is self-authenticating: a user with the
+# create-jobs right is served (and records no starter), while an unusable mesh
+# credential (a token that is not bound to any run pod) is refused.
+case_security_10_jobs_run_token_path() {
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_k8s jobs.kubeadp.io stress-job-runpath "$STRESS_NS"
+  cleanup_k8s jobs.kubeadp.io stress-job-mesh-bad "$STRESS_NS"
+  ensure_worker_agent "stress-worker" "opencode" || return $?
+
+  # A user with the create-jobs right is still served by the endpoint.
+  rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/jobs" \
+    '{"name":"stress-job-runpath","agentRef":{"name":"stress-worker"},"project":"stress-worker","description":"run path"}'
+  assert_http_status "201" "user with create-jobs starts a job" || return 1
+
+  # A user-started job records no starter in the origin labels.
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then
+    local labels
+    labels="$(kctl -n "$STRESS_NS" get job stress-job-runpath -o jsonpath='{.metadata.labels}' 2>/dev/null || true)"
+    if grep -q 'kubeadp.io/origin' <<<"$labels"; then
+      fail_case "user-started job has no starter label" "found an origin label" "$labels"
+      return 1
+    fi
+  fi
+
+  # A mesh credential that is not bound to a run pod cannot start a job: the
+  # self-authenticating run path refuses it (the harness cannot mint a
+  # pod-bound session token, so a full session-to-job success is covered by the
+  # handler unit tests).
+  local mesh_token
+  mesh_token="$(kctl -n "$STRESS_NS" create token stress-viewer --audience=kubeadp-mesh --duration=10m 2>/dev/null || true)"
+  if [[ -n "$mesh_token" && "$STRESS_DRY_RUN" != "1" ]]; then
+    rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/jobs" \
+      '{"name":"stress-job-mesh-bad","agentRef":{"name":"stress-worker"},"project":"stress-worker","description":"mesh path"}' \
+      "Authorization: Bearer ${mesh_token}"
+    assert_http_status "403" "unusable mesh credential cannot start a job" || return 1
+  fi
+}

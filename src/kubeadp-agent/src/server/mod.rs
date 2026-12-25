@@ -14,6 +14,7 @@
 #[cfg(feature = "engine")]
 pub mod attach;
 pub mod auth;
+pub mod bind;
 pub mod capabilities;
 mod events;
 pub mod obs;

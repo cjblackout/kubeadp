@@ -53,7 +53,7 @@ func newA2AMeshAuth(cache, apiReader client.Reader, clusterDomain string, audit 
 // remembered by its hash for at most a2aLookupTTL and never beyond its own
 // expiry; that the Agent still exists is checked on every request.
 func (h *a2aMeshAuth) authenticate(r *http.Request, now time.Time) (auditSender, int, error) {
-	token := extractBearerToken(r.Header.Get("Authorization"))
+	token := ExtractBearerToken(r.Header.Get("Authorization"))
 	if token == "" {
 		return auditSender{}, 0, nil
 	}

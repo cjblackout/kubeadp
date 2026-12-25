@@ -458,6 +458,21 @@ func (s *Server) setupRoutes() *chi.Mux {
 	a2aPolicyHandler := handlers.NewA2APolicyHandler(a2aListReader, s.k8sClient, s.clientset, authConfig, a2aStore)
 	r.Get("/api/v1/a2a/v1/policy", a2aPolicyHandler.GetPolicy)
 
+	// Job creation is self-authenticating like the A2A routes: a run (a session
+	// or a job) starts a job through the operator by presenting its own
+	// kubeadp-mesh ServiceAccount token, which the regular /api/v1 user-auth
+	// chain rejects. The handler both authorizes the caller (the A2A jobs:start
+	// policy and, for a run, the run's own create-jobs right; for a user, the
+	// regular RBAC chain) and records the starter in the origin labels. Mounted
+	// at the top level, this route wins over the /api/v1 subrouter the same way
+	// the other self-authenticating A2A routes do.
+	jobHandler := handlers.NewJobHandlerWithClusterDomain(s.k8sClient, s.clusterDomain)
+	jobHandler.WithMesh(s.clientset, a2aStore, a2aListReader)
+	// Registered with and without a trailing slash: the historical route served
+	// both forms (the jobs were POSTed to /jobs by the CLI and the console).
+	r.Post("/api/v1/namespaces/{namespace}/jobs/", s.runAwareJobCreate(jobHandler, authConfig))
+	r.Post("/api/v1/namespaces/{namespace}/jobs", s.runAwareJobCreate(jobHandler, authConfig))
+
 	// API routes
 	r.Route("/api/v1", func(r chi.Router) {
 		// Add rate limiting if configured
@@ -476,7 +491,6 @@ func (s *Server) setupRoutes() *chi.Mux {
 		r.Use(authmiddleware.Auth(s.clientset, authConfig))
 
 		// Create handlers with impersonation support
-		jobHandler := handlers.NewJobHandlerWithClusterDomain(s.k8sClient, s.clusterDomain)
 		agentHandler := handlers.NewAgentHandlerWithClientset(s.k8sClient, s.clientset)
 		infoHandler := handlers.NewInfoHandler(s.k8sClient, AuthMode(s.opts))
 
@@ -497,7 +511,9 @@ func (s *Server) setupRoutes() *chi.Mux {
 		jobActionHandler := handlers.NewJobActionHandler(s.k8sClient, s.clientset, s.clusterDomain)
 		r.Route("/namespaces/{namespace}/jobs", func(r chi.Router) {
 			r.With(s.authzMiddleware).Get("/", jobHandler.List)
-			r.With(s.authzMiddleware).Post("/", jobHandler.Create)
+			// No user-auth POST here: job creation is served by the
+			// self-authenticating top-level route above (runAwareJobCreate),
+			// which authorizes both runs and user callers.
 			// Server-side object-name preview for a display name (the naming
 			// rule lives on the server; clients never duplicate it).
 			r.With(s.authzMiddleware).Post("/name-preview", handlers.HandleNamePreview)
@@ -835,6 +851,44 @@ func (s *Server) impersonationMiddleware(next http.Handler) http.Handler {
 		ctx = context.WithValue(ctx, handlers.ClientsetContextKey{}, impersonatedClientset)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
+}
+
+// runAwareJobCreate serves POST /api/v1/namespaces/{namespace}/jobs/ for both
+// callers: a run (a session or a job) presenting its own kubeadp-mesh token, and
+// a regular user. For a run it authenticates the mesh token and hands the
+// resolved principal to the handler, which checks the A2A jobs:start policy and
+// the run's own create-jobs right and records the starter in the origin labels;
+// for a user it keeps the regular authentication, impersonation and RBAC chain.
+func (s *Server) runAwareJobCreate(jobHandler *handlers.JobHandler, authConfig authmiddleware.AuthConfig) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		token := handlers.ExtractBearerToken(r.Header.Get("Authorization"))
+		if token != "" {
+			run, status, err := jobHandler.ResolveMeshRun(r.Context(), token)
+			if err != nil {
+				http.Error(w, fmt.Sprintf("Failed to authenticate mesh token: %v", err), http.StatusInternalServerError)
+				return
+			}
+			if status == http.StatusForbidden {
+				http.Error(w, "Forbidden: this token cannot start jobs", http.StatusForbidden)
+				return
+			}
+			if run != nil {
+				ctx := r.Context()
+				ctx = context.WithValue(ctx, handlers.ClientContextKey{}, s.k8sClient)
+				ctx = context.WithValue(ctx, handlers.ClientsetContextKey{}, s.clientset)
+				ctx = handlers.WithMeshRun(ctx, run)
+				jobHandler.Create(w, r.WithContext(ctx))
+				return
+			}
+		}
+		user := authmiddleware.Auth(s.clientset, authConfig)(s.impersonationMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if !RequireSubjectAccess(w, r, s.clientset, chi.URLParam(r, "namespace"), "jobs", "create", "") {
+				return
+			}
+			jobHandler.Create(w, r)
+		})))
+		user.ServeHTTP(w, r)
+	}
 }
 
 // structuredLogger is a middleware that logs HTTP requests using controller-runtime's structured logger.

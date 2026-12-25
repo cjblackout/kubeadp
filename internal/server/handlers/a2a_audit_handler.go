@@ -454,7 +454,7 @@ func (s *readScope) allows(namespace string) bool {
 // "a2a/audit" subresource (cluster-wide, or per namespace: only the
 // namespaces the caller may read are returned).
 func (h *A2AAuditHandler) authorizeRead(w http.ResponseWriter, r *http.Request) (*readScope, error) {
-	token := extractBearerToken(r.Header.Get("Authorization"))
+	token := ExtractBearerToken(r.Header.Get("Authorization"))
 
 	if token != "" {
 		sender, status, err := h.meshAuthenticate(r)
@@ -604,7 +604,7 @@ func (h *A2AAuditHandler) userMayReadAudit(r *http.Request, userInfo *authmiddle
 //
 // The sender is always derived from the token, never from the request body.
 func (h *A2AAuditHandler) meshAuthenticate(r *http.Request) (sender auditSender, status int, err error) {
-	id, status, err := resolveMeshAgent(r.Context(), h.k8sClient, h.clientset, extractBearerToken(r.Header.Get("Authorization")))
+	id, status, err := resolveMeshAgent(r.Context(), h.k8sClient, h.clientset, ExtractBearerToken(r.Header.Get("Authorization")))
 	if id != nil {
 		sender = auditSender{Namespace: id.Namespace, Agent: id.Agent, PeerGroup: id.Team}
 		if status == http.StatusOK {
