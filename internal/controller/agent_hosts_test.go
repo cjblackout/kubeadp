@@ -21,34 +21,19 @@ import (
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 )
 
-func TestDaemonCommandForHosts(t *testing.T) {
-	tests := []struct {
-		name     string
-		hosts    []kubeadpv1alpha1.AgentHost
-		wantCmd  string
-		wantRole string
-	}{
-		{"jobs only", []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs}, "exec kubeadp-agent worker", "worker"},
-		{"sessions only", []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostSessions}, "exec kubeadp-agent orchestrator", "orchestrator"},
-		{"both", []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs, kubeadpv1alpha1.AgentHostSessions}, "exec kubeadp-agent orchestrator", "orchestrator"},
-		{"empty defaults to both", nil, "exec kubeadp-agent orchestrator", "orchestrator"},
+func TestHostsEnv(t *testing.T) {
+	jobs, sessions := kubeadpv1alpha1.AgentHostJobs, kubeadpv1alpha1.AgentHostSessions
+	for want, hosts := range map[string][]kubeadpv1alpha1.AgentHost{
+		"jobs":          {jobs},
+		"sessions":      {sessions},
+		"jobs,sessions": {sessions, jobs},
+	} {
+		if got := hostsEnv(hosts); got.Name != HostsEnv || got.Value != want {
+			t.Errorf("hostsEnv(%v) = %+v, want %q", hosts, got, want)
+		}
 	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			cmd, env := daemonCommandForHosts(tc.hosts)
-			if cmd != tc.wantCmd {
-				t.Fatalf("cmd = %q, want %q", cmd, tc.wantCmd)
-			}
-			var gotRole string
-			for _, e := range env {
-				if e.Name == "KUBEADP_ROLE" {
-					gotRole = e.Value
-				}
-			}
-			if gotRole != tc.wantRole {
-				t.Fatalf("KUBEADP_ROLE = %q, want %q", gotRole, tc.wantRole)
-			}
-		})
+	if got := hostsEnv(nil).Value; got != "jobs,sessions" {
+		t.Errorf("hostsEnv(nil) = %q, want both", got)
 	}
 }
 
@@ -141,11 +126,11 @@ func TestSessionsConfigDeprecatedFallback(t *testing.T) {
 	}
 }
 
-func depRoleEnv(dep *appsv1.Deployment) string {
+func depHostsEnv(dep *appsv1.Deployment) string {
 	for _, c := range dep.Spec.Template.Spec.Containers {
 		if c.Name == ServerContainerName {
 			for _, e := range c.Env {
-				if e.Name == "KUBEADP_ROLE" {
+				if e.Name == HostsEnv {
 					return e.Value
 				}
 			}
@@ -196,8 +181,8 @@ func TestReconcileHostsChangeBlockedByJobAndSession(t *testing.T) {
 		if err := c.Get(ctx, types.NamespacedName{Namespace: "default", Name: ServerDeploymentName("ag-job")}, &dep); err != nil {
 			t.Fatalf("get dep: %v", err)
 		}
-		if got := depRoleEnv(&dep); got != "worker" {
-			t.Fatalf("initial KUBEADP_ROLE = %q, want worker", got)
+		if got := depHostsEnv(&dep); got != "jobs" {
+			t.Fatalf("initial KUBEADP_HOSTS = %q, want jobs", got)
 		}
 
 		// Request change to [sessions] while empty-phase job exists.
@@ -224,8 +209,8 @@ func TestReconcileHostsChangeBlockedByJobAndSession(t *testing.T) {
 		if err := c.Get(ctx, types.NamespacedName{Namespace: "default", Name: ServerDeploymentName("ag-job")}, &dep); err != nil {
 			t.Fatalf("get dep after block: %v", err)
 		}
-		if got := depRoleEnv(&dep); got != "worker" {
-			t.Fatalf("blocked KUBEADP_ROLE = %q, want worker", got)
+		if got := depHostsEnv(&dep); got != "jobs" {
+			t.Fatalf("blocked KUBEADP_HOSTS = %q, want jobs", got)
 		}
 
 		// Finish the job and reconcile again: change now applies.
@@ -251,8 +236,8 @@ func TestReconcileHostsChangeBlockedByJobAndSession(t *testing.T) {
 		if err := c.Get(ctx, types.NamespacedName{Namespace: "default", Name: ServerDeploymentName("ag-job")}, &dep); err != nil {
 			t.Fatalf("get dep after unblock: %v", err)
 		}
-		if got := depRoleEnv(&dep); got != "orchestrator" {
-			t.Fatalf("unblocked KUBEADP_ROLE = %q, want orchestrator", got)
+		if got := depHostsEnv(&dep); got != "sessions" {
+			t.Fatalf("unblocked KUBEADP_HOSTS = %q, want sessions", got)
 		}
 	})
 
@@ -296,8 +281,8 @@ func TestReconcileHostsChangeBlockedByJobAndSession(t *testing.T) {
 		if err := c.Get(ctx, types.NamespacedName{Namespace: "default", Name: ServerDeploymentName("ag-sess")}, &dep); err != nil {
 			t.Fatalf("get dep: %v", err)
 		}
-		if got := depRoleEnv(&dep); got != "orchestrator" {
-			t.Fatalf("blocked KUBEADP_ROLE = %q, want orchestrator", got)
+		if got := depHostsEnv(&dep); got != "sessions" {
+			t.Fatalf("blocked KUBEADP_HOSTS = %q, want sessions", got)
 		}
 		if err := c.Get(ctx, req.NamespacedName, agent); err != nil {
 			t.Fatalf("get agent after block: %v", err)
@@ -323,8 +308,8 @@ func TestReconcileHostsChangeBlockedByJobAndSession(t *testing.T) {
 		if err := c.Get(ctx, types.NamespacedName{Namespace: "default", Name: ServerDeploymentName("ag-sess")}, &dep); err != nil {
 			t.Fatalf("get dep after unblock: %v", err)
 		}
-		if got := depRoleEnv(&dep); got != "worker" {
-			t.Fatalf("unblocked KUBEADP_ROLE = %q, want worker", got)
+		if got := depHostsEnv(&dep); got != "jobs" {
+			t.Fatalf("unblocked KUBEADP_HOSTS = %q, want jobs", got)
 		}
 	})
 }
@@ -477,9 +462,8 @@ func TestBuildServerDeployment_HostsParity(t *testing.T) {
 			t.Errorf("both missing env key %q from [sessions]", k)
 		}
 	}
-	// Bridge differences: KUBEADP_ROLE and listen port follow orchestrator when sessions are hosted.
-	if eJobs["KUBEADP_ROLE"] != "worker" || eSess["KUBEADP_ROLE"] != "orchestrator" || eBoth["KUBEADP_ROLE"] != "orchestrator" {
-		t.Errorf("unexpected KUBEADP_ROLE: jobs=%q sessions=%q both=%q", eJobs["KUBEADP_ROLE"], eSess["KUBEADP_ROLE"], eBoth["KUBEADP_ROLE"])
+	if eJobs[HostsEnv] != "jobs" || eSess[HostsEnv] != "sessions" || eBoth[HostsEnv] != "jobs,sessions" {
+		t.Errorf("unexpected %s: jobs=%q sessions=%q both=%q", HostsEnv, eJobs[HostsEnv], eSess[HostsEnv], eBoth[HostsEnv])
 	}
 	if eJobs["AGENT_RUN_API_LISTEN"] != "0.0.0.0:4096" || eBoth["AGENT_RUN_API_LISTEN"] != "0.0.0.0:8002" {
 		t.Errorf("unexpected AGENT_RUN_API_LISTEN: jobs=%q both=%q", eJobs["AGENT_RUN_API_LISTEN"], eBoth["AGENT_RUN_API_LISTEN"])

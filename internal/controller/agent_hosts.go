@@ -28,26 +28,19 @@ const (
 	AgentConditionHostsChangeBlocked = "HostsChangeBlocked"
 )
 
-// daemonCommandForHosts is the single bridge function mapping an Agent's
-// effective host set to the container daemon command and legacy KUBEADP_ROLE
-// environment variable.
-//
-// Bridge until part A (kubeadp-agent run):
-//   - only jobs -> kubeadp-agent worker
-//   - sessions (with or without jobs) -> kubeadp-agent orchestrator
-//     (which already serves the complete job API alongside sessions)
-//
-// All other code must inspect effective hosts, never the command or KUBEADP_ROLE.
-// Part A removes KUBEADP_ROLE and replaces this with `kubeadp-agent run`.
-func daemonCommandForHosts(hosts []kubeadpv1alpha1.AgentHost) (command string, env []corev1.EnvVar) {
-	daemon := "worker"
-	if kubeadpv1alpha1.HostsContains(kubeadpv1alpha1.EffectiveHosts(hosts), kubeadpv1alpha1.AgentHostSessions) {
-		daemon = "orchestrator"
+// daemonCommand starts the daemon of an Agent. What it hosts comes from
+// HostsEnv, so jobs-only, sessions-only and mixed Agents run the same program.
+const daemonCommand = "exec kubeadp-agent run"
+
+// HostsEnv tells the daemon what the Agent hosts (comma-separated).
+const HostsEnv = "KUBEADP_HOSTS"
+
+func hostsEnv(hosts []kubeadpv1alpha1.AgentHost) corev1.EnvVar {
+	var names []string
+	for _, h := range kubeadpv1alpha1.EffectiveHosts(hosts) {
+		names = append(names, string(h))
 	}
-	return "exec kubeadp-agent " + daemon, []corev1.EnvVar{
-		// Bridge until part A removes KUBEADP_ROLE.
-		{Name: "KUBEADP_ROLE", Value: daemon},
-	}
+	return corev1.EnvVar{Name: HostsEnv, Value: strings.Join(names, ",")}
 }
 
 // resolveAgentHosts returns the desired effective host set for an Agent:
@@ -191,8 +184,8 @@ func hostsEqual(a, b []kubeadpv1alpha1.AgentHost) bool {
 	return kubeadpv1alpha1.HostsEqual(a, b)
 }
 
-// migrateHostsFromDeployment inspects an existing Deployment's KUBEADP_ROLE
-// env var when an upgraded Agent has no spec.hosts, no template spec.hosts, and
+// migrateHostsFromDeployment inspects the KUBEADP_ROLE env var that
+// earlier releases set on the Deployment when an upgraded Agent has no spec.hosts, no template spec.hosts, and
 // no status.hosts yet. Returns the migrated host slice (nil when no migration
 // applies) and the legacy role string found.
 func (r *AgentReconciler) migrateHostsFromDeployment(ctx context.Context, agent *kubeadpv1alpha1.Agent, tmpl *kubeadpv1alpha1.AgentTemplate) ([]kubeadpv1alpha1.AgentHost, string, error) {

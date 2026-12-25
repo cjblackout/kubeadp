@@ -2,14 +2,14 @@
 
 An Agent's server pod hosts `jobs`, `sessions`, or both, chosen by `spec.hosts` (mutable after creation):
 
-| Role | Daemon | Use |
-|------|--------|-----|
-| `worker` (default) | `kubeadp-agent worker` | Runs the jobs of [Jobs](job-actions.md): worktrees, conversations, the job API |
-| `orchestrator` | `kubeadp-agent orchestrate` | Supervises **interactive sessions** (`AgentSession`): long-lived engine sessions with a terminal, agent-to-agent (A2A) messaging, preview ports |
+| `hosts` | Runs |
+|---------|------|
+| `jobs` | The work of [Jobs](job-actions.md): worktrees, conversations, the job API |
+| `sessions` | **Interactive sessions** (`AgentSession`): long-lived engine sessions with a terminal, agent-to-agent (A2A) messaging, preview ports |
 
-A worker executes work that Jobs describe. An orchestrator keeps people-facing sessions alive and restarts them when they crash; it does not run Jobs. Both roles use the same `kubeadp-agent` image.
+Without a value an Agent hosts both. Every Agent runs the same daemon, `kubeadp-agent run`; the controller tells it what to host. Jobs and sessions of one Agent share its API, its engines and its volumes, but no conversation, access token or terminal. When the pod restarts, sessions come back and interrupted jobs continue.
 
-## Orchestrator Agent
+## Agent with sessions
 
 ```yaml
 apiVersion: kubeadp.io/v1alpha1
@@ -45,7 +45,7 @@ spec:
 
 The controller manages the pieces of the orchestrator and keeps them in step with the spec:
 
-- the Deployment (role daemon, repo-sync sidecar for the Git contexts),
+- the Deployment (daemon, repo-sync sidecar for the Git contexts),
 - the supervisor configuration (a generated ConfigMap, hash-annotated so the pod rolls when it changes),
 - the Service (A2A port, optional ttyd port), the preview Service, and the persistent volumes,
 - the instruction files mounted read-only at `/etc/kubeadp-agent/instructions`.

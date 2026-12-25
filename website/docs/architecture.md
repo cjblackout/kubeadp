@@ -46,7 +46,7 @@ graph TB
         end
 
         subgraph DP["Data Plane"]
-            Agent["Agent Deployment<br/><i>kubeadp-agent worker (persistent)</i>"]
+            Agent["Agent Deployment<br/><i>kubeadp-agent run (persistent)</i>"]
             AgentSvc["Agent Service<br/><i>ClusterIP</i>"]
         end
 
@@ -75,8 +75,7 @@ graph TB
 |-----------|----------------|
 | **Controller** | Watches Job/Agent/CronJob/AgentSession CRs, creates Deployments/Services/ConfigMaps, submits each Job to the Agent's worker and binds it to that worker job, keeping the two in step |
 | **Server** | REST API + embedded React UI. Authenticates callers (Kubernetes token or external OIDC), authorizes every route with a SubjectAccessReview, and acts as the caller |
-| **Agent Deployment (role `worker`)** | Persistent `kubeadp-agent worker`: runs the jobs of its Agent, keeps their worktrees and conversations |
-| **Agent Deployment (role `orchestrator`)** | `kubeadp-agent orchestrate`: supervises interactive sessions (`AgentSession`), A2A messaging, optional ttyd and preview ports |
+| **Agent Deployment** | Persistent `kubeadp-agent run`: runs the jobs of its Agent with their worktrees and conversations, supervises its interactive sessions (`AgentSession`), A2A messaging, preview ports (what it hosts: `spec.hosts`) |
 
 ### Server Container Pattern
 

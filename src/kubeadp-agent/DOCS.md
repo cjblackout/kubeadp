@@ -6,7 +6,7 @@ Complete technical reference for configuration, HTTP API endpoints, execution en
 
 ## 1. Architecture and Roles
 
-The `kubeadp-agent` system operates across three distinct operational contexts:
+The `kubeadp-agent` system operates in the following contexts. `kubeadp-agent run` starts the daemon of an agent; `KUBEADP_HOSTS` (`jobs`, `sessions`, default both) selects 1, 2 or both in one process:
 
 1. **Worker Daemon (`KUBEADP_ROLE=worker` or `kubeadp-agent worker`)**:
    Runs background agent jobs inside isolated Git worktrees. Manages job lifecycle, process supervision, output streaming via Server-Sent Events (SSE), SQLite state storage, and A2A interrupt-and-resume workflows.

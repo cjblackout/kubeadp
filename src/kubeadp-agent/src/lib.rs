@@ -29,6 +29,8 @@
 pub mod cli;
 pub mod config_file;
 pub mod core;
+#[cfg(feature = "server")]
+pub mod daemon;
 #[cfg(feature = "engine")]
 pub mod engine;
 #[cfg(feature = "server")]

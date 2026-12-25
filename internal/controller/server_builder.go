@@ -498,7 +498,6 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 	stateRoot := ServerSessionMountPath
 	opencodeBinary := "/usr/local/bin/opencode"
 	binPath := "kubeadp-agent"
-	workerCommand, roleEnv := daemonCommandForHosts(effectiveAgentHosts(agent))
 	containerImage := agentCfg.kubeadpImage
 	initPrefix := "true"
 	homeDir := ServerSessionHomePath
@@ -531,7 +530,7 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 		// so they do not depend on the main runtime.
 		{Name: LivenessListenEnv, Value: fmt.Sprintf("0.0.0.0:%d", port+LivenessPortOffset)},
 	}
-	envVars = append(envVars, roleEnv...)
+	envVars = append(envVars, hostsEnv(effectiveAgentHosts(agent)))
 
 	// Engine default resolution: the single engine this Agent's daemon
 	// runs on, shared with the orchestrator path.
@@ -1081,7 +1080,7 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 		envVars = append(envVars, env)
 	}
 
-	// Build the worker command running kubeadp-agent worker.
+	// Build the command running the daemon.
 	// When context-init handles config file writing, we don't need inline heredoc.
 	// The main container runs the kubeadp-agent image directly: kubeadp-agent
 	// and all CLI engines live in /usr/local/bin.
@@ -1095,14 +1094,14 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 			"sh", "-c",
 			fmt.Sprintf("%s; cat > %s << 'KOCEOF'\n%s\nKOCEOF\n%s",
 				initPrefix, OpenCodeConfigPath, string(agentCfg.config.Raw),
-				workspaceInitScript(agentCfg.workspaceDir, workerCommand, agentCfg.emptyProjects, homeInitDirs...)),
+				workspaceInitScript(agentCfg.workspaceDir, daemonCommand, agentCfg.emptyProjects, homeInitDirs...)),
 		}
 	} else {
 		// Config is written by context-init, or no config at all
 		command = []string{
 			"sh", "-c",
 			fmt.Sprintf("%s; %s", initPrefix,
-				workspaceInitScript(agentCfg.workspaceDir, workerCommand, agentCfg.emptyProjects, homeInitDirs...)),
+				workspaceInitScript(agentCfg.workspaceDir, daemonCommand, agentCfg.emptyProjects, homeInitDirs...)),
 		}
 	}
 

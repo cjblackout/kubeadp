@@ -4,7 +4,6 @@
 //! binary wrapper run identical code with identical behaviour.
 
 use std::collections::HashMap;
-use std::env;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -53,12 +52,9 @@ fn print_help() {
     );
 }
 
-pub fn run() {
-    let args: Vec<String> = env::args().collect();
-    run_with_args(&args[1..]);
-}
-
-pub fn run_with_args(args: &[String]) {
+/// Runs the supervisor or one of its commands. `hosts.jobs` makes the agent
+/// host jobs next to the sessions.
+pub fn run_with_args(args: &[String], hosts: crate::daemon::Hosts) {
     let mut cmd = "run";
     let mut config_path: Option<PathBuf> = None;
     let mut state_file_override: Option<PathBuf> = None;
@@ -125,7 +121,7 @@ pub fn run_with_args(args: &[String]) {
 
     match cmd {
         "print-config" => print_supervisor_config(config_path),
-        "run" => run_supervisor(config_path),
+        "run" => run_supervisor(config_path, hosts),
         "status" => {
             check_supervisor_status(config_path, state_file_override, stale_thresh_override)
         }
@@ -559,7 +555,7 @@ impl crate::server::sessions::DynamicSessionManager for SupervisorDynamicManager
     }
 }
 
-fn run_supervisor(config_path: Option<PathBuf>) {
+fn run_supervisor(config_path: Option<PathBuf>, hosts: crate::daemon::Hosts) {
     register_signals();
     if crate::core::reaper::is_pid1() {
         crate::core::reaper::start_reaper_thread();
@@ -590,7 +586,14 @@ fn run_supervisor(config_path: Option<PathBuf>) {
     // The supervisor is the only writer of the supervisor/session rows.
     // Loaded once; a store that cannot be opened (corrupt database, bad core
     // config) is a clear fatal error instead of silent state loss.
-    let core_config = match crate::core::config::Config::load() {
+    // With jobs, the jobs a restart interrupted are continued below; the scan
+    // that ends them must not run before that.
+    let loaded = if hosts.jobs {
+        crate::core::config::Config::load_skipping_startup_scan()
+    } else {
+        crate::core::config::Config::load()
+    };
+    let core_config = match loaded {
         Ok(c) => c,
         Err(e) => {
             let mut msg = format!("Failed to open the state store: {e:#}");
@@ -605,15 +608,18 @@ fn run_supervisor(config_path: Option<PathBuf>) {
         }
     };
     let state_root = core_config.state_root.clone();
+    if hosts.jobs {
+        crate::daemon::prepare_jobs(&core_config);
+    }
 
-    // Periodic engine-home log sweep: an orchestrator has no jobs table or
-    // per-job data, so the only part of the cleanup that applies is removing
+    // Periodic engine-home log sweep: without jobs there is no per-job data
+    // (with jobs their own cleanup does this too), so this only removes
     // the stale engine logs the engines write into the shared HOME (for example
     // the Antigravity CLI logs). It runs shortly after start (a random delay of
     // up to 10 minutes), then every 6 hours, on its own thread (off any async
     // runtime). It never touches sign-in files, settings or session data.
     // Set `gc_max_age_days: 0` to switch the timer off.
-    if core_config.gc_max_age_days > 0 {
+    if core_config.gc_max_age_days > 0 && !hosts.jobs {
         let sweep_config = core_config.clone();
         let sweep_max_age_days = core_config.gc_max_age_days;
         thread::Builder::new()
@@ -915,6 +921,7 @@ fn run_supervisor(config_path: Option<PathBuf>) {
     let _http_thread = match crate::orchestrate::http_server::spawn_http_server_with_state(
         api_state,
         http_shutdown.clone(),
+        hosts.jobs.then(|| Arc::new(core_config.clone())),
     ) {
         Ok(t) => Some(t),
         Err(e) => {
@@ -1045,6 +1052,12 @@ fn run_supervisor(config_path: Option<PathBuf>) {
         let _ = t.join();
     }
 
+    // The jobs get their own grace period, at the same time as the sessions.
+    let job_drain = hosts.jobs.then(|| {
+        let config = core_config.clone();
+        thread::spawn(move || crate::daemon::drain_jobs(&config))
+    });
+
     // Collect all active child PIDs and their start times from controls / state
     let active_targets: Vec<(u32, Option<u64>)> = {
         let st = state.lock().unwrap_or_else(|e| e.into_inner());
@@ -1151,6 +1164,9 @@ fn run_supervisor(config_path: Option<PathBuf>) {
         st.update_heartbeat();
     }
     save_shared_state(&state_root, &state);
+    if let Some(drain) = job_drain {
+        let _ = drain.join();
+    }
 
     log_event("supervisor", "Shutdown complete. Clean exit.");
     std::process::exit(0);

@@ -89,8 +89,8 @@ func TestBuildServerDeployment_RunsKubeadpWorker(t *testing.T) {
 	}
 
 	script := strings.Join(c.Command, " ")
-	if !strings.Contains(script, "exec kubeadp-agent worker") || strings.Contains(script, "opencode serve") {
-		t.Errorf("server command must run the kubeadp-agent worker, got: %s", script)
+	if !strings.Contains(script, "exec kubeadp-agent run") || strings.Contains(script, "opencode serve") {
+		t.Errorf("server command must run the kubeadp-agent daemon, got: %s", script)
 	}
 	if !strings.Contains(script, "'/workspace/workspace'") || !strings.Contains(script, "commit -q --allow-empty") {
 		t.Errorf("server command must handle the legacy workspace repository once: %s", script)
@@ -125,7 +125,7 @@ func TestBuildServerDeployment_RunsKubeadpWorker(t *testing.T) {
 
 	// Worker configuration.
 	wants := map[string]string{
-		"KUBEADP_ROLE":              "worker",
+		HostsEnv:                    "jobs",
 		"KUBEADP_API_TOKEN_FILE":    KubeadpSecretMountPath + "/" + KubeadpAPITokenKey,
 		"AGENT_RUN_WORKSPACE_ROOT":  "/workspace",
 		"AGENT_RUN_OPENCODE_PATH":   "/usr/local/bin/opencode",

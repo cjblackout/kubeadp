@@ -24,6 +24,7 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use axum::Router;
 
+use crate::daemon::Hosts;
 #[cfg(not(feature = "engine"))]
 use crate::orchestrate::server::router_with_rc;
 use crate::orchestrate::session_control::SessionControlRegistry;
@@ -47,17 +48,12 @@ pub fn build_router(
 }
 
 pub fn build_router_with_state(api_state: Arc<SessionsApiState>) -> Result<Router> {
-    let (app, _cfg) = build_router_with_rc(api_state)?;
-    Ok(app)
+    let config = load_core_config();
+    build_router_for(api_state, config, Hosts::SESSIONS)
 }
 
-fn build_router_with_rc(
-    api_state: Arc<SessionsApiState>,
-) -> Result<(Router, Arc<crate::core::config::Config>)> {
-    let state = api_state.supervisor_state.clone();
-    #[cfg(feature = "a2a")]
-    let controls = api_state.controls.clone();
-    let core_config = Arc::new(crate::core::config::Config::load().unwrap_or_else(|e| {
+fn load_core_config() -> Arc<crate::core::config::Config> {
+    Arc::new(crate::core::config::Config::load().unwrap_or_else(|e| {
         tracing::warn!(
             component = "orchestrator",
             error = %e,
@@ -65,7 +61,19 @@ fn build_router_with_rc(
             "kubeadp-agent config load failed; using defaults"
         );
         crate::core::config::Config::default()
-    }));
+    }))
+}
+
+/// `hosts.jobs` adds the A2A delivery to jobs and the job counts; the job
+/// routes themselves are always there.
+fn build_router_for(
+    api_state: Arc<SessionsApiState>,
+    core_config: Arc<crate::core::config::Config>,
+    hosts: Hosts,
+) -> Result<Router> {
+    let state = api_state.supervisor_state.clone();
+    #[cfg(feature = "a2a")]
+    let controls = api_state.controls.clone();
     let auth = Arc::new(crate::core::auth::AuthManager::new());
     #[cfg(feature = "a2a")]
     let state_root = core_config.state_root.clone();
@@ -82,56 +90,15 @@ fn build_router_with_rc(
     #[cfg(not(feature = "engine"))]
     let base = router_with_rc(core_config.clone(), auth.clone());
 
-    // Engine-aware base router (E1/E5): the orchestrator merges the
-    // same router the worker uses so `/api/v1/capabilities` and the E4
-    // run-control routes resolve; the registry carries the claude session
-    // engine and the antigravity job engine (the orchestrator's roles per the E5
-    // cross-use matrix). The shared/router_with_engines is behaviourally
-    // identical to router_with_rc except for these engine routes.
+    // The same engines and routes as an agent that hosts jobs only.
     #[cfg(feature = "engine")]
     let base = {
-        use crate::engine::EngineRegistry;
-        use crate::engine::RunKind;
-        let mut registry = EngineRegistry::new();
-        // The claude session engine fronts the supervisor machinery; antigravity is
-        // the job engine (and reports its capability surface).
-        registry.register(std::sync::Arc::new(
-            crate::engine::claude_code::ClaudeCodeEngine::new(
-                core_config.claude_code_path.clone(),
-                None,
-            )
-            .with_config(std::sync::Arc::clone(&core_config)),
-        ));
-        registry.register(std::sync::Arc::new(crate::engine::AntigravityEngine::new(
-            core_config.clone(),
-        )));
-        // The opencode job engine: same trait surface as antigravity/claude,
-        // driven by the engine-aware runner.
-        registry.register(std::sync::Arc::new(
-            crate::engine::opencode::OpenCodeEngine::new(core_config.clone()),
-        ));
-        // Selection precedence level 2 (config): the configured defaults
-        // override the per-role fallbacks (antigravity for jobs, claude for
-        // sessions); a request still wins. Empty values keep the fallback.
-        if let Some(default) = core_config
-            .default_engine
-            .clone()
-            .filter(|s| !s.trim().is_empty())
-        {
-            registry.set_default(RunKind::Job, default);
-        }
-        if let Some(default) = core_config
-            .default_session_engine
-            .clone()
-            .filter(|s| !s.trim().is_empty())
-        {
-            registry.set_default(RunKind::Session, default);
-        }
-        crate::core::server::router_with_engines(
-            core_config.clone(),
-            auth,
-            std::sync::Arc::new(registry),
-        )
+        let engines = crate::daemon::job_engines(
+            &core_config,
+            &auth,
+            core_config.default_session_engine.as_deref(),
+        );
+        crate::core::server::router_with_engines(core_config.clone(), auth, engines)
     };
 
     let base = crate::server::router_with_sessions(base, Some(api_state.clone()));
@@ -164,9 +131,10 @@ fn build_router_with_rc(
         let (model, backend, session_sink) = crate::orchestrate::a2a::orchestrator_parts(
             state.clone(),
             controls.clone(),
-            api_state,
+            api_state.clone(),
             crate::core::a2a::inbox::inbox_state_root(),
             a2a_ladder,
+            hosts,
         );
         // The server-routed session delivery endpoint sits behind the SAME
         // operator bearer layer that guards `/api/v1`: the kubeadp server
@@ -174,23 +142,46 @@ fn build_router_with_rc(
         // worker role, entry.rs). It carries its own layer because the A2A
         // REST routes carry their own operator-bearer verifier and must not
         // be wrapped in it.
-        let session_deliver =
-            crate::orchestrate::a2a::session_deliver_router(Arc::clone(&session_sink))
-                .layer(crate::server::auth::BearerAuthLayer::new(&auth_state));
+        let (backend, sink, deliver) = if hosts.jobs {
+            let job_sink = Arc::new(crate::worker::a2a::JobMessageSink::new(core_config.clone()));
+            let runs = Arc::new(crate::orchestrate::a2a::AgentRuns {
+                state: api_state.clone(),
+                session_backend: backend,
+                session_sink,
+                job_backend: crate::worker::a2a::JobTaskBackend::new(core_config.clone()),
+                job_sink: Arc::clone(&job_sink),
+            });
+            job_sink.recover_pending_where(|run| !runs.is_session(run));
+            (
+                Arc::clone(&runs) as Arc<dyn crate::core::a2a::TaskBackend>,
+                Arc::clone(&runs) as Arc<dyn crate::core::a2a::MessageSink>,
+                crate::orchestrate::a2a::deliver_router(runs),
+            )
+        } else {
+            (
+                backend as Arc<dyn crate::core::a2a::TaskBackend>,
+                Arc::clone(&session_sink) as Arc<dyn crate::core::a2a::MessageSink>,
+                crate::orchestrate::a2a::session_deliver_router(session_sink),
+            )
+        };
         (
             crate::core::a2a::a2a_router(
                 model,
                 backend,
-                Some(Arc::clone(&session_sink) as Arc<dyn crate::core::a2a::MessageSink>),
+                Some(sink),
                 crate::server::auth::auth_verifier_from_state(&auth_state),
             ),
-            session_deliver,
+            deliver.layer(crate::server::auth::BearerAuthLayer::new(&auth_state)),
         )
     };
 
     let ready = {
         let state = Arc::clone(&state);
+        let state_root = core_config.state_root.clone();
         Arc::new(move || -> Result<(), String> {
+            if hosts.jobs {
+                crate::core::job::ensure_state_store(&state_root).map_err(|e| e.to_string())?;
+            }
             let st = state.lock().map_err(|e| e.to_string())?;
             crate::orchestrate::state::check_daemon_readiness(&st, 60.0)
                 .map_err(|e| format!("{e:?}"))
@@ -198,14 +189,20 @@ fn build_router_with_rc(
     };
     let state_metrics = {
         let state = Arc::clone(&state);
+        let state_root = core_config.state_root.clone();
         Arc::new(move || {
+            let jobs = if hosts.jobs {
+                crate::daemon::job_counts(&state_root)
+            } else {
+                Vec::new()
+            };
             let st = state.lock().unwrap_or_else(|e| e.into_inner());
             let mut counts: std::collections::BTreeMap<String, u64> =
                 std::collections::BTreeMap::new();
             for sess in st.sessions.values() {
                 *counts.entry(sess.status.to_string()).or_default() += 1;
             }
-            counts.into_iter().collect()
+            counts.into_iter().chain(jobs).collect()
         })
     };
 
@@ -235,7 +232,7 @@ fn build_router_with_rc(
         app.merge(crate::core::a2a::http::inbox_http_router(state))
     };
 
-    Ok((app, core_config))
+    Ok(app)
 }
 
 /// Resolves the operator-token auth state for the supervisor's HTTP API.
@@ -261,26 +258,22 @@ fn resolve_startup_auth_fallback() -> anyhow::Result<crate::core::server::auth::
     crate::core::server::auth::resolve_startup_auth()
 }
 
-/// Default listen address for the sessions HTTP server.
+/// Listen address of the API: `AGENT_ORCHESTRATE_LISTEN`, else the address the
+/// job API uses (`AGENT_RUN_API_LISTEN`).
 pub fn listen_addr_from_env() -> String {
-    std::env::var("AGENT_ORCHESTRATE_LISTEN").unwrap_or_else(|_| DEFAULT_LISTEN.to_string())
+    std::env::var("AGENT_ORCHESTRATE_LISTEN")
+        .or_else(|_| std::env::var("AGENT_RUN_API_LISTEN"))
+        .unwrap_or_else(|_| DEFAULT_LISTEN.to_string())
 }
 
 /// Runs the HTTP server on a dedicated background thread (tokio multi-thread
 /// runtime) so the supervisor's blocking session loop never starves handlers.
-pub fn spawn_http_server(
-    state: Arc<std::sync::Mutex<SupervisorState>>,
-    controls: SessionControlRegistry,
-    session_logs: Arc<SessionLogs>,
-    shutdown: Arc<AtomicBool>,
-) -> Result<std::thread::JoinHandle<()>> {
-    let api_state = SessionsApiState::new(state, controls, session_logs);
-    spawn_http_server_with_state(api_state, shutdown)
-}
-
+/// `jobs` is the configuration of an agent that also hosts jobs: their
+/// background work runs on the same runtime.
 pub fn spawn_http_server_with_state(
     api_state: Arc<SessionsApiState>,
     shutdown: Arc<AtomicBool>,
+    jobs: Option<Arc<crate::core::config::Config>>,
 ) -> Result<std::thread::JoinHandle<()>> {
     let listen = listen_addr_from_env();
     let listen_log = listen.clone();
@@ -311,7 +304,7 @@ pub fn spawn_http_server_with_state(
                 }
             };
             rt.block_on(async move {
-                if let Err(e) = run_server_with_state(api_state, shutdown, &listen).await {
+                if let Err(e) = run_server_with_state(api_state, shutdown, &listen, jobs).await {
                     tracing::error!(
                         component = "orchestrator",
                         error = %format!("{e:#}"),
@@ -335,11 +328,22 @@ async fn run_server_with_state(
     api_state: Arc<SessionsApiState>,
     shutdown: Arc<AtomicBool>,
     listen: &str,
+    jobs: Option<Arc<crate::core::config::Config>>,
 ) -> Result<()> {
-    let (app, _core_config) = build_router_with_rc(api_state)?;
+    crate::daemon::spawn_liveness(None);
+    let app = match &jobs {
+        Some(config) => {
+            crate::daemon::spawn_job_timers(config);
+            build_router_for(api_state, Arc::clone(config), Hosts::BOTH)?
+        }
+        None => build_router_with_state(api_state)?,
+    };
 
     let listeners = crate::server::bind::bind_listen(listen)
         .with_context(|| format!("failed to bind sessions HTTP API on {listen}"))?;
+    if let Some(config) = &jobs {
+        crate::core::quota::tap::spawn_opencode_tap_if_enabled(config).await;
+    }
 
     let mut server_tasks = Vec::new();
     for listener in listeners {

@@ -391,9 +391,16 @@ impl JobMessageSink {
     /// and prunes the acknowledged rows past their retention. Called once
     /// when the worker builds the sink.
     pub fn recover_pending(&self) {
+        self.recover_pending_where(|_| true);
+    }
+
+    /// [`Self::recover_pending`] for the runs that `is_job` accepts.
+    pub fn recover_pending_where(&self, is_job: impl Fn(&str) -> bool) {
         crate::core::a2a::inbox::sweep_retention(&self.config.state_root);
         for run in crate::core::a2a::inbox::runs_with_uninjected(&self.config.state_root) {
-            self.ensure_ladder(&run);
+            if is_job(&run) {
+                self.ensure_ladder(&run);
+            }
         }
     }
 

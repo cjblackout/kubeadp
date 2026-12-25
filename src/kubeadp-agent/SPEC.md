@@ -14,18 +14,29 @@ worker-compatible REST API), the per-pod state store (one SQLite database),
 A2A mesh messaging (authenticated agent-to-agent messaging over the A2A
 protocol, `mcp-a2a`), the process sandbox, and the remote CLI (`kubeadp-cli`). It ships two
 binaries — `kubeadp-agent` and `kubeadp-cli` —
-from one image; the long-lived roles are selected by `KUBEADP_ROLE` or subcommands.
+from one image.
 
-### 1.2 Roles
+### 1.2 The daemon and what it hosts
+- **`run`** is the daemon of an agent. `KUBEADP_HOSTS` (`jobs`, `sessions`, or
+  `jobs,sessions`; unset or empty means both; any other value exits with code
+  `2`) says what it hosts. One listen address, one bearer token, one state
+  database, one liveness listener and one engine registry serve both.
+- An agent with jobs, with or without sessions, prepares the engine home and the
+  workspace layout, continues the jobs a restart interrupted, enforces the
+  maximum runtime, sends queued memories, measures its storage and cleans up; at
+  shutdown its jobs get `shutdown_grace_secs`, at the same time as the sessions.
+- With both, an A2A task id that names a session is that session, any other id
+  is a job; `POST /api/v1/a2a/deliver` selects by the `kind` of the target.
+- The following commands start one part alone:
 - **orchestrator** (`KUBEADP_ROLE=orchestrator` or subcommand `orchestrator`): runs the session supervisor;
   serves the shared `/api/v1` surface (jobs, run-control, capabilities), the
   sessions API and the A2A surface.
 - **worker** (`KUBEADP_ROLE=worker` or subcommand `worker`): the job-execution daemon;
   serves the shared `/api/v1` surface and the A2A surface.
-- A role selects defaults and which supervisor loops start. It never restricts
+- What an agent hosts selects defaults and which loops start. It never restricts
   the engine: every role registers every engine built into the image (§3.1).
 - **dispatcher rule**: `KUBEADP_ROLE` unset or any other value must print a clear
-  message and exit with code `2`. Subcommands (`orchestrator`, `worker`, `sandbox-exec`, `sandbox-probe`,
+  message and exit with code `2`. Subcommands (`run`, `orchestrator`, `worker`, `sandbox-exec`, `sandbox-probe`,
   `relay-inner`, `relay-connect`, `mcp-a2a`, `a2a-hook`, `repo-sync`) dispatch on
   the first argument and never require `KUBEADP_ROLE`; their exit codes are fixed
   in §6, §7.14, §8 and §9.4.

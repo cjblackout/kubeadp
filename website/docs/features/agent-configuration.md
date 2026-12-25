@@ -123,7 +123,7 @@ spec:
 | `profile` | string | - | Brief human-readable summary (informational only) |
 | `kubeadpImage` | string | `ghcr.io/cjblackout/kubeadp-agent:2026.12.4` | Image of the Agent (server container) |
 | `agentImage` | string | - | Deprecated, ignored |
-| `kubeadpImage` | string | `kubeadpImage` | Main worker container image (runs `kubeadp-agent worker`) |
+| `kubeadpImage` | string | `kubeadpImage` | Main worker container image (runs `kubeadp-agent run`) |
 | `attachImage` | string | - | Deprecated, ignored |
 | `workspaceDir` | string | `/workspace` | Agent working directory |
 | `command` | []string | `kubeadp-agent worker` (default) | Command to run in the worker container |
@@ -467,10 +467,10 @@ Rules of thumb:
   jobs work the same way: put the variable's *name* in `envAllow`; the sandbox passes the
   value through, it is never written to a file or logged.
 
-## Agent Roles (`worker` vs `orchestrator`) and `repo-sync`
+## Jobs, sessions and `repo-sync`
 
-Agents support `spec.hosts`:
-- `worker` (default): runs `kubeadp-agent worker` to execute Jobs.
-- `orchestrator`: runs `kubeadp-agent orchestrator` with `AGENT_ORCHESTRATE_CONFIG=/etc/agent-orchestrate/config.json`, managing `AgentSession`s, optional A2A (`spec.orchestrator.a2a`), preview ports (`spec.orchestrator.preview`), instruction mounts (`spec.orchestrator.instructions`) and supervisor options (`spec.orchestrator.supervisor`). Persistent storage for an orchestrator Agent is configured with the Agent-level `spec.persistence`. See [Agent roles](agent-roles.md).
+`spec.hosts` says what an Agent hosts (default: both):
+- `jobs`: the Agent executes Jobs.
+- `sessions`: the Agent hosts `AgentSession`s, optional A2A (`spec.orchestrator.a2a`), preview ports (`spec.orchestrator.preview`), instruction mounts (`spec.orchestrator.instructions`) and supervisor options (`spec.orchestrator.supervisor`). Persistent storage for an orchestrator Agent is configured with the Agent-level `spec.persistence`. See [Agent roles](agent-roles.md).
 
 Git contexts on all Agents are synced by `kubeadp-agent repo-sync` (configured via `/etc/kubeadp-agent/repo-sync.toml` from `<agent>-repo-sync` ConfigMap): an init container (`--once`) prepares the repositories and a `repo-sync` sidecar keeps them updated.

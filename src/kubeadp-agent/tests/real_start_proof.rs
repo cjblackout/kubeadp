@@ -344,8 +344,12 @@ exit 0
         let stderr_path = self.stderr_path(role, port);
         let stderr_file = fs::File::create(&stderr_path).expect("create stderr log");
         let mut cmd = Command::new(DAEMON_BIN);
+        if role == "run" {
+            cmd.arg("run");
+        } else {
+            cmd.env("KUBEADP_ROLE", role);
+        }
         cmd.env("HOME", &self.home)
-            .env("KUBEADP_ROLE", role)
             .env("KUBEADP_API_ALLOW_UNAUTHENTICATED", "true")
             .env("KUBEADP_API_ALLOW_OPEN", "true")
             .env("KUBEADP_ACCESS_ROOT", &self.access_root)
@@ -1275,4 +1279,114 @@ fn real_daemon_session_start_restart_and_contexts_not_in_git_status() {
 
     assert_secret_bytes_absent(&[&env.state_root, &env.workspace, &env.home], secret_s);
     println!("PROOF PASS step=6-session secret_bytes_absent");
+}
+
+/// One agent hosts jobs and sessions: a running job is ended at shutdown and
+/// continues after the restart, an applied session comes back, and a message
+/// reaches the run it names.
+#[test]
+fn agent_with_jobs_and_sessions_continues_both_after_a_restart() {
+    let env = DaemonEnv::new();
+    let starts = env.state_root.join("job-starts");
+    let hold = env.state_root.join("hold");
+    fs::write(&hold, "").unwrap();
+    write_fake_script(
+        env.fake_oc.parent().unwrap(),
+        "fake-opencode",
+        &format!(
+            r#"#!/bin/sh
+[ "$1" = "run" ] || exit 0
+echo start >> "{starts}"
+[ -f "{hold}" ] && exec sleep 300
+echo '{{"type":"text","part":{{"text":"ok"}}}}'
+echo '{{"type":"step_finish","part":{{"reason":"stop"}}}}'
+exit 0
+"#,
+            starts = starts.display(),
+            hold = hold.display(),
+        ),
+    );
+    let started = || {
+        fs::read_to_string(&starts)
+            .unwrap_or_default()
+            .lines()
+            .count()
+    };
+
+    let port = free_port();
+    let mut daemon = env.spawn("run", port, Some("claude-code"));
+    let workdir = env.workspace.join("sess-both");
+    init_repo_with_commit(&workdir, "README.md", "session repo");
+    let session = serde_json::json!({
+        "name": "both",
+        "workdir": workdir,
+        "session_id": "sid-both",
+        "sandbox": false,
+        "claude_code_binary": env.fake_claude,
+        "claude_args": [],
+    })
+    .to_string();
+    let (st, resp) = http_json(port, "PUT", "/api/v1/sessions/both", Some(&session));
+    assert!((200..300).contains(&st), "apply session -> {st}: {resp}");
+
+    let job = serde_json::json!({
+        "project": "proj-a",
+        "prompt": "long run",
+        "engine": "opencode",
+        "sandbox": false,
+    })
+    .to_string();
+    let (st, resp) = http_json(port, "POST", "/api/v1/jobs", Some(&job));
+    assert!((200..300).contains(&st), "start job -> {st}: {resp}");
+    let job_id = extract_job_id(&resp);
+    let deadline = Instant::now() + JOB_TIMEOUT;
+    while started() == 0 {
+        assert!(Instant::now() < deadline, "the job did not start");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+
+    let deliver = |kind: &str, name: &str| {
+        let body = serde_json::json!({
+            "messageId": format!("m-{kind}-{name}"),
+            "from": {"namespace": "ns", "agent": "peer", "kind": "job", "name": "j1"},
+            "to": {"kind": kind, "name": name},
+            "text": "hello",
+        })
+        .to_string();
+        http_json(port, "POST", "/api/v1/a2a/deliver", Some(&body))
+    };
+    assert_eq!(deliver("session", "both").0, 200);
+    assert_eq!(deliver("job", &job_id).0, 200);
+    let (st, resp) = deliver("job", "both");
+    assert_eq!(st, 404, "a session is not a job: {resp}");
+    assert!(resp.contains("no such job"), "{resp}");
+    let (st, resp) = deliver("session", &job_id);
+    assert_eq!(st, 404, "a job is not a session: {resp}");
+    assert!(resp.contains("no such session"), "{resp}");
+
+    // SAFETY: the pid is this test's own child.
+    unsafe {
+        libc::kill(daemon.id() as libc::pid_t, libc::SIGTERM);
+    }
+    let deadline = Instant::now() + Duration::from_secs(90);
+    while daemon.try_wait().unwrap().is_none() {
+        assert!(Instant::now() < deadline, "the daemon did not end");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+
+    fs::remove_file(&hold).unwrap();
+    let before = started();
+    let port2 = free_port();
+    let mut daemon2 = env.spawn("run", port2, Some("claude-code"));
+    let end = wait_for_job_end(port2, &job_id);
+    let stderr = fs::read_to_string(env.stderr_path("run", port2)).unwrap_or_default();
+    assert_eq!(end, "done", "daemon stderr:\n{stderr}");
+    assert!(
+        started() > before,
+        "the job was not continued; daemon stderr:\n{stderr}"
+    );
+    let (st, resp) = http_json(port2, "GET", "/api/v1/sessions/both", None);
+    assert_eq!(st, 200, "the session is gone: {resp}");
+    let _ = daemon2.kill();
+    let _ = daemon2.wait();
 }

@@ -52,7 +52,7 @@ spec:
 ```
 
 The controller automatically creates:
-- A **Deployment** running `kubeadp-agent worker` (a persistent server that starts the engine harness, `opencode serve` for the opencode engine, and runs the Agent's jobs)
+- A **Deployment** running `kubeadp-agent run` (a persistent server that starts the engine harness, `opencode serve` for the opencode engine, and runs the Agent's jobs)
 - A **Service** for in-cluster access to the worker API (e.g., `http://team-agent.kubeadp-system.svc.cluster.local:4096`)
 
 ## Interacting with Live Agents

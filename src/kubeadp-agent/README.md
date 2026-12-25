@@ -17,7 +17,7 @@ Unified agent execution stack. It provides a process supervisor and REST API (`o
 
 The package provides the following binaries:
 
-- `kubeadp-agent`: Dispatcher binary. Role comes from `KUBEADP_ROLE` or subcommands:
+- `kubeadp-agent`: `run` starts the daemon of an agent; `KUBEADP_HOSTS` (`jobs`, `sessions`, default both) says what it hosts. One part alone comes from `KUBEADP_ROLE` or a subcommand:
   - `KUBEADP_ROLE=orchestrator` or subcommand `orchestrator`: Runs the session supervisor and management API.
   - `KUBEADP_ROLE=worker` or subcommand `worker`: Runs the background job API daemon.
   - An unset or invalid `KUBEADP_ROLE` exits with code 2.

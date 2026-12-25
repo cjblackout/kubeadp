@@ -2372,19 +2372,19 @@ func TestBuildServerDeployment_Orchestrator(t *testing.T) {
 		t.Fatal("expected at least one container")
 	}
 	main := dep.Spec.Template.Spec.Containers[0]
-	if !strings.Contains(strings.Join(main.Command, " "), "kubeadp-agent orchestrator") {
-		t.Fatalf("expected main container command to run kubeadp-agent orchestrator, got %v", main.Command)
+	if !strings.Contains(strings.Join(main.Command, " "), "kubeadp-agent run") {
+		t.Fatalf("expected main container command to run kubeadp-agent run, got %v", main.Command)
 	}
 
-	var foundRoleEnv bool
+	var foundHostsEnv bool
 	for _, e := range main.Env {
-		if e.Name == "KUBEADP_ROLE" && e.Value == "orchestrator" {
-			foundRoleEnv = true
+		if e.Name == HostsEnv && strings.Contains(e.Value, "sessions") {
+			foundHostsEnv = true
 			break
 		}
 	}
-	if !foundRoleEnv {
-		t.Fatalf("expected KUBEADP_ROLE=orchestrator in env, got %+v", main.Env)
+	if !foundHostsEnv {
+		t.Fatalf("expected sessions in KUBEADP_HOSTS, got %+v", main.Env)
 	}
 
 	volNames := map[string]bool{}
@@ -2760,24 +2760,22 @@ func TestBuildServerDeployment_LivenessProbesOnDedicatedPort(t *testing.T) {
 	}
 }
 
-func TestApplyOrchestrator_LivenessProbesBackOnMainPort(t *testing.T) {
+func TestApplyOrchestrator_LivenessProbesOnDedicatedPort(t *testing.T) {
 	agent := orchestratorTestAgent("orch-liveness")
 	dep := BuildServerDeployment(agent, agentConfig{}, defaultSystemConfig(), nil, nil, nil, nil, nil)
 	applyOrchestrator(dep, agent, agentConfig{}, nil, "hash", "")
 
 	c := &dep.Spec.Template.Spec.Containers[0]
 	mainPort := intstr.FromInt32(orchestratorPort(agent))
+	livenessPort := intstr.FromInt32(orchestratorPort(agent) + LivenessPortOffset)
 
-	// The orchestrator has no liveness thread: its probes go back to the
-	// main port, whose /healthz is served by the orchestrator's own
-	// dedicated HTTP thread.
 	if c.StartupProbe == nil || c.StartupProbe.HTTPGet == nil ||
-		c.StartupProbe.HTTPGet.Port != mainPort {
-		t.Errorf("orchestrator startup probe = %+v, want the main port", c.StartupProbe)
+		c.StartupProbe.HTTPGet.Port != livenessPort {
+		t.Errorf("orchestrator startup probe = %+v, want the liveness port", c.StartupProbe)
 	}
 	if c.LivenessProbe == nil || c.LivenessProbe.HTTPGet == nil ||
-		c.LivenessProbe.HTTPGet.Port != mainPort {
-		t.Errorf("orchestrator liveness probe = %+v, want the main port", c.LivenessProbe)
+		c.LivenessProbe.HTTPGet.Port != livenessPort {
+		t.Errorf("orchestrator liveness probe = %+v, want the liveness port", c.LivenessProbe)
 	}
 	if c.ReadinessProbe == nil || c.ReadinessProbe.HTTPGet == nil ||
 		c.ReadinessProbe.HTTPGet.Port != mainPort {

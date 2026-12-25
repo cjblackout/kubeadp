@@ -1,9 +1,11 @@
-//! kubeadp-agent: role dispatcher and subcommand router.
+//! kubeadp-agent: the daemon of an agent and its helper commands.
 //!
-//! Selects the long-lived role from the `KUBEADP_ROLE` environment variable
-//! or a subcommand (`orchestrator` / `worker`):
-//! - `orchestrator` -> the agent orchestrator process supervisor
-//! - `worker`       -> the kubeadp-agent API daemon (remote job execution)
+//! `run` starts the daemon. `KUBEADP_HOSTS` (`jobs`, `sessions` or both, the
+//! default) says what the agent hosts, see [`kubeadp_agent::daemon`].
+//!
+//! `worker` and `orchestrator` (also through `KUBEADP_ROLE`) start one part
+//! alone: the job API, or the session supervisor without the background work
+//! for jobs.
 //!
 //! The `mcp-a2a` subcommand (first argument) runs the A2A **sending** side as
 //! a stdio MCP server (feature `a2a`) and does not require `KUBEADP_ROLE`.
@@ -35,6 +37,7 @@
 //! crate's `main()` ran, honouring the same env vars and CLI.
 
 use kubeadp_agent::config_file::{apply_to_env_for_role, config_file_map};
+use kubeadp_agent::daemon::Hosts;
 use std::process::exit;
 
 /// Minimum number of tokio worker threads for the worker role's runtime.
@@ -67,8 +70,29 @@ fn apply_config_for(role: &str) {
     }
 }
 
-fn run_orchestrator(args: &[String]) -> ! {
-    apply_config_for("orchestrator");
+/// `kubeadp-agent run`: the daemon of an agent; `KUBEADP_HOSTS` says what it
+/// hosts.
+fn run_agent(args: &[String]) -> ! {
+    match Hosts::from_env() {
+        Ok(Hosts {
+            sessions: false, ..
+        }) => {
+            if let Some(arg) = args.first() {
+                eprintln!("kubeadp-agent run: unexpected argument '{arg}' (no sessions hosted)");
+                exit(2);
+            }
+            run_worker()
+        }
+        Ok(hosts) => run_orchestrator(args, hosts),
+        Err(e) => {
+            eprintln!("kubeadp-agent: {e}");
+            exit(2);
+        }
+    }
+}
+
+fn run_orchestrator(args: &[String], hosts: Hosts) -> ! {
+    apply_config_for(if hosts.jobs { "agent" } else { "orchestrator" });
     let is_cli_subcommand = matches!(
         args.first().map(String::as_str),
         Some("print-config" | "status" | "--help" | "-h")
@@ -78,7 +102,7 @@ fn run_orchestrator(args: &[String]) -> ! {
     } else {
         kubeadp_agent::logging::init("orchestrator");
     }
-    kubeadp_agent::orchestrate::entry::run_with_args(args);
+    kubeadp_agent::orchestrate::entry::run_with_args(args, hosts);
     exit(0);
 }
 
@@ -128,9 +152,13 @@ fn main() {
             println!("kubeadp-agent {}", kubeadp_agent::build_version());
             return;
         }
+        Some("run") => {
+            let args: Vec<String> = std::env::args().skip(2).collect();
+            run_agent(&args);
+        }
         Some("orchestrator") => {
             let args: Vec<String> = std::env::args().skip(2).collect();
-            run_orchestrator(&args);
+            run_orchestrator(&args, Hosts::SESSIONS);
         }
         Some("worker") => {
             run_worker();
@@ -191,7 +219,7 @@ fn main() {
     match std::env::var("KUBEADP_ROLE").as_deref() {
         Ok("orchestrator") => {
             let args: Vec<String> = std::env::args().skip(1).collect();
-            run_orchestrator(&args);
+            run_orchestrator(&args, Hosts::SESSIONS);
         }
         Ok("worker") => {
             run_worker();

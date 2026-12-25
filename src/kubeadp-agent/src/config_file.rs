@@ -418,6 +418,7 @@ fn var_for_section_key(section: &str, key: &str) -> Option<String> {
 /// - `orchestrator`: `[common]`, `[orchestrator]`, `[quota]`, `[compaction]`,
 ///   plus only the `hindsight_*` keys of `[worker]`.
 /// - `worker`: `[common]`, `[worker]`, `[quota]`, `[compaction]`.
+/// - `agent` (hosts jobs and sessions): every section.
 /// - any other role: `[common]`.
 ///
 /// The environment always wins.
@@ -435,6 +436,7 @@ pub fn apply_to_env_for_role(map: &HashMap<String, String>, role: &str) -> usize
                         || (section == "worker" && key.starts_with("hindsight_"))
                 }
                 "worker" => matches!(section, "common" | "worker" | "quota" | "compaction"),
+                "agent" => true,
                 _ => section == "common",
             }
         })

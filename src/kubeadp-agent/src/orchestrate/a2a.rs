@@ -255,9 +255,14 @@ impl SessionMessageSink {
     /// watcher. Starts one for every run that still holds an uninjected
     /// message and prunes the acknowledged rows past their retention.
     /// Called once when the router is built.
-    fn recover_pending(&self) {
+    /// With `sessions_only` the messages of other runs are left to the sink of
+    /// the jobs, which share the inbox.
+    fn recover_pending(&self, sessions_only: bool) {
         crate::core::a2a::inbox::sweep_retention(&self.inbox_root);
         for run in crate::core::a2a::inbox::runs_with_uninjected(&self.inbox_root) {
+            if sessions_only && !is_session(&self.state, &run) {
+                continue;
+            }
             self.ensure_ladder(&run);
         }
     }
@@ -365,12 +370,7 @@ impl crate::core::a2a::sink::AgentSink for SessionLadder<'_> {
     }
 
     fn undeliverable(&self, run_id: &str) -> Option<String> {
-        let st = self
-            .state
-            .supervisor_state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        if st.sessions.contains_key(run_id) {
+        if is_session(self.state, run_id) {
             None
         } else {
             Some(format!(
@@ -624,6 +624,7 @@ pub(crate) fn orchestrator_parts(
     api_state: Arc<sessions_api::SessionsApiState>,
     a2a_inbox_root: PathBuf,
     ladder: LadderConfig,
+    hosts: crate::daemon::Hosts,
 ) -> (
     A2aModel,
     Arc<SupervisorTaskBackend>,
@@ -639,7 +640,13 @@ pub(crate) fn orchestrator_parts(
         name: pod_name(ROLE_ORCHESTRATOR),
         description: role_description(ROLE_ORCHESTRATOR).to_string(),
         version: crate::build_version().to_string(),
-        skills: role_skills(ROLE_ORCHESTRATOR),
+        skills: {
+            let mut skills = role_skills(ROLE_ORCHESTRATOR);
+            if hosts.jobs {
+                skills.extend(role_skills(crate::core::a2a::ROLE_WORKER));
+            }
+            skills
+        },
         url: advertised_url(&format!("http://{listen}")),
     };
 
@@ -650,7 +657,7 @@ pub(crate) fn orchestrator_parts(
     ));
     // Messages queued before a restart have no ladder watcher: start one per
     // session that still holds an uninjected message.
-    sink.recover_pending();
+    sink.recover_pending(hosts.jobs);
     let backend = Arc::new(SupervisorTaskBackend::new(state, controls, a2a_inbox_root));
     (model, backend, sink)
 }
@@ -745,6 +752,99 @@ pub(crate) fn session_deliver_router(sink: Arc<SessionMessageSink>) -> Router {
         .with_state(sink)
 }
 
+/// Whether the agent has a session of that name. The control handles exist
+/// before the API starts; the state row of a session that was applied through
+/// the API follows only when its thread runs.
+fn is_session(state: &sessions_api::SessionsApiState, name: &str) -> bool {
+    state.controls.contains_key(name)
+        || state
+            .supervisor_state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .sessions
+            .contains_key(name)
+}
+
+/// The runs of an agent that hosts jobs and sessions: a task id that names a
+/// session is that session, every other id is a job.
+pub(crate) struct AgentRuns {
+    pub(crate) state: Arc<sessions_api::SessionsApiState>,
+    pub(crate) session_backend: Arc<SupervisorTaskBackend>,
+    pub(crate) session_sink: Arc<SessionMessageSink>,
+    pub(crate) job_backend: crate::worker::a2a::JobTaskBackend,
+    pub(crate) job_sink: Arc<crate::worker::a2a::JobMessageSink>,
+}
+
+impl AgentRuns {
+    pub(crate) fn is_session(&self, name: &str) -> bool {
+        is_session(&self.state, name)
+    }
+
+    fn backend(&self, task_id: &str) -> &dyn TaskBackend {
+        if self.is_session(task_id) {
+            &*self.session_backend
+        } else {
+            &self.job_backend
+        }
+    }
+}
+
+impl TaskBackend for AgentRuns {
+    fn get_task(&self, task_id: &str) -> Result<A2aTask, A2AError> {
+        self.backend(task_id).get_task(task_id)
+    }
+
+    fn list_tasks(
+        &self,
+        context_id: Option<&str>,
+        state: Option<&TaskState>,
+    ) -> Result<Vec<A2aTask>, A2AError> {
+        let mut tasks = self.session_backend.list_tasks(context_id, state)?;
+        tasks.extend(self.job_backend.list_tasks(context_id, state)?);
+        Ok(tasks)
+    }
+
+    fn cancel_task(&self, task_id: &str) -> Result<A2aTask, A2AError> {
+        self.backend(task_id).cancel_task(task_id)
+    }
+}
+
+impl MessageSink for AgentRuns {
+    fn deliver_with_meta(
+        &self,
+        task_id: &str,
+        sender: &str,
+        text: &str,
+        message_id: &str,
+        meta: DeliveryMeta,
+    ) -> Result<(), a2a::A2AError> {
+        if self.is_session(task_id) {
+            self.session_sink
+                .deliver_with_meta(task_id, sender, text, message_id, meta)
+        } else {
+            self.job_sink
+                .deliver_with_meta(task_id, sender, text, message_id, meta)
+        }
+    }
+}
+
+/// `POST /api/v1/a2a/deliver` of an agent that hosts jobs and sessions: the
+/// kind of the target decides.
+async fn deliver(State(runs): State<Arc<AgentRuns>>, req: Json<DeliverMessage>) -> Response {
+    if req.to.kind == "job" {
+        crate::worker::a2a::deliver(State(Arc::clone(&runs.job_sink)), req).await
+    } else {
+        session_deliver(State(Arc::clone(&runs.session_sink)), req).await
+    }
+}
+
+/// The delivery router of an agent that hosts jobs and sessions.
+pub(crate) fn deliver_router(runs: Arc<AgentRuns>) -> Router {
+    Router::new()
+        .route("/api/v1/a2a/deliver", axum::routing::post(deliver))
+        .with_state(runs)
+}
+
 /// Test-harness builder with the operator-bearer verifier (the handler and
 /// sink mechanics these unit tests cover are independent of the auth layer).
 /// Never mounted in production.
@@ -757,8 +857,14 @@ pub fn a2a_router(
     a2a_inbox_root: PathBuf,
     ladder: LadderConfig,
 ) -> Router {
-    let (model, backend, sink) =
-        orchestrator_parts(state, controls, api_state, a2a_inbox_root, ladder);
+    let (model, backend, sink) = orchestrator_parts(
+        state,
+        controls,
+        api_state,
+        a2a_inbox_root,
+        ladder,
+        crate::daemon::Hosts::SESSIONS,
+    );
     crate::core::a2a::a2a_router(model, backend, Some(sink), auth)
 }
 
