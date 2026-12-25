@@ -1306,19 +1306,6 @@ def run(verb, rest):
         output = call("POST", "/jobs/wait", body=body, json_mode=ctx.json_mode, long_timeout=True)
         exit_output(output, ctx.json_mode)
 
-    elif verb == "remote-control":
-        sub = rest[0] if rest else "status"
-        if sub == "status":
-            output = call("GET", "/remote-control/status", json_mode=ctx.json_mode)
-        elif sub == "enable":
-            output = call("POST", "/remote-control/enable", body=None, json_mode=ctx.json_mode)
-        elif sub == "disable":
-            output = call("POST", "/remote-control/disable", body=None, json_mode=ctx.json_mode)
-        else:
-            sys.stderr.write("unknown remote-control action: %s\n" % sub)
-            sys.exit(2)
-        exit_output(output, ctx.json_mode)
-
     # Worker-plane auth: the server owns the credentials and drives the flow.
     # These verbs mirror the deleted client (worker auth status/start/cancel).
     elif verb == "auth":
@@ -1616,7 +1603,7 @@ USAGE = (
     "usage: worker_cli.py --remote <URL> [--json] <verb> [args...]\n"
     "verbs: start status result log tail watch cat files diff list info projects\n"
     "       models quota clean kill interrupt pause message fork compact revert\n"
-    "       todo retry repair review commit discard export gc wait remote-control\n"
+    "       todo retry repair review commit discard export gc wait\n"
     "       __get __post __sse __healthz __curl (raw HTTP probes for the black-box suite)\n"
 )
 
