@@ -1304,9 +1304,9 @@ dependencies = [
  "a2a-lf",
  "a2a-server-lf",
  "anyhow",
- "base64 0.22.1",
  "async-trait",
  "axum",
+ "base64 0.22.1",
  "chrono",
  "clap",
  "dirs",
@@ -1323,6 +1323,7 @@ dependencies = [
  "rusqlite",
  "rustls",
  "schemars",
+ "seccompiler",
  "serde",
  "serde_ignored",
  "serde_json",
@@ -2295,6 +2296,15 @@ name = "scopeguard"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
+
+[[package]]
+name = "seccompiler"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a4ae55de56877481d112a559bbc12667635fdaf5e005712fd4e2b2fa50ffc884"
+dependencies = [
+ "libc",
+]
 
 [[package]]
 name = "security-framework"

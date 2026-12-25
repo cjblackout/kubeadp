@@ -1495,6 +1495,21 @@ auto-detected; no configured priority list.
 Mechanism descriptions: `namespaces (no Landlock)`, `Landlock + subreaper (no
 namespaces)`.
 
+Every backend then restricts the process right before the program starts
+(`sandbox::seccomp`); everything the program starts inherits it, and a failure
+ends the launch (125):
+
+- **System calls refused with `EPERM`:** mounts, new or foreign namespaces
+  (`setns`, `unshare` and `clone` with a namespace flag), `ptrace`, memory and
+  files of other processes, `bpf`, `perf_event_open`, `userfaultfd`, `io_uring`,
+  kernel keys, `kexec`, kernel modules, `open_by_handle_at`, `reboot`, swap,
+  `acct`, `syslog`; on x86_64 also their x32 numbers. `clone3` answers `ENOSYS`,
+  because a filter cannot read its flags; C libraries then use `clone`.
+- **Capabilities:** ambient set and bounding set are emptied.
+- **Limits:** 4096 processes and threads per user, 65536 open files per process.
+
+Consequences: no sandbox inside a sandbox, no debugger or `strace` in a run.
+
 ### 6.3 Probe output
 `sandbox-probe [--json]` reports `{runtime, kernel, user_namespace{ok,reason},
 pid_namespace{ok,reason}, fresh_procfs_mount{ok,reason}, tmpfs_mount{ok,reason},

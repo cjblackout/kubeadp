@@ -22,6 +22,7 @@ pub mod exec;
 pub mod init_shim;
 pub mod policy;
 pub mod relay;
+pub mod seccomp;
 
 /// Test-only launch seam. Compiled only under the `test-hooks` feature so the
 /// production build never carries the passthrough switch.

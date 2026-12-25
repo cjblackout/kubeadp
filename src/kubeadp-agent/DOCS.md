@@ -153,6 +153,8 @@ Runtime environment capabilities are auto-detected by `kubeadp-agent sandbox-pro
 | `runc` | Standard Linux container | Single-primitive enforcement: Fresh procfs in user namespace if supported; otherwise Landlock ruleset with subreaper supervision. | Fails closed (exit 125) if neither mechanism is supported. |
 | `trusted` | Unsandboxed (`"sandbox": false`) | Inherits host environment without confinement. | Only allowed when explicitly configured for trusted sessions. |
 
+On every backend a system call filter, an empty capability bounding set and limits on processes and open files are applied right before the program starts (`SPEC.md` §6.2).
+
 ### 3.2 Network Modes (`net`)
 
 The sandbox policy controls network namespace isolation via the `net` field:

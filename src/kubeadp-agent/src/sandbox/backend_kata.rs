@@ -733,13 +733,16 @@ pub fn execute_kata(
         eprintln!("kubeadp-agent sandbox warning: private /dev/shm not available: {e}");
     }
     if !policy.ro_binds.is_empty() {
-        if !PRIVATE_SHM_MOUNTED.load(std::sync::atomic::Ordering::SeqCst) {
-            return Err(
-                "this sandbox does not support mountPath credentials (read-only binds require mount namespaces)"
-                    .to_string(),
-            );
+        let applied = if PRIVATE_SHM_MOUNTED.load(std::sync::atomic::Ordering::SeqCst) {
+            kata_apply_ro_binds(&policy.ro_binds)
+        } else {
+            Err("this sandbox does not support mountPath credentials (read-only binds require mount namespaces)".to_string())
+        };
+        // The child must never return: the launcher's code would run twice.
+        if let Err(e) = applied {
+            eprintln!("kubeadp-agent sandbox setup error: {e}");
+            unsafe { libc::_exit(125) };
         }
-        kata_apply_ro_binds(&policy.ro_binds)?;
     }
 
     // Relay mode: start the inner relay (a subcommand of this binary) before
