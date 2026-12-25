@@ -223,6 +223,9 @@ const (
 	// LabelForkedFrom names the Job a forked Job was created from.
 	LabelForkedFrom = "kubeadp.io/forked-from"
 
+	// LabelReviewedFrom names the Job a review Job reviews.
+	LabelReviewedFrom = "kubeadp.io/reviewed-from"
+
 	// AnnotationRetryNonce is the annotation key to trigger a declarative retry
 	AnnotationRetryNonce = "kubeadp.io/retry"
 	// AnnotationRetryPrompt is the optional follow-up prompt for a retry annotation

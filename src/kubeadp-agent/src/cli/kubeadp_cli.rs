@@ -320,8 +320,29 @@ pub enum TemplateCommand {
 
 #[derive(Debug, Subcommand)]
 pub enum AuthSubcommand {
-    /// OIDC device-code login (stub)
-    Login,
+    /// Verify credentials against the server and save a context
+    Login {
+        /// Operator server URL (e.g. https://kubeadp.example.org)
+        server: String,
+        /// Context name to save (defaults to the server host)
+        #[arg(long)]
+        name: Option<String>,
+        /// Default namespace for this context
+        #[arg(long, default_value = "default")]
+        namespace: String,
+        /// Optional path to a PEM CA bundle for TLS verification
+        #[arg(long)]
+        ca_bundle: Option<String>,
+        /// Authentication method (token, kubeconfig, oidc, none)
+        #[arg(long, default_value = "token")]
+        auth_method: String,
+        /// Read the bearer token from a file (never stored in config.toml)
+        #[arg(long, conflicts_with = "token_stdin")]
+        token_file: Option<std::path::PathBuf>,
+        /// Read the bearer token from stdin (never stored in config.toml)
+        #[arg(long, conflicts_with = "token_file")]
+        token_stdin: bool,
+    },
     /// Show resolved credential status
     Status,
     /// Show resolved credential source (token is redacted)
@@ -505,7 +526,12 @@ impl KubeadpCli {
         let eff_output = |o: OutputFormat| if global_json { OutputFormat::Json } else { o };
         match self.command {
             TopCommand::Config { command } => run_config_command(command),
-            TopCommand::Auth { command } => run_auth_command(command, self.token.as_deref()),
+            TopCommand::Auth { command } => run_auth_command(
+                command,
+                self.token.as_deref(),
+                self.server.as_deref(),
+                self.namespace.as_deref(),
+            ),
             TopCommand::Get(args) => {
                 let (server, ns, ca_bundle) =
                     resolve_cluster_target(self.server.as_deref(), self.namespace.as_deref())?;
@@ -1059,14 +1085,198 @@ fn run_config_command(cmd: ConfigCommand) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn run_auth_command(cmd: AuthSubcommand, flag_token: Option<&str>) -> anyhow::Result<()> {
+/// Verifies credentials against `server`'s `GET /api/v1/info` endpoint before
+/// persisting the context to `path`. Refuses `oidc` (no interactive CLI OIDC
+/// flow), refuses invalid/unreachable/untrusted servers, and never stores the
+/// bearer token inside `config.toml`.
+fn login_and_save_context(
+    path: &std::path::Path,
+    server: &str,
+    name: Option<&str>,
+    namespace: &str,
+    ca_bundle: Option<&str>,
+    auth_method: &str,
+    token: Option<String>,
+) -> anyhow::Result<(String, String, String)> {
+    let server = server.trim();
+    if server.is_empty() {
+        anyhow::bail!("server URL must not be empty");
+    }
+    let parsed_method = match auth_method.trim().to_ascii_lowercase().as_str() {
+        "token" => AuthMethod::Token,
+        "kubeconfig" => AuthMethod::Kubeconfig,
+        "oidc" => anyhow::bail!(
+            "OIDC login is not supported for CLI contexts; log in through the console or use --auth-method token/kubeconfig"
+        ),
+        "none" => AuthMethod::None,
+        other => anyhow::bail!(
+            "invalid auth method {other:?}: expected token, kubeconfig, oidc, or none"
+        ),
+    };
+    let effective_ca = ca_bundle
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string)
+        .or_else(|| {
+            if server.starts_with("https://") {
+                std::env::var("KUBEADP_SERVER_CA_FILE")
+                    .ok()
+                    .filter(|s| !s.is_empty())
+            } else {
+                None
+            }
+        });
+    let client = ClusterClient::new(server, token, effective_ca.as_deref())?;
+    let info = client.get_json("/api/v1/info")?;
+    let user = info
+        .get("auth")
+        .and_then(|a| a.get("user"))
+        .and_then(|u| u.as_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("anonymous")
+        .to_string();
+    let mode = info
+        .get("auth")
+        .and_then(|a| a.get("mode"))
+        .and_then(|m| m.as_str())
+        .unwrap_or("unknown")
+        .to_string();
+
+    let ctx_name = name
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string)
+        .unwrap_or_else(|| {
+            server
+                .trim_start_matches("https://")
+                .trim_start_matches("http://")
+                .trim_end_matches('/')
+                .replace(['/', ':'], "-")
+        });
+    let mut cfg = CliConfig::load_from(path)?;
+    cfg.add_or_update(
+        ctx_name.clone(),
+        ContextEntry {
+            server: server.to_string(),
+            namespace: namespace.trim().to_string(),
+            auth_method: parsed_method,
+            ca_bundle: effective_ca,
+        },
+        true,
+    );
+    cfg.save_to(path)?;
+    Ok((ctx_name, user, mode))
+}
+
+fn read_login_token(
+    auth_method: &str,
+    token_file: Option<&std::path::Path>,
+    token_stdin: bool,
+    flag_token: Option<&str>,
+) -> anyhow::Result<Option<String>> {
+    use anyhow::Context;
+    if auth_method.trim().eq_ignore_ascii_case("none") {
+        return Ok(None);
+    }
+    if let Some(p) = token_file {
+        let raw = std::fs::read_to_string(p)
+            .with_context(|| format!("failed to read token file {}", p.display()))?;
+        let tok = raw.trim().to_string();
+        if tok.is_empty() {
+            anyhow::bail!("token file {} is empty", p.display());
+        }
+        return Ok(Some(tok));
+    }
+    if token_stdin {
+        use std::io::Read;
+        let mut raw = String::new();
+        std::io::stdin()
+            .read_to_string(&mut raw)
+            .context("failed to read token from stdin")?;
+        let tok = raw.trim().to_string();
+        if tok.is_empty() {
+            anyhow::bail!("token read from stdin is empty");
+        }
+        return Ok(Some(tok));
+    }
+    Ok(auth::resolve_bearer_token(flag_token)?.map(|r| r.token))
+}
+
+fn run_auth_command(
+    cmd: AuthSubcommand,
+    flag_token: Option<&str>,
+    flag_server: Option<&str>,
+    flag_namespace: Option<&str>,
+) -> anyhow::Result<()> {
     match cmd {
-        AuthSubcommand::Login => Err(anyhow::anyhow!("not implemented")),
-        AuthSubcommand::Whoami => Err(anyhow::anyhow!("not implemented")),
-        AuthSubcommand::Logout => {
+        AuthSubcommand::Login {
+            server,
+            name,
+            namespace,
+            ca_bundle,
+            auth_method,
+            token_file,
+            token_stdin,
+        } => {
+            if auth_method.trim().eq_ignore_ascii_case("oidc") {
+                anyhow::bail!(
+                    "OIDC login is not supported for CLI contexts; log in through the console or use --auth-method token/kubeconfig"
+                );
+            }
+            let token =
+                read_login_token(&auth_method, token_file.as_deref(), token_stdin, flag_token)?;
+            let path = config::config_path()?;
+            let (ctx_name, user, mode) = login_and_save_context(
+                &path,
+                &server,
+                name.as_deref(),
+                &namespace,
+                ca_bundle.as_deref(),
+                &auth_method,
+                token,
+            )?;
             println!(
-                "Logout: credentials are read from the environment, a token file or a kubeconfig at call time; nothing is persisted to clear."
+                "Logged in to {} as {} (auth mode: {}, context \"{}\", namespace \"{}\").",
+                server.trim(),
+                user,
+                mode,
+                ctx_name,
+                namespace.trim()
             );
+            Ok(())
+        }
+        AuthSubcommand::Whoami => {
+            let (server, ns, ca_bundle) = resolve_cluster_target(flag_server, flag_namespace)?;
+            let tok = auth::resolve_bearer_token(flag_token)?.map(|r| r.token);
+            let client = ClusterClient::new(&server, tok, ca_bundle.as_deref())?;
+            let info = client.get_json("/api/v1/info")?;
+            let user = info
+                .get("auth")
+                .and_then(|a| a.get("user"))
+                .and_then(|u| u.as_str())
+                .filter(|s| !s.is_empty())
+                .unwrap_or("anonymous");
+            let mode = info
+                .get("auth")
+                .and_then(|a| a.get("mode"))
+                .and_then(|m| m.as_str())
+                .unwrap_or("unknown");
+            println!(
+                "User: {}\nAuth mode: {}\nServer: {}\nNamespace: {}",
+                user, mode, server, ns
+            );
+            Ok(())
+        }
+        AuthSubcommand::Logout => {
+            let path = config::config_path()?;
+            let mut cfg = CliConfig::load_from(&path)?;
+            if let Some(active) = cfg.current_context.clone() {
+                cfg.delete_context(&active)?;
+                cfg.save_to(&path)?;
+                println!("Logged out: removed active context \"{}\".", active);
+            } else {
+                println!("No active context configured; nothing to remove.");
+            }
             Ok(())
         }
         AuthSubcommand::Status | AuthSubcommand::Token => {
@@ -2095,5 +2305,119 @@ mod session_share_cli_tests {
         assert!(out.contains("Mode: read-only"));
         assert!(out.contains("Expiry: 2027-01-01T00:00:00Z"));
         assert!(out.contains("Allowed IPs: 10.0.0.0/8"));
+    }
+
+    #[test]
+    fn auth_login_verifies_with_server_and_never_stores_token() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        fn spawn_info_server(status: &str, body: &str) -> (String, std::thread::JoinHandle<()>) {
+            let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+            let addr = listener.local_addr().expect("local_addr");
+            let status = status.to_string();
+            let body = body.to_string();
+            let handle = std::thread::spawn(move || {
+                if let Ok((mut stream, _)) = listener.accept() {
+                    let mut buf = [0u8; 1024];
+                    let _ = stream.read(&mut buf);
+                    let resp = format!(
+                        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = stream.write_all(resp.as_bytes());
+                }
+            });
+            (format!("http://{addr}"), handle)
+        }
+
+        let dir = std::env::temp_dir().join(format!("kubeadp-login-test-{}", std::process::id()));
+        let path = dir.join("config.toml");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // 1. OIDC refused without saving.
+        let oidc_err = login_and_save_context(
+            &path,
+            "http://127.0.0.1:1",
+            Some("oidc-ctx"),
+            "agents",
+            None,
+            "oidc",
+            None,
+        )
+        .unwrap_err();
+        assert!(oidc_err.to_string().contains("OIDC"));
+        assert!(!path.exists(), "config must not be saved on refused OIDC");
+
+        // 2. Server 401 refused without saving.
+        let (url_401, h_401) = spawn_info_server("401 Unauthorized", r#"{"error":"unauthorized"}"#);
+        let err_401 = login_and_save_context(
+            &path,
+            &url_401,
+            Some("bad"),
+            "agents",
+            None,
+            "token",
+            Some("bad-tok".into()),
+        )
+        .unwrap_err();
+        h_401.join().unwrap();
+        assert!(err_401.to_string().contains("401"));
+        assert!(
+            !path.exists(),
+            "config must not be saved when server returns 401"
+        );
+
+        // 3. Server 200 saves context without storing the raw token.
+        let (url_ok, h_ok) = spawn_info_server(
+            "200 OK",
+            r#"{"version":"v1","auth":{"mode":"token","user":"alice"}}"#,
+        );
+        let secret_tok = "super-secret-bearer-token";
+        let (name, user, mode) = login_and_save_context(
+            &path,
+            &url_ok,
+            Some("prod"),
+            "agents",
+            None,
+            "token",
+            Some(secret_tok.into()),
+        )
+        .expect("login succeeds on 200");
+        h_ok.join().unwrap();
+        assert_eq!(name, "prod");
+        assert_eq!(user, "alice");
+        assert_eq!(mode, "token");
+
+        let raw = std::fs::read_to_string(&path).expect("read config");
+        assert!(
+            !raw.contains(secret_tok),
+            "config.toml must never store the token"
+        );
+        let cfg = CliConfig::load_from(&path).expect("load_from");
+        assert_eq!(cfg.current_context.as_deref(), Some("prod"));
+        let entry = cfg.contexts.get("prod").expect("prod context");
+        assert_eq!(entry.server, url_ok);
+        assert_eq!(entry.namespace, "agents");
+        assert_eq!(entry.auth_method, AuthMethod::Token);
+
+        let parsed = KubeadpCli::try_parse_from([
+            "kubeadp-cli",
+            "auth",
+            "login",
+            "https://kubeadp.example.org",
+            "--namespace",
+            "agents",
+            "--token-stdin",
+        ])
+        .expect("parse auth login");
+        assert!(matches!(
+            parsed.command,
+            TopCommand::Auth {
+                command: AuthSubcommand::Login { .. }
+            }
+        ));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -237,7 +237,7 @@ pub(crate) enum ClaimOutcome {
 
 /// The job id and worktree path of the row that holds `key`, if any. Only a
 /// clean "no rows" means the key is free; every other failure is an error.
-fn find_key_holder(config: &Config, key: &str) -> Result<Option<(String, String)>> {
+pub(crate) fn find_key_holder(config: &Config, key: &str) -> Result<Option<(String, String)>> {
     let conn = crate::core::job::open_state_db(&config.state_root)?;
     match conn.query_row(
         "SELECT job_id, worktree_path FROM jobs WHERE idempotency_key = ?1",

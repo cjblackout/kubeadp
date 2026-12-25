@@ -631,3 +631,31 @@ func TestBuildStartRequest_IncludesIdempotencyKeyAndOptions(t *testing.T) {
 		t.Fatalf("unexpected hindsight: %+v", req)
 	}
 }
+
+func TestBuildStartRequest_ReviewJobSetsReviewOfAndPlan(t *testing.T) {
+	plan := true
+	job := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "parent-review-1",
+			Namespace: "default",
+			UID:       types.UID("review-uid-1"),
+			Labels:    map[string]string{kubeadpv1alpha1.LabelReviewedFrom: "parent"},
+		},
+		Spec: kubeadpv1alpha1.JobSpec{
+			AgentRef:     &kubeadpv1alpha1.AgentReference{Name: "my-agent"},
+			Project:      "my-project",
+			FromWorktree: "parent-worker-1",
+			Plan:         &plan,
+		},
+	}
+	req := buildStartRequest(job, agentConfig{}, "my-project")
+	if req.IdempotencyKey != "review-uid-1" {
+		t.Fatalf("IdempotencyKey = %q, want review-uid-1", req.IdempotencyKey)
+	}
+	if req.ReviewOf != "parent-worker-1" {
+		t.Fatalf("ReviewOf = %q, want parent-worker-1", req.ReviewOf)
+	}
+	if !req.Plan {
+		t.Fatalf("expected Plan=true for review job")
+	}
+}
