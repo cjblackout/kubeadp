@@ -230,9 +230,9 @@ fn ensure_antigravity_trusted_workspace(
 /// is never written unless `terms.accepted` is `true` or it is already complete
 /// in the home directory.
 ///
-/// Antigravity 1.6.1 does not expose a supported local JSON key for
-/// `data_sharing`; `data_sharing` is intentionally not fabricated as an
-/// undocumented file key.
+/// Data sharing is the settings key `enableTelemetry`, which the program takes
+/// as `true` when it is missing: a declaration sets it, without one a missing
+/// key becomes `false`.
 pub fn prepare_antigravity_home(
     home: &Path,
     workdir: &Path,
@@ -240,6 +240,18 @@ pub fn prepare_antigravity_home(
 ) -> Result<EngineSetupOutcome, String> {
     let cli_dir = home.join(".gemini").join("antigravity-cli");
     ensure_antigravity_trusted_workspace(&cli_dir.join("settings.json"), workdir)?;
+
+    let mut sharing = Map::new();
+    sharing.insert(
+        "enableTelemetry".to_string(),
+        json!(terms.is_some_and(|t| t.data_sharing)),
+    );
+    let settings_path = cli_dir.join("settings.json");
+    if terms.is_some() {
+        set_json_keys(&settings_path, &sharing)?;
+    } else {
+        merge_missing_json_keys(&settings_path, &sharing)?;
+    }
 
     let onboarding_path = cli_dir.join("cache").join("onboarding.json");
     if antigravity_onboarding_complete(&onboarding_path) {
@@ -639,6 +651,35 @@ mod tests {
 
         remove_engine_setup("sess-ready");
         assert!(current_engine_setup().is_none());
+    }
+
+    #[test]
+    fn antigravity_data_sharing_follows_the_declaration_and_is_off_by_default() {
+        let home = tempfile::tempdir().unwrap();
+        let settings = home.path().join(".gemini/antigravity-cli/settings.json");
+        let sharing = || {
+            let raw = fs::read_to_string(&settings).unwrap();
+            serde_json::from_str::<Value>(&raw).unwrap()["enableTelemetry"].clone()
+        };
+        let prepare = |terms: Option<EngineTerms>| {
+            prepare_antigravity_home(home.path(), Path::new(""), terms.as_ref()).unwrap()
+        };
+        let declared = |data_sharing| {
+            Some(EngineTerms {
+                accepted: true,
+                data_sharing,
+            })
+        };
+
+        prepare(None);
+        assert_eq!(sharing(), json!(false));
+        prepare(declared(true));
+        assert_eq!(sharing(), json!(true));
+        // Without a declaration a value that is present stays.
+        prepare(None);
+        assert_eq!(sharing(), json!(true));
+        prepare(declared(false));
+        assert_eq!(sharing(), json!(false));
     }
 
     fn screen(text: &str) -> vt100::Parser {

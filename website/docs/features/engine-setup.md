@@ -34,7 +34,7 @@ The table below summarizes the screens observed in empty home directories across
 | OpenCode (image pins 2.6.7; tested v2.5.1) | Job | Provider and model | Provisioned provider credentials and model configuration | Credential |
 
 :::note Antigravity onboarding cache
-Antigravity stores onboarding flags in `~/.gemini/antigravity-cli/cache/onboarding.json` (`onboardingComplete`, `consumerOnboardingComplete`, `enterpriseOnboardingComplete`). No supported local JSON key exists for `dataSharing` in Antigravity 1.6.1, so kubeadp does not write one. Review the [Antigravity Terms of Service](https://antigravity.google/terms) and [Privacy Policy](https://policies.google.com/privacy) before declaring acceptance.
+Antigravity stores onboarding flags in `~/.gemini/antigravity-cli/cache/onboarding.json` (`onboardingComplete`, `consumerOnboardingComplete`, `enterpriseOnboardingComplete`). `dataSharing` is written as `enableTelemetry` in `~/.gemini/antigravity-cli/settings.json`; without a declaration a missing key becomes `false`. Settings of the Google account itself are not changed. Review the [Antigravity Terms of Service](https://antigravity.google/terms) and [Privacy Policy](https://policies.google.com/privacy) before declaring acceptance.
 :::
 
 ## Declare engine terms
