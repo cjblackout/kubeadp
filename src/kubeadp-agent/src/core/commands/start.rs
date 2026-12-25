@@ -483,7 +483,7 @@ fn prepare_worktree(
         // one in its worktree's gitdir. The read must run in the source
         // job's sandbox, so a gone policy file (retention removes it long
         // after the job ended) refuses the fork.
-        let source_policy = crate::core::git::job_policy_path(&config.state_root, &source_job_id);
+        let source_policy = crate::core::git::job_policy_path(&config.state_root, source_job_id);
         if !source_policy.is_file() {
             bail!(
                 "cannot fork from job '{source_job_id}': its sandbox policy file {} is gone (the job ended long ago), so its uncommitted changes cannot be read safely; re-run the job and fork from it while it is recent",

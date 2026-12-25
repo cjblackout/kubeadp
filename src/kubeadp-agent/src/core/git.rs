@@ -108,7 +108,7 @@ pub(crate) fn worker_config() -> Result<&'static crate::core::config::Config> {
 pub fn is_under_jobs_root(config: &crate::core::config::Config, dir: &Path) -> bool {
     let jobs_root = config.workspace_root.join(&config.jobs_dir_name);
     let d = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
-    let r = jobs_root.canonicalize().unwrap_or_else(|_| jobs_root);
+    let r = jobs_root.canonicalize().unwrap_or(jobs_root);
     d.starts_with(&r)
 }
 
@@ -118,7 +118,7 @@ pub fn is_under_jobs_root(config: &crate::core::config::Config, dir: &Path) -> b
 fn job_id_for_worktree(config: &crate::core::config::Config, dir: &Path) -> Option<String> {
     let jobs_root = config.workspace_root.join(&config.jobs_dir_name);
     let d = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
-    let r = jobs_root.canonicalize().unwrap_or_else(|_| jobs_root);
+    let r = jobs_root.canonicalize().unwrap_or(jobs_root);
     let rel = d.strip_prefix(&r).ok()?;
     let first = rel.components().next()?.as_os_str().to_str()?;
     Some(first.to_string())
@@ -151,7 +151,9 @@ pub fn hardened_git(dir: &Path) -> Result<Command> {
             dir.display()
         );
     }
-    Ok(hardened_git_inner().arg("-C").arg(dir))
+    let mut cmd = hardened_git_inner();
+    cmd.arg("-C").arg(dir);
+    Ok(cmd)
 }
 
 /// The exception from [`hardened_git`]'s refusal: a hardened `git` command
@@ -166,7 +168,9 @@ pub fn hardened_git(dir: &Path) -> Result<Command> {
 /// (no run started yet) is what makes this safe -- do not call it from any
 /// other flow.
 pub fn fresh_worktree_git(dir: &Path) -> Result<Command> {
-    Ok(hardened_git_inner().arg("-C").arg(dir))
+    let mut cmd = hardened_git_inner();
+    cmd.arg("-C").arg(dir);
+    Ok(cmd)
 }
 
 /// An UNGUARDED hardened `git` command for `dir`. Only for commands that
@@ -177,7 +181,9 @@ pub fn fresh_worktree_git(dir: &Path) -> Result<Command> {
 /// checkout/fetch): those must go through [`worktree_git_command`] with the
 /// owning run's policy.
 pub(crate) fn hardened_git_unguarded(dir: &Path) -> Command {
-    hardened_git_inner().arg("-C").arg(dir)
+    let mut cmd = hardened_git_inner();
+    cmd.arg("-C").arg(dir);
+    cmd
 }
 
 /// The hardened `git` command for a checkout that a session can write
@@ -772,7 +778,7 @@ pub fn validate_project_repo(workspace_root: &Path, project: &str) -> Result<Pat
 
     // Verify it is a git repo using `git rev-parse --is-inside-work-tree`
     let output = crate::core::reaper::output_tracked(&mut {
-        let mut c = hardened_git(project_dir)?;
+        let mut c = hardened_git(&project_dir)?;
         c.args(["rev-parse", "--is-inside-work-tree"]);
         c
     })
