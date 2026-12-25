@@ -2,6 +2,81 @@
 
 This guide covers upgrading kubeadp from `2026.12.1` to `2026.12.2`.
 
+:::warning Without a change to your manifests
+- An Antigravity Agent starts no job and no session until `spec.engineTerms.accepted` is `true`. See [Engine Terms](#breaking-change-antigravity-needs-the-engine-terms).
+- Contexts, skills and MCP servers of Agents and templates, and `worker.sandbox` allow-lists, are dropped by the API server when the object is next written. Copy them to the Project first. See [Settings Moved to Projects, Sessions and Jobs](#breaking-change-settings-moved-to-projects-sessions-and-jobs).
+:::
+
+## Breaking Change: Antigravity Needs the Engine Terms
+
+kubeadp no longer answers the terms screen of an engine. Declare on every Antigravity Agent, or on its template, that you accepted the terms, and choose the data sharing:
+
+```yaml
+spec:
+  engine: antigravity
+  engineTerms:
+    accepted: true
+    dataSharing: false
+```
+
+OpenCode and Claude Code need no declaration. See [Engine setup](../features/engine-setup.md).
+
+## Breaking Change: Settings Moved to Projects, Sessions and Jobs
+
+An Agent is the place runs share. What a run works with now belongs to the Project (for all its runs) or to the single `Job`, `CronJob` template or `AgentSession`, and is handed to that run only.
+
+| Old field (`Agent`, `AgentTemplate`) | New place |
+| --- | --- |
+| `spec.contexts` | `Project.spec.contexts`, `Job.spec.contexts`, `AgentSession.spec.contexts`; Git repositories the Agent keeps in sync: `Project.spec.repos` |
+| `spec.skills` | `spec.skills` of Project, Job or AgentSession |
+| MCP servers in `spec.config` | `spec.mcpServers` of Project, Job or AgentSession |
+| `spec.worker.sandbox.roPaths` | `spec.grants.roPaths` of Project, Job or AgentSession |
+| `spec.worker.sandbox.envAllow` | `spec.grants.env` of Project, Job or AgentSession |
+| `spec.credentials` that are not the sign-in of the engine | `spec.credentials` of Project, Job or AgentSession |
+| `spec.orchestrator.instructions.sessionsFrom` | `AgentSession.spec.instructions` |
+| `spec.worker.remoteControl` | `AgentSession.spec.remoteControl` (on by default for Claude Code and Antigravity; jobs have none) |
+| `AgentSession.spec.grants.team` | Removed; a session starts jobs through the kubeadp server with its own `spec.access` |
+| `spec.orchestrator.adoption` | Removed |
+| `quota.provider.onStale` | Removed; a quota that cannot be read starts no job |
+
+Before the upgrade, list the Agents and templates that use these fields:
+
+```bash
+kubectl get agents,agenttemplates -A -o json | jq -r '.items[]
+  | select(.spec.contexts or .spec.skills or .spec.worker.sandbox or .spec.worker.remoteControl or .spec.orchestrator.instructions.sessionsFrom)
+  | [.kind, .metadata.namespace, .metadata.name] | @tsv'
+```
+
+```yaml
+apiVersion: kubeadp.io/v1alpha1
+kind: Project
+metadata:
+  name: web-app
+spec:
+  repos:
+    - name: web-app
+      git:
+        repository: https://github.com/example/web-app.git
+        ref: main
+  contexts:
+    - name: standards
+      type: Text
+      text: "Follow the coding standards of the team."
+  credentials:
+    - name: github-token
+      secretRef: {name: github-creds, key: token}
+      env: GH_TOKEN
+  grants:
+    roPaths: [/etc/ci-kubeconfig]
+    env: [CI_KUBECONFIG]
+```
+
+Whoever writes `spec.credentials` needs the right to `get` the named Secret.
+
+## Every Run Has Its Own Home
+
+Each job and each session now has its own home directory and its own `/tmp`; it does not see the home of the Agent or of another run. Files that programs of a run expect in the home (for example `~/.config/...`) must be created by the run, come from a context, or be mounted outside the home and granted with `spec.grants`. The sign-in of the engine is provided to every run. Package caches such as `~/.cache/pip` stay shared.
+
 ## Breaking Change: `executorImage` Removed
 
 In `2026.12.2`, the separate executor image concept has been removed. Every Agent now runs a single image: `spec.kubeadpImage` (defaulting to the `kubeadp-agent` image pinned by the operator release). That image carries `kubeadp-agent`, `kubeadp-cli`, and all bundled CLI engines, and runs workers and orchestrators directly.
@@ -36,6 +111,8 @@ metadata:
 spec:
   kubeadpImage: my-registry.example.org/kubeadp-agent-custom:2026.12.2
   workspaceDir: /workspace
+  teamRef: {name: platform}
+  projects: [{name: web-app}]
 ```
 
 ## Breaking Change: `serviceAccountName` Removed
@@ -104,6 +181,7 @@ kubectl get agentsessions -A -o json | jq -r '.items[] | select(.spec.grants.ser
 
 Copy the `roles` or `rules` block from the Agent onto each `AgentSession`, `Job`, or `CronJob.spec.jobTemplate` that actually needs those permissions, then remove `spec.access` from your Agent manifest:
 
+<!-- example: old -->
 ```yaml
 # Before (removed in 2026.12.2)
 apiVersion: kubeadp.io/v1alpha1
@@ -117,8 +195,9 @@ spec:
       - kind: Role
         name: configmap-reader
         namespace: default
+```
 
----
+```yaml
 # After: declare access on the Session or Job instead
 apiVersion: kubeadp.io/v1alpha1
 kind: AgentSession
@@ -127,6 +206,7 @@ metadata:
 spec:
   agentRef:
     name: my-agent
+  project: web-app
   access:
     roles:
       - kind: Role
@@ -145,7 +225,7 @@ An `AgentTemplate` now stands for one engine and one role, and it can be reserve
   ```
 
 - **`teamRef` of a template.** It was ignored; now it reserves the template for that team. Remove it where other teams use the template.
-- **Lists.** `credentials`, `contexts`, `skills`, `plugins`, `extraPorts` and `imagePullSecrets` of an Agent are added to those of its template instead of replacing them. Name the entries an Agent must not take in `spec.templateRef.omit`.
+- **Lists.** `credentials`, `plugins`, `extraPorts` and `imagePullSecrets` of an Agent are added to those of its template instead of replacing them. Name the entries an Agent must not take in `spec.templateRef.omit`.
 
 `spec.workspaceDir` is optional everywhere (default `/workspace`), and settings all templates repeat can move to `KubeadpConfig.spec.agentDefaults`.
 
@@ -351,6 +431,8 @@ kubectl apply --server-side -f charts/kubeadp/crds/
 ### 2. Migrate any `Agent` / `AgentTemplate` / Helm values
 
 - Remove `spec.executorImage` from `Agent` and `AgentTemplate` manifests.
+- Set `spec.engineTerms` on Antigravity Agents or their templates (see above).
+- Move contexts, skills, MCP servers, sandbox allow-lists and run credentials from Agents to Projects, sessions and jobs (see above).
 - Remove `spec.access` from `Agent` manifests and move those permissions to the `AgentSession`, `Job`, or `CronJob` objects that need them; remove `spec.grants.serviceAccount` from `AgentSession` manifests (see above).
 - Remove `spec.serviceAccountName` from `Agent` and `AgentTemplate` manifests, and retarget your RoleBindings to the operator-managed account `kubeadp-agent-<name>` (see above).
 - Give Agents of different engines or roles different templates, and set `spec.engine` on each template (see above).
