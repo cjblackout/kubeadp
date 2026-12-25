@@ -13,6 +13,7 @@ pub mod logging;
 pub mod memory;
 pub mod pty;
 pub mod readiness;
+pub mod remote_control;
 pub mod server;
 pub mod session;
 pub mod session_control;

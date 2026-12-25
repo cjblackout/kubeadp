@@ -25,7 +25,7 @@ import (
 )
 
 // syncAgentWorker reads info, capabilities, models, quota, projects, auth status,
-// and remote-control status from the worker via the internal/kubeadp client and mirrors
+// and auth status from the worker via the internal/kubeadp client and mirrors
 // them into agent.Status.Worker.
 // Sync interval is 30s (5s until first success).
 func (r *AgentReconciler) syncAgentWorker(ctx context.Context, agent *kubeadpv1alpha1.Agent) (time.Duration, error) {
@@ -334,14 +334,6 @@ func (r *AgentReconciler) syncAgentWorker(ctx context.Context, agent *kubeadpv1a
 	}
 	if info != nil {
 		applyModelsProbeStatus(agent.Status.Worker, info.Auth)
-	}
-
-	// 7. Remote control status
-	if rc, err := wclient.RemoteControlStatus(syncCtx); err == nil && rc != nil {
-		agent.Status.Worker.RemoteControl = &kubeadpv1alpha1.WorkerRemoteControlStatus{
-			Enabled: rc.Enabled,
-			State:   rc.Status,
-		}
 	}
 
 	if info != nil && info.BootID != "" && observedBootID != "" && info.BootID != observedBootID {

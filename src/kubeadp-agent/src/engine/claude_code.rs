@@ -736,11 +736,50 @@ impl Engine for ClaudeCodeEngine {
         resume: ResumeMode,
     ) -> Result<LaunchPlan, EngineError> {
         let is_resume = matches!(resume, ResumeMode::Resume);
+        // Per-session remote control (on by default; `false` opts out). Claude
+        // Code honours the wished name and adds the option itself; the
+        // controller renders remote_control/remote_name rather than baking the
+        // option into the args.
+        let remote_control = session.remote_control.unwrap_or(true);
         let mut args: Vec<String> = Vec::new();
         let mut session_arg_inserted = false;
+        let mut has_remote_control = false;
 
-        for arg in &session.claude_args {
-            args.push(arg.clone());
+        let claude_args = &session.claude_args;
+        let mut i = 0;
+        while i < claude_args.len() {
+            let arg = claude_args[i].as_str();
+            if let Some(value) = arg.strip_prefix("--remote-control=") {
+                // Inline form `--remote-control=<name>`: kept only when remote
+                // control is enabled.
+                has_remote_control = true;
+                if remote_control {
+                    args.push(format!("--remote-control={value}"));
+                }
+                i += 1;
+                continue;
+            }
+            if arg == "--remote-control" {
+                // Bare flag; the following token is its value unless it is
+                // another flag. A user-supplied form is kept as-is (dedup).
+                has_remote_control = true;
+                if !remote_control {
+                    // Opted out: drop the flag and its separate value.
+                    if i + 1 < claude_args.len() && !claude_args[i + 1].starts_with('-') {
+                        i += 1;
+                    }
+                    i += 1;
+                    continue;
+                }
+                args.push(arg.to_string());
+                if i + 1 < claude_args.len() && !claude_args[i + 1].starts_with('-') {
+                    i += 1;
+                    args.push(claude_args[i].clone());
+                }
+                i += 1;
+                continue;
+            }
+            args.push(arg.to_string());
             if arg == "--dangerously-skip-permissions" && !session_arg_inserted {
                 if is_resume {
                     args.push("--resume".to_string());
@@ -751,6 +790,7 @@ impl Engine for ClaudeCodeEngine {
                 }
                 session_arg_inserted = true;
             }
+            i += 1;
         }
 
         if !session_arg_inserted {
@@ -760,6 +800,16 @@ impl Engine for ClaudeCodeEngine {
             } else {
                 args.push("--session-id".to_string());
                 args.push(session.session_id.clone());
+            }
+        }
+
+        // Add the remote-control option when enabled and not already present.
+        if remote_control && !has_remote_control {
+            args.push("--remote-control".to_string());
+            if let Some(name) = session.remote_name.as_deref() {
+                if !name.is_empty() {
+                    args.push(name.to_string());
+                }
             }
         }
 
@@ -896,10 +946,6 @@ impl Engine for ClaudeCodeEngine {
             }
         }
         Ok(out)
-    }
-
-    fn supports_remote_control(&self) -> bool {
-        true
     }
 
     fn supports_auth(&self) -> bool {
@@ -1333,31 +1379,6 @@ impl Engine for ClaudeCodeEngine {
             }
             None => Err(no_flow()),
         }
-    }
-
-    fn remote_control_enable(
-        &self,
-        config: &crate::core::config::Config,
-    ) -> Result<crate::core::output::CommandOutput, EngineError> {
-        let program = self.configured_program(config);
-        let pid_path = config.state_root.join("remote-control-claude.pid");
-        crate::engine::spawn_remote_control_daemon(&program, &["remote-control"], &pid_path)
-    }
-
-    fn remote_control_disable(
-        &self,
-        config: &crate::core::config::Config,
-    ) -> Result<crate::core::output::CommandOutput, EngineError> {
-        let pid_path = config.state_root.join("remote-control-claude.pid");
-        crate::engine::stop_remote_control_daemon(&pid_path)
-    }
-
-    fn remote_control_status(
-        &self,
-        config: &crate::core::config::Config,
-    ) -> Result<crate::core::output::CommandOutput, EngineError> {
-        let pid_path = config.state_root.join("remote-control-claude.pid");
-        crate::engine::status_remote_control_daemon(&pid_path)
     }
 
     fn refresh_quota(
@@ -2661,6 +2682,11 @@ exit 0
             sandbox: true,
             grants: None,
             access: false,
+            // Remote control is explicitly off so this test focuses on the
+            // session-id/resume injection (the engine otherwise appends its
+            // own remote-control option by default).
+            remote_control: Some(false),
+            remote_name: None,
             base_backoff_secs: 2.0,
             max_backoff_secs: 60.0,
             healthy_run_secs: 30.0,
@@ -2722,6 +2748,148 @@ exit 0
         assert_eq!(
             plan_no_dsp.args,
             vec!["--headless", "--session-id", "session-uuid-123"]
+        );
+    }
+
+    // A SessionDef with only the fields session_command reads varied; the rest
+    // are inert defaults.
+    fn rc_test_session(
+        remote_control: Option<bool>,
+        remote_name: Option<String>,
+        claude_args: Vec<String>,
+    ) -> SessionDef {
+        SessionDef {
+            name: "rc-sess".to_string(),
+            workdir: PathBuf::from("/workspace/claude-repo"),
+            session_id: "session-uuid-rc".to_string(),
+            claude_code_binary: PathBuf::from("/opt/tools/claude"),
+            claude_args,
+            antigravity_binary: PathBuf::from("antigravity"),
+            env: HashMap::new(),
+            session_file: None,
+            transcript_path: None,
+            memory_file: None,
+            instructions_file: None,
+            readiness_poll_secs: 5.0,
+            hang_timeout_secs: 0.0,
+            kill_grace_secs: 5.0,
+            pty_eof_grace_secs: 10.0,
+            kill_wait_secs: 15.0,
+            sandbox: true,
+            grants: None,
+            access: false,
+            remote_control,
+            remote_name,
+            base_backoff_secs: 2.0,
+            max_backoff_secs: 60.0,
+            healthy_run_secs: 30.0,
+            max_crashes: 5,
+            crash_window_secs: 60.0,
+            prefix_output: false,
+            failed_cooldown_secs: 300.0,
+            backoff_window_secs: 600.0,
+            resume_fail_quarantine_after: 5,
+            resume_fail_uptime_secs: 5.0,
+        }
+    }
+
+    #[test]
+    fn test_claude_session_command_remote_control() {
+        let engine = ClaudeCodeEngine::new(PathBuf::from("/usr/local/bin/claude"), None);
+        let dsp = vec!["--dangerously-skip-permissions".to_string()];
+
+        // Default (None): the engine appends its own --remote-control (no name).
+        let p = engine
+            .session_command(&rc_test_session(None, None, dsp.clone()), ResumeMode::Start)
+            .unwrap();
+        assert_eq!(
+            p.args,
+            vec![
+                "--dangerously-skip-permissions",
+                "--session-id",
+                "session-uuid-rc",
+                "--remote-control",
+            ]
+        );
+
+        // Enabled with a name: --remote-control <name>.
+        let p = engine
+            .session_command(
+                &rc_test_session(Some(true), Some("rc-name".to_string()), dsp.clone()),
+                ResumeMode::Start,
+            )
+            .unwrap();
+        assert_eq!(
+            p.args,
+            vec![
+                "--dangerously-skip-permissions",
+                "--session-id",
+                "session-uuid-rc",
+                "--remote-control",
+                "rc-name",
+            ]
+        );
+
+        // Enabled, claude_args already carry the option: kept once, user form
+        // wins (no duplicate appended).
+        let args = vec![
+            "--dangerously-skip-permissions".to_string(),
+            "--remote-control".to_string(),
+            "user-name".to_string(),
+        ];
+        let p = engine
+            .session_command(
+                &rc_test_session(Some(true), Some("ignored".to_string()), args),
+                ResumeMode::Start,
+            )
+            .unwrap();
+        assert_eq!(
+            p.args,
+            vec![
+                "--dangerously-skip-permissions",
+                "--session-id",
+                "session-uuid-rc",
+                "--remote-control",
+                "user-name",
+            ]
+        );
+
+        // Disabled: the option (and its separate value) is stripped out.
+        let args = vec![
+            "--dangerously-skip-permissions".to_string(),
+            "--remote-control".to_string(),
+            "user-name".to_string(),
+            "--verbose".to_string(),
+        ];
+        let p = engine
+            .session_command(&rc_test_session(Some(false), None, args), ResumeMode::Start)
+            .unwrap();
+        assert_eq!(
+            p.args,
+            vec![
+                "--dangerously-skip-permissions",
+                "--session-id",
+                "session-uuid-rc",
+                "--verbose",
+            ]
+        );
+
+        // Enabled, inline --remote-control=<name>: kept, no duplicate.
+        let args = vec![
+            "--dangerously-skip-permissions".to_string(),
+            "--remote-control=inline-name".to_string(),
+        ];
+        let p = engine
+            .session_command(&rc_test_session(Some(true), None, args), ResumeMode::Start)
+            .unwrap();
+        assert_eq!(
+            p.args,
+            vec![
+                "--dangerously-skip-permissions",
+                "--session-id",
+                "session-uuid-rc",
+                "--remote-control=inline-name",
+            ]
         );
     }
 

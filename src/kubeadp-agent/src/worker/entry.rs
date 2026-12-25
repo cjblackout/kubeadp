@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 
-use super::{antigravity_home, antigravity_plugin, opencode_config, recovery, server, supervisor};
+use super::{antigravity_home, antigravity_plugin, opencode_config, recovery, server};
 use crate::core::auth::AuthManager;
 use crate::core::config::Config;
 use crate::core::runner::mark_child_subreaper;
@@ -336,7 +336,6 @@ pub async fn run() -> Result<()> {
     // One global auth manager (at most one in-progress OAuth flow) for
     // the auth routes.
     let auth = Arc::new(AuthManager::new());
-    let rc_state = server::RemoteControlState::default();
     // The operator bearer token guards the WHOLE /api/v1 surface (kubeadp-agent
     // routes) plus, under `a2a`, the A2A routes. It is resolved once at
     // startup: the raw value exists only long enough to be hashed into the
@@ -417,7 +416,7 @@ pub async fn run() -> Result<()> {
             // `prepare_default_engine_home`), so a worker that serves another
             // engine does not pay for a cold-start probe of opencode.
             server::obs::add_observability(
-                server::router_with_engines(state.clone(), auth, rc_state.clone(), engines),
+                server::router_with_engines(state.clone(), auth, engines),
                 auth_state.clone(),
                 ready,
                 state_metrics,
@@ -426,7 +425,7 @@ pub async fn run() -> Result<()> {
         #[cfg(not(feature = "engine"))]
         {
             server::obs::add_observability(
-                server::router_with_rc(state.clone(), auth, rc_state.clone()),
+                server::router_with_rc(state.clone(), auth),
                 auth_state.clone(),
                 ready,
                 state_metrics,
@@ -502,23 +501,6 @@ pub async fn run() -> Result<()> {
     let listeners = crate::server::bind::bind_listen(&listen.to_string())
         .with_context(|| format!("failed to bind {listen}"))?;
 
-    let (start_supervisor, warning) = supervisor::should_start_supervisor(
-        state.remote_control,
-        state.remote_control_autostart,
-        state.default_engine.as_deref(),
-    );
-    if let Some(msg) = warning {
-        tracing::warn!(component = "supervisor", "{msg}");
-    }
-    let supervisor_handle = if start_supervisor {
-        Some(supervisor::start_supervisor(
-            state.clone(),
-            rc_state.suppressed.clone(),
-        ))
-    } else {
-        None
-    };
-
     // Graceful shutdown on SIGTERM/SIGINT: stop accepting new connections,
     // then give running antigravity jobs a clean SIGTERM so each one writes its final
     // structured JSON line (conversation id + status) to its job log instead
@@ -554,10 +536,6 @@ pub async fn run() -> Result<()> {
         });
     }
     crate::server::bind::run_join_set(server_tasks).await?;
-
-    if let Some(handle) = supervisor_handle {
-        handle.abort();
-    }
 
     let grace = std::time::Duration::from_secs(state.shutdown_grace_secs);
     let drained = crate::core::commands::shutdown::terminate_running_jobs_gracefully(&state, grace);

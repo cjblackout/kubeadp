@@ -18,8 +18,8 @@ use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 
 use crate::cli::{
-    Cli, Commands, CommitArgs, DiffArgs, DiscardArgs, ExportArgs, GcArgs, InitArgs,
-    RemoteControlAction, RepairArgs, RetryArgs, ReviewArgs, StartArgs, WaitArgs,
+    Cli, Commands, CommitArgs, DiffArgs, DiscardArgs, ExportArgs, GcArgs, InitArgs, RepairArgs,
+    RetryArgs, ReviewArgs, StartArgs, WaitArgs,
 };
 
 pub(crate) const API_PREFIX: &str = "/api/v1";
@@ -120,23 +120,6 @@ fn ordinary_read_timeout() -> Duration {
     read_timeout_env("AGENT_RUN_HTTP_TIMEOUT_SECS")
         .map(Duration::from_secs)
         .unwrap_or(DEFAULT_READ_TIMEOUT)
-}
-
-/// Read timeout for remote-control operations (`enable`, `disable`, `status`).
-/// Set to at least 200 s to accommodate cold starts (30-60 s) with safety headroom.
-const REMOTE_CONTROL_READ_TIMEOUT: Duration = Duration::from_secs(200);
-
-/// Resolve the remote-control read timeout: at least 200 s, or `AGENT_RUN_HTTP_TIMEOUT_SECS`
-/// if that variable specifies a larger value.
-fn remote_control_read_timeout() -> Duration {
-    let base = REMOTE_CONTROL_READ_TIMEOUT;
-    if let Some(env_secs) = read_timeout_env("AGENT_RUN_HTTP_TIMEOUT_SECS") {
-        let env_dur = Duration::from_secs(env_secs);
-        if env_dur > base {
-            return env_dur;
-        }
-    }
-    base
 }
 
 /// Parse a human-readable duration string used by the `--timeout` flag
@@ -915,33 +898,6 @@ pub fn dispatch(cli: &Cli, base_url: &str) -> ! {
             };
             let agent = build_agent(None);
             crate::cli::events_cli::watch(&agent, &base, &args.job_id, deadline)
-        }
-        Commands::RemoteControl(args) => {
-            let agent = build_agent(Some(remote_control_read_timeout()));
-            let output = match args.action {
-                RemoteControlAction::Enable => call(
-                    &agent,
-                    "POST",
-                    &format!("{base}{API_PREFIX}/remote-control/enable"),
-                    None,
-                    json_mode,
-                ),
-                RemoteControlAction::Disable => call(
-                    &agent,
-                    "POST",
-                    &format!("{base}{API_PREFIX}/remote-control/disable"),
-                    None,
-                    json_mode,
-                ),
-                RemoteControlAction::Status => call(
-                    &agent,
-                    "GET",
-                    &format!("{base}{API_PREFIX}/remote-control/status"),
-                    None,
-                    json_mode,
-                ),
-            };
-            exit_output(&output, json_mode)
         }
     }
 }
@@ -3651,25 +3607,6 @@ mod tests {
             !std::path::PathBuf::from(format!("{}.partial", out.display())).exists(),
             "no partial after success"
         );
-    }
-
-    #[test]
-    fn test_remote_control_read_timeout_resolution() {
-        let _lock = env_lock();
-
-        // 1. Unset -> base 200 s
-        std::env::remove_var("AGENT_RUN_HTTP_TIMEOUT_SECS");
-        assert_eq!(remote_control_read_timeout(), Duration::from_secs(200));
-
-        // 2. Smaller than 200 s -> still base 200 s
-        std::env::set_var("AGENT_RUN_HTTP_TIMEOUT_SECS", "60");
-        assert_eq!(remote_control_read_timeout(), Duration::from_secs(200));
-
-        // 3. Larger than 200 s -> env value wins
-        std::env::set_var("AGENT_RUN_HTTP_TIMEOUT_SECS", "250");
-        assert_eq!(remote_control_read_timeout(), Duration::from_secs(250));
-
-        std::env::remove_var("AGENT_RUN_HTTP_TIMEOUT_SECS");
     }
 
     #[test]

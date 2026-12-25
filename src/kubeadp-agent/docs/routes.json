@@ -105,10 +105,6 @@
   },
   {
     "method": "GET",
-    "path": "/api/v1/remote-control/status"
-  },
-  {
-    "method": "GET",
     "path": "/api/v1/runs/{run_id}/permissions"
   },
   {
@@ -218,14 +214,6 @@
   {
     "method": "POST",
     "path": "/api/v1/quota/refresh"
-  },
-  {
-    "method": "POST",
-    "path": "/api/v1/remote-control/disable"
-  },
-  {
-    "method": "POST",
-    "path": "/api/v1/remote-control/enable"
   },
   {
     "method": "POST",

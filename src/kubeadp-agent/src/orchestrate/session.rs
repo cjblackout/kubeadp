@@ -65,37 +65,42 @@ pub fn ensure_session_workdir(workdir: &Path) -> Result<(), String> {
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 pub fn run_session_loop(
-    session: SessionConfig,
+    control: Arc<crate::orchestrate::session_control::SessionControl>,
     supervisor_config: SupervisorConfig,
     state_root: PathBuf,
     shared_state: Arc<Mutex<SupervisorState>>,
     shutdown: Arc<AtomicBool>,
-    paused: Arc<AtomicBool>,
-    pty_input: Arc<Mutex<crate::orchestrate::pty::PtyInput>>,
-    child_start_tracker: Arc<AtomicU64>,
     session_logs: Arc<SessionLogs>,
 ) {
+    // The session config is read from the control's shared slot at the start
+    // of every iteration, so a live remote-control switch (which updates the
+    // slot in place) is picked up by the next engine spawn without restarting
+    // the session thread.
+    let initial = control
+        .config_slot
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
     // Fix #4: use SlideWindowBackoff for backoff computation.
     let mut swb = SlideWindowBackoff::new(
-        session.base_backoff_secs,
-        session.max_backoff_secs,
-        session.backoff_window_secs,
+        initial.base_backoff_secs,
+        initial.max_backoff_secs,
+        initial.backoff_window_secs,
     );
     // Keep BackoffManager alive for compat (on_run_finished / PTY-eof path still uses it).
     let mut backoff_mgr = BackoffManager::new(
-        session.base_backoff_secs,
-        session.max_backoff_secs,
-        session.healthy_run_secs,
+        initial.base_backoff_secs,
+        initial.max_backoff_secs,
+        initial.healthy_run_secs,
     );
-    let mut crash_tracker = CrashWindowTracker::new(session.max_crashes, session.crash_window_secs);
+    let mut crash_tracker = CrashWindowTracker::new(initial.max_crashes, initial.crash_window_secs);
     let mut restart_count: u32 = 0;
     let mut force_resume = false;
     let mut force_fresh_antigravity = false;
     let mut resume_fail_tracker = ResumeFailTracker::new();
 
-    warn_if_symlink_workdir(&session.name, &session.workdir);
+    warn_if_symlink_workdir(&initial.name, &initial.workdir);
 
     let home = match std::env::var("HOME") {
         Ok(h) if !h.trim().is_empty() => PathBuf::from(h.trim()),
@@ -104,7 +109,14 @@ pub fn run_session_loop(
     let cfg_path = home.join(".claude.json");
     let settings_path = home.join(".claude").join("settings.json");
 
-    while !shutdown.load(Ordering::SeqCst) && !paused.load(Ordering::SeqCst) {
+    while !shutdown.load(Ordering::SeqCst) && !control.paused.load(Ordering::SeqCst) {
+        let session = control
+            .config_slot
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let pty_input = control.pty_input.clone();
+
         // Test-only trigger: simulate an unhandled thread termination
         #[cfg(feature = "test-hooks")]
         if let Ok(die_file) = std::env::var("CLAUDE_SUPERVISOR_TEST_THREAD_DIE") {
@@ -126,7 +138,7 @@ pub fn run_session_loop(
         // the recovery/cooldown kill paths can tell the recorded child from
         // an unrelated process that later reused the PID (never signal a
         // recycled PID).
-        let child_start_clone = Arc::clone(&child_start_tracker);
+        let child_start_clone = Arc::clone(&control.child_start_tracker);
         let session_name = session.name.clone();
 
         let iteration_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -146,7 +158,7 @@ pub fn run_session_loop(
                 &state_root,
                 &shared_state,
                 &shutdown,
-                &paused,
+                &control.paused,
                 &cfg_path,
                 &settings_path,
                 &mut swb,
@@ -160,6 +172,8 @@ pub fn run_session_loop(
                 &mut force_fresh_antigravity,
                 &mut resume_fail_tracker,
                 &pty_input,
+                &control.config_slot,
+                &control.rc_switch,
             )
         }));
 
@@ -190,7 +204,7 @@ pub fn run_session_loop(
                 // Terminate child process group if child was running
                 let pid = child_pid_tracker.load(Ordering::SeqCst);
                 if pid > 0 {
-                    let start_ticks = child_start_tracker.load(Ordering::SeqCst);
+                    let start_ticks = control.child_start_tracker.load(Ordering::SeqCst);
                     let start_time = (start_ticks > 0).then_some(start_ticks);
                     crate::orchestrate::pty::signal_process_group_if_target(
                         pid,
@@ -233,9 +247,9 @@ pub fn run_session_loop(
                         &state_root,
                         &shared_state,
                         &shutdown,
-                        &paused,
+                        &control.paused,
                         Some(&child_pid_tracker),
-                        Some(&child_start_tracker),
+                        Some(&control.child_start_tracker),
                         &mut crash_tracker,
                         &mut restart_count,
                         None,
@@ -256,7 +270,7 @@ pub fn run_session_loop(
                 );
                 let sleep_start = Instant::now();
                 while sleep_start.elapsed() < backoff_duration {
-                    if shutdown.load(Ordering::SeqCst) || paused.load(Ordering::SeqCst) {
+                    if shutdown.load(Ordering::SeqCst) || control.paused.load(Ordering::SeqCst) {
                         break;
                     }
                     thread::sleep(Duration::from_millis(50));
@@ -267,7 +281,7 @@ pub fn run_session_loop(
 
     // On shutdown exit
     let mut st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(sess_st) = st.sessions.get_mut(&session.name) {
+    if let Some(sess_st) = st.sessions.get_mut(&initial.name) {
         if sess_st.status != SessionStatus::Failed {
             sess_st.status = SessionStatus::Stopped;
         }
@@ -572,11 +586,16 @@ pub(crate) struct SessionMemorySink {
     turn_sync_enabled: bool,
     url: Option<String>,
     api_key: Option<String>,
+    turn_state: Arc<TurnState>,
 }
 
 #[cfg(feature = "a2a")]
 impl SessionMemorySink {
-    pub(crate) fn from_session(state_root: &Path, session: &SessionConfig) -> Self {
+    pub(crate) fn from_session(
+        state_root: &Path,
+        session: &SessionConfig,
+        turn_state: Arc<TurnState>,
+    ) -> Self {
         let turn_sync_enabled = session
             .env
             .get("AGENT_RUN_HINDSIGHT_TURN_SYNC")
@@ -609,6 +628,7 @@ impl SessionMemorySink {
             turn_sync_enabled,
             url,
             api_key,
+            turn_state,
         }
     }
 
@@ -620,6 +640,7 @@ impl SessionMemorySink {
         turn_sync_enabled: bool,
         url: Option<String>,
         api_key: Option<String>,
+        turn_state: Arc<TurnState>,
     ) -> Self {
         Self {
             state_root,
@@ -628,6 +649,7 @@ impl SessionMemorySink {
             turn_sync_enabled,
             url,
             api_key,
+            turn_state,
         }
     }
 }
@@ -639,6 +661,9 @@ impl crate::core::a2a::local_api::LocalMemorySink for SessionMemorySink {
         turn_key: Option<&str>,
         user_text: &str,
     ) -> Result<Option<String>, String> {
+        // The turn activity is noted regardless of the memory sync: the live
+        // remote-control switch reads it.
+        self.turn_state.note_output();
         if !self.turn_sync_enabled {
             return Ok(None);
         }
@@ -673,6 +698,9 @@ impl crate::core::a2a::local_api::LocalMemorySink for SessionMemorySink {
     }
 
     fn turn_end(&self, turn_key: Option<&str>, assistant_text: &str) -> Result<(), String> {
+        // The turn activity is noted regardless of the memory sync: the live
+        // remote-control switch reads it.
+        self.turn_state.note_turn_end();
         if !self.turn_sync_enabled {
             return Ok(());
         }
@@ -730,6 +758,161 @@ impl crate::core::a2a::local_api::LocalMemorySink for SessionMemorySink {
     }
 }
 
+/// The activity of the engine's current turn, as the session observes it. A
+/// turn ends when the engine reports it (the Stop hook of Claude Code, the
+/// result event of the Antigravity stream, or the last line of the
+/// transcript); output after the last observed turn end means the turn is
+/// active.
+#[derive(Default)]
+pub(crate) struct TurnState {
+    last_turn_end_ms: AtomicU64,
+    last_output_ms: AtomicU64,
+}
+
+impl TurnState {
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
+    /// The engine produced output (a chunk on the PTY, a turn start).
+    pub(crate) fn note_output(&self) {
+        self.last_output_ms.store(
+            crate::orchestrate::state::now_epoch_millis(),
+            Ordering::SeqCst,
+        );
+    }
+
+    /// The engine reported the end of its turn.
+    pub(crate) fn note_turn_end(&self) {
+        self.last_turn_end_ms.store(
+            crate::orchestrate::state::now_epoch_millis(),
+            Ordering::SeqCst,
+        );
+    }
+
+    /// Whether a turn is active. `None` when no turn end has been observed
+    /// yet: the turn state is unknown and the caller falls back to output
+    /// silence.
+    pub(crate) fn turn_active(&self) -> Option<bool> {
+        let end = self.last_turn_end_ms.load(Ordering::SeqCst);
+        if end == 0 {
+            return None;
+        }
+        Some(self.last_output_ms.load(Ordering::SeqCst) > end)
+    }
+
+    /// Whether the last output is at least `stale_ms` old (the silence
+    /// fallback when no turn state has been observed).
+    pub(crate) fn output_stale(&self, stale_ms: u64) -> bool {
+        let out = self.last_output_ms.load(Ordering::SeqCst);
+        out > 0 && crate::orchestrate::state::now_epoch_millis() - out >= stale_ms
+    }
+}
+
+/// Whether the last JSON line of a Claude transcript ends a turn (the
+/// `result` line the engine writes at the end of one).
+fn transcript_turn_ended(path: &Path) -> bool {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = match std::fs::File::open(path) {
+        Ok(f) => f,
+        Err(_) => return false,
+    };
+    let len = match f.metadata().ok().and_then(|m| m.len().ok()) {
+        Some(l) => l,
+        None => return false,
+    };
+    if f.seek(SeekFrom::Start(len.saturating_sub(8 * 1024)))
+        .is_err()
+    {
+        return false;
+    }
+    let mut tail = Vec::new();
+    if f.read_to_end(&mut tail).is_err() {
+        return false;
+    }
+    let last = String::from_utf8_lossy(&tail)
+        .lines()
+        .rev()
+        .find(|l| !l.trim().is_empty());
+    matches!(last, Some(l) if l.contains("\"type\":\"result\""))
+}
+
+/// Phases of a live remote-control switch inside the session read loop.
+enum RcSwitchPhase {
+    /// No switch in progress.
+    Idle,
+    /// Wait (without a limit) for the end of the engine's turn, then send
+    /// the command as terminal input.
+    SendWhenQuiet { cmd: String, target_on: bool },
+    /// The command was sent (or is not needed); wait for the new state.
+    Await { deadline: Instant, target_on: bool },
+    /// The engine did not react in time or reported an error: only the engine
+    /// process is restarted, never in the middle of a turn (the conversation
+    /// is resumed on the next spawn).
+    Restart,
+}
+
+/// Configurable windows for the live switch: how long the engine may keep
+/// producing output before it counts as quiet, and how long it may take to
+/// react to the switch command.
+fn rc_switch_durations() -> (f64, f64) {
+    let quiet: f64 = std::env::var("KUBEADP_RC_QUIET_SECS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(5.0);
+    let timeout: f64 = std::env::var("KUBEADP_RC_SWITCH_TIMEOUT_SECS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(60.0);
+    (quiet.max(0.5), timeout.max(1.0))
+}
+
+/// The switch phase for the current state and the requested target. A new
+/// request re-evaluates from scratch, so a newer request wins over a
+/// running switch.
+fn rc_switch_decide(
+    engine: &str,
+    cur: &str,
+    target_on: bool,
+    detector_present: bool,
+) -> RcSwitchPhase {
+    let already = (cur == "On" && target_on) || (cur == "Off" && !target_on);
+    if already {
+        return RcSwitchPhase::Idle;
+    }
+    if cur == "Unavailable" {
+        // The engine reported an error; a fresh start reports it again.
+        return RcSwitchPhase::Restart;
+    }
+    if cur == "Pending" && !detector_present {
+        if target_on {
+            // The engine started without the flag; the next spawn starts
+            // with it and reports the connection.
+            return RcSwitchPhase::Restart;
+        }
+        // Not reporting is already off.
+        return RcSwitchPhase::Idle;
+    }
+    if cur == "Pending" && target_on {
+        // The engine started with remote control on; it reports the
+        // connection (or an error) on its own.
+        return RcSwitchPhase::Await {
+            deadline: Instant::now() + Duration::from_secs_f64(rc_switch_durations().1),
+            target_on,
+        };
+    }
+    let cmd = if engine == "antigravity" {
+        if target_on {
+            "/remote-control on".to_string()
+        } else {
+            "/remote-control off".to_string()
+        }
+    } else {
+        "/remote-control".to_string()
+    };
+    RcSwitchPhase::SendWhenQuiet { cmd, target_on }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn run_session_iteration(
     session: &SessionConfig,
@@ -751,6 +934,8 @@ fn run_session_iteration(
     force_fresh_antigravity: &mut bool,
     resume_fail_tracker: &mut ResumeFailTracker,
     pty_input: &Arc<Mutex<crate::orchestrate::pty::PtyInput>>,
+    config_slot: &Arc<Mutex<SessionConfig>>,
+    rc_switch: &Arc<AtomicBool>,
 ) -> bool {
     let ctx = SessionIterationContext {
         session,
@@ -1120,10 +1305,19 @@ fn run_session_iteration(
     // special mount. The socket must stay alive until the child exits, so it
     // lives for the whole iteration and is torn down when it returns. Without
     // an outbound sender the session serves receive-only (log one line).
+    // The turn state the live remote-control switch reads: turn ends arrive
+    // from the engine's hooks (through the delivery socket), from its
+    // result events (Antigravity stream) and its transcript (Claude Code);
+    // output arrives from the PTY read loop below.
+    let turn_state = Arc::new(TurnState::new());
     #[cfg(feature = "a2a")]
     let _delivery_socket = {
         let sender = format!("session/{}", session.name);
-        let memory = Box::new(SessionMemorySink::from_session(state_root, session));
+        let memory = Box::new(SessionMemorySink::from_session(
+            state_root,
+            session,
+            turn_state.clone(),
+        ));
         let sink: Option<Box<dyn crate::core::a2a::local_api::LocalSink>> =
             match crate::core::a2a::outbound::OutboundSender::from_env(
                 crate::core::a2a::outbound::SenderKind::Session,
@@ -1504,6 +1698,16 @@ fn run_session_iteration(
             sess_st.start_time_epoch = Some(start_epoch);
             sess_st.status = SessionStatus::Running;
             sess_st.restart_count = *restart_count;
+            // Every spawn starts with a fresh pending state: the old
+            // name/url are cleared until the engine reports them again.
+            sess_st.remote_control = if crate::orchestrate::remote_control::detector_active(
+                &engine,
+                session.remote_control,
+            ) {
+                Some(crate::orchestrate::remote_control::SessionRemoteControlStatus::pending())
+            } else {
+                None
+            };
         }
         st.clone()
     };
@@ -1522,6 +1726,9 @@ fn run_session_iteration(
     let mut tail_buf: Vec<u8> = Vec::with_capacity(4096);
     let mut line_buf: Vec<u8> = Vec::new();
     let mut last_pty_output = Instant::now();
+    // Rolling tail of the Antigravity stream, so a result event split
+    // across two chunks is still seen.
+    let mut rc_result_roll: Vec<u8> = Vec::new();
     let mut exit_reason = None;
     let mut captured_status = None;
     let mut child_is_unkillable = false;
@@ -1535,7 +1742,195 @@ fn run_session_iteration(
         .unwrap_or_else(|e| e.into_inner())
         .notify_state_change();
 
+    // Remote-control detector: enabled sessions of engines that report
+    // their remote control in the terminal (Antigravity, Claude Code).
+    // OpenCode never reports it, and a disabled session keeps
+    // `remote_control` None so the operator can render its own state.
+    let mut rc_detector: Option<crate::orchestrate::remote_control::RemoteControlDetector> =
+        if crate::orchestrate::remote_control::detector_active(&engine, session.remote_control) {
+            Some(
+                crate::orchestrate::remote_control::RemoteControlDetector::new(
+                    engine.clone(),
+                    session.remote_name.clone(),
+                ),
+            )
+        } else {
+            None
+        };
+
+    let mut rc_phase = RcSwitchPhase::Idle;
+
     while !shutdown.load(Ordering::SeqCst) && !paused.load(Ordering::SeqCst) {
+        // Live remote-control switch (requested through the sessions API
+        // while the session runs): the engine's remote-control command is
+        // sent as terminal input once the engine's turn ends, and only the
+        // engine process is restarted if it does not react within the
+        // switch timeout or reports an error — never in the middle of a
+        // turn. The next spawn resumes the same conversation and
+        // re-establishes the requested setting from the shared config slot.
+        // A new request re-evaluates the switch from the current state, so
+        // a second change of the setting during a running switch wins.
+        if rc_switch.load(Ordering::SeqCst) {
+            rc_switch.store(false, Ordering::SeqCst);
+            let new_cfg = config_slot
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone();
+            let target_on = new_cfg.remote_control.unwrap_or(true);
+            // Whether this engine reports its remote control at all
+            // (OpenCode does not).
+            if !crate::orchestrate::remote_control::detector_active(&engine, Some(true)) {
+                log_event(
+                    &session.name,
+                    "Remote control switch applied: the engine does not report remote control.",
+                );
+                rc_phase = RcSwitchPhase::Idle;
+            } else {
+                let cur = rc_detector
+                    .as_ref()
+                    .map(|d| d.current().state.clone())
+                    .unwrap_or_else(|| "Pending".to_string());
+                let phase = rc_switch_decide(&engine, &cur, target_on, rc_detector.is_some());
+                // Keep the session status in step with the switch: waiting
+                // for the end of the turn is Pending with a message, and an
+                // already-matching request reports the current state.
+                let set_rc_status =
+                    |status: crate::orchestrate::remote_control::SessionRemoteControlStatus| {
+                        let snapshot = {
+                            let mut st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
+                            if let Some(sess_st) = st.sessions.get_mut(&session.name) {
+                                sess_st.remote_control = Some(status);
+                            }
+                            st.clone()
+                        };
+                        let _ = save_supervisor_state(state_root, &snapshot);
+                        pty_input
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .notify_state_change();
+                    };
+                match &phase {
+                    RcSwitchPhase::SendWhenQuiet { .. } => {
+                        set_rc_status(
+                            crate::orchestrate::remote_control::SessionRemoteControlStatus {
+                                state: crate::orchestrate::remote_control::STATE_PENDING
+                                    .to_string(),
+                                name: None,
+                                url: None,
+                                message: Some(
+                                    "Waiting for the end of the turn to switch remote control"
+                                        .to_string(),
+                                ),
+                            },
+                        );
+                    }
+                    RcSwitchPhase::Idle => {
+                        if let Some(d) = rc_detector.as_ref() {
+                            set_rc_status(d.current());
+                        }
+                    }
+                    _ => {}
+                }
+                if matches!(phase, RcSwitchPhase::Idle) {
+                    log_event(
+                        &session.name,
+                        "Remote control switch applied: already in the requested state.",
+                    );
+                }
+                rc_phase = phase;
+            }
+        }
+        // The end of the turn comes from the session's turn state (the
+        // engine's hooks, its result events, its transcript); silence is
+        // only the fallback where no turn state has been observed yet.
+        let is_quiet = || -> bool {
+            if turn_state.turn_active().is_none() && engine == "claude-code" {
+                // The Claude transcript ends a turn with a result line.
+                let path = supervisor_config.resolve_session_file(session);
+                if transcript_turn_ended(&path) {
+                    turn_state.note_turn_end();
+                }
+            }
+            match turn_state.turn_active() {
+                Some(active) => !active,
+                None => turn_state.output_stale((rc_switch_durations().0 * 1000.0) as u64),
+            }
+        };
+        match rc_phase {
+            RcSwitchPhase::Idle => {}
+            RcSwitchPhase::SendWhenQuiet { ref cmd, target_on } => {
+                // No limit while the engine's turn is still going: a long
+                // tool call is silent, but it is not the end of the turn.
+                if is_quiet() {
+                    let frame = eng.frame_pty_message(cmd.as_bytes());
+                    let written = pty_input
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .write_all(&frame, Instant::now() + Duration::from_secs(10))
+                        .is_ok();
+                    log_event(
+                        &session.name,
+                        if written {
+                            "Remote control switch command sent to the engine."
+                        } else {
+                            "warning: could not send the remote control switch command to the engine."
+                        },
+                    );
+                    // The switch timeout counts only from here.
+                    rc_phase = RcSwitchPhase::Await {
+                        deadline: Instant::now() + Duration::from_secs_f64(rc_switch_durations().1),
+                        target_on,
+                    };
+                }
+            }
+            RcSwitchPhase::Await {
+                deadline,
+                target_on,
+            } => {
+                let cur = rc_detector
+                    .as_ref()
+                    .map(|d| d.current().state.clone())
+                    .unwrap_or_else(|| "Pending".to_string());
+                let matches = (cur == "On" && target_on) || (cur == "Off" && !target_on);
+                if matches {
+                    log_event(
+                        &session.name,
+                        if target_on {
+                            "Remote control is now on."
+                        } else {
+                            "Remote control is now off."
+                        },
+                    );
+                    pty_input
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .notify_state_change();
+                    rc_phase = RcSwitchPhase::Idle;
+                } else if cur == "Unavailable" || Instant::now() > deadline {
+                    rc_phase = RcSwitchPhase::Restart;
+                }
+            }
+            RcSwitchPhase::Restart => {
+                if is_quiet() {
+                    // Never kill in the middle of a turn: wait for it to
+                    // end, then restart the engine process only.
+                    log_event(
+                        &session.name,
+                        "Remote control switch: restarting the engine process with the same conversation.",
+                    );
+                    if let KillResult::Reaped(Some(raw)) = kill_process_group_with_grace(
+                        child_pid,
+                        child_start_time,
+                        Duration::from_secs_f64(session.kill_grace_secs),
+                        Duration::from_secs_f64(session.kill_wait_secs),
+                    ) {
+                        captured_status =
+                            Some(std::os::unix::process::ExitStatusExt::from_raw(raw));
+                    }
+                    break;
+                }
+            }
+        }
         match poll_and_read_pty(pty.master, &mut buf, 100) {
             Ok(Some(0)) => {
                 // EOF on PTY master
@@ -1544,6 +1939,39 @@ fn run_session_iteration(
             Ok(Some(n)) => {
                 last_pty_output = Instant::now();
                 let chunk = &buf[..n];
+                // Turn state: every chunk is output; Antigravity ends a
+                // turn with a result event in its stream-json output.
+                turn_state.note_output();
+                if engine == "antigravity" {
+                    rc_result_roll.extend_from_slice(chunk);
+                    if rc_result_roll.len() > 96 {
+                        rc_result_roll.drain(..rc_result_roll.len() - 96);
+                    }
+                    if rc_result_roll
+                        .windows(15)
+                        .any(|w| w == b"\"type\":\"result\"")
+                    {
+                        turn_state.note_turn_end();
+                    }
+                }
+                // Remote-control detector: the single PTY reader feeds it,
+                // so no second reader is needed.
+                if let Some(d) = rc_detector.as_mut() {
+                    if let Some(status) = d.feed(chunk) {
+                        let rc_snapshot = {
+                            let mut st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
+                            if let Some(sess_st) = st.sessions.get_mut(&session.name) {
+                                sess_st.remote_control = Some(status);
+                            }
+                            st.clone()
+                        };
+                        let _ = save_supervisor_state(state_root, &rc_snapshot);
+                        pty_input
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .notify_state_change();
+                    }
+                }
                 let chunk_str = String::from_utf8_lossy(chunk);
                 let has_password = session.env.contains_key("OPENCODE_SERVER_PASSWORD")
                     || launch_plan
@@ -1845,7 +2273,12 @@ fn run_session_iteration(
         }
     }
 
-    let sanitized_tail = format_tail_utf8_safe(&tail_buf, 500);
+    // The tail can contain the remote-control URL; keep it out of the log.
+    let tail_snapshot = format_tail_utf8_safe(&tail_buf, 500);
+    let sanitized_tail = match rc_detector.as_ref() {
+        Some(d) => d.redact(&tail_snapshot),
+        None => tail_snapshot,
+    };
     let exit_desc = match (exit_code, exit_signal) {
         (Some(c), _) => format!("rc={}", c),
         (None, Some(s)) => format!("signal={}", s),
@@ -2348,6 +2781,8 @@ mod tests {
             sandbox: true,
             grants: None,
             access: false,
+            remote_control: None,
+            remote_name: None,
             base_backoff_secs: 2.0,
             max_backoff_secs: 60.0,
             healthy_run_secs: 30.0,
@@ -2530,6 +2965,8 @@ mod tests {
             sandbox: true,
             grants: None,
             access: false,
+            remote_control: None,
+            remote_name: None,
             base_backoff_secs: 2.0,
             max_backoff_secs: 60.0,
             healthy_run_secs: 30.0,
@@ -2744,6 +3181,8 @@ mod tests {
             sandbox: true,
             grants: None,
             access: false,
+            remote_control: None,
+            remote_name: None,
             base_backoff_secs: 0.01,
             max_backoff_secs: 0.05,
             healthy_run_secs: 30.0,
@@ -2886,6 +3325,8 @@ mod tests {
         let mut force_fresh_antigravity = false;
         let mut resume_fail_tracker = ResumeFailTracker::new();
         let pty_input = Arc::new(Mutex::new(crate::orchestrate::pty::PtyInput::new(-1)));
+        let config_slot = Arc::new(Mutex::new(session.clone()));
+        let rc_switch = Arc::new(AtomicBool::new(false));
 
         run_session_iteration(
             &session,
@@ -2907,6 +3348,8 @@ mod tests {
             &mut force_fresh_antigravity,
             &mut resume_fail_tracker,
             &pty_input,
+            &config_slot,
+            &rc_switch,
         );
 
         if let Some(v) = saved_engine {
@@ -2938,6 +3381,820 @@ mod tests {
         assert!(!should_drop_session_log_line(
             "ready on 127.0.0.1:4096\n",
             false
+        ));
+    }
+
+    #[test]
+    fn test_remote_control_antigravity_banner_is_read_from_the_terminal() {
+        let it = start_rc_iteration(
+            "rc-antigravity",
+            "antigravity",
+            |_root| {
+                "#!/bin/sh\n\
+if [ \"$1\" = --help ]; then echo 'usage: antigravity --conversation <id>'; exit 0; fi\n\
+printf '\\033[1mRemote control on for this session.\\033[0m\\n'\n\
+printf 'Host\\033[1mname:\\033[0m my-host\\n'\n\
+printf 'Open https://antigravity.google.com/r/abc12def456 on another device to take over;\\n'\n\
+sleep 0.3\n\
+exit 0\n"
+                    .to_string()
+            },
+            Some(true),
+            Some("rc-name".to_string()),
+            None,
+            None,
+        );
+
+        poll_for(
+            "remote control On",
+            std::time::Duration::from_secs(20),
+            || {
+                it.shared
+                    .lock()
+                    .unwrap()
+                    .sessions
+                    .get("rc-antigravity")
+                    .and_then(|s| s.remote_control.as_ref())
+                    .map(|rc| rc.state == "On")
+                    .unwrap_or(false)
+            },
+        );
+        let st = it.shared.lock().unwrap();
+        let sess = st.sessions.get("rc-antigravity").expect("session tracked");
+        assert_eq!(sess.engine.as_deref(), Some("antigravity"));
+        let rc = sess
+            .remote_control
+            .as_ref()
+            .expect("remote control reported");
+        assert_eq!(rc.state, "On");
+        assert_eq!(rc.name.as_deref(), Some("my-host"));
+        assert_eq!(
+            rc.url.as_deref(),
+            Some("https://antigravity.google.com/r/abc12def456")
+        );
+        it.finish();
+    }
+
+    #[test]
+    fn test_remote_control_claude_link_is_read_from_the_terminal() {
+        let it = start_rc_iteration(
+            "rc-claude",
+            "claude-code",
+            |_root| {
+                "#!/bin/sh\n\
+if [ \"$1\" = auth ]; then echo '{\"loggedIn\": true}'; exit 0; fi\n\
+printf '\\033[1mRemote control is active: https://claude.ai/code/r/xyz987\\033[0m\\n'\n\
+printf '\\n> '\\nsleep 0.3\n\
+exit 0\n"
+                    .to_string()
+            },
+            Some(true),
+            Some("rc-name".to_string()),
+            None,
+            None,
+        );
+
+        poll_for(
+            "remote control On",
+            std::time::Duration::from_secs(20),
+            || {
+                it.shared
+                    .lock()
+                    .unwrap()
+                    .sessions
+                    .get("rc-claude")
+                    .and_then(|s| s.remote_control.as_ref())
+                    .map(|rc| rc.state == "On")
+                    .unwrap_or(false)
+            },
+        );
+        let st = it.shared.lock().unwrap();
+        let sess = st.sessions.get("rc-claude").expect("session tracked");
+        let rc = sess
+            .remote_control
+            .as_ref()
+            .expect("remote control reported");
+        assert_eq!(rc.state, "On");
+        assert_eq!(rc.name.as_deref(), Some("rc-name"));
+        assert_eq!(rc.url.as_deref(), Some("https://claude.ai/code/r/xyz987"));
+        it.finish();
+    }
+
+    #[test]
+    fn test_remote_control_disabled_session_reports_nothing() {
+        let it = start_rc_iteration(
+            "rc-disabled",
+            "claude-code",
+            |_root| {
+                "#!/bin/sh\n\
+if [ \"$1\" = auth ]; then echo '{\"loggedIn\": true}'; exit 0; fi\n\
+printf 'Remote control is active: https://claude.ai/code/r/xyz987\\n'\n\
+printf '\\n> '\\nsleep 0.3\n\
+exit 0\n"
+                    .to_string()
+            },
+            Some(false),
+            None,
+            None,
+            None,
+        );
+
+        poll_for(
+            "iteration finished",
+            std::time::Duration::from_secs(20),
+            || {
+                it.shared
+                    .lock()
+                    .unwrap()
+                    .sessions
+                    .get("rc-disabled")
+                    .is_some()
+            },
+        );
+        let st = it.shared.lock().unwrap();
+        let sess = st.sessions.get("rc-disabled").expect("session tracked");
+        // A disabled session is not watched; the operator reports Off for it.
+        assert!(sess.remote_control.is_none());
+        it.finish();
+    }
+
+    /// Poll until `ok` holds; fail the test after `timeout`.
+    fn poll_for(what: &str, timeout: std::time::Duration, ok: impl Fn() -> bool) {
+        let start = std::time::Instant::now();
+        while !ok() {
+            assert!(start.elapsed() < timeout, "timed out waiting for {what}");
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    }
+
+    /// The script of a Claude stand-in: it reports its remote-control link,
+    /// then reacts to the remote-control command it receives on stdin. With
+    /// `busy` it keeps a turn going for a few seconds first.
+    fn reacting_claude_fake_script(transcript: &std::path::Path, busy: bool) -> String {
+        let burst = if busy {
+            "for i in 1 2 3 4 5; do\n  printf 'working %s\\n' \"$i\"\n  sleep 0.3\ndone\n"
+        } else {
+            ""
+        };
+        format!(
+            "#!/bin/sh\n\
+             if [ \"$1\" = auth ]; then echo '{{\"loggedIn\": true}}'; exit 0; fi\n\
+             echo '{{\"type\": \"test\"}}' >> {t}\n\
+             printf '\\033[1mRemote control is active: https://claude.ai/code/r/xyz987\\033[0m\\n'\n\
+             printf '>\\n'\n\
+             {burst}\
+             while IFS= read -r line; do\n\
+               case \"$line\" in\n\
+                 *remote-control*) printf 'Remote control off\\n'; sleep 5 ;;\n\
+               esac\n\
+             done\n\
+             sleep 30\n",
+            t = transcript.display(),
+            burst = burst,
+        )
+    }
+
+    /// The shared scaffolding of the remote-control iteration tests: a
+    /// temporary root with a fake engine binary, the session and supervisor
+    /// configuration, the environment, and one read-loop iteration running
+    /// in its own thread. `finish` stops the iteration and restores the
+    /// environment.
+    struct RcIteration {
+        root: std::path::PathBuf,
+        shared: Arc<Mutex<SupervisorState>>,
+        config_slot: Arc<Mutex<SessionConfig>>,
+        rc_switch: Arc<AtomicBool>,
+        shutdown: Arc<AtomicBool>,
+        thread: Option<std::thread::JoinHandle<bool>>,
+        saved_engine: Option<String>,
+        saved_home: Option<String>,
+        quiet: bool,
+        timeout: bool,
+        dir: tempfile::TempDir,
+        _env: std::sync::MutexGuard<'static, ()>,
+    }
+
+    impl RcIteration {
+        /// Stop the iteration and restore the environment.
+        fn finish(mut self) {
+            if let Some(t) = self.thread.take() {
+                let _ = t.join();
+            }
+            if let Some(v) = self.saved_engine {
+                std::env::set_var("AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE", v);
+            } else {
+                std::env::remove_var("AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE");
+            }
+            if let Some(v) = self.saved_home {
+                std::env::set_var("HOME", v);
+            } else {
+                std::env::remove_var("HOME");
+            }
+            if self.quiet {
+                std::env::remove_var("KUBEADP_RC_QUIET_SECS");
+            }
+            if self.timeout {
+                std::env::remove_var("KUBEADP_RC_SWITCH_TIMEOUT_SECS");
+            }
+        }
+    }
+
+    /// One read-loop iteration of a fake engine; see [`RcIteration`]. The
+    /// closure builds the fake's script and receives the temporary root.
+    fn start_rc_iteration(
+        name: &str,
+        engine: &str,
+        fake_script: impl FnOnce(&std::path::Path) -> String,
+        remote_control: Option<bool>,
+        remote_name: Option<String>,
+        quiet_secs: Option<&str>,
+        timeout_secs: Option<&str>,
+    ) -> RcIteration {
+        let _g = crate::test_env_lock();
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        let bin_dir = root.join("bin");
+        std::fs::create_dir_all(&bin_dir).unwrap();
+        let fake = bin_dir.join(if engine == "antigravity" {
+            "antigravity"
+        } else {
+            "claude"
+        });
+        std::fs::write(&fake, fake_script(root)).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let mut session = test_session_config(name);
+        session.sandbox = false;
+        if engine == "antigravity" {
+            session.antigravity_binary = fake;
+        } else {
+            let transcript = root.join("transcripts").join(format!("sid-{name}.jsonl"));
+            std::fs::create_dir_all(transcript.parent().unwrap()).unwrap();
+            session.claude_code_binary = fake;
+            session.transcript_path = Some(transcript);
+        }
+        session.workdir = root.join("work");
+        std::fs::create_dir_all(&session.workdir).unwrap();
+        session.readiness_poll_secs = 0.05;
+        session.remote_control = remote_control;
+        session.remote_name = remote_name;
+
+        let supervisor_config = SupervisorConfig {
+            claude_config_dir: Some(root.join("cc")),
+            ..Default::default()
+        };
+        let cfg_path = root.join(".claude.json");
+        let settings_path = root.join("cc").join("settings.json");
+        let saved_engine = std::env::var("AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE").ok();
+        let saved_home = std::env::var("HOME").ok();
+        std::env::set_var("AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE", engine);
+        let quiet = quiet_secs.is_some();
+        let timeout = timeout_secs.is_some();
+        if let Some(v) = quiet_secs {
+            std::env::set_var("KUBEADP_RC_QUIET_SECS", v);
+        }
+        if let Some(v) = timeout_secs {
+            std::env::set_var("KUBEADP_RC_SWITCH_TIMEOUT_SECS", v);
+        }
+        std::fs::create_dir_all(root.join("home")).unwrap();
+        std::env::set_var("HOME", root.join("home"));
+
+        let state_root = root.join("state");
+        std::fs::create_dir_all(&state_root).unwrap();
+        let shared_state = Arc::new(Mutex::new(SupervisorState::new(std::process::id())));
+        let shared = Arc::clone(&shared_state);
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let paused = Arc::new(AtomicBool::new(false));
+        let pty_input = Arc::new(Mutex::new(crate::orchestrate::pty::PtyInput::new(-1)));
+        let config_slot = Arc::new(Mutex::new(session.clone()));
+        let rc_switch = Arc::new(AtomicBool::new(false));
+        let thread = Some(run_iteration_in_thread(
+            session,
+            supervisor_config,
+            state_root,
+            shared_state,
+            Arc::clone(&shutdown),
+            paused,
+            cfg_path,
+            settings_path,
+            pty_input,
+            Arc::clone(&config_slot),
+            Arc::clone(&rc_switch),
+        ));
+        RcIteration {
+            root: root.to_path_buf(),
+            shared,
+            config_slot,
+            rc_switch,
+            shutdown,
+            thread,
+            saved_engine,
+            saved_home,
+            quiet,
+            timeout,
+            dir,
+            _env: _g,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn run_iteration_in_thread(
+        session: SessionConfig,
+        supervisor_config: SupervisorConfig,
+        state_root: std::path::PathBuf,
+        shared_state: Arc<Mutex<SupervisorState>>,
+        shutdown: Arc<AtomicBool>,
+        paused: Arc<AtomicBool>,
+        cfg_path: std::path::PathBuf,
+        settings_path: std::path::PathBuf,
+        pty_input: Arc<Mutex<crate::orchestrate::pty::PtyInput>>,
+        config_slot: Arc<Mutex<SessionConfig>>,
+        rc_switch: Arc<AtomicBool>,
+    ) -> std::thread::JoinHandle<bool> {
+        std::thread::spawn(move || {
+            let mut swb = SlideWindowBackoff::new(0.01, 0.05, 60.0);
+            let mut backoff_mgr = BackoffManager::new(0.01, 0.05, 30.0);
+            let mut crash_tracker = CrashWindowTracker::new(3, 60.0);
+            let mut restart_count = 0u32;
+            let child_pid_tracker = Arc::new(AtomicU32::new(0));
+            let child_start_tracker = Arc::new(AtomicU64::new(0));
+            let session_logs = SessionLogs::new(64 * 1024);
+            let mut force_resume = false;
+            let mut force_fresh_antigravity = false;
+            let mut resume_fail_tracker = ResumeFailTracker::new();
+            run_session_iteration(
+                &session,
+                &supervisor_config,
+                &state_root,
+                &shared_state,
+                &shutdown,
+                &paused,
+                &cfg_path,
+                &settings_path,
+                &mut swb,
+                &mut backoff_mgr,
+                &mut crash_tracker,
+                &mut restart_count,
+                &child_pid_tracker,
+                &child_start_tracker,
+                &session_logs,
+                &mut force_resume,
+                &mut force_fresh_antigravity,
+                &mut resume_fail_tracker,
+                &pty_input,
+                &config_slot,
+                &rc_switch,
+            )
+        })
+    }
+
+    #[test]
+    fn test_remote_control_switch_off_while_idle_keeps_the_same_process() {
+        let it = start_rc_iteration(
+            "rc-idle",
+            "claude-code",
+            |root| {
+                reacting_claude_fake_script(
+                    &root.join("transcripts").join("sid-rc-idle.jsonl"),
+                    false,
+                )
+            },
+            Some(true),
+            Some("rc-name".to_string()),
+            Some("0.5"),
+            Some("10"),
+        );
+
+        // The engine reports its remote control.
+        poll_for(
+            "remote control On",
+            std::time::Duration::from_secs(20),
+            || {
+                it.shared
+                    .lock()
+                    .unwrap()
+                    .sessions
+                    .get("rc-idle")
+                    .and_then(|s| s.remote_control.as_ref())
+                    .map(|rc| rc.state == "On")
+                    .unwrap_or(false)
+            },
+        );
+        let (pid_before, restart_before) = {
+            let st = it.shared.lock().unwrap();
+            let s = st.sessions.get("rc-idle").unwrap();
+            (s.pid, s.restart_count)
+        };
+
+        // Switch the remote control off while the session runs.
+        {
+            let mut cfg = it.config_slot.lock().unwrap_or_else(|e| e.into_inner());
+            cfg.remote_control = Some(false);
+        }
+        it.rc_switch
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+
+        poll_for(
+            "remote control Off",
+            std::time::Duration::from_secs(20),
+            || {
+                it.shared
+                    .lock()
+                    .unwrap()
+                    .sessions
+                    .get("rc-idle")
+                    .and_then(|s| s.remote_control.as_ref())
+                    .map(|rc| rc.state == "Off")
+                    .unwrap_or(false)
+            },
+        );
+        // The engine process is still running: the switch must not have
+        // restarted it.
+        {
+            let st = it.shared.lock().unwrap();
+            let s = st.sessions.get("rc-idle").unwrap();
+            assert_eq!(
+                s.pid, pid_before,
+                "switching the remote control must not restart the engine process"
+            );
+            assert_eq!(
+                s.restart_count, restart_before,
+                "no restart may have happened"
+            );
+            assert_eq!(s.remote_control.as_ref().unwrap().state, "Off");
+        }
+        it.shutdown.store(true, std::sync::atomic::Ordering::SeqCst);
+        it.finish();
+    }
+
+    #[test]
+    fn test_remote_control_switch_waits_for_the_end_of_the_turn_when_busy() {
+        let it = start_rc_iteration(
+            "rc-busy",
+            "claude-code",
+            |root| {
+                reacting_claude_fake_script(
+                    &root.join("transcripts").join("sid-rc-busy.jsonl"),
+                    true,
+                )
+            },
+            Some(true),
+            Some("rc-name".to_string()),
+            Some("0.2"),
+            Some("10"),
+        );
+
+        // The engine reports its remote control while it is still producing
+        // output (a busy turn).
+        poll_for(
+            "remote control On",
+            std::time::Duration::from_secs(20),
+            || {
+                it.shared
+                    .lock()
+                    .unwrap()
+                    .sessions
+                    .get("rc-busy")
+                    .and_then(|s| s.remote_control.as_ref())
+                    .map(|rc| rc.state == "On")
+                    .unwrap_or(false)
+            },
+        );
+        let (pid_before, restart_before) = {
+            let st = it.shared.lock().unwrap();
+            let s = st.sessions.get("rc-busy").unwrap();
+            (s.pid, s.restart_count)
+        };
+
+        {
+            let mut cfg = it.config_slot.lock().unwrap_or_else(|e| e.into_inner());
+            cfg.remote_control = Some(false);
+        }
+        it.rc_switch
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+
+        poll_for(
+            "remote control Off",
+            std::time::Duration::from_secs(20),
+            || {
+                it.shared
+                    .lock()
+                    .unwrap()
+                    .sessions
+                    .get("rc-busy")
+                    .and_then(|s| s.remote_control.as_ref())
+                    .map(|rc| rc.state == "Off")
+                    .unwrap_or(false)
+            },
+        );
+        // The engine process is still running: a busy switch must wait for
+        // the end of the turn, not restart.
+        {
+            let st = it.shared.lock().unwrap();
+            let s = st.sessions.get("rc-busy").unwrap();
+            assert_eq!(
+                s.pid, pid_before,
+                "a busy switch must wait for the end of the turn, not restart"
+            );
+            assert_eq!(s.restart_count, restart_before);
+            assert_eq!(s.remote_control.as_ref().unwrap().state, "Off");
+        }
+        it.shutdown.store(true, std::sync::atomic::Ordering::SeqCst);
+        it.finish();
+    }
+
+    #[test]
+    fn test_remote_control_switch_last_request_wins() {
+        let it = start_rc_iteration(
+            "rc-last",
+            "claude-code",
+            |root| {
+                // A long quiet window: a superseded request must not be
+                // able to send its command before the winning one is
+                // evaluated.
+                reacting_claude_fake_script(
+                    &root.join("transcripts").join("sid-rc-last.jsonl"),
+                    false,
+                )
+            },
+            Some(true),
+            Some("rc-name".to_string()),
+            Some("30"),
+            Some("10"),
+        );
+
+        poll_for(
+            "remote control On",
+            std::time::Duration::from_secs(20),
+            || {
+                it.shared
+                    .lock()
+                    .unwrap()
+                    .sessions
+                    .get("rc-last")
+                    .and_then(|s| s.remote_control.as_ref())
+                    .map(|rc| rc.state == "On")
+                    .unwrap_or(false)
+            },
+        );
+        let pid_before = it
+            .shared
+            .lock()
+            .unwrap()
+            .sessions
+            .get("rc-last")
+            .unwrap()
+            .pid;
+
+        // Switch off and immediately back on: the last value counts.
+        {
+            let mut cfg = it.config_slot.lock().unwrap_or_else(|e| e.into_inner());
+            cfg.remote_control = Some(false);
+        }
+        it.rc_switch
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        {
+            let mut cfg = it.config_slot.lock().unwrap_or_else(|e| e.into_inner());
+            cfg.remote_control = Some(true);
+        }
+        it.rc_switch
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+
+        // The remote control is still on and the engine process is the
+        // same: the off request was superseded.
+        std::thread::sleep(std::time::Duration::from_millis(1000));
+        {
+            let st = it.shared.lock().unwrap();
+            let s = st.sessions.get("rc-last").unwrap();
+            assert_eq!(
+                s.remote_control.as_ref().unwrap().state,
+                "On",
+                "the last request (on) must count"
+            );
+            assert_eq!(s.pid, pid_before, "no restart may have happened");
+        }
+        it.shutdown.store(true, std::sync::atomic::Ordering::SeqCst);
+        it.finish();
+    }
+
+    #[test]
+    fn test_remote_control_switch_without_a_reaction_restarts_the_engine_only() {
+        let _g = crate::test_env_lock();
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        let bin_dir = root.join("bin");
+        std::fs::create_dir_all(&bin_dir).unwrap();
+        let transcript = root.join("transcripts").join("sid-rc-restart.jsonl");
+        std::fs::create_dir_all(transcript.parent().unwrap()).unwrap();
+        let argv_log = root.join("argv.log");
+        let fake = bin_dir.join("claude");
+        // Run 1 (remote control off): record the argv, create the
+        // transcript, ignore stdin. Run 2 (restarted with remote control on
+        // and the same conversation resumed): report the link.
+        std::fs::write(
+            &fake,
+            format!(
+                "#!/bin/sh\n\
+                 if [ \"$1\" = auth ]; then echo '{{\"loggedIn\": true}}'; exit 0; fi\n\
+                 echo \"$@\" >> {a}\n\
+                 echo '{{\"type\": \"test\"}}' >> {t}\n\
+                 case \" $@ \" in\n\
+                   *\" --remote-control \"*)\n\
+                     printf '\\033[1mRemote control is active: https://claude.ai/code/r/xyz987\\033[0m\\n'\n\
+                     printf '>\\n'\n\
+                     sleep 30\n\
+                     ;;\n\
+                   *)\n\
+                     sleep 30\n\
+                     ;;\n\
+                 esac\n",
+                a = argv_log.display(),
+                t = transcript.display(),
+            ),
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let mut session = test_session_config("rc-restart");
+        session.sandbox = false;
+        session.claude_code_binary = fake;
+        session.workdir = root.join("work");
+        std::fs::create_dir_all(&session.workdir).unwrap();
+        session.readiness_poll_secs = 0.05;
+        session.transcript_path = Some(transcript.clone());
+        // Started without remote control: the detector is inactive.
+        session.remote_control = Some(false);
+        session.remote_name = None;
+
+        let supervisor_config = SupervisorConfig {
+            claude_config_dir: Some(root.join("cc")),
+            ..Default::default()
+        };
+        session.use_supervisor_antigravity(&supervisor_config);
+        let control = Arc::new(
+            crate::orchestrate::session_control::SessionControl::with_source(
+                session.clone(),
+                crate::orchestrate::session_control::SessionSource::Api,
+            ),
+        );
+        let saved_engine = std::env::var("AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE").ok();
+        let saved_home = std::env::var("HOME").ok();
+        std::env::set_var("AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE", "claude-code");
+        std::env::set_var("KUBEADP_RC_QUIET_SECS", "0.5");
+        std::env::set_var("KUBEADP_RC_SWITCH_TIMEOUT_SECS", "1");
+        std::fs::create_dir_all(root.join("home")).unwrap();
+        std::env::set_var("HOME", root.join("home"));
+
+        let state_root = root.join("state");
+        std::fs::create_dir_all(&state_root).unwrap();
+        let shared_state = Arc::new(Mutex::new(SupervisorState::new(std::process::id())));
+        let shared = Arc::clone(&shared_state);
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let shutdown2 = Arc::clone(&shutdown);
+        let control2 = Arc::clone(&control);
+        let loop_thread = std::thread::spawn(move || {
+            run_session_loop(
+                control2,
+                supervisor_config,
+                state_root,
+                shared_state,
+                shutdown2,
+                SessionLogs::new(64 * 1024).into(),
+            )
+        });
+
+        // The first engine process is up (remote control off, nothing reported).
+        poll_for(
+            "first engine process",
+            std::time::Duration::from_secs(20),
+            || {
+                shared
+                    .lock()
+                    .unwrap()
+                    .sessions
+                    .get("rc-restart")
+                    .map(|s| s.pid.is_some())
+                    .unwrap_or(false)
+            },
+        );
+        let pid_before = shared
+            .lock()
+            .unwrap()
+            .sessions
+            .get("rc-restart")
+            .unwrap()
+            .pid;
+
+        // Switch the remote control on; the engine ignores the request.
+        {
+            let mut cfg = control
+                .config_slot
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            cfg.remote_control = Some(true);
+        }
+        control
+            .rc_switch
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+
+        // After the switch timeout only the engine process is restarted, the
+        // conversation is resumed, and the remote control is on again.
+        poll_for(
+            "remote control On after the restart",
+            std::time::Duration::from_secs(30),
+            || {
+                shared
+                    .lock()
+                    .unwrap()
+                    .sessions
+                    .get("rc-restart")
+                    .and_then(|s| s.remote_control.as_ref())
+                    .map(|rc| rc.state == "On")
+                    .unwrap_or(false)
+            },
+        );
+        let st = shared.lock().unwrap();
+        let s = st.sessions.get("rc-restart").unwrap();
+        assert_eq!(
+            s.remote_control.as_ref().unwrap().url.as_deref(),
+            Some("https://claude.ai/code/r/xyz987")
+        );
+        assert!(
+            s.restart_count >= 1,
+            "the engine process must have been restarted"
+        );
+        assert_ne!(
+            s.pid, pid_before,
+            "the restarted engine process is a new one"
+        );
+        let argv = std::fs::read_to_string(&argv_log).unwrap();
+        let lines: Vec<&str> = argv.lines().collect();
+        assert!(
+            lines.len() >= 2,
+            "the engine process must have been restarted: {lines:?}"
+        );
+        assert!(
+            !lines[0].contains("--remote-control"),
+            "run 1 started without remote control: {lines:?}"
+        );
+        assert!(
+            lines[1].contains("--remote-control"),
+            "run 2 must start with the remote control on again: {lines:?}"
+        );
+        assert!(
+            lines[1].contains("--resume"),
+            "run 2 must resume the same conversation: {lines:?}"
+        );
+        drop(st);
+
+        shutdown.store(true, std::sync::atomic::Ordering::SeqCst);
+        let _ = loop_thread.join();
+
+        if let Some(v) = saved_engine {
+            std::env::set_var("AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE", v);
+        } else {
+            std::env::remove_var("AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE");
+        }
+        if let Some(v) = saved_home {
+            std::env::set_var("HOME", v);
+        } else {
+            std::env::remove_var("HOME");
+        }
+        std::env::remove_var("KUBEADP_RC_QUIET_SECS");
+        std::env::remove_var("KUBEADP_RC_SWITCH_TIMEOUT_SECS");
+    }
+
+    #[test]
+    fn test_differs_only_in_remote_control() {
+        let base = test_session_config("diff-rc");
+        let mut a = base.clone();
+        a.remote_control = Some(true);
+        let mut b = base.clone();
+        b.remote_control = Some(false);
+        assert!(crate::orchestrate::entry::differs_only_in_remote_control(
+            &a, &b
+        ));
+        let mut c = a.clone();
+        c.remote_control = Some(false);
+        c.remote_name = Some("other".to_string());
+        assert!(crate::orchestrate::entry::differs_only_in_remote_control(
+            &a, &c
+        ));
+        let mut d = c.clone();
+        d.kill_wait_secs = 123.0;
+        assert!(!crate::orchestrate::entry::differs_only_in_remote_control(
+            &a, &d
+        ));
+        assert!(!crate::orchestrate::entry::differs_only_in_remote_control(
+            &a,
+            &a.clone()
+        ));
+        let mut e = base.clone();
+        e.kill_wait_secs = 123.0;
+        assert!(!crate::orchestrate::entry::differs_only_in_remote_control(
+            &base, &e
         ));
     }
 }

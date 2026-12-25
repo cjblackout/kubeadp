@@ -595,7 +595,7 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 
 	var workerSyncInterval time.Duration
 	if !agent.Spec.Suspend {
-		// Worker sync: sync info, capabilities, models, quota, projects, auth status, remote-control status
+		// Worker sync: sync info, capabilities, models, quota, projects, auth status
 		var syncErr error
 		workerSyncInterval, syncErr = r.syncAgentWorker(ctx, &agent)
 		if syncErr != nil {

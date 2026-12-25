@@ -119,19 +119,45 @@ impl SessionStore {
             ));
         }
 
-        let mut sessions = HashMap::new();
-        {
+        // Backward compatibility: databases written before the
+        // remote_control column existed (the reader never migrates).
+        let has_rc_column: bool = {
             let mut stmt = conn
-                .prepare(
-                    "SELECT name, pid, start_time, start_time_epoch, uptime_secs, restart_count,                             last_exit_reason, status, last_health_result, engine                      FROM session_state ORDER BY name",
-                )
+                .prepare("PRAGMA table_info(session_state)")
                 .map_err(|e| {
                     format!(
-                        "Failed to read session state from {}: {}",
+                        "Failed to inspect the session_state table in {}: {}",
                         db_path.display(),
                         e
                     )
                 })?;
+            let columns: Vec<String> = stmt
+                .query_map([], |row| row.get::<_, String>(1))
+                .map_err(|e| {
+                    format!(
+                        "Failed to read the session_state table in {}: {}",
+                        db_path.display(),
+                        e
+                    )
+                })?
+                .filter_map(|c| c.ok())
+                .collect();
+            columns.iter().any(|c| c == "remote_control")
+        };
+        let mut sessions = HashMap::new();
+        {
+            let sql = if has_rc_column {
+                "SELECT name, pid, start_time, start_time_epoch, uptime_secs, restart_count,                             last_exit_reason, status, last_health_result, engine, COALESCE(remote_control, '')                      FROM session_state ORDER BY name"
+            } else {
+                "SELECT name, pid, start_time, start_time_epoch, uptime_secs, restart_count,                             last_exit_reason, status, last_health_result, engine, ''                      FROM session_state ORDER BY name"
+            };
+            let mut stmt = conn.prepare(sql).map_err(|e| {
+                format!(
+                    "Failed to read session state from {}: {}",
+                    db_path.display(),
+                    e
+                )
+            })?;
             let rows = stmt
                 .query_map([], |row| {
                     Ok((
@@ -145,6 +171,7 @@ impl SessionStore {
                         row.get::<_, String>(7)?,
                         row.get::<_, Option<String>>(8)?,
                         row.get::<_, Option<String>>(9)?,
+                        row.get::<_, Option<String>>(10)?,
                     ))
                 })
                 .map_err(|e| {
@@ -166,6 +193,7 @@ impl SessionStore {
                     status_raw,
                     last_health_result,
                     engine,
+                    remote_control_raw,
                 ) = row.map_err(|e| {
                     format!("Corrupted session state in {}: {}", db_path.display(), e)
                 })?;
@@ -177,6 +205,12 @@ impl SessionStore {
                         name
                     )
                 })?;
+                let remote_control = remote_control_raw.filter(|s| !s.is_empty()).and_then(|s| {
+                    serde_json::from_str::<
+                        crate::orchestrate::remote_control::SessionRemoteControlStatus,
+                    >(&s)
+                    .ok()
+                });
                 sessions.insert(
                     name.clone(),
                     SessionState {
@@ -191,6 +225,7 @@ impl SessionStore {
                         last_health_result,
                         engine,
                         desired_state: None,
+                        remote_control,
                     },
                 );
             }
@@ -256,8 +291,8 @@ impl SessionStore {
             tx.execute(
                 "INSERT INTO session_state (
                     name, pid, start_time, start_time_epoch, uptime_secs, restart_count,
-                    last_exit_reason, status, last_health_result, engine, updated_at
-                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+                    last_exit_reason, status, last_health_result, engine, remote_control, updated_at
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
                 ON CONFLICT(name) DO UPDATE SET
                     pid = excluded.pid,
                     start_time = excluded.start_time,
@@ -268,6 +303,7 @@ impl SessionStore {
                     status = excluded.status,
                     last_health_result = excluded.last_health_result,
                     engine = excluded.engine,
+                    remote_control = excluded.remote_control,
                     updated_at = excluded.updated_at",
                 params![
                     session.name,
@@ -280,6 +316,10 @@ impl SessionStore {
                     session.status.to_string(),
                     session.last_health_result,
                     session.engine,
+                    session
+                        .remote_control
+                        .as_ref()
+                        .map(|rc| serde_json::to_string(rc).unwrap_or_default()),
                     now,
                 ],
             )
@@ -472,5 +512,59 @@ mod tests {
             .unwrap();
         assert_eq!(started, "2026-01-01T00:00:00Z");
         assert_eq!(heartbeat, "2026-01-01T00:05:00Z");
+    }
+
+    #[test]
+    fn test_save_and_load_round_trips_remote_control() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = StateDb::open(dir.path()).unwrap();
+        let store = SessionStore::new(db.clone());
+        let mut sessions = std::collections::HashMap::new();
+        sessions.insert(
+            "rc".to_string(),
+            SessionState {
+                name: "rc".to_string(),
+                pid: Some(42),
+                start_time: Some("2026-01-01T00:00:00Z".to_string()),
+                start_time_epoch: Some(100),
+                uptime_secs: Some(1.0),
+                restart_count: 0,
+                last_exit_reason: None,
+                status: SessionStatus::Running,
+                last_health_result: None,
+                engine: Some("antigravity".to_string()),
+                desired_state: None,
+                remote_control: Some(
+                    crate::orchestrate::remote_control::SessionRemoteControlStatus {
+                        state: "On".to_string(),
+                        name: Some("my-host".to_string()),
+                        url: Some("https://antigravity.google.com/r/abc12".to_string()),
+                        message: None,
+                    },
+                ),
+            },
+        );
+        let st = SupervisorState {
+            supervisor_pid: 1234,
+            heartbeat: "2026-01-01T00:00:00Z".to_string(),
+            heartbeat_epoch: 100,
+            heartbeat_epoch_ms: 100_000,
+            status: "running".to_string(),
+            sessions,
+        };
+        store.save(&st).unwrap();
+        let loaded = store.load().unwrap();
+        let loaded = loaded.unwrap();
+        let sess = loaded.sessions.get("rc").expect("session loaded");
+        let rc = sess
+            .remote_control
+            .as_ref()
+            .expect("remote control persisted");
+        assert_eq!(rc.state, "On");
+        assert_eq!(rc.name.as_deref(), Some("my-host"));
+        assert_eq!(
+            rc.url.as_deref(),
+            Some("https://antigravity.google.com/r/abc12")
+        );
     }
 }

@@ -100,12 +100,11 @@ func (r *AgentSessionReconciler) reconcileAgentSession(ctx context.Context, req 
 		}
 	}
 
-	// The session id and remote name are derived purely from the spec
-	// (spec.sessionId or the UUIDv5 of the name; spec.remoteName or
-	// <agent>-<name>): set them on EVERY status write, including the early
+	// The session id is derived purely from the spec (spec.sessionId or the
+	// UUIDv5 of the name): set it on EVERY status write, including the early
 	// pending branches below, so a client that reads the CRD right after
-	// create always sees the deterministic ids.
-	session.Status.SessionID, session.Status.RemoteName = SessionID(&session), SessionRemoteName(&session)
+	// create always sees the deterministic id.
+	session.Status.SessionID = SessionID(&session)
 
 	pending := func(cond string, status metav1.ConditionStatus, reason, msg string, requeue time.Duration) (ctrl.Result, error) {
 		meta.SetStatusCondition(&session.Status.Conditions, metav1.Condition{Type: cond, Status: status, Reason: reason, Message: msg, ObservedGeneration: session.Generation})
@@ -139,6 +138,10 @@ func (r *AgentSessionReconciler) reconcileAgentSession(ctx context.Context, req 
 		return pending(SessionConditionAgentReady, metav1.ConditionFalse, "DoesNotHostSessions",
 			fmt.Sprintf("Agent %s does not host sessions", agent.Name), 30*time.Second)
 	}
+	// The remote-control state is derived from the session spec and the agent's
+	// engine (NotSupported for OpenCode, Off when switched off, On otherwise);
+	// name and url are filled in later once the daemon reports them.
+	session.Status.RemoteControl = sessionRemoteControlStatus(&agent, &session)
 	if AgentHasFeature(&agent, kubeadp.FeatureSessionsApply) {
 		// Ensure the finalizer BEFORE mutating session.Status: r.Update refreshes
 		// session from the API server, which would otherwise wipe in-memory status changes.
@@ -310,6 +313,27 @@ func (r *AgentSessionReconciler) mirrorSessionStatus(session *kubeadpv1alpha1.Ag
 	}
 	session.Status.EngineReady = wSession.EngineReady
 	session.Status.HindsightMemory = hindsightMemoryStatus(wSession.HindsightMemory)
+	if wSession.RemoteControl != nil {
+		// The program reports the remote control (state, name and URL) from
+		// the engine output; copy it over the static state set earlier.
+		rc := wSession.RemoteControl
+		status := &kubeadpv1alpha1.AgentSessionRemoteControlStatus{State: rc.State}
+		if rc.Name != nil {
+			status.Name = *rc.Name
+		}
+		if rc.URL != nil {
+			status.URL = *rc.URL
+		}
+		if rc.Message != nil {
+			status.Message = *rc.Message
+		}
+		session.Status.RemoteControl = status
+	} else if session.Status.RemoteControl != nil &&
+		session.Status.RemoteControl.State == kubeadpv1alpha1.RemoteControlStatePending {
+		// An older program does not report the remote control at all; the
+		// state stays Pending with a message that says so.
+		session.Status.RemoteControl.Message = "The agent program does not report remote control"
+	}
 
 	if wSession.StartTime != "" {
 		if t, err := time.Parse(time.RFC3339, wSession.StartTime); err == nil {

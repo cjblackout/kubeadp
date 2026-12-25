@@ -512,7 +512,7 @@ pub(crate) const PROMPT_ARGV_MAX_BYTES: usize = 100_000;
 ///
 /// Goes through the guarded [`crate::core::reaper::reap_round`] instead of a raw
 /// `waitpid(-1, WNOHANG)`: other in-server commands (`quota`, `info`,
-/// `projects`, `models`, `remote-control`, ...) spawn children whose exit
+/// `projects`, `models`, ...) spawn children whose exit
 /// they collect themselves while a job monitor may finish concurrently. A raw
 /// drain would reap such a child first and the owner would see `ECHILD` with
 /// no recoverable status; `reap_round` skips the round while any tracked child
@@ -2756,7 +2756,7 @@ mod tests {
         let _proc_lock = crate::core::reaper::lock_proc_child_tests();
         // Regression: the post-job drain used a raw `waitpid(-1, WNOHANG)`, which
         // reaped the exit status of a child that another in-server command
-        // (quota, info, remote-control, ...) was about to collect itself, so the
+        // (quota, info, ...) was about to collect itself, so the
         // owner saw ECHILD and failed. The drain must go through the guarded
         // reaper and leave a TRACKED zombie alone.
         mark_child_subreaper();
