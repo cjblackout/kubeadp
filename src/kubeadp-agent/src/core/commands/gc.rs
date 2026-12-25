@@ -784,12 +784,19 @@ pub fn sweep_engine_home_logs(
     dry_run: bool,
     emit: &mut dyn FnMut(bool, String),
 ) -> Result<u32> {
-    let home = config.sandbox_home.clone();
-    if !home.is_dir() {
-        return Ok(0);
-    }
+    // Antigravity sessions keep their logs in a state directory of their own.
+    let sessions = fs::read_dir(config.state_root.join("session-data"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .map(|name| crate::core::antigravity_home::session_state_home(&config.state_root, &name));
     let mut removed = 0u32;
-    sweep_engine_home_logs_inner(&home, &home, cutoff_time, dry_run, emit, &mut removed)?;
+    for home in std::iter::once(config.sandbox_home.clone()).chain(sessions) {
+        if home.is_dir() {
+            sweep_engine_home_logs_inner(&home, &home, cutoff_time, dry_run, emit, &mut removed)?;
+        }
+    }
     Ok(removed)
 }
 
@@ -1298,9 +1305,23 @@ mod tests {
         fs::create_dir_all(home.join(".claude")).unwrap();
         let config = Config {
             sandbox_home: home.clone(),
+            state_root: temp_dir.path().join("state"),
             ..Default::default()
         };
         let cutoff = Utc::now() - chrono::Duration::days(14);
+
+        // The same for the state of an Antigravity session.
+        let session_log =
+            crate::core::antigravity_home::session_state_home(&config.state_root, "one")
+                .join(".gemini/antigravity-cli/log/cli.log");
+        fs::create_dir_all(session_log.parent().unwrap()).unwrap();
+        fs::write(&session_log, "stale log").unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&session_log)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(30 * 86400))
+            .unwrap();
 
         // A stale Antigravity CLI log: backdated past the cutoff -> removed.
         let stale = home.join(".gemini/antigravity-cli/remote-control.log");
@@ -1332,7 +1353,8 @@ mod tests {
         })
         .unwrap();
 
-        assert_eq!(removed, 1, "only the stale engine log is removed");
+        assert_eq!(removed, 2, "only the stale engine logs are removed");
+        assert!(!session_log.exists());
         assert!(!stale.exists(), "stale engine log must be removed");
         assert!(fresh.exists(), "fresh engine log must be kept");
         assert!(

@@ -381,6 +381,13 @@ pub fn sandboxed(
                 &run_cred_env,
                 existing_oc.as_deref(),
             )?;
+            if engine_name == "antigravity" {
+                crate::core::antigravity_home::link_mounted_paths(
+                    &config.sandbox_home,
+                    &materialized.settings_dir,
+                    base_policy.ro_binds.iter().map(|b| b.dest.as_path()),
+                )?;
+            }
             for p in materialized.rw_dirs {
                 if !base_policy.rw.contains(&p) {
                     base_policy.rw.push(p);

@@ -983,6 +983,29 @@ impl SessionMemorySink {
     }
 }
 
+/// The home directory the session's engine would use without one of its own.
+fn session_base_home(session: &SessionConfig) -> PathBuf {
+    let own = session
+        .env
+        .get("HOME")
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from);
+    own.unwrap_or_else(|| {
+        if session.sandbox {
+            crate::core::config::Config::load()
+                .map(|c| c.sandbox_home.clone())
+                .unwrap_or_else(|_| PathBuf::from("/home/agent"))
+        } else {
+            std::env::var("HOME")
+                .ok()
+                .filter(|h| !h.trim().is_empty())
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("/home/agent"))
+        }
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 fn run_session_iteration(
     session: &SessionConfig,
@@ -1268,6 +1291,21 @@ fn run_session_iteration(
     let fingerprint_before = get_transcript_fingerprint(&session_file);
     let mut session_for_cmd = session.clone();
     let is_antigravity = eng.id() == "antigravity";
+    let session_home = session_base_home(session);
+    let antigravity_state =
+        crate::core::antigravity_home::session_state_home(state_root, &session.name);
+    if is_antigravity {
+        if let Err(e) = crate::core::antigravity_home::prepare_session_state(
+            &session_home,
+            &antigravity_state,
+            &session.workdir,
+        ) {
+            let msg = format!("failed to prepare the Antigravity state of the session: {e:#}");
+            log_event(&session.name, &msg);
+            handle_spawn_error(&ctx, swb, crash_tracker, restart_count, msg);
+            return false;
+        }
+    }
     let is_resume = if is_antigravity {
         if *force_fresh_antigravity {
             *force_fresh_antigravity = false;
@@ -1277,27 +1315,8 @@ fn run_session_iteration(
             );
             false
         } else {
-            let session_home = session
-                .env
-                .get("HOME")
-                .map(|s| s.trim())
-                .filter(|s| !s.is_empty())
-                .map(PathBuf::from)
-                .unwrap_or_else(|| {
-                    if !session.sandbox {
-                        std::env::var("HOME")
-                            .ok()
-                            .filter(|h| !h.trim().is_empty())
-                            .map(PathBuf::from)
-                            .unwrap_or_else(|| PathBuf::from("/home/agent"))
-                    } else {
-                        crate::core::config::Config::load()
-                            .map(|c| c.sandbox_home.clone())
-                            .unwrap_or_else(|_| PathBuf::from("/home/agent"))
-                    }
-                });
             let (conv_id, reason) = crate::engine::antigravity::resolve_antigravity_resume_id(
-                &session_home,
+                &antigravity_state,
                 &session.workdir,
             );
             if let Some(conv_id) = conv_id {
@@ -1524,11 +1543,31 @@ fn run_session_iteration(
     let mut run_settings_env: Vec<(String, String)> = Vec::new();
     let mut run_settings_rw_dirs: Vec<PathBuf> = Vec::new();
     let mut run_settings_ro_paths: Vec<PathBuf> = Vec::new();
-    if let Some(settings) = crate::core::run_creds::load_session_settings(&session.name) {
-        if let Some(cdir) = crate::core::run_creds::session_creds_dir(&session.name) {
-            let base_home = std::env::var_os("HOME")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| PathBuf::from("/home/agent"));
+    // An Antigravity session always gets a home of its own; the other engines
+    // only need the directory when there are settings to deliver.
+    let mut run_settings = crate::core::run_creds::load_session_settings(&session.name);
+    let run_dir = if is_antigravity {
+        run_settings.get_or_insert_with(Default::default);
+        let fresh = crate::core::antigravity_home::session_run_dir(&session.name).and_then(|dir| {
+            match std::fs::remove_dir_all(&dir) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+                _ => Ok(dir),
+            }
+        });
+        match fresh {
+            Ok(dir) => Some(dir),
+            Err(e) => {
+                let msg = format!("failed to prepare the home of the session: {e}");
+                log_event(&session.name, &msg);
+                handle_spawn_error(&ctx, swb, crash_tracker, restart_count, msg);
+                return false;
+            }
+        }
+    } else {
+        crate::core::run_creds::session_creds_dir(&session.name)
+    };
+    if let Some(settings) = run_settings {
+        if let Some(cdir) = run_dir {
             let existing_oc = launch_plan
                 .env
                 .iter()
@@ -1538,11 +1577,34 @@ fn run_session_iteration(
             match crate::core::run_settings::materialize_run_settings(
                 engine.as_str(),
                 &cdir,
-                &base_home,
+                &session_home,
                 &settings,
                 &sess_cred_env_once,
                 existing_oc.as_deref(),
-            ) {
+            )
+            .and_then(|mut materialized| {
+                if is_antigravity {
+                    use crate::core::antigravity_home;
+                    let state = antigravity_home::use_session_state(
+                        &materialized.settings_dir,
+                        &antigravity_state,
+                    )?;
+                    materialized.rw_dirs.push(state);
+                    let mounted: Vec<PathBuf> =
+                        crate::core::run_creds::session_ro_binds(&session.name)
+                            .into_iter()
+                            .map(|(_, dest)| {
+                                crate::core::run_creds::expand_cred_mount_dest(&dest, &session_home)
+                            })
+                            .collect();
+                    antigravity_home::link_mounted_paths(
+                        &session_home,
+                        &materialized.settings_dir,
+                        mounted.iter().map(PathBuf::as_path),
+                    )?;
+                }
+                Ok(materialized)
+            }) {
                 Ok(materialized) => {
                     if !materialized.args.is_empty() {
                         crate::core::run_settings::merge_claude_cli_args(
@@ -4098,6 +4160,39 @@ exit 0\n"
                 &rc_switch,
             )
         })
+    }
+
+    #[test]
+    fn test_antigravity_sessions_do_not_share_their_state() {
+        for name in ["agy-home-one", "agy-home-two"] {
+            let it = start_rc_iteration(
+                name,
+                "antigravity",
+                |root| {
+                    format!(
+                        "#!/bin/sh\nreadlink -f \"$HOME/.gemini/antigravity-cli\" > '{0}.tmp'\nmv '{0}.tmp' '{0}'\nexec sleep 30\n",
+                        root.join("seen").display()
+                    )
+                },
+                None,
+                None,
+                None,
+                None,
+            );
+            let root = it._dir.path().to_path_buf();
+            let deadline = std::time::Instant::now() + Duration::from_secs(20);
+            while !root.join("seen").exists() && std::time::Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            let seen = std::fs::read_to_string(root.join("seen")).expect("the engine started");
+            let own = crate::core::antigravity_home::session_state_home(&root.join("state"), name)
+                .join(".gemini/antigravity-cli");
+            assert_eq!(
+                PathBuf::from(seen.trim()),
+                std::fs::canonicalize(own).unwrap()
+            );
+            it.finish();
+        }
     }
 
     #[test]

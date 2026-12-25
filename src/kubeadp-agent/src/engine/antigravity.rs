@@ -727,11 +727,12 @@ impl AntigravityEngine {
         instructions: Option<&str>,
     ) -> Result<Compaction, EngineError> {
         let adapter = self.adapter("session.compact")?;
-        let (Some(conv_id), _) = resolve_antigravity_resume_id(&self.config.home, &run.workdir)
-        else {
+        let state_home =
+            crate::core::antigravity_home::session_state_home(&self.config.state_root, &run.id);
+        let (Some(conv_id), _) = resolve_antigravity_resume_id(&state_home, &run.workdir) else {
             return Ok(Compaction::NothingToCompact);
         };
-        let Some(transcript) = antigravity_transcript_path(&conv_id) else {
+        let Some(transcript) = antigravity_transcript_path(&state_home, &conv_id) else {
             return Ok(Compaction::NothingToCompact);
         };
 
@@ -779,11 +780,11 @@ impl AntigravityEngine {
 }
 
 /// Resolves the antigravity session transcript path for a conversation id:
-/// `<HOME>/.gemini/antigravity-cli/brain/<conv_id>/.system_generated/logs/transcript.jsonl`.
+/// `<home>/.gemini/antigravity-cli/brain/<conv_id>/.system_generated/logs/transcript.jsonl`.
 /// `conv_id` is validated as a single path component so a caller-supplied id
 /// can never escape the brain directory. Kept here (not in `core::a2a`, which
 /// is feature-gated) so session compaction works in every build.
-fn antigravity_transcript_path(conv_id: &str) -> Option<PathBuf> {
+fn antigravity_transcript_path(home: &Path, conv_id: &str) -> Option<PathBuf> {
     let trimmed = conv_id.trim();
     if trimmed.is_empty()
         || trimmed.contains('/')
@@ -792,10 +793,8 @@ fn antigravity_transcript_path(conv_id: &str) -> Option<PathBuf> {
     {
         return None;
     }
-    let home = std::env::var_os("HOME")?;
     Some(
-        PathBuf::from(home)
-            .join(".gemini")
+        home.join(".gemini")
             .join("antigravity-cli")
             .join("brain")
             .join(trimmed)
@@ -1264,10 +1263,14 @@ impl Engine for AntigravityEngine {
 
     fn auth_submit_code(
         &self,
-        _config: &Config,
+        config: &Config,
         code: &str,
     ) -> Result<crate::core::auth::AuthResult, EngineError> {
         let res = self.auth.submit_code(code).map_err(map_auth_err)?;
+        crate::core::antigravity_home::hand_out_sign_in_to_sessions(
+            &config.home,
+            &config.state_root,
+        );
         crate::core::commands::models::invalidate_antigravity_models_cache();
         Ok(res)
     }
@@ -1383,8 +1386,10 @@ impl Engine for AntigravityEngine {
                 .join("antigravity-cli")
                 .join("antigravity-oauth-token"),
         );
+        let removed =
+            crate::core::antigravity_home::remove_sign_in_from_sessions(&config.state_root);
         crate::core::commands::models::invalidate_antigravity_models_cache();
-        Ok(())
+        removed.map_err(|e| EngineError::Internal(format!("{e:#}")))
     }
 
     fn refresh_quota(

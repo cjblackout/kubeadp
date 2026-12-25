@@ -35,10 +35,7 @@ fn symlink_if_missing(src: &Path, dst: &Path) -> Result<()> {
     if !src.exists() || dst.exists() || dst.symlink_metadata().is_ok() {
         return Ok(());
     }
-    #[cfg(unix)]
-    std::os::unix::fs::symlink(src, dst)
-        .with_context(|| format!("symlink '{}' -> '{}'", dst.display(), src.display()))?;
-    Ok(())
+    symlink(src, dst)
 }
 
 fn write_0600(path: &Path, content: &[u8]) -> Result<()> {
@@ -66,7 +63,7 @@ pub fn prepare_antigravity_run_home(
     run_instructions: &str,
     run_mcp_servers: &serde_json::Map<String, serde_json::Value>,
 ) -> Result<AntigravityRunHome> {
-    let run_home = settings_dir.join("agy-home");
+    let run_home = run_home_in(settings_dir);
     let gem_dir = run_home.join(".gemini");
     let cfg_dir = gem_dir.join("config");
     let skills_dir = gem_dir.join("skills");
@@ -182,6 +179,207 @@ pub fn prepare_antigravity_run_home(
     })
 }
 
+/// Sign-in file below `.gemini/antigravity-cli`.
+const TOKEN_FILE: &str = "antigravity-oauth-token";
+/// The user's own settings of the program, relative to
+/// `.gemini/antigravity-cli`. A new session starts with those of the agent, so
+/// it does not ask again for what was already answered on this agent.
+const CARRIED_SETTINGS: &[&str] = &["settings.json", "keybindings.json", "cache/onboarding.json"];
+const LAST_CONVERSATIONS: &str = "cache/last_conversations.json";
+
+fn cli_dir(home: &Path) -> PathBuf {
+    home.join(".gemini").join("antigravity-cli")
+}
+
+/// The lasting Antigravity state of one session, laid out like a home
+/// directory (`<dir>/.gemini/antigravity-cli`).
+///
+/// Processes that share this state see each other: remote control lists every
+/// conversation found there. Each session therefore has its own.
+pub fn session_state_home(state_root: &Path, session: &str) -> PathBuf {
+    state_root
+        .join("session-data")
+        .join(session)
+        .join("antigravity")
+}
+
+/// In-memory directory of the session's `HOME` (`<dir>/settings/agy-home`).
+/// Separate from the delivered credentials, which are replaced as a whole
+/// while the session runs.
+pub fn session_run_dir(session: &str) -> std::io::Result<PathBuf> {
+    Ok(crate::core::access_token::session_access_dir(session)?.join("antigravity"))
+}
+
+/// Creates or updates the lasting state of a session before it starts: takes
+/// over the conversation of `workdir` from the shared state of older releases,
+/// carries the agent's settings over and hands out the current sign-in.
+pub fn prepare_session_state(base_home: &Path, state_home: &Path, workdir: &Path) -> Result<()> {
+    let own = cli_dir(state_home);
+    fs::create_dir_all(own.join("cache")).with_context(|| format!("create '{}'", own.display()))?;
+    for dir in [state_home, own.as_path()] {
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
+            .with_context(|| format!("chmod 0700 '{}'", dir.display()))?;
+    }
+    if !own.join(LAST_CONVERSATIONS).exists() {
+        take_over_conversation(base_home, &own, workdir)?;
+    }
+    for rel in CARRIED_SETTINGS {
+        let (from, to) = (cli_dir(base_home).join(rel), own.join(rel));
+        if from.is_file() && !to.exists() {
+            fs::copy(&from, &to)
+                .with_context(|| format!("copy '{}' to '{}'", from.display(), to.display()))?;
+        }
+    }
+    hand_out_sign_in(base_home, state_home)
+}
+
+/// Copies the conversation that belongs to `workdir`. The map of the last
+/// conversations is written last, so an interrupted copy is repeated.
+fn take_over_conversation(base_home: &Path, own: &Path, workdir: &Path) -> Result<()> {
+    let (Some(id), _) =
+        crate::engine::antigravity::resolve_antigravity_resume_id(base_home, workdir)
+    else {
+        return Ok(());
+    };
+    if !crate::core::antigravity_cleanup::valid_conversation_id(&id) {
+        return Ok(());
+    }
+    let base = cli_dir(base_home);
+    for rel in [
+        format!("conversations/{id}.db"),
+        format!("conversations/{id}.db-wal"),
+        format!("conversations/{id}.db-shm"),
+        format!("annotations/{id}.pbtxt"),
+        format!("brain/{id}"),
+    ] {
+        let (from, to) = (base.join(&rel), own.join(&rel));
+        if from.symlink_metadata().is_err() {
+            continue;
+        }
+        if to.is_dir() {
+            fs::remove_dir_all(&to).with_context(|| format!("remove '{}'", to.display()))?;
+        }
+        crate::core::git::copy_tree_entry(&from, &to)
+            .with_context(|| format!("copy '{}' to '{}'", from.display(), to.display()))?;
+    }
+    let map = serde_json::json!({ workdir.to_string_lossy(): id });
+    crate::core::config::atomic_write(&own.join(LAST_CONVERSATIONS), map.to_string())
+}
+
+/// Gives a session the agent's current sign-in. The program renews it by
+/// replacing the file, so a link would break; the renewal token stays the same,
+/// so every copy renews itself. Without a sign-in on the agent, one made inside
+/// the session stays.
+fn hand_out_sign_in(base_home: &Path, state_home: &Path) -> Result<()> {
+    let from = cli_dir(base_home).join(TOKEN_FILE);
+    let token = match fs::read(&from) {
+        Ok(token) if !token.is_empty() => token,
+        Ok(_) => return Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e).with_context(|| format!("read '{}'", from.display())),
+    };
+    let dir = cli_dir(state_home);
+    let to = dir.join(TOKEN_FILE);
+    // A temporary file is created with mode 0600.
+    let mut tmp = tempfile::NamedTempFile::new_in(&dir)
+        .with_context(|| format!("create a file in '{}'", dir.display()))?;
+    std::io::Write::write_all(&mut tmp, &token)?;
+    tmp.persist(&to)
+        .with_context(|| format!("write '{}'", to.display()))?;
+    Ok(())
+}
+
+/// Names of the sessions with their own Antigravity state.
+fn sessions_with_state(state_root: &Path) -> Vec<String> {
+    fs::read_dir(state_root.join("session-data"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| cli_dir(&session_state_home(state_root, name)).is_dir())
+        .collect()
+}
+
+/// After a new sign-in on the agent: every session gets it.
+pub fn hand_out_sign_in_to_sessions(base_home: &Path, state_root: &Path) {
+    for name in sessions_with_state(state_root) {
+        if let Err(e) = hand_out_sign_in(base_home, &session_state_home(state_root, &name)) {
+            tracing::warn!(
+                component = "antigravity-home",
+                session = %name,
+                error = %format!("{e:#}"),
+                "the new sign-in did not reach the session; it gets it at its next start"
+            );
+        }
+    }
+}
+
+/// After a sign-out on the agent: no session keeps a copy.
+pub fn remove_sign_in_from_sessions(state_root: &Path) -> Result<()> {
+    for name in sessions_with_state(state_root) {
+        let mut copies = vec![cli_dir(&session_state_home(state_root, &name)).join(TOKEN_FILE)];
+        if let Ok(dir) = session_run_dir(&name) {
+            copies.push(run_home_in(&dir.join("settings")).join(".gemini/oauth_creds.json"));
+        }
+        for copy in copies {
+            crate::core::auth::remove_secret_file(&copy)
+                .with_context(|| format!("remove '{}'", copy.display()))?;
+        }
+    }
+    Ok(())
+}
+
+/// Removes the lasting state of a deleted session.
+pub fn remove_session_state(state_root: &Path, session: &str) -> std::io::Result<()> {
+    match fs::remove_dir_all(session_state_home(state_root, session)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
+/// Makes the session's lasting state the one its prepared run home uses.
+/// Returns the state directory, which the session writes to.
+pub fn use_session_state(settings_dir: &Path, state_home: &Path) -> Result<PathBuf> {
+    let state = cli_dir(state_home);
+    let link = cli_dir(&run_home_in(settings_dir));
+    if link.symlink_metadata().is_ok() {
+        fs::remove_file(&link).with_context(|| format!("remove '{}'", link.display()))?;
+    }
+    symlink(&state, &link)?;
+    Ok(state)
+}
+
+/// Makes credentials that are mounted below `base_home` when the run starts
+/// visible in its run home: the links there only cover what existed before.
+pub fn link_mounted_paths<'a>(
+    base_home: &Path,
+    settings_dir: &Path,
+    mounted: impl IntoIterator<Item = &'a Path>,
+) -> Result<()> {
+    for dest in mounted {
+        let first = dest
+            .strip_prefix(base_home)
+            .ok()
+            .and_then(|rel| rel.components().next());
+        if let Some(first) = first {
+            let link = run_home_in(settings_dir).join(first);
+            if link.symlink_metadata().is_err() {
+                symlink(&base_home.join(first), &link)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn symlink(target: &Path, link: &Path) -> Result<()> {
+    std::os::unix::fs::symlink(target, link)
+        .with_context(|| format!("symlink '{}' -> '{}'", link.display(), target.display()))
+}
+
+fn run_home_in(settings_dir: &Path) -> PathBuf {
+    settings_dir.join("agy-home")
+}
+
 /// Maximum allowed size of a refreshed `oauth_creds.json` file (64 KiB).
 const MAX_OAUTH_CREDS_BYTES: u64 = 64 * 1024;
 
@@ -250,6 +448,158 @@ pub fn sync_back_antigravity_home(base_home: &Path, run_home: &Path) -> Result<(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const ID_A: &str = "aaaaaaaa-0000-4000-8000-000000000001";
+    const ID_B: &str = "bbbbbbbb-0000-4000-8000-000000000002";
+
+    /// A shared state as older releases left it: two conversations, one per
+    /// working directory.
+    fn shared_home(root: &Path) -> (PathBuf, PathBuf, PathBuf) {
+        let (home, a, b) = (root.join("home"), root.join("a"), root.join("b"));
+        fs::create_dir_all(&a).unwrap();
+        fs::create_dir_all(&b).unwrap();
+        let cli = cli_dir(&home);
+        for id in [ID_A, ID_B] {
+            fs::create_dir_all(cli.join("brain").join(id)).unwrap();
+            fs::write(cli.join("brain").join(id).join("notes.md"), id).unwrap();
+            fs::create_dir_all(cli.join("conversations")).unwrap();
+            fs::write(cli.join(format!("conversations/{id}.db")), id).unwrap();
+            fs::write(cli.join(format!("conversations/{id}.db-wal")), id).unwrap();
+        }
+        fs::create_dir_all(cli.join("cache")).unwrap();
+        fs::write(
+            cli.join(LAST_CONVERSATIONS),
+            serde_json::json!({ a.to_string_lossy(): ID_A, b.to_string_lossy(): ID_B }).to_string(),
+        )
+        .unwrap();
+        fs::write(cli.join("cache/onboarding.json"), "answered").unwrap();
+        fs::write(cli.join("installation_id"), "shared").unwrap();
+        fs::write(cli.join(TOKEN_FILE), "first").unwrap();
+        (home, a, b)
+    }
+
+    fn token_of(state_home: &Path) -> Option<String> {
+        fs::read_to_string(cli_dir(state_home).join(TOKEN_FILE)).ok()
+    }
+
+    #[test]
+    fn every_session_has_only_its_own_conversation() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (home, a, b) = shared_home(tmp.path());
+        let state_root = tmp.path().join("state");
+        let of = |name: &str| session_state_home(&state_root, name);
+        prepare_session_state(&home, &of("one"), &a).unwrap();
+        prepare_session_state(&home, &of("two"), &b).unwrap();
+
+        let resume = crate::engine::antigravity::resolve_antigravity_resume_id;
+        assert_eq!(resume(&of("one"), &a).0.as_deref(), Some(ID_A));
+        assert_eq!(resume(&of("two"), &b).0.as_deref(), Some(ID_B));
+        assert_eq!(resume(&of("one"), &b).0, None);
+        let one = cli_dir(&of("one"));
+        assert!(one.join(format!("conversations/{ID_A}.db-wal")).is_file());
+        assert!(one.join("brain").join(ID_A).join("notes.md").is_file());
+        assert!(!one.join(format!("conversations/{ID_B}.db")).exists());
+        assert!(!one.join("brain").join(ID_B).exists());
+        // What was answered on this agent is carried over, its identity is not.
+        assert_eq!(
+            fs::read_to_string(one.join("cache/onboarding.json")).unwrap(),
+            "answered"
+        );
+        assert!(!one.join("installation_id").exists());
+        // The shared state stays as it was.
+        assert_eq!(resume(&home, &a).0.as_deref(), Some(ID_A));
+    }
+
+    #[test]
+    fn a_restart_keeps_the_state_of_the_session() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (home, a, _) = shared_home(tmp.path());
+        let state = session_state_home(tmp.path(), "one");
+        prepare_session_state(&home, &state, &a).unwrap();
+        let cli = cli_dir(&state);
+        fs::write(cli.join(format!("conversations/{ID_A}.db")), "continued").unwrap();
+        fs::write(cli.join("cache/onboarding.json"), "changed").unwrap();
+        prepare_session_state(&home, &state, &a).unwrap();
+        assert_eq!(
+            fs::read_to_string(cli.join(format!("conversations/{ID_A}.db"))).unwrap(),
+            "continued"
+        );
+        assert_eq!(
+            fs::read_to_string(cli.join("cache/onboarding.json")).unwrap(),
+            "changed"
+        );
+    }
+
+    #[test]
+    fn sessions_follow_the_sign_in_and_sign_out_of_the_agent() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (home, a, b) = shared_home(tmp.path());
+        let state_root = tmp.path().join("state");
+        let (one, two) = (
+            session_state_home(&state_root, "sign-in-one"),
+            session_state_home(&state_root, "sign-in-two"),
+        );
+        prepare_session_state(&home, &one, &a).unwrap();
+        prepare_session_state(&home, &two, &b).unwrap();
+        assert_eq!(token_of(&one).as_deref(), Some("first"));
+        let mode = fs::metadata(cli_dir(&one).join(TOKEN_FILE))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+
+        // A renewal inside a session stays there.
+        fs::write(cli_dir(&one).join(TOKEN_FILE), "renewed").unwrap();
+        assert_eq!(token_of(&home).as_deref(), Some("first"));
+        assert_eq!(token_of(&two).as_deref(), Some("first"));
+
+        fs::write(cli_dir(&home).join(TOKEN_FILE), "second").unwrap();
+        hand_out_sign_in_to_sessions(&home, &state_root);
+        assert_eq!(token_of(&one).as_deref(), Some("second"));
+        assert_eq!(token_of(&two).as_deref(), Some("second"));
+
+        remove_sign_in_from_sessions(&state_root).unwrap();
+        assert_eq!(token_of(&one), None);
+        assert_eq!(token_of(&two), None);
+
+        remove_session_state(&state_root, "sign-in-one").unwrap();
+        remove_session_state(&state_root, "sign-in-one").unwrap();
+        assert!(!one.exists() && two.exists());
+    }
+
+    #[test]
+    fn a_run_home_shows_the_session_state_and_mounted_credentials() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (home, a, _) = shared_home(tmp.path());
+        let state = session_state_home(tmp.path(), "one");
+        prepare_session_state(&home, &state, &a).unwrap();
+        let settings = tmp.path().join("settings");
+        let run =
+            prepare_antigravity_run_home(&home, &settings, "", &serde_json::Map::new()).unwrap();
+        assert_eq!(
+            use_session_state(&settings, &state).unwrap(),
+            cli_dir(&state)
+        );
+        assert_eq!(
+            fs::canonicalize(cli_dir(&run.home)).unwrap(),
+            fs::canonicalize(cli_dir(&state)).unwrap()
+        );
+
+        // The mount appears in the agent's home only when the run starts.
+        let dest = home.join(".cloud/credentials");
+        link_mounted_paths(
+            &home,
+            &settings,
+            [dest.as_path(), Path::new("/etc/other/file")],
+        )
+        .unwrap();
+        fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        fs::write(&dest, "key").unwrap();
+        assert_eq!(
+            fs::read_to_string(run.home.join(".cloud/credentials")).unwrap(),
+            "key"
+        );
+    }
 
     #[test]
     fn preserves_agent_state_a2a_mcp_conversations_and_merges_run_settings() {

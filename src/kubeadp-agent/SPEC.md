@@ -865,7 +865,7 @@ arguments — on at start and after every restart in the same conversation. Unkn
   during warm-up); `antigravity`: `AntigravityEngine::session_command` launches `agy` unattended
   in the session's supervised PTY (`--dangerously-skip-permissions --mode accept-edits --add-dir <workdir>`
   plus `--remote-control` when enabled, resuming with `--conversation <uuid>` when
-  `<home>/.gemini/antigravity-cli/cache/last_conversations.json` maps `<workdir>` to a `<uuid>`
+  `<state>/.gemini/antigravity-cli/cache/last_conversations.json` maps `<workdir>` to a `<uuid>`
   whose `conversations/<uuid>.db` exists, or starting fresh with `--prompt-interactive`),
   sharing `SessionControl::pty_broadcaster` / `pty_input` and
   falling back to `stream-json` when disabled via `KUBEADP_ANTIGRAVITY_PTY_INTERACTIVE=false`/`0`
@@ -891,6 +891,27 @@ arguments — on at start and after every restart in the same conversation. Unkn
 | `antigravity` session has an active `rw` interactive TUI attachment | 409 | `interactive_tui_attached` |
 | server-backed engine still warming up (cold start) | 503 | `not_ready` (retryable) |
 | >30/min per (session,sender) | 429 + Retry-After | `rate_limited` |
+
+### 4.5.1 Antigravity: one state per session
+
+Antigravity processes with the same `~/.gemini/antigravity-cli` see each other,
+and remote control lists every conversation found there. Each session therefore
+has:
+
+- **State:** `<state_root>/session-data/<name>/antigravity/.gemini/antigravity-cli`
+  (conversations, presence, cache, logs), mode 0700. Removed with the session.
+- **`HOME`:** `<access_root>/sessions/<name>/antigravity/settings/agy-home`, in
+  memory, rebuilt at every start. Links to the entries of the agent's home and to
+  the state above; MCP servers, skills and instructions of the session are merged in.
+  A new file directly in `HOME` does not outlive the process.
+- **First start:** the conversation of the working directory is copied from the
+  agent's home, together with `settings.json`, `keybindings.json` and
+  `cache/onboarding.json`. The installation id is not copied.
+- **Sign-in:** a copy of the agent's sign-in, handed out at every start and after
+  a new sign-in on the agent. Each copy renews itself. Signing out on the agent
+  removes all copies.
+
+Jobs use the agent's home and never have remote control.
 
 ### 4.6 PTY protocol (claude remote control)
 Sessions run with `--remote-control`. The supervisor reports the state, name

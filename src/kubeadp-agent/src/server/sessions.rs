@@ -774,6 +774,16 @@ async fn delete_session(
     crate::core::access_token::remove_session(&name);
     if let Ok(core_config) = crate::core::config::Config::load() {
         crate::core::hindsight_queue::forget_memory_outcome(&core_config.state_root, &name);
+        if let Err(e) =
+            crate::core::antigravity_home::remove_session_state(&core_config.state_root, &name)
+        {
+            tracing::warn!(
+                component = "sessions",
+                session = %name,
+                error = %e,
+                "the Antigravity state of the deleted session was not removed"
+            );
+        }
     }
 
     if let Some(ref store) = state.session_store {

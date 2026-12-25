@@ -159,6 +159,22 @@ EOF
 
     rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/agentsessions/${sess_name}/stop"
     assert_http_status "200" "POST failed session stop (${eng}) returns 200" || rc=1
+
+    # An Antigravity session keeps its conversations apart from those of the
+    # other sessions, and they go with it.
+    if [ "$eng" = "antigravity" ]; then
+      _agy_state() {
+        kctl -n "$STRESS_NS" exec "deploy/${orch_name}-server" -c kubeadp-agent -- \
+          sh -c 'test -d "$AGENT_RUN_STATE_ROOT/session-data/$1/antigravity/.gemini/antigravity-cli"' _ "$sess_name"
+      }
+      _agy_state_gone() { ! _agy_state; }
+      if ! _agy_state; then
+        echo "Session ${sess_name} has no Antigravity state of its own"
+        rc=1
+      fi
+      kctl -n "$STRESS_NS" delete agentsessions.kubeadp.io "$sess_name" --timeout=60s >/dev/null || rc=1
+      wait_until 60 2 "Antigravity state of ${sess_name} removed" _agy_state_gone || rc=1
+    fi
   }
   return "$rc"
 }

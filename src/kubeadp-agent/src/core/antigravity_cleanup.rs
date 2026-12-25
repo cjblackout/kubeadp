@@ -29,7 +29,7 @@ pub fn default_antigravity_dir() -> Option<PathBuf> {
 /// A conversation ID is used verbatim in path joins and `remove_dir_all`, so
 /// it must be a single, safe path component: only ASCII alphanumerics, `-` and
 /// `_` (UUID-like), and never `.` / `..`. Anything else is refused.
-fn valid_conversation_id(id: &str) -> bool {
+pub(crate) fn valid_conversation_id(id: &str) -> bool {
     id != "."
         && id != ".."
         && id
