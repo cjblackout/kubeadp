@@ -1461,7 +1461,7 @@ auto-detected; no configured priority list.
 
 | Backend | Enforcement | Failure action |
 |---|---|---|
-| `gvisor` | unprivileged namespaces (user/PID/mount/IPC/UTS), fresh procfs, private tmpfs on private tmp and `/dev/shm`; grants never supported | fail closed (exit 125) on any setup failure |
+| `gvisor` | unprivileged namespaces (user/PID/mount/IPC/UTS), fresh procfs, per-mount read-only remount of the whole tree (default-deny; a recursive `MS_REMOUNT` is a no-op beyond the root, so every mount from `/proc/self/mountinfo` is remounted individually), fresh tmpfs over the shared `/tmp`, private tmpfs on private tmp and `/dev/shm`; session grants applied as mounts | fail closed (exit 125) on any setup failure |
 | `kata` | requires Landlock ABI ≥ 6 (first with `LANDLOCK_SCOPE_SIGNAL` + `LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET`); Landlock allow-list (default-deny), net scoping, private tmpfs on `/dev/shm` (best effort, a failure only warns and leaves `/dev/shm` read-only), subreaper supervision | fail closed (125) if ABI < 6 or setup fails |
 | `runc` | single primitive, probe-driven: userns+fresh-procfs → gvisor-style namespaces (no Landlock); else Landlock ABI>0 → Landlock+subreaper (no namespaces). Namespaces win when both available | fail closed (125) if neither supported |
 | `native` | no confinement (tests only) | only via explicit override |
@@ -1519,11 +1519,27 @@ keep the default allowlist. The value never enters argv, the policy file or any
 log line.
 
 ### 6.5 Path hiding and secret channel
-Every sandboxed policy (job, session, hand-run) must hide the API bearer
-file (`KUBEADP_API_TOKEN_FILE`) and the agent's mesh token
-(`KUBEADP_A2A_SA_TOKEN_FILE`, the pod-projected SA token):
-- Path hiding expands across symlinks and Kubernetes projected secret volumes
-  (lexical path, canonical path, and parent `..data` / timestamp directories `..*`).
+Every sandboxed policy (job, session, hand-run) must hide every credential of
+the pod. One builder, `hide_agent_credentials`, is the single hide point;
+every launcher (the job runner, the session supervisor, the engine job start
+and `sandbox-exec`) calls it, and it hides:
+- the API bearer file (`KUBEADP_API_TOKEN_FILE`), the credential that guards
+  the host's `/api/v1` and A2A surface;
+- the jobset root key file (`KUBEADP_JOBSET_ROOT_KEY_FILE`), the root of
+  trust that derives every jobset secret (a run only ever sees its derived
+  per-jobset secret through the `secret` channel);
+- the DIRECTORY containing the A2A mesh service account token file
+  (`KUBEADP_A2A_SA_TOKEN_FILE`) and the DIRECTORY containing the operator
+  server token file (`KUBEADP_TOKEN_FILE`). The two mesh files share one
+  projected secret mount, so the directories - not just the files - are
+  hidden, which also closes the sibling-file exposure inside that mount.
+A run never reads these files: it authenticates with its own per-run
+credentials (its access kubeconfig/token, and the A2A delivery socket, which
+the host stamps and authenticates host-side). Each part is a no-op when the
+corresponding file is not configured, and the builder is idempotent (the
+shared mesh directory is added once):
+- Hidden paths are recorded as configured (the lexical path); the backends
+  hide the file or directory the path resolves to at mount time.
 - Hidden **directories** are overmounted with an empty tmpfs (gvisor), then
   preserved `rw`/`shared_rw`/`ro` subpaths bind-backed; a `ro` ancestor of an
   `rw` path is not remounted RO. Derived roots (`~/.agent-run`, `.agent-jobs`,
@@ -1582,9 +1598,11 @@ no HMAC tuples; the pre-mesh `jobset-credentials.json` shape no longer exists.
   is dropped with a warning (session starts with less access); a real policy
   violation aborts. A granted path that does not exist at session start is
   dropped with a `sandbox grant dropped` warning, never fatal.
-- Worker grants are impossible: policy validation rejects worker+grants, and the
-  gvisor backend refuses grants outright. The only grant-capable path is a
-  session policy on kata or runc-Landlock.
+- Worker grants are impossible: policy validation rejects worker+grants.
+  Session grants are supported on every backend: kata and runc-Landlock
+  enforce them with Landlock, and gvisor applies them as mounts (`ro_paths`
+  stay read-only, `rw_paths` are re-opened writable, `serviceaccount` lifts
+  the pod's ServiceAccount directory read-only).
 - **Grants versus harness mounts**: a *grant* is access requested by
   configuration (the `grants` object) and exists for session policies only. A
   *harness mount* is a path the launcher itself adds to `rw`/`ro`/`shared_rw`
@@ -1625,6 +1643,11 @@ no HMAC tuples; the pre-mesh `jobset-credentials.json` shape no longer exists.
   never logged, and the redactor masks ServiceAccount JWTs (`eyJ…`).
 
 ### 6.7 Network modes
+The sandbox does not isolate the network by default: `host`/`shared` (the
+default) retains the pod's network namespace, so a run's egress is whatever
+the cluster allows. Network access limits come from the cluster's
+NetworkPolicies (pod level), not from the sandbox; the only sandbox-level
+network restriction is the opt-in `relay` mode.
 - `host`/`shared`: agent retains the pod netns.
 - `relay`: loopback-only netns; no direct external/pod-local connectivity.
   - Outer proxy runs in the pod netns before fork, on a per-agent Unix socket dir
@@ -2682,7 +2705,8 @@ repository reaches it.
 2. Fail-closed: any isolation setup failure exits 125 and never runs the target;
    `verify_hidden_paths` aborts with exit 125 if any hidden file is readable
    with > 0 bytes immediately before `exec`; worker policies with grants fail
-   closed; gVisor refuses grants.
+   closed; a session grant path that fails validation fails the launch on
+   every backend.
 3. The secret fd is closed before exec; fds above 2 never leak; the launcher's
    copy of the credential is zeroized after use.
 4. Every engine process of every role is launched through `sandbox-exec`; the

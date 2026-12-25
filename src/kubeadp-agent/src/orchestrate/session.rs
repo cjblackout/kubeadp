@@ -1263,11 +1263,12 @@ fn run_session_iteration(
             }
             bp
         };
-        // The operator token file (config `api_token_file`) is hidden so a
-        // sandboxed session can never read the credential that guards the host's
-        // /api/v1 and A2A surface. No-op when the host has no token file.
+        // Every pod credential (operator token, jobset root key, the mesh
+        // token directory) is hidden so a sandboxed session can never read
+        // the credentials that guard the host's /api/v1, A2A and jobset
+        // surfaces. Each part is a no-op when the host has no such file.
         let policy = base_policy
-            .hide_operator_token_file()
+            .hide_agent_credentials()
             // The access directories of all runs; the session's own one,
             // granted read-only above, stays visible.
             .with_hidden_path(Some(&crate::core::access_token::access_root()));

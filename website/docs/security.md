@@ -344,6 +344,8 @@ You can override these defaults or add stricter settings using `podSpec.security
 
 ### Runtime Isolation
 
+The job and session sandbox isolates the filesystem, the process tree and (on some backends) Unix-socket access, but it does **not** isolate the network by default: a run shares the Agent pod's network namespace, so its egress is whatever the cluster allows. To restrict an Agent's network access, apply Kubernetes **NetworkPolicies** — the sandbox provides no default network isolation (the opt-in `net: relay` mode is the exception).
+
 For production deployments, consider additional isolation measures:
 
 - Configuring Pod Security Standards (PSS) at the namespace level
