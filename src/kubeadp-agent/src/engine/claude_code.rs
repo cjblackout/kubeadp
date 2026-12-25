@@ -119,6 +119,34 @@ pub(crate) fn delete_claude_api_key(home: &Path) -> anyhow::Result<bool> {
     crate::core::auth::remove_secret_file(&claude_api_key_path(home))
 }
 
+/// The compaction environment for a Claude Code launch, from the live
+/// compaction settings: `CLAUDE_CODE_AUTO_COMPACT_WINDOW` carries the token
+/// threshold (the engine applies its own minimum window below it), and
+/// `DISABLE_AUTO_COMPACT=1` switches automatic compaction off while leaving
+/// the manual `/compact` available (never `DISABLE_COMPACT`, which would
+/// disable the manual command too). `auto` on and an unset threshold produce
+/// no variables (the engine defaults apply).
+pub(crate) fn compaction_env(c: &crate::core::config::CompactionConfig) -> Vec<(String, String)> {
+    let mut env = Vec::new();
+    if let Some(tokens) = c.threshold_tokens {
+        env.push((
+            "CLAUDE_CODE_AUTO_COMPACT_WINDOW".to_string(),
+            tokens.to_string(),
+        ));
+    }
+    if !c.auto {
+        env.push(("DISABLE_AUTO_COMPACT".to_string(), "1".to_string()));
+    }
+    env
+}
+
+/// The compaction environment for the next Claude Code launch: the live
+/// settings, re-read on every launch so an operator update applies from the
+/// next start.
+pub(crate) fn live_compaction_env() -> Vec<(String, String)> {
+    compaction_env(&crate::core::config::live_compaction().current())
+}
+
 /// Pure cursor helper shared by the job event buffer and [`JobEvents::after`]
 /// so the "index at/after `after`, saturating" contract is unit-testable
 /// without a child process.
@@ -722,6 +750,9 @@ impl Engine for ClaudeCodeEngine {
         if let Some(key) = claude_auth_home().and_then(|h| read_claude_api_key(&h)) {
             env.push(("ANTHROPIC_API_KEY".to_string(), key));
         }
+        // The live compaction settings (threshold window, auto on/off) apply
+        // from this launch.
+        env.extend(live_compaction_env());
 
         Ok(LaunchPlan {
             program: self.binary.clone(),
@@ -772,6 +803,13 @@ impl Engine for ClaudeCodeEngine {
             .iter()
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
+        // The live compaction settings join the session env; an explicitly
+        // set session variable always wins (no duplicate keys).
+        for (k, v) in live_compaction_env() {
+            if !env.iter().any(|(ek, _)| ek == &k) {
+                env.push((k, v));
+            }
+        }
         env.sort_by(|a, b| a.0.cmp(&b.0));
 
         Ok(LaunchPlan {
@@ -1935,6 +1973,40 @@ mod tests {
     use super::*;
     use crate::engine::capability::Capability;
     use std::path::PathBuf;
+
+    #[test]
+    fn compaction_env_maps_the_proven_claude_settings() {
+        use crate::core::config::CompactionConfig;
+
+        // Nothing set: no variables (the engine defaults apply).
+        let none = compaction_env(&CompactionConfig::default());
+        assert!(none.is_empty());
+
+        // Threshold and auto off render their variables; manual /compact must
+        // stay available, so DISABLE_COMPACT is never set.
+        let c = CompactionConfig {
+            auto: false,
+            threshold_tokens: Some(120000),
+            ..Default::default()
+        };
+        let env = compaction_env(&c);
+        assert!(env.contains(&(
+            "CLAUDE_CODE_AUTO_COMPACT_WINDOW".to_string(),
+            "120000".to_string()
+        )));
+        assert!(env.contains(&("DISABLE_AUTO_COMPACT".to_string(), "1".to_string())));
+        assert!(!env.iter().any(|(k, _)| k == "DISABLE_COMPACT"));
+
+        // Auto on (default) sets no disable variable.
+        let on = CompactionConfig {
+            auto: true,
+            threshold_tokens: Some(120000),
+            ..Default::default()
+        };
+        assert!(!compaction_env(&on)
+            .iter()
+            .any(|(k, _)| k == "DISABLE_AUTO_COMPACT"));
+    }
 
     /// Writes a fake `claude` shell script into `dir` that behaves like the
     /// stream-json harness for the (hermetic) job tests: it reads one line

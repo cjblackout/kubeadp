@@ -49,6 +49,7 @@ describe('CompactionSection tri-state', () => {
         onChange={() => {}}
       />,
     );
-    expect(screen.getByText(/Inherited: Off/)).toBeTruthy();
+    // Both unset tri-state fields (auto and beforeRetry) show their inherited hint.
+    expect(screen.getAllByText(/Inherited: Off/)).toHaveLength(2);
   });
 });

@@ -354,8 +354,9 @@ impl EmulatingEngine {
             // error that the endpoint maps to a usable body.
             return self.inner.compact(run, instructions).await;
         }
-        let _ = instructions;
-        self.emulated_compact(run).await?;
+        // The emulated continuation prompt carries the instructions, so a
+        // kubeadp-started compaction always reaches them.
+        self.emulated_compact(run, instructions).await?;
         Ok(Compaction::Done {
             tokens_before: None,
             tokens_after: None,
@@ -711,11 +712,15 @@ impl EmulatingEngine {
 
     /// Emulated compact: summarise the run's worktree, write the compact
     /// record, and restart the run through the wrapped engine with the
-    /// continuation prompt. The new context id is recorded on the run in the
-    /// registry.
-    async fn emulated_compact(&self, run: &Run) -> Result<(), EngineError> {
+    /// continuation prompt (which carries `instructions` when present). The
+    /// new context id is recorded on the run in the registry.
+    async fn emulated_compact(
+        &self,
+        run: &Run,
+        instructions: Option<&str>,
+    ) -> Result<(), EngineError> {
         let _ = revert::take_checkpoint(run, "compact-before");
-        let summary = compact::summarise_and_write(run, None, "action")
+        let summary = compact::summarise_and_write(run, None, instructions, "action")
             .map_err(|e| EngineError::Internal(e.to_string()))?;
 
         match run.kind {

@@ -1,22 +1,16 @@
 import React from 'react';
 import type { CompactionInput } from '../api/client';
-import Select, { type SelectOption } from './Select';
 
-const labelClass = 'block text-sm font-medium text-stone-700 mb-1.5';
 const monoInputClass =
   'w-full px-3 py-2 text-sm border border-stone-200 rounded-md bg-white text-stone-900 placeholder-stone-400 focus:outline-none focus:ring-2 focus:ring-stone-900/10 focus:border-stone-400 font-mono disabled:bg-stone-50 disabled:text-stone-500 disabled:cursor-not-allowed';
 const inputClass =
   'w-full px-3 py-2 text-sm border border-stone-200 rounded-md bg-white text-stone-900 placeholder-stone-400 focus:outline-none focus:ring-2 focus:ring-stone-900/10 focus:border-stone-400 disabled:bg-stone-50 disabled:text-stone-500 disabled:cursor-not-allowed';
+const selectClass =
+  'w-full h-[38px] rounded-lg border border-stone-300 bg-white px-3 text-sm text-stone-900 focus:outline-none focus:ring-2 focus:ring-primary-500';
 
 export type TriState = 'inherit' | 'on' | 'off';
 
-const BEFORE_RETRY_OPTIONS: SelectOption[] = [
-  { value: 'inherit', label: 'Inherited' },
-  { value: 'on', label: 'On' },
-  { value: 'off', label: 'Off' },
-];
-
-const AUTO_OPTIONS: SelectOption[] = [
+const TRISTATE_OPTIONS: { value: TriState; label: string }[] = [
   { value: 'inherit', label: 'Inherited' },
   { value: 'on', label: 'On' },
   { value: 'off', label: 'Off' },
@@ -105,12 +99,18 @@ export function CompactionSection({
           inherited={showInherited && value.auto === undefined}
           hint={inherited.auto === undefined ? 'On' : inherited.auto ? 'On' : 'Off'}
         />
-        <Select
+        <select
           id="compaction-auto"
           value={triStateOf(value.auto)}
-          onChange={(v) => patch({ auto: triStateToBool(v as TriState) })}
-          options={AUTO_OPTIONS}
-        />
+          onChange={(e) => patch({ auto: triStateToBool(e.target.value as TriState) })}
+          className={selectClass}
+        >
+          {TRISTATE_OPTIONS.map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.label}
+            </option>
+          ))}
+        </select>
         <p className="text-xs text-stone-500 mt-1">
           Compacts automatically before the context is full. On by default.
         </p>
@@ -196,12 +196,18 @@ export function CompactionSection({
           inherited={beforeRetryInherited}
           hint={inherited.beforeRetry === undefined ? 'On' : inherited.beforeRetry ? 'On' : 'Off'}
         />
-        <Select
+        <select
           id="compaction-before-retry"
           value={triStateOf(value.beforeRetry)}
-          onChange={(v) => patch({ beforeRetry: triStateToBool(v as TriState) })}
-          options={BEFORE_RETRY_OPTIONS}
-        />
+          onChange={(e) => patch({ beforeRetry: triStateToBool(e.target.value as TriState) })}
+          className={selectClass}
+        >
+          {TRISTATE_OPTIONS.map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.label}
+            </option>
+          ))}
+        </select>
         <p className="text-xs text-stone-500 mt-1">
           Compacts the conversation before the job is retried. On by default.
         </p>

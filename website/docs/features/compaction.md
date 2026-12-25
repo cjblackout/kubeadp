@@ -67,26 +67,30 @@ A retry can request compaction explicitly with the action request field
 `compact` (or `compact: false` to opt out of compaction for that retry):
 
 ```bash
-kubectl annotate job one-off kubeadp.io/retry-compact=false
+kubectl annotate job.kubeadp.io one-off kubeadp.io/retry-compact=false
 ```
 
 ## Engine Support
 
 Compaction is supported on all engines. Field-level support depends on the
-installed engine version and is reported as a `CompactionPartlySupported`
-warning condition on the Agent when a field is set the engine does not apply:
+engine and is reported as a `CompactionPartlySupported` warning condition on
+the Agent when a field is set the engine does not apply:
 
 | Field | OpenCode | Claude Code | Antigravity |
 |-------|----------|-------------|-------------|
-| `auto` | yes | no | no |
-| `thresholdTokens` | yes | no | no |
-| `keepTokens` | no | no | no |
-| `model` | no | no | no |
-| `instructions` | yes | yes | yes |
+| `auto` | yes | yes | no |
+| `thresholdTokens` | no | yes | yes |
+| `keepTokens` | yes | no | no |
+| `model` | yes | no | no |
+| `instructions` | no | yes | yes |
 | `beforeRetry` | yes | yes | yes |
 
-OpenCode 2.5.1 applies `auto` and `thresholdTokens` through its
-`autoCompactWindow` setting. `instructions` reaches the compaction call on every
-engine. Claude Code and Antigravity compact through their emulated compaction
-path and apply only `instructions`; the other fields are reported as unsupported.
-`beforeRetry` is decided by the operator and applies on every engine.
+The values are read live and apply from the engine's next start (a new job or
+session, or a restarted run). OpenCode applies `auto`, `keepTokens` and
+`model`; it has no threshold knob and its compaction call takes no
+instructions. Claude Code applies the threshold as its auto-compact window
+(the engine applies a minimum window below it) and turns automatic compaction
+off while manual compaction stays available. Antigravity applies the threshold
+as its auto-compact override. `instructions` reaches Claude Code and
+Antigravity through their restarted-run compaction. `beforeRetry` is decided
+by the operator and applies on every engine.

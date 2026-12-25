@@ -3,6 +3,8 @@
 package controller
 
 import (
+	"os"
+	"sort"
 	"strings"
 	"testing"
 
@@ -177,10 +179,10 @@ func TestCompactionUnsupportedFields(t *testing.T) {
 		c      *kubeadpv1alpha1.CompactionConfig
 		want   []string
 	}{
-		{name: "opencode supports auto/threshold/instructions", engine: "opencode", c: full, want: []string{"compaction model", "keep tokens"}},
-		{name: "claude-code supports instructions only", engine: "claude-code", c: full, want: []string{"auto", "compaction model", "keep tokens", "threshold tokens"}},
-		{name: "antigravity supports instructions only", engine: "antigravity", c: full, want: []string{"auto", "compaction model", "keep tokens", "threshold tokens"}},
-		{name: "opencode with only supported fields", engine: "opencode", c: &kubeadpv1alpha1.CompactionConfig{Auto: boolPtr(true), ThresholdTokens: int64Ptr(8000), Instructions: "keep"}, want: nil},
+		{name: "opencode supports auto/keep/model", engine: "opencode", c: full, want: []string{"compaction instructions", "threshold tokens"}},
+		{name: "claude-code supports auto/threshold/instructions", engine: "claude-code", c: full, want: []string{"compaction model", "keep tokens"}},
+		{name: "antigravity supports threshold/instructions", engine: "antigravity", c: full, want: []string{"auto", "compaction model", "keep tokens"}},
+		{name: "opencode with only supported fields", engine: "opencode", c: &kubeadpv1alpha1.CompactionConfig{Auto: boolPtr(true), KeepTokens: int64Ptr(2000), Model: "compactor"}, want: nil},
 		{name: "nil config never flags", engine: "opencode", c: nil, want: nil},
 	}
 	for _, tc := range cases {
@@ -195,5 +197,154 @@ func TestCompactionUnsupportedFields(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestCompactionSupportTableMatchesDocs keeps the compaction support matrix in
+// compactionUnsupportedFields in lockstep with the "Engine Support" table in
+// website/docs/features/compaction.md (the single source of truth).
+func TestCompactionSupportTableMatchesDocs(t *testing.T) {
+	data, err := os.ReadFile("../../website/docs/features/compaction.md")
+	if err != nil {
+		t.Fatalf("read the compaction docs: %v", err)
+	}
+	lines := strings.Split(string(data), "\n")
+
+	start := -1
+	for i, line := range lines {
+		if strings.HasPrefix(line, "## Engine Support") {
+			start = i
+			break
+		}
+	}
+	if start < 0 {
+		t.Fatal("no '## Engine Support' section in the compaction docs")
+	}
+
+	engineNames := map[string]string{
+		"OpenCode":    "opencode",
+		"Claude Code": "claude-code",
+		"Antigravity": "antigravity",
+	}
+	labels := map[string]string{
+		"auto":            "auto",
+		"thresholdTokens": "threshold tokens",
+		"keepTokens":      "keep tokens",
+		"model":           "compaction model",
+		"instructions":    "compaction instructions",
+	}
+
+	type row struct {
+		field string
+		yes   []bool
+	}
+	var rows []row
+	var columns []string
+	inTable := false
+	for _, line := range lines[start+1:] {
+		trimmed := strings.TrimSpace(line)
+		if !strings.HasPrefix(trimmed, "|") {
+			if inTable {
+				break
+			}
+			continue
+		}
+		cells := strings.Split(strings.Trim(trimmed, "|"), "|")
+		for i := range cells {
+			cells[i] = strings.Trim(strings.TrimSpace(cells[i]), "`")
+		}
+		if len(cells) < 4 {
+			t.Fatalf("malformed Engine Support table row: %q", line)
+		}
+		if !inTable {
+			if cells[0] != "Field" {
+				t.Fatalf("unexpected Engine Support table header: %q", line)
+			}
+			columns = cells[1:]
+			for _, col := range columns {
+				if _, ok := engineNames[col]; !ok {
+					t.Fatalf("unknown engine column %q in the Engine Support table", col)
+				}
+			}
+			inTable = true
+			continue
+		}
+		separator := true
+		for _, cell := range cells {
+			if cell == "" || (cell[0] != '-' && cell[0] != ':') {
+				separator = false
+				break
+			}
+		}
+		if separator {
+			continue
+		}
+		yes := make([]bool, len(columns))
+		for i, cell := range cells[1 : len(columns)+1] {
+			switch cell {
+			case "yes":
+				yes[i] = true
+			case "no":
+				yes[i] = false
+			default:
+				t.Fatalf("unsupported cell value %q in the Engine Support table: %q", cell, line)
+			}
+		}
+		rows = append(rows, row{field: cells[0], yes: yes})
+	}
+	if len(rows) == 0 {
+		t.Fatal("no rows in the Engine Support table")
+	}
+
+	// beforeRetry is an operator-level behaviour: it must be supported on
+	// every engine.
+	for _, r := range rows {
+		if r.field == "beforeRetry" {
+			for col, yes := range r.yes {
+				if !yes {
+					t.Errorf("beforeRetry must be supported on every engine, column %d is %q", col, columns[col])
+				}
+			}
+		}
+	}
+
+	// Every other row must map to a known compaction field, and the set of
+	// fields marked "no" per engine must equal what the controller reports
+	// for a fully configured compaction.
+	expected := make([][]string, len(columns))
+	for _, r := range rows {
+		if r.field == "beforeRetry" {
+			continue
+		}
+		label, ok := labels[r.field]
+		if !ok {
+			t.Fatalf("unknown field %q in the Engine Support table", r.field)
+		}
+		for col := range columns {
+			if !r.yes[col] {
+				expected[col] = append(expected[col], label)
+			}
+		}
+	}
+	full := &kubeadpv1alpha1.CompactionConfig{
+		Auto:            boolPtr(true),
+		ThresholdTokens: int64Ptr(8000),
+		KeepTokens:      int64Ptr(2000),
+		Model:           "compactor",
+		Instructions:    "keep decisions",
+	}
+	for col, column := range columns {
+		sort.Strings(expected[col])
+		got := compactionUnsupportedFields(engineNames[column], full)
+		if len(got) != len(expected[col]) {
+			t.Errorf("%s: got unsupported %v, want %v", column, got, expected[col])
+			continue
+		}
+		for i := range got {
+			if got[i] != expected[col][i] {
+				t.Errorf("%s: got unsupported %v, want %v", column, got, expected[col])
+				break
+			}
+		}
 	}
 }

@@ -647,6 +647,9 @@ impl Engine for AntigravityEngine {
         if let Some(key) = read_antigravity_api_key(&self.config.home) {
             env.push(("GEMINI_API_KEY".to_string(), key));
         }
+        // The live compaction settings (the threshold override) apply from
+        // this launch.
+        env.extend(live_compaction_env());
 
         Ok(LaunchPlan {
             program: self.config.antigravity_path.clone(),
@@ -726,6 +729,13 @@ impl Engine for AntigravityEngine {
             a
         };
 
+        // The live compaction settings join the session env; an explicitly
+        // set session variable always wins (no duplicate keys).
+        for (k, v) in live_compaction_env() {
+            if !env.iter().any(|(ek, _)| ek == &k) {
+                env.push((k, v));
+            }
+        }
         env.sort_by(|a, b| a.0.cmp(&b.0));
 
         Ok(LaunchPlan {
@@ -1320,6 +1330,28 @@ pub(crate) fn delete_antigravity_api_key(home: &std::path::Path) -> anyhow::Resu
     crate::core::auth::remove_secret_file(&antigravity_api_key_path(home))
 }
 
+/// The compaction environment for an Antigravity launch, from the live
+/// compaction settings: `AGY_CLI_AUTO_COMPACT_OVERRIDE` carries the token
+/// threshold. The engine exposes no other compaction knobs, so auto, keep
+/// tokens, model and instructions have no engine-level mapping here. An unset
+/// threshold produces no variable (the engine default applies).
+pub(crate) fn compaction_env(c: &crate::core::config::CompactionConfig) -> Vec<(String, String)> {
+    match c.threshold_tokens {
+        Some(tokens) => vec![(
+            "AGY_CLI_AUTO_COMPACT_OVERRIDE".to_string(),
+            tokens.to_string(),
+        )],
+        None => Vec::new(),
+    }
+}
+
+/// The compaction environment for the next Antigravity launch: the live
+/// settings, re-read on every launch so an operator update applies from the
+/// next start.
+pub(crate) fn live_compaction_env() -> Vec<(String, String)> {
+    compaction_env(&crate::core::config::live_compaction().current())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1329,6 +1361,31 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
     use std::path::PathBuf;
     use tempfile::tempdir;
+
+    #[test]
+    fn compaction_env_maps_only_the_threshold_override() {
+        use crate::core::config::CompactionConfig;
+
+        // No threshold: no variable (the engine default applies).
+        assert!(compaction_env(&CompactionConfig::default()).is_empty());
+
+        // The threshold renders AGY_CLI_AUTO_COMPACT_OVERRIDE and nothing else
+        // (auto, keep tokens, model and instructions have no engine mapping).
+        let c = CompactionConfig {
+            auto: false,
+            threshold_tokens: Some(8000),
+            keep_tokens: Some(2000),
+            model: Some("gemini-3".to_string()),
+            ..Default::default()
+        };
+        assert_eq!(
+            compaction_env(&c),
+            vec![(
+                "AGY_CLI_AUTO_COMPACT_OVERRIDE".to_string(),
+                "8000".to_string()
+            )]
+        );
+    }
 
     /// A minimal job row for launch/classify tests (mirrors `runner.rs`'s
     /// test meta shape).

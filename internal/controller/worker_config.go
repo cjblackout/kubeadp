@@ -738,11 +738,16 @@ var compactionFieldLabels = map[string]string{
 
 // compactionUnsupportedFields reports which compaction fields the given engine
 // does not support, among the fields actually set in the merged compaction
-// config. The matrix mirrors what each installed engine exposes: OpenCode (the
-// installed v2.5.1) reads auto and thresholdTokens from its top-level
-// autoCompactWindow setting; instructions always reach Engine::compact, so
-// every engine supports it. Claude Code and Antigravity expose only the manual
-// compact action and the instructions, not the threshold/keep/model knobs.
+// config. The matrix must agree with the "Engine Support" table in
+// website/docs/features/compaction.md (the single source of truth, checked by
+// TestCompactionSupportTableMatchesDocs): OpenCode applies auto (its
+// compaction.auto), keepTokens (compaction.keep.tokens) and model
+// (agents.compaction.model); Claude Code applies auto (automatic compaction off
+// with manual compaction kept) and thresholdTokens (its auto-compact window);
+// Antigravity applies thresholdTokens (its auto-compact override).
+// instructions reach the Claude Code and Antigravity compactions through the
+// restarted-run continuation prompt. beforeRetry is an operator-level
+// behaviour and is supported on every engine (it is not checked here).
 func compactionUnsupportedFields(engine string, c *kubeadpv1alpha1.CompactionConfig) []string {
 	if c == nil {
 		return nil
@@ -752,13 +757,20 @@ func compactionUnsupportedFields(engine string, c *kubeadpv1alpha1.CompactionCon
 	switch engine {
 	case "opencode":
 		supported = map[string]bool{
+			"auto":       true,
+			"keepTokens": true,
+			"model":      true,
+		}
+	case "claude-code":
+		supported = map[string]bool{
 			"auto":            true,
 			"thresholdTokens": true,
 			"instructions":    true,
 		}
-	case "claude-code", "antigravity":
+	case "antigravity":
 		supported = map[string]bool{
-			"instructions": true,
+			"thresholdTokens": true,
+			"instructions":    true,
 		}
 	default:
 		supported = map[string]bool{"instructions": true}

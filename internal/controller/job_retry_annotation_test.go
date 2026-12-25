@@ -171,12 +171,14 @@ func TestRetryAnnotation_CompactTrueAndFalseFlowToWorker(t *testing.T) {
 		val   string
 		want  any // *bool value as any: true, false, or nil
 		hasIt bool
+		sent  bool // a worker retry request is expected at all
 	}{
-		{name: "true", val: "true", want: true, hasIt: true},
-		{name: "false", val: "false", want: false, hasIt: true},
+		{name: "true", val: "true", want: true, hasIt: true, sent: true},
+		{name: "false", val: "false", want: false, hasIt: true, sent: true},
 		// No annotation -> no compact key in the retry body.
-		{name: "unset", val: "", want: nil, hasIt: false},
-		{name: "invalid", val: "banana", want: false, hasIt: true},
+		{name: "unset", val: "", want: nil, hasIt: false, sent: true},
+		// An invalid value starts nothing: no worker request, nothing recorded.
+		{name: "invalid", val: "banana", sent: false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newRetryFixture(t)
@@ -185,8 +187,24 @@ func TestRetryAnnotation_CompactTrueAndFalseFlowToWorker(t *testing.T) {
 				annotations[kubeadpv1alpha1.AnnotationRetryCompact] = tc.val
 			}
 			f.annotate(t, annotations)
-			if changed, err := f.r.reconcileJobActions(context.Background(), f.job); err != nil || !changed {
-				t.Fatalf("changed=%v err=%v", changed, err)
+			changed, err := f.r.reconcileJobActions(context.Background(), f.job)
+			if err != nil {
+				t.Fatalf("err=%v", err)
+			}
+			if !tc.sent {
+				if changed {
+					t.Fatalf("an invalid %s must not change the job: changed=%v", kubeadpv1alpha1.AnnotationRetryCompact, changed)
+				}
+				if len(f.bodies) != 0 {
+					t.Fatalf("a worker request was sent although the annotation is invalid: %v", f.bodies)
+				}
+				if len(f.job.Status.Actions) != 0 {
+					t.Fatalf("no action may be recorded for an invalid annotation: %+v", f.job.Status.Actions)
+				}
+				return
+			}
+			if !changed {
+				t.Fatalf("changed=%v", changed)
 			}
 			if len(f.bodies) == 0 {
 				t.Fatal("no worker request recorded")

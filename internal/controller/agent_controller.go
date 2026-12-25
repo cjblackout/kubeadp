@@ -463,9 +463,11 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 	}
 
 	annotations := map[string]string{}
-	// The compaction values are excluded from the hash on purpose: the agent
-	// program re-reads config.toml on every request, so compaction changes are
-	// taken over live and must not roll the Pod (see workerConfigHashForPod).
+	// The compaction values are excluded from the hash on purpose: they live
+	// in their own hot-reloaded ConfigMap (never in the subPath-mounted
+	// config.toml, which the agent program reads once at start), so compaction
+	// changes are taken over live and must not roll the Pod (see
+	// workerConfigHashForPod).
 	annotations[WorkerConfigHashAnnotationKey] = workerConfigHashForPod(renderedWorker.ConfigTOML)
 
 	// The kubeadp Secret (api-token, jobset root key) is mounted into the pod, but a
