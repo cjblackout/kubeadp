@@ -1137,7 +1137,7 @@ fn remove_stale_worktrees(repo: &Repo, keep_prev: usize) -> usize {
             kept += 1;
             continue;
         }
-        if let Err(e) = remove_worktree(repo, &repo.worktree_for(&name)) {
+        if let Err(e) = remove_worktree(repo, &repo.worktree_for(&name), false, None) {
             tracing::warn!(
                 component = "repo-sync",
                 worktree = %repo.worktrees().join(&name).display(),
@@ -1307,7 +1307,7 @@ fn ensure_worktree(repo: &Repo, sha: &str) -> Result<()> {
         .with_context(|| format!("failed to create {}", worktrees.display()))?;
     let worktree = repo.worktree_for(sha);
     // A leftover dir (partial or complete) must go: `worktree add` refuses to proceed otherwise ("'...' already exists"). Removing also prunes the git admin dir, so a fresh add works.
-    remove_worktree(repo, &worktree)?;
+    remove_worktree(repo, &worktree, false, None)?;
 
     let root = repo.root.to_string_lossy();
     run_git(

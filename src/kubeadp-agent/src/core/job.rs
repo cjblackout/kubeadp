@@ -3981,7 +3981,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
         });
 
         // Newest first; the newest (== the job's tip) is what becomes `commit`.
-        let commits = crate::core::git::worktree_job_commits(&wt, "main");
+        let commits = crate::core::git::worktree_job_commits(&wt, "main", None);
         assert_eq!(commits.len(), 2, "two job commits: {commits:?}");
         assert_eq!(commits[0], tip, "newest commit is the tip: {commits:?}");
         // The base commit is never reported as one of the job's commits.
@@ -4001,14 +4001,15 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
             git_in(&empty, &["commit", "-q", "-m", "base"]).ok_or(())?;
             Ok(())
         });
-        let none = crate::core::git::worktree_job_commits(&empty, "main");
+        let none = crate::core::git::worktree_job_commits(&empty, "main", None);
         assert!(none.is_empty(), "no job commits -> empty: {none:?}");
 
         // A missing worktree and an empty base ref both yield none.
         assert!(
-            crate::core::git::worktree_job_commits(&temp.path().join("nope"), "main").is_empty()
+            crate::core::git::worktree_job_commits(&temp.path().join("nope"), "main", None)
+                .is_empty()
         );
-        assert!(crate::core::git::worktree_job_commits(&wt, "").is_empty());
+        assert!(crate::core::git::worktree_job_commits(&wt, "", None).is_empty());
     }
 
     #[test]

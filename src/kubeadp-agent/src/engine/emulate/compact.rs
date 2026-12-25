@@ -55,23 +55,30 @@ pub fn compact_meta_path(run: &Run) -> PathBuf {
     run.workdir.join(COMPACT_META_FILE)
 }
 
-fn git(workdir: &Path) -> std::process::Command {
-    let mut cmd = crate::core::git::hardened_git();
-    cmd.arg("-C").arg(workdir);
-    cmd
+/// The git command for `workdir`: hardened and -- when `policy` names the
+/// policy file of the run that owns the worktree -- wrapped in that run's
+/// sandbox (see [`crate::core::git::worktree_git_command`]). Every call here
+/// touches a run-writable worktree (`git status` runs the clean filter for
+/// stat-changed files), so a filter the run planted in the worktree's gitdir
+/// would otherwise execute with the worker's environment. `policy` is `None`
+/// only for worktrees no run can write (the unit-test repositories).
+fn git(workdir: &Path, policy: Option<&Path>) -> Result<std::process::Command> {
+    crate::core::git::worktree_git_command(policy, workdir)
 }
 
 /// Reads up to `limit` recent commit subjects from the run's worktree
 /// (`git log --oneline`), newest first. Returns an empty list when the
 /// worktree has no commits yet.
-pub fn recent_commits(workdir: &Path, limit: usize) -> Result<Vec<String>> {
-    let output = output_tracked(git(workdir).args(["log", "--oneline", "-n", &limit.to_string()]))
+pub fn recent_commits(workdir: &Path, policy: Option<&Path>, limit: usize) -> Result<Vec<String>> {
+    let mut cmd = git(workdir, policy)?;
+    cmd.args(["log", "--oneline", "-n", &limit.to_string()]);
+    let output = output_tracked(&mut cmd)
         .with_context(|| format!("git log failed in {}", workdir.display()))?;
     if !output.status.success() {
         // A worktree with no commits yet makes `git log` fail ("does not have
         // any commits yet"); that is an empty history for the summary, not an
         // error.
-        if worktree_has_ref(workdir) {
+        if worktree_has_ref(workdir, policy) {
             return Err(anyhow::Error::msg(format!(
                 "git log failed in {}: {}",
                 workdir.display(),
@@ -87,17 +94,28 @@ pub fn recent_commits(workdir: &Path, limit: usize) -> Result<Vec<String>> {
         .collect())
 }
 
-fn worktree_has_ref(workdir: &Path) -> bool {
-    let out = output_tracked(git(workdir).args(["rev-parse", "--verify", "--quiet", "HEAD"]));
+fn worktree_has_ref(workdir: &Path, policy: Option<&Path>) -> bool {
+    let Ok(mut cmd) = git(workdir, policy) else {
+        return false;
+    };
+    cmd.args(["rev-parse", "--verify", "--quiet", "HEAD"]);
+    let out = output_tracked(&mut cmd);
     out.map(|o| o.status.success()).unwrap_or(false)
 }
 
 /// The worktree's uncommitted state summary (`git status --porcelain` is
-/// non-empty when there are changes), one short line per change.
-pub fn worktree_changes(workdir: &Path, limit: usize) -> Result<Vec<String>> {
-    let output =
-        output_tracked(git(workdir).args(["status", "--porcelain", "--untracked-files=normal"]))
-            .with_context(|| format!("git status failed in {}", workdir.display()))?;
+/// non-empty when there are changes), one short line per change. `git status`
+/// executes the clean filter for stat-changed files, so `policy` follows the
+/// run that owns the worktree.
+pub fn worktree_changes(
+    workdir: &Path,
+    policy: Option<&Path>,
+    limit: usize,
+) -> Result<Vec<String>> {
+    let mut cmd = git(workdir, policy)?;
+    cmd.args(["status", "--porcelain", "--untracked-files=normal"]);
+    let output = output_tracked(&mut cmd)
+        .with_context(|| format!("git status failed in {}", workdir.display()))?;
     if !output.status.success() {
         return Ok(Vec::new());
     }
@@ -115,9 +133,9 @@ pub fn worktree_changes(workdir: &Path, limit: usize) -> Result<Vec<String>> {
 /// that is not a git worktree yields an empty list (its state line reads
 /// "no git history"), so a plain copied fork worktree still produces a
 /// usable summary.
-pub fn build_summary(workdir: &Path) -> Result<String> {
-    let commits = recent_commits(workdir, 30)?;
-    let changes = worktree_changes(workdir, 50)?;
+pub fn build_summary(workdir: &Path, policy: Option<&Path>) -> Result<String> {
+    let commits = recent_commits(workdir, policy, 30)?;
+    let changes = worktree_changes(workdir, policy, 50)?;
 
     let mut lines: Vec<String> = Vec::new();
     if commits.is_empty() {
@@ -143,8 +161,8 @@ pub fn build_summary(workdir: &Path) -> Result<String> {
 /// first-prompt context of a fork's first retry (SPEC 3.6). Returns `None`
 /// when the source worktree is gone or unreadable rather than failing: the
 /// fork must still be retryable without the context.
-pub fn source_fork_summary(workdir: &Path) -> Option<String> {
-    let summary = build_summary(workdir).ok()?;
+pub fn source_fork_summary(workdir: &Path, policy: Option<&Path>) -> Option<String> {
+    let summary = build_summary(workdir, policy).ok()?;
     if summary.trim().is_empty() {
         return None;
     }
@@ -160,12 +178,13 @@ pub fn source_fork_summary(workdir: &Path) -> Option<String> {
 /// Returns the summary.
 pub fn summarise_and_write(
     run: &Run,
+    policy: Option<&Path>,
     restarted_prompt: Option<&str>,
     instructions: Option<&str>,
     cause: &str,
 ) -> Result<CompactSummary> {
-    let checkpoints = crate::engine::emulate::revert::checkpoint_sha(run)?;
-    let body = build_summary(&run.workdir)?;
+    let checkpoints = crate::engine::emulate::revert::checkpoint_sha(run, policy)?;
+    let body = build_summary(&run.workdir, policy)?;
     let summary = match &checkpoints {
         Some(ck) => format!("checkpoint: {ck}\n{body}"),
         None => body,
@@ -238,7 +257,8 @@ mod tests {
     fn init_repo(dir: &Path) {
         std::fs::create_dir_all(dir).unwrap();
         let out = output_tracked(
-            crate::core::git::hardened_git()
+            crate::core::git::hardened_git(dir.parent().unwrap())
+                .unwrap()
                 .arg("init")
                 .arg("-b")
                 .arg("main")
@@ -279,7 +299,8 @@ mod tests {
         std::fs::write(repo.join("file.txt"), "world").unwrap();
 
         let run = Run::new("run-1", RunKind::Job, &repo);
-        let summary = summarise_and_write(&run, Some("do next step"), None, "action").unwrap();
+        let summary =
+            summarise_and_write(&run, None, Some("do next step"), None, "action").unwrap();
 
         assert!(summary.summary.contains("initial commit"));
         assert!(summary.summary.contains("file.txt"));
@@ -298,6 +319,7 @@ mod tests {
         let summary = summarise_and_write(
             &run,
             None,
+            None,
             Some("keep the decisions and open risks"),
             "action",
         )
@@ -313,7 +335,7 @@ mod tests {
         assert!(!summary.summary.contains("compaction instructions:"));
 
         // A blank instruction is a no-op.
-        let blank = summarise_and_write(&run, None, Some("   "), "action").unwrap();
+        let blank = summarise_and_write(&run, None, None, Some("   "), "action").unwrap();
         assert!(!blank.next_prompt.contains("compaction instructions:"));
     }
 
@@ -340,13 +362,13 @@ mod tests {
         crate::state::StateDb::open(&state_root).unwrap();
         let mut run = Run::new("job-42", RunKind::Job, &repo);
         run.meta["state_root"] = serde_json::json!(state_root);
-        summarise_and_write(&run, None, None, "action").unwrap();
+        summarise_and_write(&run, None, None, None, "action").unwrap();
 
         assert!(
             !repo.join(COMPACT_META_FILE).exists(),
             "the compact record must not pollute the worktree"
         );
-        assert!(worktree_changes(&repo, 50)
+        assert!(worktree_changes(&repo, None, 50)
             .unwrap()
             .iter()
             .all(|l| !l.contains(COMPACT_META_FILE)));

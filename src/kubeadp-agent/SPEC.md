@@ -1730,14 +1730,18 @@ command verbatim; empty element = `.`; fallback
   launcher return the plain engine command so fake-binary tests run sandboxless;
   `set_sandbox_passthrough(bool)` opts back in. Never compiled in production.
 
-### 6.10 Worker-side git in a job worktree
-Every git command the worker runs in a job's own worktree (commit, the
-selection helpers, diff, export) is built by `worktree_git_command`. When the
-policy file of the job that owns the worktree exists
-(`<state_root>/logs/<job_id>.policy.json`), the command is wrapped in that
-job's sandbox (`<kubeadp-agent> sandbox-exec --policy <file> -- git ...`);
-when it is missing the command is a hard error: a git command in a job
-worktree must never run without the job sandbox.
+### 6.10 Worker-side git in a run's own worktree
+Every git command the worker runs in a run's own worktree -- a job's worktree
+(commit, the selection helpers, diff, export, the gc/clean dirty check and
+worktree removal) or a session's workdir (the emulated checkpoint, revert,
+unrevert and compact) -- is built by `worktree_git_command`. When the policy
+file of the run that owns the worktree exists (the job's
+`<state_root>/logs/<job_id>.policy.json`, or the session's
+`<state_root>/logs/session-policy-<sanitized-workdir>.policy.json`), the
+command is wrapped in that run's sandbox (`<kubeadp-agent> sandbox-exec
+--policy <file> -- git ...`); when it is missing the command is a hard error:
+a git command in a worktree a run can write must never run without that run's
+sandbox.
 
 The sandbox is required here, not only for the engine, because git executes
 programs defined in repository scope: clean/smudge filters
@@ -1764,11 +1768,63 @@ computed by git's built-in diff (`--no-ext-diff --no-textconv`), so a
 `diff.external` driver or a textconv filter is never invoked even when
 repository config defines one.
 
-Git calls on worktrees a job cannot write (fresh worker-created worktrees,
-external `--from-worktree` worktrees) and pre-launch calls (base-ref
-resolution) keep the plain hardened `git` without a sandbox; read-only status
-of a finished job whose policy file may already be gone does the same, and
-may not fail because of the missing file.
+All other worker-side git is built by `hardened_git(dir)`, which REFUSES to
+run at worker privilege in a directory a run can write: a job worktree whose
+job's policy file exists, or any directory a session currently owns (its
+session policy file exists). A directory a run can write is where the run can
+plant a `.git` file, per-worktree config or repository config, so the refusal
+is about who can write, not about which git subcommand runs. The safe forms
+are the only forms:
+
+- `worktree_git_command` (the run's sandbox) for git in a run's live
+  worktree/workdir.
+- `fresh_worktree_git` -- the exception for a run's worktree in which NO run
+  has started yet: the worker creating the worktree and preparing its initial
+  content before launch (contexts, instruction materialisation, patch apply,
+  carry-over of a fork's source state into the fresh fork worktree). Nothing
+  the run could plant exists yet; the moment the run starts, the sandbox
+  applies. The flows that use it are start and contexts.
+- `session_owned_git` for a project checkout a session can write: the
+  owning session's sandbox while its policy file exists, the guarded plain
+  command otherwise (no owning session can write the checkout).
+- `hardened_git_unguarded` -- only for the inert worktree-gitdir
+  consistency probes (`rev-parse --git-dir` / `--git-common-dir`), which the
+  repair path runs for live and finished worktrees alike and which execute
+  no repository program. Never a command that runs a filter, hook, fsmonitor,
+  gpg program or ext transport.
+
+An external `--from-worktree` worktree must lie outside of everything a run
+can write (`assert_worktree_run_unwritable` refuses otherwise); base-ref
+resolution on a verified external worktree keeps the guarded plain command.
+The remaining worker-side git in a run-writable tree is governed by the
+sandbox rule, per case:
+
+- **Reading a source job's uncommitted state for a fork** (`diff HEAD` /
+  `status` for the carried changes, from `emulated_fork` or a
+  `--from-worktree` start) runs in the *source* job's sandbox. A source job
+  whose policy file is already gone (retention) cannot have its uncommitted
+  state read safely, so the fork is refused with a clear error rather than
+  falling back to plain git.
+- **The emulated checkpoint / revert / unrevert / compact** run git in the
+  run's workdir under `run_worktree_policy` (a job's worktree under the jobs
+  directory is guarded by the job's policy; a session's workdir by the
+  session's policy, which is written at a path derivable from the state root
+  and workdir for the engine layer). A gone policy refuses the operation
+  (never plain git); the per-turn checkpoint is best-effort, so a gone policy
+  simply skips it.
+- **The gc/clean dirty check and worktree removal** (`git status`, `git
+  worktree remove` without `--force`) run in the job's sandbox while its
+  policy file exists. A gone policy means the worktree cannot be proven
+  clean, so gc keeps the job and clean refuses (with `--force` as the escape
+  hatch), never running the check at worker privilege. `git worktree remove`
+  always runs from the private repository with the path from the job's
+  metadata, never `-C` into the worktree (the worktree's `.git` file could
+  point anywhere).
+- **The discard tracked check** (`git ls-files --error-unmatch`) runs in the
+  job's sandbox; a gone policy file refuses the discard.
+- **The read-only status of a finished job** (memory retention) runs in the
+  job's sandbox while its policy file exists; if the file is already gone the
+  status is not run at all and the list of changed files is simply omitted.
 
 ## 7. A2A Mesh Messaging
 

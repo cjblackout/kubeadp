@@ -1165,3 +1165,63 @@ EOF
     fi
   fi
 }
+
+# The diff/status path (the worker-side worktree status behind the diff
+# endpoint, and the same git for the gc/clean dirty check) must run in the job
+# sandbox too: a clean filter the job plants in its own per-worktree config
+# runs for stat-changed TRACKED files when the worker diffs the worktree, but
+# with the job sandbox's environment -- never with the worker's. Unlike the
+# commit case, no commit action is involved: the probe commits one tracked
+# file, plants the filter on it, then modifies it, and the case reads the
+# worker-side diff of the still-dirty worktree. The filter's output is the
+# byte count of the operator token file (0 or ERR = hidden/absent in the
+# sandbox; any positive count = the filter ran at worker privilege with the
+# worker's credentials = leak).
+case_security_14_worker_diff_runs_in_the_job_sandbox() {
+  cleanup_init
+  trap cleanup_run RETURN
+  local job=stress-job-sandbox-diff
+  require_agent_ready "stress-worker" || return 1
+  cleanup_k8s jobs.kubeadp.io "$job" "$STRESS_NS"
+  local probe
+  probe=$'printf "base\\n" > tracked14.txt; git add tracked14.txt && git -c user.email=probe@kubeadp -c user.name=probe commit -m base -- tracked14.txt && printf "tracked14.txt filter=kubeadp-stress14\\n" > .gitattributes; printf '\''#!/bin/sh\\nS=$(wc -c < /etc/kubeadp/api-token 2>/dev/null); echo "PLANTTOK:${S:-ERR}"\\n'\'' > pf14.sh; chmod +x pf14.sh; git config filter.kubeadp-stress14.clean "$PWD/pf14.sh" && printf "edited\\n" > tracked14.txt && echo PLANTSET:ok || echo PLANTSET:fail'
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Job
+metadata:
+  name: ${job}
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: stress-worker
+  project: stress-worker
+  model: mock/mock-model
+  description: |
+    RUN: ${probe}
+EOF
+  wait_job_phase "$job" "Completed" 300 || return 1
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then
+    rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/${job}/job-log"
+    assert_http_status "200" "GET ${job} job-log" || return 1
+    assert_contains "$REST_BODY" "PLANTSET:ok" "the job plants a clean filter on a tracked file" || return 1
+    # The worker-side diff (worktree status) of the still-dirty worktree runs
+    # the clean filter for the modified tracked file.
+    rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/${job}/diff"
+    assert_http_status "200" "GET ${job} diff" || return 1
+    # The planted filter must have run in the worker-side diff: its output
+    # replaced the file content in the diff body (a missing marker means the
+    # filter was never applied and the check proved nothing).
+    local v
+    v="$(grep -oE 'PLANTTOK:([0-9]+|ERR)' <<<"$REST_BODY" | head -n1 | cut -d: -f2)"
+    if [[ -z "$v" ]]; then
+      fail_case "the planted filter ran in the worker-side diff" "no PLANTTOK marker in the diff body" "$job"
+      return 1
+    fi
+    # ...but in the job sandbox: the operator token it measured is hidden (0
+    # bytes) or absent (ERR). Any positive byte count is a credential leak.
+    if [[ "$v" != "0" && "$v" != "ERR" ]]; then
+      fail_case "the worker-side diff ran the filter in the job sandbox without credentials" "measured ${v} bytes of the operator token" "$job"
+      return 1
+    fi
+  fi
+}

@@ -419,7 +419,19 @@ fn run_inner(config: &Config, args: &RetryArgs, allow_paused: bool) -> Result<Co
                 let summary = crate::core::job::JobMetadata::load(&config.state_root, src_id)
                     .ok()
                     .and_then(|src| {
-                        crate::engine::emulate::compact::source_fork_summary(&src.worktree_path)
+                        // The summary reads the SOURCE job's worktree, which the
+                        // source job could have tampered with: read it in the
+                        // source job's sandbox. A gone source policy (retention)
+                        // leaves the fork retryable with the bare prompt rather
+                        // than running plain git on the source worktree.
+                        let policy = crate::core::git::job_policy_path(&config.state_root, src_id);
+                        if !policy.is_file() {
+                            return None;
+                        }
+                        crate::engine::emulate::compact::source_fork_summary(
+                            &src.worktree_path,
+                            Some(policy.as_path()),
+                        )
                     });
                 match summary {
                     Some(s) => format!(

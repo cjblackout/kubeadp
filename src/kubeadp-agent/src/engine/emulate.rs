@@ -368,8 +368,19 @@ impl EmulatingEngine {
     /// Failures degrade to `Ok` -- the checkpoint is an emulation affordance,
     /// not an endpoint contract (a worktree that is not a usable git repo
     /// simply has no revert; the run itself must still proceed).
-    fn checkpoint_turn(run: &Run) -> Result<(), EngineError> {
-        let _ = revert::take_checkpoint(run, "turn");
+    fn checkpoint_turn(&self, run: &Run) -> Result<(), EngineError> {
+        // Best-effort: a missing policy (retention) or any git failure simply
+        // skips the checkpoint -- it never fails the turn, and it never runs
+        // git at worker privilege on a run-writable tree (a gone policy means
+        // the checkpoint is skipped, not run plain).
+        let policy = self
+            .config()
+            .and_then(|config| run_worktree_policy(&config, run).ok())
+            .flatten();
+        let Some(policy) = policy else {
+            return Ok(());
+        };
+        let _ = revert::take_checkpoint(run, Some(&policy), "turn");
         Ok(())
     }
 
@@ -478,7 +489,7 @@ impl EmulatingEngine {
                                 meta.job_id, status
                             )));
                         }
-                        let _ = Self::checkpoint_turn(run);
+                        let _ = self.checkpoint_turn(run);
                         // Persist paused BEFORE interrupting so the runner monitor
                         // sees `is_job_paused` and does not mark the job terminal.
                         crate::core::job::set_job_paused(&config.state_root, &meta.job_id, true)
@@ -552,18 +563,38 @@ impl EmulatingEngine {
             .and_then(|r| crate::core::job::JobMetadata::load(r, &from.id).ok());
         let src = src_meta.as_ref();
 
-        // Capture the source's uncommitted tracked changes (modified/staged/
-        // deleted) before the new worktree exists; empty for a clean or
-        // non-git source.
-        let carried = crate::core::git::worktree_carried_changes(&from.workdir).unwrap_or_default();
-
         let (new_workdir, base_ref) = match src {
             // A JOB fork needs a real git worktree: the source must be a git
             // worktree with a HEAD, and the project repository must hold that
             // commit. A source that is not a git worktree is a hard error --
             // there is no faithful way to fork it as a job.
             Some(src) => {
-                let head = crate::core::git::worktree_head_sha(&from.workdir).ok_or_else(|| {
+                // The source is the forked job's own worktree: reading its
+                // uncommitted state runs `git diff HEAD` / `git status`, which
+                // execute the clean filter for files whose stat data changed.
+                // A finished job may have planted one in its worktree's gitdir,
+                // so the read must run in the SOURCE job's sandbox. Its policy
+                // file must still exist (retention removes it long after the
+                // job ended); when it is gone the source's uncommitted state
+                // cannot be read safely and the fork is refused.
+                let state_root = state_root
+                    .as_deref()
+                    .expect("a source job row was loaded from a state root");
+                let src_policy = crate::core::git::job_policy_path(state_root, &from.id);
+                if !src_policy.is_file() {
+                    return Err(EngineError::AgentRun(
+                        crate::core::error::AgentRunError::invalid(
+                            "fork_source_policy_gone",
+                            format!(
+                                "cannot fork job '{}': its sandbox policy file {} is gone (the job ended long ago), so its uncommitted changes cannot be read safely; re-run the job and fork it while it is recent",
+                                from.id,
+                                src_policy.display()
+                            ),
+                        ),
+                    ));
+                }
+                let head = crate::core::git::worktree_head_sha(&from.workdir, Some(&src_policy))
+                    .ok_or_else(|| {
                     EngineError::AgentRun(crate::core::error::AgentRunError::invalid(
                         "fork_source_not_git",
                         format!(
@@ -573,6 +604,14 @@ impl EmulatingEngine {
                         ),
                     ))
                 })?;
+                let carried =
+                    crate::core::git::worktree_carried_changes(&from.workdir, Some(&src_policy))
+                        .map_err(|e| {
+                            EngineError::Internal(format!(
+                        "failed to read the uncommitted changes of job '{}' for its fork: {e:#}",
+                        from.id
+                    ))
+                        })?;
                 let config = self.config().ok_or_else(|| {
                     EngineError::Internal(format!(
                         "cannot fork job '{}': no worker configuration available to resolve its repository",
@@ -596,7 +635,11 @@ impl EmulatingEngine {
                     // cleanly and the fork keeps the exact staged/unstaged/
                     // deleted state, plus every untracked file.
                     crate::core::git::worktree_apply_carried(&new_workdir, &carried)?;
-                    crate::core::git::worktree_copy_untracked(&from.workdir, &new_workdir)?;
+                    crate::core::git::worktree_copy_untracked(
+                        &from.workdir,
+                        &new_workdir,
+                        Some(&src_policy),
+                    )?;
                     Ok(())
                 })();
                 if let Err(e) = resolved {
@@ -719,8 +762,17 @@ impl EmulatingEngine {
         run: &Run,
         instructions: Option<&str>,
     ) -> Result<(), EngineError> {
-        let _ = revert::take_checkpoint(run, "compact-before");
-        let summary = compact::summarise_and_write(run, None, instructions, "action")
+        // The summarise runs `git log`/`git status` in the run's worktree, so
+        // it must run in the run's sandbox; the pre-compact checkpoint uses the
+        // same policy. A gone policy refuses the compact (never run plain).
+        let config = self.config().ok_or_else(|| {
+            EngineError::Internal("no worker config attached to the emulator".to_string())
+        })?;
+        let policy_path =
+            run_worktree_policy(&config, run).map_err(|e| EngineError::Internal(e.to_string()))?;
+        let policy = policy_path.as_deref();
+        let _ = revert::take_checkpoint(run, policy, "compact-before");
+        let summary = compact::summarise_and_write(run, policy, None, instructions, "action")
             .map_err(|e| EngineError::Internal(e.to_string()))?;
 
         match run.kind {
@@ -783,20 +835,30 @@ impl EmulatingEngine {
         let _ = commit;
         match run.kind {
             RunKind::Job => {
+                // `revert`/`unrevert` run `reset --hard` + `clean -fd` in the
+                // job's worktree (a smudge filter the job planted runs per path),
+                // so they run in the job's sandbox. A gone policy refuses the
+                // request (never run plain).
+                let config = self.config().ok_or_else(|| {
+                    EngineError::Internal("no worker config attached to the emulator".to_string())
+                })?;
+                let policy_path = run_worktree_policy(&config, run)
+                    .map_err(|e| EngineError::Internal(e.to_string()))?;
+                let policy = policy_path.as_deref();
                 if commit.is_empty() {
                     // Unrevert: restore the work `revert` discarded. A job that
                     // was never reverted has no preserved work -- that is a
                     // graceful no-op (the endpoint always answers a usable
                     // body), not an engine failure.
-                    match revert::preserved_work_sha(run) {
-                        Ok(Some(_)) => revert::unrevert(run)
+                    match revert::preserved_work_sha(run, policy) {
+                        Ok(Some(_)) => revert::unrevert(run, policy)
                             .map(|_| ())
                             .map_err(|e| EngineError::Internal(e.to_string())),
                         Ok(None) => Ok(()),
                         Err(e) => Err(EngineError::Internal(e.to_string())),
                     }
                 } else {
-                    revert::revert(run).map(|_| ()).map_err(|e| {
+                    revert::revert(run, policy).map(|_| ()).map_err(|e| {
                         // No checkpoint to go back to is a refusal of the request (state
                         // conflict, 409), not an engine failure (500).
                         let msg = e.to_string();
@@ -809,6 +871,59 @@ impl EmulatingEngine {
                 }
             }
             RunKind::Session => Err(EngineError::unsupported(self.inner.id(), "revert")),
+        }
+    }
+}
+
+/// The sandbox policy file that must guard a worker-side git call on `run`'s
+/// own worktree, or `None` when the worktree is one no run can write (an
+/// externally supplied `--from-worktree` path of a job). A job's worktree lives
+/// under the worker's jobs directory and the job's policy file (still present
+/// while the job is live) must guard any git run in it; a session's workdir is
+/// always run-writable and is guarded by the session's policy file. A missing
+/// policy file for a run-owned worktree is a hard error: the git call would
+/// otherwise run at worker privilege on a tree the run can write, and a filter,
+/// smudge or fsmonitor the run planted in the worktree's gitdir would execute
+/// with the worker's credentials.
+fn run_worktree_policy(
+    config: &crate::core::config::Config,
+    run: &Run,
+) -> anyhow::Result<Option<PathBuf>> {
+    match run.kind {
+        RunKind::Job => {
+            let jobs_root = config.workspace_root.join(&config.jobs_dir_name);
+            let wt = run
+                .workdir
+                .canonicalize()
+                .unwrap_or_else(|_| run.workdir.clone());
+            let jr = jobs_root.canonicalize().unwrap_or(jobs_root);
+            if !wt.starts_with(&jr) {
+                // An externally supplied worktree no worker path can write.
+                return Ok(None);
+            }
+            let policy = crate::core::git::job_policy_path(&config.state_root, &run.id);
+            if policy.is_file() {
+                Ok(Some(policy))
+            } else {
+                anyhow::bail!(
+                    "job '{}' worktree {} is under the jobs directory but its sandbox policy file {} is missing; a worker-side git call on it cannot run without the job sandbox",
+                    run.id,
+                    run.workdir.display(),
+                    policy.display()
+                )
+            }
+        }
+        RunKind::Session => {
+            let policy = crate::core::git::session_policy_path(&config.state_root, &run.workdir);
+            if policy.is_file() {
+                Ok(Some(policy))
+            } else {
+                anyhow::bail!(
+                    "session in {} has no sandbox policy file at {}; a worker-side git call on its workdir cannot run without the session sandbox",
+                    run.workdir.display(),
+                    policy.display()
+                )
+            }
         }
     }
 }
@@ -905,7 +1020,7 @@ impl Engine for EmulatingEngine {
         } else {
             format!("{}\n\n{}", prompt, queued.join("\n"))
         };
-        Self::checkpoint_turn(run)?;
+        self.checkpoint_turn(run)?;
         self.inner.resume_job(run, &full_prompt).await
     }
 
@@ -954,7 +1069,7 @@ impl Engine for EmulatingEngine {
         // native path (a live PTY) is preferred when the engine has one.
         match self.inner.send_message(run, text).await {
             Ok(()) => {
-                Self::checkpoint_turn(run)?;
+                self.checkpoint_turn(run)?;
                 Ok(())
             }
             Err(EngineError::Unsupported { .. }) => {
@@ -1012,13 +1127,13 @@ impl Engine for EmulatingEngine {
         // `Unsupported` anyway). A job-mode run uses the inner engine's
         // native interrupt when it reports one.
         if run.kind == RunKind::Session {
-            Self::checkpoint_turn(run)?;
+            self.checkpoint_turn(run)?;
             return self.emulated_interrupt(run).await;
         }
         if self.inner.capabilities().capability("interrupt") == Some(Capability::Native) {
             return self.inner.interrupt(run).await;
         }
-        Self::checkpoint_turn(run)?;
+        self.checkpoint_turn(run)?;
         self.emulated_interrupt(run).await
     }
 
@@ -1596,7 +1711,8 @@ mod tests {
         let workdir = tmp.path().join("work");
         std::fs::create_dir_all(&workdir).unwrap();
         let init = crate::core::reaper::output_tracked(
-            crate::core::git::hardened_git()
+            crate::core::git::hardened_git(workdir.parent().unwrap())
+                .unwrap()
                 .arg("init")
                 .arg("-b")
                 .arg("main")

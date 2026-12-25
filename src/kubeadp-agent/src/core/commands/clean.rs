@@ -107,9 +107,17 @@ pub fn run(config: &Config, args: &CleanArgs) -> Result<CommandOutput> {
         //    enumerate, so refuse to delete it without --force (the same
         //    conservative rule `gc` applies when it skips such jobs).
         let worktree_dirty = if meta.worktree_path.exists() && !meta.external_worktree {
-            // When `git status` cannot run, we cannot prove the worktree is
-            // clean, so treat an unreadable worktree as dirty.
-            crate::core::git::is_worktree_dirty(&meta.worktree_path).unwrap_or(true)
+            // `git status` executes the clean filter for stat-changed files,
+            // so it may only run in the job's sandbox. A gone policy file
+            // means the worktree cannot be proven clean: dirty, like an
+            // unreadable worktree.
+            let policy_path = crate::core::git::job_policy_path(&config.state_root, &meta.job_id);
+            if policy_path.is_file() {
+                crate::core::git::is_worktree_dirty(&meta.worktree_path, Some(&policy_path))
+                    .unwrap_or(true)
+            } else {
+                true
+            }
         } else {
             false
         };
@@ -191,7 +199,26 @@ pub fn run(config: &Config, args: &CleanArgs) -> Result<CommandOutput> {
                 "Removing git worktree at {}...",
                 meta.worktree_path.display()
             ));
-            if let Err(e) = remove_worktree(&repo_dir, &meta.worktree_path, args.force) {
+            // Without `--force`, `git worktree remove` checks the worktree
+            // (`git status` inside it), so it runs in the job's sandbox --
+            // the same policy file the dirty check above used. `--force`
+            // skips that check, so a plain call is safe.
+            let policy_path = crate::core::git::job_policy_path(&config.state_root, &meta.job_id);
+            let policy = if args.force {
+                None
+            } else if policy_path.is_file() {
+                Some(policy_path.as_path())
+            } else {
+                return Err(crate::core::error::AgentRunError::invalid(
+                    "worktree_policy_gone",
+                    format!(
+                        "cannot remove the worktree of job '{}': its sandbox policy file is gone, so the removal's dirty check would run without the job sandbox. Use --force to remove it unconditionally",
+                        args.job_id
+                    ),
+                )
+                .into());
+            };
+            if let Err(e) = remove_worktree(&repo_dir, &meta.worktree_path, args.force, policy) {
                 if !args.force {
                     return Err(crate::core::error::AgentRunError::invalid(
                         "worktree_removal_failed",

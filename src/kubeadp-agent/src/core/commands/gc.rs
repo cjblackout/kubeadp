@@ -149,7 +149,21 @@ pub fn prune_single_job_opts_to(
 
     // 1. Check worktree for uncommitted changes: stop force-removing dirty worktrees
     if worktree_exists && !job.external_worktree {
-        match crate::core::git::is_worktree_dirty(&job.worktree_path) {
+        // The check runs `git status` inside the worktree, which executes the
+        // clean filter for stat-changed files: it may only run in the job's
+        // sandbox. When the job's policy file is already gone (retention) the
+        // worktree cannot be proven clean, so the job is treated like the
+        // unreadable case below: skipped and kept.
+        let policy_path = crate::core::git::job_policy_path(&config.state_root, &job.job_id);
+        let dirty = if policy_path.is_file() {
+            crate::core::git::is_worktree_dirty(&job.worktree_path, Some(&policy_path))
+        } else {
+            Err(anyhow::anyhow!(
+                "the job's sandbox policy file {} is gone; cannot verify the worktree is clean without the job sandbox",
+                policy_path.display()
+            ))
+        };
+        match dirty {
             Ok(true) => {
                 emit(
                     false,
@@ -302,7 +316,20 @@ pub fn prune_single_job_opts_to(
                 ),
             );
         } else {
-            match remove_worktree(&repo_dir, &job.worktree_path, false) {
+            // `git worktree remove` without `--force` checks the worktree
+            // (`git status` inside it), so it must run in the job's sandbox;
+            // if the policy file is gone the worktree is kept (the next gc
+            // run retries it).
+            let policy_path = crate::core::git::job_policy_path(&config.state_root, &job.job_id);
+            let removal = if policy_path.is_file() {
+                remove_worktree(&repo_dir, &job.worktree_path, false, Some(&policy_path))
+            } else {
+                Err(anyhow::anyhow!(
+                    "the job's sandbox policy file {} is gone; cannot remove the worktree without the job sandbox",
+                    policy_path.display()
+                ))
+            };
+            match removal {
                 Ok(()) => {
                     emit(
                         false,

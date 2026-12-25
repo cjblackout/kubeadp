@@ -120,10 +120,16 @@ fn target(worktree: &Path, path: &str) -> Result<PathBuf> {
 }
 
 fn git(dir: &Path, config: &[String], args: &[&str]) -> Result<()> {
-    let out = crate::core::reaper::output_tracked(
-        hardened_git().arg("-C").arg(dir).args(config).args(args),
-    )
-    .context("Failed to execute git")?;
+    // A fresh job worktree (below the jobs root, in which no run has started
+    // yet) uses the creation exception; the scratch state dir uses the
+    // guarded plain command.
+    let mut cmd = if crate::core::git::is_under_jobs_root(crate::core::git::worker_config()?, dir) {
+        crate::core::git::fresh_worktree_git(dir)?
+    } else {
+        crate::core::git::hardened_git(dir)?
+    };
+    let out = crate::core::reaper::output_tracked(cmd.args(config).args(args))
+        .context("Failed to execute git")?;
     if !out.status.success() {
         anyhow::bail!("{}", String::from_utf8_lossy(&out.stderr).trim());
     }
@@ -295,7 +301,7 @@ pub fn write(worktree: &Path, contexts: &JobContexts, scratch: &Path) -> Result<
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         git(worktree, config, &args).context("Failed to commit the contexts of the job")?;
     }
-    worktree_head_sha(worktree).context("The worktree has no commit")
+    worktree_head_sha(worktree, None).context("The worktree has no commit")
 }
 
 #[cfg(test)]
@@ -348,10 +354,9 @@ mod tests {
         assert_eq!(read("lib/docs/guide.md"), "guide");
         assert_eq!(read("GUIDE.md"), "guide");
         assert!(!worktree.path().join("lib/.git").exists());
-        assert_eq!(worktree_head_sha(worktree.path()), Some(base));
-        let status = hardened_git()
-            .arg("-C")
-            .arg(worktree.path())
+        assert_eq!(worktree_head_sha(worktree.path(), None), Some(base));
+        let status = hardened_git(worktree.path())
+            .unwrap()
             .args(["status", "--porcelain"])
             .output()
             .unwrap();
