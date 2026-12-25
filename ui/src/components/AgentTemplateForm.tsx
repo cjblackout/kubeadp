@@ -588,10 +588,10 @@ export default function AgentTemplateForm({
       list.push(`engine: ${stored.engine || 'opencode'} -> ${engine}`);
     }
     if ((stored.engineTerms?.accepted ?? false) !== termsAccepted) {
-      list.push(`termsAccepted: ${stored.engineTerms?.accepted ? 'true' : 'false'} -> ${termsAccepted ? 'true' : 'false'}`);
+      list.push(`Terms Accepted: ${stored.engineTerms?.accepted ? 'Yes' : 'No'} → ${termsAccepted ? 'Yes' : 'No'}`);
     }
     if ((stored.engineTerms?.dataSharing ?? false) !== dataSharing) {
-      list.push(`dataSharing: ${stored.engineTerms?.dataSharing ? 'true' : 'false'} -> ${dataSharing ? 'true' : 'false'}`);
+      list.push(`Data Sharing: ${stored.engineTerms?.dataSharing ? 'Yes' : 'No'} → ${dataSharing ? 'Yes' : 'No'}`);
     }
     if ((stored.workspaceDir || '') !== workspaceDir) {
       list.push(`workspaceDir: ${stored.workspaceDir || ''} -> ${workspaceDir}`);
