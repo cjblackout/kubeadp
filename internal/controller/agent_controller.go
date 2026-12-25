@@ -314,6 +314,21 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 		return ctrl.Result{}, err
 	}
 
+	// Upgrade safety guard: refuse to roll/start an Agent whose spec.engine is
+	// unset when the engine it now resolves to differs from the engine previously
+	// recorded in status.engine (e.g. after worker.defaultEngine was dropped).
+	if changed, msg := engineChangedGuard(&agent, tmpl, sysCfg.clusterConfig); changed {
+		logger.Info("Refusing to change Agent engine implicitly", "agent", agent.Name, "message", msg)
+		setAgentCondition(&agent, AgentConditionReady, metav1.ConditionFalse, "EngineChanged", msg)
+		if err := r.Status().Update(ctx, &agent); err != nil {
+			if apierrors.IsConflict(err) {
+				return ctrl.Result{Requeue: true}, nil
+			}
+			return ctrl.Result{}, err
+		}
+		return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
+	}
+
 	// Reconcile kubeadp auth Secret (<agent>-kubeadp)
 	if err := r.reconcileKubeadpSecret(ctx, &agent); err != nil {
 		logger.Error(err, "Failed to reconcile kubeadp secret")
@@ -545,32 +560,12 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 		}
 	}
 
-	// Reconcile share token Secret (after status update to check Ready).
-	// Capture previous share status to detect changes and avoid redundant updates.
-	prevShareStatus := agent.Status.Share
-	shareRequeueAfter, err := r.reconcileShare(ctx, &agent)
-	if err != nil {
-		logger.Error(err, "Failed to reconcile share")
-		return ctrl.Result{}, err
-	}
-
-	// Re-update status only if share reconciliation actually changed it
-	shareChanged := (prevShareStatus == nil) != (agent.Status.Share == nil) ||
-		(prevShareStatus != nil && agent.Status.Share != nil &&
-			(prevShareStatus.Active != agent.Status.Share.Active ||
-				prevShareStatus.SecretName != agent.Status.Share.SecretName))
-	if shareChanged {
-		if err := r.Status().Update(ctx, &agent); err != nil {
-			if apierrors.IsConflict(err) {
-				return ctrl.Result{Requeue: true}, nil
-			}
-			logger.Error(err, "Failed to update Agent status after share reconciliation")
-			return ctrl.Result{}, err
-		}
+	if err := cleanupLegacyAgentShareSecret(ctx, r.Client, &agent); err != nil {
+		logger.Error(err, "Failed to clean up legacy Agent share Secret")
 	}
 
 	// Calculate optimal requeue interval.
-	// Use the shortest of: default interval, standby idle timeout, share expiry, worker sync interval.
+	// Use the shortest of: default interval, standby idle timeout, worker sync interval.
 	requeueAfter := DefaultServerReconcileInterval
 	if workerSyncInterval > 0 && workerSyncInterval < requeueAfter {
 		requeueAfter = workerSyncInterval
@@ -581,10 +576,24 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 			requeueAfter = remaining
 		}
 	}
-	if shareRequeueAfter > 0 && shareRequeueAfter < requeueAfter {
-		requeueAfter = shareRequeueAfter
-	}
 	return ctrl.Result{RequeueAfter: requeueAfter}, nil
+}
+
+// engineChangedGuard reports whether an Agent without spec.engine would
+// silently switch from status.engine to a different engine (for example when
+// worker.defaultEngine was dropped during an upgrade).
+func engineChangedGuard(agent *kubeadpv1alpha1.Agent, tmpl *kubeadpv1alpha1.AgentTemplate, clusterCfg *kubeadpv1alpha1.KubeadpConfig) (bool, string) {
+	if agent == nil || (agent.Spec.Engine != nil && *agent.Spec.Engine != "") || agent.Status.Engine == "" {
+		return false, ""
+	}
+	resolved := ResolveEffectiveEngine(agent, tmpl, clusterCfg)
+	if resolved == agent.Status.Engine {
+		return false, ""
+	}
+	return true, fmt.Sprintf(
+		"status.engine is %q but spec.engine is unset and now resolves to %q; set spec.engine: %s to keep the existing engine (or explicitly set spec.engine: %s to switch)",
+		agent.Status.Engine, resolved, agent.Status.Engine, resolved,
+	)
 }
 
 // deploymentUpdateHold describes a pod-template update the controller is

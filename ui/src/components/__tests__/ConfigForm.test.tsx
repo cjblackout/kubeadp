@@ -56,18 +56,13 @@ const STORED_SPEC: Record<string, unknown> = {
     imagePullSecrets: [{ name: 'reg-pull' }],
   },
   workerDefaults: {
-    maxParallel: 8,
     gcMaxAgeDays: 30,
     stallMinutes: 5,
     launchTimeoutSecs: 120,
     shutdownGraceSecs: 60,
     defaultModel: 'default-model',
     defaultEffort: 'high',
-    defaultBaseBranch: 'main',
-    defaultEngine: 'opencode',
     maxRuntime: '2h',
-    jobsDirName: 'jobs',
-    reposRoot: '/repos',
     stallPolicy: { enabled: true, threshold: '20m', maxRetries: 3, backoff: '1m', backoffMax: '10m' },
     proxy: {
       http: { value: 'http://wd-proxy:3128' },

@@ -99,7 +99,7 @@ func TestAgentHandler_Patch(t *testing.T) {
 func TestAgentTemplateHandler_Patch(t *testing.T) {
 	tmpl := &kubeadpv1alpha1.AgentTemplate{
 		ObjectMeta: metav1.ObjectMeta{Name: "t", Namespace: "default"},
-		Spec:       kubeadpv1alpha1.AgentTemplateSpec{WorkspaceDir: "/workspace", Command: []string{"run"}},
+		Spec:       kubeadpv1alpha1.AgentTemplateSpec{WorkspaceDir: "/workspace", KubeadpImage: "img:1"},
 	}
 	c := fake.NewClientBuilder().WithScheme(newTestScheme()).WithObjects(tmpl).Build()
 	w := writeSpec(NewAgentTemplateHandler(c).Patch, http.MethodPatch, "t", `{"spec":{"workspaceDir":"/src"}}`)
@@ -110,7 +110,7 @@ func TestAgentTemplateHandler_Patch(t *testing.T) {
 	if err := c.Get(context.Background(), client.ObjectKeyFromObject(tmpl), got); err != nil {
 		t.Fatal(err)
 	}
-	if got.Spec.WorkspaceDir != "/src" || len(got.Spec.Command) != 1 {
+	if got.Spec.WorkspaceDir != "/src" || got.Spec.KubeadpImage != "img:1" {
 		t.Errorf("unexpected spec: %+v", got.Spec)
 	}
 }

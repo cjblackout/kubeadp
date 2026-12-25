@@ -248,9 +248,6 @@ func compute(ctx context.Context, c client.Client, namespace, group string, memb
 		} else if a.Status.Engine != "" {
 			engine = string(a.Status.Engine)
 			engineSource = "default"
-		} else if a.Spec.Worker != nil && a.Spec.Worker.DefaultEngine != nil && *a.Spec.Worker.DefaultEngine != "" {
-			engine = string(*a.Spec.Worker.DefaultEngine)
-			engineSource = "default"
 		} else {
 			engine = string(kubeadpv1alpha1.AgentEngineOpenCode)
 			engineSource = "default"

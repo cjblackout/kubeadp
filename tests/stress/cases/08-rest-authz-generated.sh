@@ -574,22 +574,22 @@ case_rest_098_post_api_v1_namespaces_namespace_agents_name_upd() {
   _authz_route_check POST '/api/v1/namespaces/{namespace}/agents/{name}/update-now' || return 1
 }
 
-# REST GET /api/v1/namespaces/{namespace}/agents/{name}/share: no token=401, no-perm=403, admin GET not 401/403
-case_rest_099_get_api_v1_namespaces_namespace_agents_name_shar() {
+# REST GET /api/v1/namespaces/{namespace}/agentsessions/{name}/share: no token=401, no-perm=403, admin GET not 401/403
+case_rest_099_get_api_v1_namespaces_namespace_agentsessions_na() {
   local _AUTHZ_BODY=""
-  _authz_route_check GET '/api/v1/namespaces/{namespace}/agents/{name}/share' || return 1
+  _authz_route_check GET '/api/v1/namespaces/{namespace}/agentsessions/{name}/share' || return 1
 }
 
-# REST POST /api/v1/namespaces/{namespace}/agents/{name}/share: no token=401, no-perm=403, admin GET not 401/403
-case_rest_100_post_api_v1_namespaces_namespace_agents_name_sha() {
+# REST POST /api/v1/namespaces/{namespace}/agentsessions/{name}/share: no token=401, no-perm=403, admin GET not 401/403
+case_rest_100_post_api_v1_namespaces_namespace_agentsessions_n() {
   local _AUTHZ_BODY=""
-  _authz_route_check POST '/api/v1/namespaces/{namespace}/agents/{name}/share' || return 1
+  _authz_route_check POST '/api/v1/namespaces/{namespace}/agentsessions/{name}/share' || return 1
 }
 
-# REST DELETE /api/v1/namespaces/{namespace}/agents/{name}/share: no token=401, no-perm=403, admin GET not 401/403
-case_rest_101_delete_api_v1_namespaces_namespace_agents_name_s() {
+# REST DELETE /api/v1/namespaces/{namespace}/agentsessions/{name}/share: no token=401, no-perm=403, admin GET not 401/403
+case_rest_101_delete_api_v1_namespaces_namespace_agentsessions() {
   local _AUTHZ_BODY=""
-  _authz_route_check DELETE '/api/v1/namespaces/{namespace}/agents/{name}/share' || return 1
+  _authz_route_check DELETE '/api/v1/namespaces/{namespace}/agentsessions/{name}/share' || return 1
 }
 
 # REST GET /api/v1/namespaces/{namespace}/agents/{name}/terminal: no token=401, no-perm=403, admin GET not 401/403

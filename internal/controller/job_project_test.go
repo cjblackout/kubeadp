@@ -180,3 +180,77 @@ func TestWorkspaceInitScriptMovesTheLegacyDefaultRepository(t *testing.T) {
 		t.Errorf("no empty repository should be created without an empty project:\n%s", s)
 	}
 }
+
+func TestResolveJobGitRefOrder(t *testing.T) {
+	scheme := runtime.NewScheme()
+	if err := kubeadpv1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	project := &kubeadpv1alpha1.Project{
+		ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default"},
+		Spec: kubeadpv1alpha1.ProjectSpec{
+			Repos: []kubeadpv1alpha1.ProjectRepo{
+				{Name: "api", BaseBranch: "develop", Git: kubeadpv1alpha1.GitContext{URL: "https://example.com/api.git"}},
+				{Name: "ui", Git: kubeadpv1alpha1.GitContext{URL: "https://example.com/ui.git"}},
+			},
+		},
+	}
+	agent := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "a", Namespace: "default"},
+		Spec:       kubeadpv1alpha1.AgentSpec{Projects: []kubeadpv1alpha1.ProjectReference{{Name: "web"}}},
+	}
+	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(project).Build()
+
+	tests := []struct {
+		name       string
+		repository string
+		gitRef     string
+		wantRepo   string
+		wantRef    string
+	}{
+		{
+			name:       "job gitRef overrides project baseBranch",
+			repository: "api",
+			gitRef:     "feature/login",
+			wantRepo:   "api",
+			wantRef:    "feature/login",
+		},
+		{
+			name:       "project baseBranch used when job gitRef is empty",
+			repository: "api",
+			gitRef:     "",
+			wantRepo:   "api",
+			wantRef:    "develop",
+		},
+		{
+			name:       "empty ref uses remote default branch when neither is set",
+			repository: "ui",
+			gitRef:     "",
+			wantRepo:   "ui",
+			wantRef:    "",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			job := &kubeadpv1alpha1.Job{
+				ObjectMeta: metav1.ObjectMeta{Name: "j", Namespace: "default"},
+				Spec: kubeadpv1alpha1.JobSpec{
+					Project:    "web",
+					Repository: tt.repository,
+					GitRef:     tt.gitRef,
+				},
+			}
+			gotRepo, baseBranch, err := resolveJobRepositoryWithBaseBranch(context.Background(), c, job, agent)
+			if err != nil {
+				t.Fatalf("resolveJobRepositoryWithBaseBranch: %v", err)
+			}
+			if gotRepo != tt.wantRepo {
+				t.Errorf("repo = %q, want %q", gotRepo, tt.wantRepo)
+			}
+			if gotRef := resolveJobGitRef(job.Spec.GitRef, baseBranch); gotRef != tt.wantRef {
+				t.Errorf("gitRef = %q, want %q", gotRef, tt.wantRef)
+			}
+		})
+	}
+}

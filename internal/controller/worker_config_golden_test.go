@@ -21,19 +21,16 @@ func TestRenderWorkerConfigMatchesGolden(t *testing.T) {
 
 	agent := &kubeadpv1alpha1.Agent{
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Engine: &engine,
+			Engine:            &engine,
+			MaxConcurrentJobs: int32Ptr(4),
 			Worker: &kubeadpv1alpha1.WorkerConfig{
-				MaxParallel:       int32Ptr(4),
 				GCMaxAgeDays:      int32Ptr(14),
 				StallMinutes:      int32Ptr(15),
 				LaunchTimeoutSecs: int32Ptr(90),
 				ShutdownGraceSecs: int32Ptr(30),
 				DefaultModel:      "claude-sonnet-4-20250514",
 				DefaultEffort:     "high",
-				DefaultBaseBranch: "main",
 				MaxRuntime:        "2h",
-				JobsDirName:       "jobs",
-				ReposRoot:         "/workspace/repos",
 				Proxy: &kubeadpv1alpha1.WorkerProxyConfig{
 					HTTP:    &kubeadpv1alpha1.ValueOrSecretRef{Value: strPtr("http://proxy.example.com:8080")},
 					HTTPS:   &kubeadpv1alpha1.ValueOrSecretRef{Value: strPtr("https://proxy.example.com:8443")},

@@ -67,7 +67,6 @@ describe('AgentCreatePage', () => {
 
     fireEvent.change(screen.getByPlaceholderText('e.g. code-worker'), { target: { value: 'worker-1' } });
     fireEvent.click(screen.getByRole('button', { name: 'Expand All' }));
-    fireEvent.change(screen.getByLabelText(/Max Parallel Runs/i), { target: { value: '4' } });
     fireEvent.change(screen.getByLabelText(/Default Model/i), { target: { value: 'claude-3-5-sonnet' } });
     await waitFor(() => {
       expect(screen.getByRole('button', { name: /Select team/i })).toHaveTextContent('default');
@@ -85,7 +84,6 @@ describe('AgentCreatePage', () => {
         expect.objectContaining({
           role: 'worker',
           worker: expect.objectContaining({
-            maxParallel: 4,
             defaultModel: 'claude-3-5-sonnet',
           }),
         }),
@@ -109,7 +107,6 @@ describe('AgentCreatePage', () => {
 
     fireEvent.change(screen.getByPlaceholderText('e.g. code-worker'), { target: { value: 'orch-1' } });
     fireEvent.click(screen.getByRole('button', { name: 'Expand All' }));
-    fireEvent.change(screen.getByLabelText(/Max Parallel Runs/i), { target: { value: '4' } });
 
     // Switch role to orchestrator
     fireEvent.click(screen.getByLabelText(/^Role$/i));

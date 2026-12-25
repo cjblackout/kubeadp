@@ -175,6 +175,14 @@ type AgentSessionSpec struct {
 	// ServiceAccount. The session's Agent access is not inherited.
 	// +optional
 	Access *AccessSpec `json:"access,omitempty"`
+
+	// Share configures a shareable terminal link for this AgentSession.
+	// When enabled, the controller generates a cryptographic share token and stores it
+	// in a Secret. The kubeadp server exposes a standalone terminal page at
+	// /s/{token} that requires no Kubernetes credentials.
+	// Read-only by default (readOnly defaults to true).
+	// +optional
+	Share *ShareConfig `json:"share,omitempty"`
 }
 
 // LocalAgentReference contains enough information to let you locate the referenced Agent in the same namespace.
@@ -284,6 +292,10 @@ type AgentSessionStatus struct {
 	// this session's ServiceAccount.
 	// +optional
 	Access *AccessStatus `json:"access,omitempty"`
+
+	// Share contains the status of the share link feature.
+	// +optional
+	Share *ShareStatus `json:"share,omitempty"`
 }
 
 // +genclient

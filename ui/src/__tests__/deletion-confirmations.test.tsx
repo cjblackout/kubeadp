@@ -12,6 +12,7 @@ import { Route, Routes } from 'react-router-dom';
 import api from '../api/client';
 import { AgentWorkerTabs } from '../components/AgentWorkerTabs';
 import JobActionBar from '../components/JobActionBar';
+import SessionShareDialog from '../components/SessionShareDialog';
 import ProjectDetailPage from '../pages/ProjectDetailPage';
 import TeamDetailPage from '../pages/TeamDetailPage';
 import AgentDetailPage from '../pages/AgentDetailPage';
@@ -148,29 +149,19 @@ describe('deletion confirmations', () => {
   });
 
   it('Disable Share Link is confirmed first', async () => {
-    const agent = mockAgents.find((a) => a.name === 'opencode-agent')!;
-    vi.spyOn(api, 'getAgent').mockResolvedValue({ ...agent, share: { enabled: true, active: true }, shareStatus: { enabled: true, active: true } } as any);
-    vi.spyOn(api, 'getAgentShare').mockResolvedValue({ enabled: true, path: '/s/t', active: true } as any);
-    const spy = vi.spyOn(api, 'deleteAgentShare').mockResolvedValue({ enabled: false } as any);
+    vi.spyOn(api, 'getSessionShare').mockResolvedValue({ enabled: true, readOnly: true, path: '/s/t', active: true });
+    const spy = vi.spyOn(api, 'deleteSessionShare').mockResolvedValue({} as any);
     renderWithProviders(
-      <Routes>
-        <Route path="/agents/:namespace/:name" element={<AgentDetailPage />} />
-      </Routes>,
-      { initialEntries: [`/agents/${NS}/opencode-agent`] },
+      <SessionShareDialog namespace={NS} sessionName="sess-1" open onClose={() => {}} />,
     );
 
-    const user = userEvent.setup();
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Share' })).toBeInTheDocument());
-    await user.click(screen.getByRole('button', { name: 'Share' }));
-    await waitFor(() => expect(screen.getByText('Share Link')).toBeInTheDocument());
-    const toggle = within(screen.getByText('Share Link').closest('.flex') as HTMLElement).getByRole('button');
-
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Disable Share Link' })).toBeInTheDocument());
     await guard(
       'Disable Share Link',
       'Disable Share Link',
-      async (u) => u.click(toggle),
+      async (u) => u.click(screen.getByRole('button', { name: 'Disable Share Link' })),
       spy,
-      (s) => expect(s).toHaveBeenCalledWith(NS, 'opencode-agent'),
+      (s) => expect(s).toHaveBeenCalledWith(NS, 'sess-1'),
     );
   });
 

@@ -120,9 +120,6 @@ export function advancedWorkerFromSpec(
   w: WorkerConfigInput | undefined,
 ): AdvancedWorkerValue {
   return {
-    defaultEngine: w?.defaultEngine,
-    jobsDirName: w?.jobsDirName,
-    reposRoot: w?.reposRoot,
     launchTimeoutSecs: w?.launchTimeoutSecs,
     shutdownGraceSecs: w?.shutdownGraceSecs,
     stallPolicy: w?.stallPolicy,
@@ -140,9 +137,6 @@ export function advancedWorkerToSpec(
 ): WorkerConfigInput {
   return {
     ...base,
-    defaultEngine: v.defaultEngine,
-    jobsDirName: textHelper(v.jobsDirName),
-    reposRoot: textHelper(v.reposRoot),
     launchTimeoutSecs: v.launchTimeoutSecs,
     shutdownGraceSecs: v.shutdownGraceSecs,
     stallPolicy: filledObject(v.stallPolicy),
@@ -178,15 +172,11 @@ export function advancedOrchestratorFromSpec(
   return {
     a2aEnabled: o?.a2a?.enabled,
     a2aPort: o?.a2a?.port,
-    webTerminalEnabled: o?.webTerminal?.enabled,
-    webTerminalPort: o?.webTerminal?.port,
     supervisorHeartbeatIntervalSecs: o?.supervisor?.heartbeatIntervalSecs,
     supervisorStaleHeartbeatSecs: o?.supervisor?.staleHeartbeatSecs,
     supervisorShutdownGraceSecs: o?.supervisor?.shutdownGraceSecs,
     supervisorDefaultSandbox: o?.supervisor?.defaultSandbox,
     supervisorClaudeSessionArgs: o?.supervisor?.claudeSessionArgs,
-    supervisorLegacySessionPrefix: o?.supervisor?.legacySessionPrefix,
-    supervisorClaudeConfigDir: o?.supervisor?.claudeConfigDir,
     instructionsGlobalName: o?.instructions?.global?.name,
     instructionsGlobalKey: o?.instructions?.global?.key,
     instructionsGlobalOptional: o?.instructions?.global?.optional,
@@ -203,11 +193,6 @@ export function advancedOrchestratorToSpec(
     enabled: v.a2aEnabled,
     port: v.a2aPort,
   });
-  const webTerminal = filledObject({
-    ...base?.webTerminal,
-    enabled: v.webTerminalEnabled,
-    port: v.webTerminalPort,
-  });
   const supervisor = filledObject({
     ...base?.supervisor,
     heartbeatIntervalSecs: v.supervisorHeartbeatIntervalSecs,
@@ -215,8 +200,6 @@ export function advancedOrchestratorToSpec(
     shutdownGraceSecs: v.supervisorShutdownGraceSecs,
     defaultSandbox: v.supervisorDefaultSandbox,
     claudeSessionArgs: textHelper(v.supervisorClaudeSessionArgs),
-    legacySessionPrefix: textHelper(v.supervisorLegacySessionPrefix),
-    claudeConfigDir: textHelper(v.supervisorClaudeConfigDir),
   });
   const global = filledObject({
     ...base?.instructions?.global,
@@ -236,7 +219,6 @@ export function advancedOrchestratorToSpec(
   return {
     ...base,
     a2a,
-    webTerminal,
     supervisor,
     instructions,
   };
@@ -324,9 +306,6 @@ export function shareFromSpec(share: AgentSpecInput['share']): {
 // ---------------------------------------------------------------------------
 
 export interface AdvancedWorkerValue {
-  defaultEngine?: WorkerConfigInput['defaultEngine'];
-  jobsDirName?: string;
-  reposRoot?: string;
   launchTimeoutSecs?: number;
   shutdownGraceSecs?: number;
   stallPolicy?: WorkerStallPolicyInput;
@@ -519,8 +498,6 @@ export function AdvancedWorkerFields({ value, onChange }: AdvancedWorkerProps) {
       <div>
         <p className={labelClass}>Paths and Timeouts</p>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          {textInput('worker-jobsDirName', 'Jobs Directory', 'Job worktrees, below the workspace directory.', value.jobsDirName, (v) => set({ jobsDirName: v }), '.kubeadp')}
-          {textInput('worker-reposRoot', 'Repository Cache', 'Bare repositories, absolute path.', value.reposRoot, (v) => set({ reposRoot: v }), '/workspace/projects')}
           {numberInput('worker-launchTimeoutSecs', 'Launch Timeout (s)', '', value.launchTimeoutSecs, (v) => set({ launchTimeoutSecs: num(v) }), 1)}
           {numberInput('worker-shutdownGraceSecs', 'Shutdown Grace (s)', '', value.shutdownGraceSecs, (v) => set({ shutdownGraceSecs: num(v) }), 1)}
         </div>
@@ -536,15 +513,11 @@ export function AdvancedWorkerFields({ value, onChange }: AdvancedWorkerProps) {
 export interface AdvancedOrchestratorValue {
   a2aEnabled?: boolean;
   a2aPort?: number;
-  webTerminalEnabled?: boolean;
-  webTerminalPort?: number;
   supervisorHeartbeatIntervalSecs?: number;
   supervisorStaleHeartbeatSecs?: number;
   supervisorShutdownGraceSecs?: number;
   supervisorDefaultSandbox?: boolean;
   supervisorClaudeSessionArgs?: string;
-  supervisorLegacySessionPrefix?: string;
-  supervisorClaudeConfigDir?: string;
   instructionsGlobalName?: string;
   instructionsGlobalKey?: string;
   instructionsGlobalOptional?: boolean;
@@ -573,8 +546,6 @@ export function AdvancedOrchestratorFields({ value, onChange }: AdvancedOrchestr
       <div>
         <p className={labelClass}>Web Terminal</p>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          {triSelect('orch-webterminal-enabled', 'Web Terminal', '', value.webTerminalEnabled, (v) => set({ webTerminalEnabled: v }))}
-          {numberInput('orch-webterminal-port', 'Terminal Port', '', value.webTerminalPort, (v) => set({ webTerminalPort: num(v) }), 1)}
         </div>
       </div>
 
@@ -588,8 +559,6 @@ export function AdvancedOrchestratorFields({ value, onChange }: AdvancedOrchestr
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mt-4">
           {textInput('orch-supervisor-claudeSessionArgs', 'Session Arguments', 'Claude Code sessions only.', value.supervisorClaudeSessionArgs, (v) => set({ supervisorClaudeSessionArgs: v }), '--foo --bar')}
-          {textInput('orch-supervisor-legacySessionPrefix', 'Legacy Session Prefix', '', value.supervisorLegacySessionPrefix, (v) => set({ supervisorLegacySessionPrefix: v }))}
-          {textInput('orch-supervisor-claudeConfigDir', 'Claude Config Directory', 'Absolute path.', value.supervisorClaudeConfigDir, (v) => set({ supervisorClaudeConfigDir: v }), '/etc/claude')}
         </div>
       </div>
 

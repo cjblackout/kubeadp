@@ -8,9 +8,10 @@ import { WebLinksAddon } from '@xterm/addon-web-links';
 import '@xterm/xterm/css/xterm.css';
 
 interface ShareInfo {
+  sessionName: string;
   agentName: string;
   namespace: string;
-  profile?: string;
+  readOnly: boolean;
   expiresAt?: string;
 }
 
@@ -148,9 +149,9 @@ function ShareTerminalPage() {
       term.write('\r\n\x1b[31m[Connection error]\x1b[0m\r\n');
     };
 
-    // Send keystrokes
+    // Send keystrokes only when the share link allows writing
     term.onData((data) => {
-      if (ws.readyState === WebSocket.OPEN) {
+      if (!shareInfo.readOnly && ws.readyState === WebSocket.OPEN) {
         const encoder = new TextEncoder();
         ws.send(encoder.encode(data));
       }
@@ -229,7 +230,10 @@ function ShareTerminalPage() {
             <span className={`inline-block w-1.5 h-1.5 rounded-full ${statusDot}`} />
             <span className="text-[11px] font-medium text-stone-500 uppercase tracking-wider">Terminal</span>
           </div>
-          <span className="text-sm text-stone-300 font-mono">{shareInfo.agentName}</span>
+          <span className="text-sm text-stone-300 font-mono">{shareInfo.sessionName}</span>
+          {shareInfo.readOnly && (
+            <span className="text-[11px] font-medium px-2 py-0.5 rounded bg-stone-700 text-stone-200">Read-Only</span>
+          )}
           <span className="text-[11px] text-stone-600">{shareInfo.namespace}</span>
           {shareInfo.expiresAt && (() => {
             const expiry = formatExpiry(shareInfo.expiresAt);
@@ -295,9 +299,7 @@ function ShareTerminalPage() {
       {!isMaximized && (
       <div className="px-4 py-1.5 bg-stone-900/50 border-t border-stone-800/40 flex items-center justify-between gap-3 flex-shrink-0">
         <span className="text-[10px] text-stone-700">Powered by kubeadp</span>
-        {shareInfo.profile && (
-          <span className="text-[10px] text-stone-600 truncate max-w-xs">{shareInfo.profile}</span>
-        )}
+        <span className="text-[10px] text-stone-600 truncate max-w-xs">{shareInfo.agentName}</span>
       </div>
       )}
     </div>

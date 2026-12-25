@@ -276,14 +276,22 @@ func (r *AgentSessionReconciler) reconcileAgentSession(ctx context.Context, req 
 			ObservedGeneration: session.Generation,
 		})
 	}
+	shareRequeueAfter, shareErr := r.reconcileShare(ctx, &session)
+	if shareErr != nil {
+		logger.Error(shareErr, "Failed to reconcile share link for AgentSession", "session", session.Name)
+	}
 	if err := r.Status().Update(ctx, &session); err != nil {
 		logger.Error(err, "Failed to update AgentSession status")
 		return ctrl.Result{}, err
 	}
+	requeueAfter := 10 * time.Second
 	if session.Status.Phase == kubeadpv1alpha1.AgentSessionPhaseRunning {
-		return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
+		requeueAfter = 5 * time.Second
 	}
-	return ctrl.Result{RequeueAfter: 10 * time.Second}, nil
+	if shareRequeueAfter > 0 && shareRequeueAfter < requeueAfter {
+		requeueAfter = shareRequeueAfter
+	}
+	return ctrl.Result{RequeueAfter: requeueAfter}, nil
 }
 
 func (r *AgentSessionReconciler) mirrorSessionStatus(session *kubeadpv1alpha1.AgentSession, wSession *kubeadp.Session) {

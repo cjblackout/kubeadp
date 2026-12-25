@@ -17,16 +17,13 @@ func TestRenderWorkerConfigGolden(t *testing.T) {
 	ptrBool := func(b bool) *bool { return &b }
 	ptrInt32 := func(i int32) *int32 { return &i }
 	engAntigravity := kubeadpv1alpha1.AgentEngineAntigravity
-	engOpenCode := kubeadpv1alpha1.AgentEngineOpenCode
 	proxyVal := "http://proxy.corp.internal:8080"
 
 	clusterCfg := &kubeadpv1alpha1.KubeadpConfig{
 		Spec: kubeadpv1alpha1.KubeadpConfigSpec{
 			WorkerDefaults: &kubeadpv1alpha1.WorkerConfig{
-				MaxParallel:       ptrInt32(4),
 				GCMaxAgeDays:      ptrInt32(14),
 				DefaultModel:      "default-cluster-model",
-				DefaultEngine:     &engOpenCode,
 				ShutdownGraceSecs: ptrInt32(30),
 			},
 		},
@@ -34,9 +31,9 @@ func TestRenderWorkerConfigGolden(t *testing.T) {
 
 	tmpl := &kubeadpv1alpha1.AgentTemplate{
 		Spec: kubeadpv1alpha1.AgentTemplateSpec{
-			Engine: &engAntigravity,
+			Engine:            &engAntigravity,
+			MaxConcurrentJobs: ptrInt32(8),
 			Worker: &kubeadpv1alpha1.WorkerConfig{
-				MaxParallel:  ptrInt32(8),
 				DefaultModel: "template-model",
 				StallMinutes: ptrInt32(20),
 				A2A: &kubeadpv1alpha1.WorkerA2AConfig{
@@ -57,9 +54,9 @@ func TestRenderWorkerConfigGolden(t *testing.T) {
 			Namespace: "default",
 		},
 		Spec: kubeadpv1alpha1.AgentSpec{
-			Engine: &engAntigravity,
+			Engine:            &engAntigravity,
+			MaxConcurrentJobs: ptrInt32(16), // Overrides tmpl (8)
 			Worker: &kubeadpv1alpha1.WorkerConfig{
-				MaxParallel:       ptrInt32(16), // Overrides tmpl (8) and cluster (4)
 				LaunchTimeoutSecs: ptrInt32(25),
 				MaxRuntime:        "1h30m",
 				Proxy: &kubeadpv1alpha1.WorkerProxyConfig{
@@ -152,12 +149,12 @@ func TestRenderWorkerConfigValidationErrors(t *testing.T) {
 
 	agent := &kubeadpv1alpha1.Agent{
 		Spec: kubeadpv1alpha1.AgentSpec{
+			MaxConcurrentJobs: ptrInt32(100), // Out of bounds (1-64)
 			Worker: &kubeadpv1alpha1.WorkerConfig{
-				MaxParallel:       ptrInt32(100), // Out of bounds (1-64)
-				GCMaxAgeDays:      ptrInt32(0),   // Must be >= 1
-				StallMinutes:      ptrInt32(-1),  // Must be >= 1
-				LaunchTimeoutSecs: ptrInt32(0),   // Must be >= 1
-				ShutdownGraceSecs: ptrInt32(0),   // Must be >= 1
+				GCMaxAgeDays:      ptrInt32(0),  // Must be >= 1
+				StallMinutes:      ptrInt32(-1), // Must be >= 1
+				LaunchTimeoutSecs: ptrInt32(0),  // Must be >= 1
+				ShutdownGraceSecs: ptrInt32(0),  // Must be >= 1
 				RemoteControl: &kubeadpv1alpha1.WorkerRemoteControlConfig{
 					CheckSecs: ptrInt32(5), // Minimum 10
 				},

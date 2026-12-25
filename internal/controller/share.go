@@ -34,44 +34,100 @@ const (
 	// LabelShareToken is the label applied to share Secrets for efficient lookup.
 	LabelShareToken = "kubeadp.io/share-token" //nolint:gosec // Not a credential, it's a label key
 
-	// AnnotationShareAgentName stores the Agent name on the share Secret.
-	AnnotationShareAgentName = "kubeadp.io/agent-name"
+	// AnnotationShareSessionName stores the AgentSession name on the share Secret.
+	AnnotationShareSessionName = "kubeadp.io/session-name"
 
-	// AnnotationShareAgentNamespace stores the Agent namespace on the share Secret.
-	AnnotationShareAgentNamespace = "kubeadp.io/agent-namespace"
+	// AnnotationShareSessionNamespace stores the AgentSession namespace on the share Secret.
+	AnnotationShareSessionNamespace = "kubeadp.io/session-namespace"
 
-	// AgentConditionShareReady indicates whether the share link is active.
-	AgentConditionShareReady = "ShareReady"
+	// SessionConditionShareReady indicates whether the share link is active.
+	SessionConditionShareReady = "ShareReady"
+
+	// legacyShareAgentNameAnnotation is the annotation older releases put on
+	// Agent share Secrets (<agent>-share).
+	legacyShareAgentNameAnnotation = "kubeadp.io/agent-name"
 )
 
-// ShareSecretName returns the name of the share Secret for a given Agent.
-func ShareSecretName(agentName string) string {
-	return agentName + ShareSecretSuffix
+// isLegacyAgentShareSecret reports whether s is a leftover Agent share Secret
+// created by an older release.
+func isLegacyAgentShareSecret(s *corev1.Secret) bool {
+	return s != nil &&
+		s.Labels[LabelShareToken] == "true" &&
+		s.Annotations[legacyShareAgentNameAnnotation] != "" &&
+		s.Annotations[AnnotationShareSessionName] == ""
 }
 
-// reconcileShare manages the share token lifecycle.
+// cleanupLegacyAgentShareSecret deletes a leftover <agent>-share Secret from
+// an older release during upgrade. It only deletes Secrets carrying both the
+// share-token label and the legacy agent-name annotation for this agent.
+func cleanupLegacyAgentShareSecret(ctx context.Context, c client.Client, agent *kubeadpv1alpha1.Agent) error {
+	secretName := ShareSecretName(agent.Name)
+	var existing corev1.Secret
+	if err := c.Get(ctx, client.ObjectKey{Namespace: agent.Namespace, Name: secretName}, &existing); err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil
+		}
+		return err
+	}
+	if !isLegacyAgentShareSecret(&existing) || existing.Annotations[legacyShareAgentNameAnnotation] != agent.Name {
+		return nil
+	}
+	if err := c.Delete(ctx, &existing); err != nil && !apierrors.IsNotFound(err) {
+		return err
+	}
+	return nil
+}
+
+// ShareSecretName returns the name of the share Secret for a given AgentSession.
+func ShareSecretName(sessionName string) string {
+	return sessionName + ShareSecretSuffix
+}
+
+// reconcileShare manages the share token lifecycle for an AgentSession.
 // When spec.share.enabled is true, it ensures a share Secret exists with a valid token.
 // When spec.share is nil or enabled is false, it cleans up the Secret.
 // Returns a requeue duration if the share link has an expiry time.
-func (r *AgentReconciler) reconcileShare(ctx context.Context, agent *kubeadpv1alpha1.Agent) (time.Duration, error) {
+func (r *AgentSessionReconciler) reconcileShare(ctx context.Context, session *kubeadpv1alpha1.AgentSession) (time.Duration, error) {
 	logger := log.FromContext(ctx)
 
-	shareEnabled := agent.Spec.Share != nil && agent.Spec.Share.Enabled
+	shareEnabled := session.Spec.Share != nil && session.Spec.Share.Enabled
 
 	if !shareEnabled {
-		return 0, r.cleanupShare(ctx, agent)
+		return 0, r.cleanupShare(ctx, session)
 	}
 
 	// Share is enabled — ensure Secret exists
-	secretName := ShareSecretName(agent.Name)
+	secretName := ShareSecretName(session.Name)
 	var existing corev1.Secret
-	err := r.Get(ctx, client.ObjectKey{Namespace: agent.Namespace, Name: secretName}, &existing)
+	err := r.Get(ctx, client.ObjectKey{Namespace: session.Namespace, Name: secretName}, &existing)
 
+	needCreate := false
 	if err != nil {
 		if !apierrors.IsNotFound(err) {
 			return 0, fmt.Errorf("failed to get share Secret: %w", err)
 		}
+		needCreate = true
+	} else if !metav1.IsControlledBy(&existing, session) {
+		if isLegacyAgentShareSecret(&existing) {
+			logger.Info("Deleting legacy Agent share Secret colliding with AgentSession", "secret", secretName, "session", session.Name)
+			if err := r.Delete(ctx, &existing); err != nil && !apierrors.IsNotFound(err) {
+				return 0, fmt.Errorf("failed to delete legacy share Secret: %w", err)
+			}
+			needCreate = true
+		} else {
+			session.Status.Share = nil
+			meta.SetStatusCondition(&session.Status.Conditions, metav1.Condition{
+				Type:               SessionConditionShareReady,
+				Status:             metav1.ConditionFalse,
+				Reason:             "SecretConflict",
+				Message:            fmt.Sprintf("Secret %q already exists and is not owned by this AgentSession", secretName),
+				ObservedGeneration: session.Generation,
+			})
+			return 0, nil
+		}
+	}
 
+	if needCreate {
 		// Generate new token and create Secret
 		token, genErr := generateShareToken()
 		if genErr != nil {
@@ -81,13 +137,13 @@ func (r *AgentReconciler) reconcileShare(ctx context.Context, agent *kubeadpv1al
 		secret := &corev1.Secret{
 			ObjectMeta: metav1.ObjectMeta{
 				Name:      secretName,
-				Namespace: agent.Namespace,
+				Namespace: session.Namespace,
 				Labels: map[string]string{
 					LabelShareToken: "true",
 				},
 				Annotations: map[string]string{
-					AnnotationShareAgentName:      agent.Name,
-					AnnotationShareAgentNamespace: agent.Namespace,
+					AnnotationShareSessionName:      session.Name,
+					AnnotationShareSessionNamespace: session.Namespace,
 				},
 			},
 			Data: map[string][]byte{
@@ -96,11 +152,11 @@ func (r *AgentReconciler) reconcileShare(ctx context.Context, agent *kubeadpv1al
 		}
 
 		// Set owner reference for automatic cleanup
-		if err := controllerutil.SetControllerReference(agent, secret, r.Scheme); err != nil {
+		if err := controllerutil.SetControllerReference(session, secret, r.Scheme); err != nil {
 			return 0, fmt.Errorf("failed to set owner reference on share Secret: %w", err)
 		}
 
-		logger.Info("Creating share Secret for Agent", "secret", secretName)
+		logger.Info("Creating share Secret for AgentSession", "secret", secretName)
 		if err := r.Create(ctx, secret); err != nil {
 			return 0, fmt.Errorf("failed to create share Secret: %w", err)
 		}
@@ -109,8 +165,8 @@ func (r *AgentReconciler) reconcileShare(ctx context.Context, agent *kubeadpv1al
 	// Check expiry
 	expired := false
 	var requeueAfter time.Duration
-	if agent.Spec.Share.ExpiresAt != nil {
-		remaining := time.Until(agent.Spec.Share.ExpiresAt.Time)
+	if session.Spec.Share.ExpiresAt != nil {
+		remaining := time.Until(session.Spec.Share.ExpiresAt.Time)
 		if remaining <= 0 {
 			expired = true
 		} else {
@@ -118,46 +174,75 @@ func (r *AgentReconciler) reconcileShare(ctx context.Context, agent *kubeadpv1al
 		}
 	}
 
+	paused := session.Spec.Suspended || session.Status.Paused || session.Status.Phase == kubeadpv1alpha1.AgentSessionPhaseStopped
+	ready := session.Status.Phase == kubeadpv1alpha1.AgentSessionPhaseRunning && !paused
+
 	// Update share status
-	agent.Status.Share = &kubeadpv1alpha1.ShareStatus{
+	session.Status.Share = &kubeadpv1alpha1.ShareStatus{
 		SecretName: secretName,
-		Active:     !expired && agent.Status.Ready,
+		Active:     !expired && ready,
 	}
 
 	// Set condition
 	switch {
 	case expired:
-		setAgentCondition(agent, AgentConditionShareReady, metav1.ConditionFalse,
-			"Expired", fmt.Sprintf("Share link expired at %s", agent.Spec.Share.ExpiresAt.Format(time.RFC3339)))
-	case !agent.Status.Ready:
-		setAgentCondition(agent, AgentConditionShareReady, metav1.ConditionFalse,
-			"AgentNotReady", "Share link is inactive because the Agent is not ready")
+		meta.SetStatusCondition(&session.Status.Conditions, metav1.Condition{
+			Type:               SessionConditionShareReady,
+			Status:             metav1.ConditionFalse,
+			Reason:             "Expired",
+			Message:            fmt.Sprintf("Share link expired at %s", session.Spec.Share.ExpiresAt.Format(time.RFC3339)),
+			ObservedGeneration: session.Generation,
+		})
+	case paused:
+		meta.SetStatusCondition(&session.Status.Conditions, metav1.Condition{
+			Type:               SessionConditionShareReady,
+			Status:             metav1.ConditionFalse,
+			Reason:             "SessionPaused",
+			Message:            "Share link is inactive because the session is paused",
+			ObservedGeneration: session.Generation,
+		})
+	case !ready:
+		meta.SetStatusCondition(&session.Status.Conditions, metav1.Condition{
+			Type:               SessionConditionShareReady,
+			Status:             metav1.ConditionFalse,
+			Reason:             "SessionNotReady",
+			Message:            "Share link is inactive because the session is not running",
+			ObservedGeneration: session.Generation,
+		})
 	default:
-		setAgentCondition(agent, AgentConditionShareReady, metav1.ConditionTrue,
-			"Active", "Share link is active")
+		meta.SetStatusCondition(&session.Status.Conditions, metav1.Condition{
+			Type:               SessionConditionShareReady,
+			Status:             metav1.ConditionTrue,
+			Reason:             "Active",
+			Message:            "Share link is active",
+			ObservedGeneration: session.Generation,
+		})
 	}
 
 	return requeueAfter, nil
 }
 
 // cleanupShare removes the share Secret and clears status/conditions.
-func (r *AgentReconciler) cleanupShare(ctx context.Context, agent *kubeadpv1alpha1.Agent) error {
+func (r *AgentSessionReconciler) cleanupShare(ctx context.Context, session *kubeadpv1alpha1.AgentSession) error {
 	logger := log.FromContext(ctx)
 
-	secretName := ShareSecretName(agent.Name)
+	secretName := ShareSecretName(session.Name)
 	var existing corev1.Secret
-	if err := r.Get(ctx, client.ObjectKey{Namespace: agent.Namespace, Name: secretName}, &existing); err == nil {
-		logger.Info("Deleting share Secret for Agent", "secret", secretName)
-		if err := r.Delete(ctx, &existing); err != nil && !apierrors.IsNotFound(err) {
-			return fmt.Errorf("failed to delete share Secret: %w", err)
+	if err := r.Get(ctx, client.ObjectKey{Namespace: session.Namespace, Name: secretName}, &existing); err == nil {
+		if metav1.IsControlledBy(&existing, session) ||
+			(existing.Labels[LabelShareToken] == "true" && existing.Annotations[AnnotationShareSessionName] == session.Name) {
+			logger.Info("Deleting share Secret for AgentSession", "secret", secretName)
+			if err := r.Delete(ctx, &existing); err != nil && !apierrors.IsNotFound(err) {
+				return fmt.Errorf("failed to delete share Secret: %w", err)
+			}
 		}
 	}
 
 	// Clear share status
-	agent.Status.Share = nil
+	session.Status.Share = nil
 
 	// Remove share condition if it exists
-	meta.RemoveStatusCondition(&agent.Status.Conditions, AgentConditionShareReady)
+	meta.RemoveStatusCondition(&session.Status.Conditions, SessionConditionShareReady)
 
 	return nil
 }

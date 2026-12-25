@@ -601,6 +601,9 @@ func (s *Server) setupRoutes() *chi.Mux {
 			r.With(s.authzMiddleware).Get("/{name}/log", agentSessionHandler.Log)
 			r.With(s.authzMiddleware).Post("/{name}/message", agentSessionHandler.Message)
 			r.With(s.authzMiddleware).Get("/{name}/terminal", agentSessionHandler.ServeSessionTerminal)
+			r.With(s.authzMiddleware).Get("/{name}/share", agentSessionHandler.GetShare)
+			r.With(s.authzMiddleware).Post("/{name}/share", agentSessionHandler.UpdateShare)
+			r.With(s.authzMiddleware).Delete("/{name}/share", agentSessionHandler.DeleteShare)
 		})
 
 		// Team endpoints
@@ -663,9 +666,6 @@ func (s *Server) setupRoutes() *chi.Mux {
 			r.With(s.authzMiddleware).Post("/{name}/suspend", agentHandler.Suspend)
 			r.With(s.authzMiddleware).Post("/{name}/resume", agentHandler.Resume)
 			r.With(s.authzMiddleware).Post("/{name}/update-now", agentHandler.UpdateNow)
-			r.With(s.authzMiddleware).Get("/{name}/share", agentHandler.GetShare)
-			r.With(s.authzMiddleware).Post("/{name}/share", agentHandler.UpdateShare)
-			r.With(s.authzMiddleware).Delete("/{name}/share", agentHandler.DeleteShare)
 
 			// Agent terminal - WebSocket terminal to agent server pods
 			agentTerminalHandler := handlers.NewAgentTerminalHandler(s.k8sClient, s.clientset, s.restConfig)
