@@ -3677,6 +3677,7 @@ exit 0
             engine: Some("claude-code".to_string()),
             forked_from: None,
             continuation_count: 0,
+            compact_before_retry: None,
         }
     }
 
