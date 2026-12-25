@@ -1775,17 +1775,24 @@ impl Engine for ClaudeCodeEngine {
         config.claude_code_path.clone()
     }
 
+    fn prepare_home(
+        &self,
+        home: &std::path::Path,
+        workdir: &std::path::Path,
+        _terms: Option<&crate::engine::setup::EngineTerms>,
+    ) -> Result<crate::engine::setup::EngineSetupOutcome, String> {
+        let cfg_path = home.join(".claude.json");
+        let settings_path = home.join(".claude").join("settings.json");
+        crate::engine::setup::prepare_claude_code_home(&cfg_path, &settings_path, workdir)
+    }
+
     fn prepare_session(
         &self,
         session: &SessionDef,
         cfg_path: &std::path::Path,
         settings_path: &std::path::Path,
     ) -> Result<(), String> {
-        crate::orchestrate::claude_code_config::ensure_claude_config(
-            cfg_path,
-            settings_path,
-            &[&session.workdir],
-        )?;
+        crate::engine::setup::prepare_claude_code_home(cfg_path, settings_path, &session.workdir)?;
         crate::orchestrate::claude_code_config::ensure_a2a_hooks(settings_path)?;
         Ok(())
     }

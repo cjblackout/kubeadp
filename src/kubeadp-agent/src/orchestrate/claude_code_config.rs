@@ -11,7 +11,10 @@ static CONFIG_MUTEX: Mutex<()> = Mutex::new(());
 
 /// Atomically writes `content` to `target_path` via tempfile + rename.
 /// Preserves the original file's permission bits if it already exists, or sets 0600 for new files.
-fn write_atomic_preserving_mode(target_path: &Path, content: &str) -> Result<(), String> {
+pub(crate) fn write_atomic_preserving_mode(
+    target_path: &Path,
+    content: &str,
+) -> Result<(), String> {
     if let Some(parent) = target_path.parent() {
         fs::create_dir_all(parent)
             .map_err(|e| format!("Failed to create directory {}: {}", parent.display(), e))?;

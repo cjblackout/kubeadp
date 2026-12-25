@@ -226,6 +226,7 @@ impl SessionStore {
                         engine,
                         desired_state: None,
                         remote_control,
+                        start_blocked_lines: Vec::new(),
                     },
                 );
             }
@@ -542,6 +543,7 @@ mod tests {
                         message: None,
                     },
                 ),
+                start_blocked_lines: Vec::new(),
             },
         );
         let st = SupervisorState {

@@ -12,29 +12,29 @@ kubeadp separates technical prompts from legal choices. Technical prompts have s
 
 ## Interactive startup screens by engine
 
-The table below summarizes the screens observed in empty home directories across the three supported engines.
+The table below summarizes the screens observed in empty home directories across the three supported engines. In the `kubeadp-agent` container image (`docker/kubeadp-agent/Dockerfile`), OpenCode is pinned to `2.6.7` (with `@opencode/plugin@2.6.7` prebaked in `/opt/opencode-deps` so first start skips the npm install), while Claude Code and Antigravity are installed from their upstream installers (`2.1.353` and `1.6.1` were tested in this environment).
 
 | Engine | Mode | Prompt | Supported answer | Type |
 | --- | --- | --- | --- | --- |
-| Antigravity (1.6.1) | Session | Sign-in | Provisioned credentials (`agy login` by administrator) | Credential |
-| Antigravity (1.6.1) | Session | Color scheme | Settings file (`colorScheme`) | Technical |
-| Antigravity (1.6.1) | Session | Terms of Service and Data Use | Declare `engineTerms` on the Agent or template; state file `~/.gemini/antigravity-cli/cache/onboarding.json` | Legal |
-| Antigravity (1.6.1) | Session | Folder trust | Settings key `trustedWorkspaces` | Technical |
-| Antigravity (1.6.1) | Session / Job | Permission mode | `--dangerously-skip-permissions` or `--mode accept-edits` | Technical |
-| Antigravity (1.6.1) | Job | Sign-in | Provisioned credentials | Credential |
-| Claude Code (2.1.353) | Session | First start and theme | `~/.claude.json` (`hasCompletedOnboarding`, `theme`, `lastOnboardingVersion`) | Technical |
-| Claude Code (2.1.353) | Session / Job | Telemetry and updates | `DISABLE_TELEMETRY=1`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, `DISABLE_AUTOUPDATER=1` | Technical |
-| Claude Code (2.1.353) | Session | Folder trust | `~/.claude.json` (`projects.<dir>.hasTrustDialogAccepted`) | Technical |
-| Claude Code (2.1.353) | Session / Job | Permission mode | `~/.claude.json` (`bypassPermissionsModeAccepted`), `~/.claude/settings.json` (`skipDangerousModePermissionPrompt`, `permissions.defaultMode`), or flags | Technical |
-| Claude Code (2.1.353) | Session / Job | Sign-in | Provisioned credentials | Credential |
-| Claude Code (2.1.353) | Session / Job | MCP server approval | `--strict-mcp-config`, `--mcp-config`, `--permission-prompts none` (print mode) | Technical |
-| OpenCode (v2.5.1) | Session | First start | Opens directly and writes `.local/state/opencode/latest/tui/highlights.json` | Technical |
-| OpenCode (v2.5.1) | Session / Job | Update notice | `OPENCODE_DISABLE_AUTOUPDATE=1` or `autoupdate: false` | Technical |
-| OpenCode (v2.5.1) | Session / Job | Permission mode | `--auto` flag | Technical |
-| OpenCode (v2.5.1) | Job | Provider and model | Provisioned provider credentials and model configuration | Credential |
+| Antigravity (1.6.1; image installs latest) | Session | Sign-in | Provisioned credentials (`agy login` by administrator) | Credential |
+| Antigravity (1.6.1; image installs latest) | Session | Color scheme | Settings file (`colorScheme`) | Technical |
+| Antigravity (1.6.1; image installs latest) | Session | Terms of Service and Data Use | Declare `engineTerms` on the Agent or template; state file `~/.gemini/antigravity-cli/cache/onboarding.json` | Legal |
+| Antigravity (1.6.1; image installs latest) | Session | Folder trust | Settings key `trustedWorkspaces` | Technical |
+| Antigravity (1.6.1; image installs latest) | Session / Job | Permission mode | `--dangerously-skip-permissions` or `--mode accept-edits` | Technical |
+| Antigravity (1.6.1; image installs latest) | Job | Sign-in | Provisioned credentials | Credential |
+| Claude Code (2.1.353; image installs latest) | Session | First start and theme | `~/.claude.json` (`hasCompletedOnboarding`, `theme`, `lastOnboardingVersion`) | Technical |
+| Claude Code (2.1.353; image installs latest) | Session / Job | Telemetry and updates | `DISABLE_TELEMETRY=1`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, `DISABLE_AUTOUPDATER=1` | Technical |
+| Claude Code (2.1.353; image installs latest) | Session | Folder trust | `~/.claude.json` (`projects.<dir>.hasTrustDialogAccepted`) | Technical |
+| Claude Code (2.1.353; image installs latest) | Session / Job | Permission mode | `~/.claude.json` (`bypassPermissionsModeAccepted`), `~/.claude/settings.json` (`skipDangerousModePermissionPrompt`, `permissions.defaultMode`), or flags | Technical |
+| Claude Code (2.1.353; image installs latest) | Session / Job | Sign-in | Provisioned credentials | Credential |
+| Claude Code (2.1.353; image installs latest) | Session / Job | MCP server approval | `--strict-mcp-config`, `--mcp-config`, `--permission-prompts none` (print mode) | Technical |
+| OpenCode (image pins 2.6.7; tested v2.5.1) | Session | First start | Opens directly and writes `.local/state/opencode/latest/tui/highlights.json`; image prebakes `@opencode/plugin@2.6.7` into `/opt/opencode-deps` | Technical |
+| OpenCode (image pins 2.6.7; tested v2.5.1) | Session / Job | Update notice | `OPENCODE_DISABLE_AUTOUPDATE=1` or `autoupdate: false` | Technical |
+| OpenCode (image pins 2.6.7; tested v2.5.1) | Session / Job | Permission mode | `--auto` flag | Technical |
+| OpenCode (image pins 2.6.7; tested v2.5.1) | Job | Provider and model | Provisioned provider credentials and model configuration | Credential |
 
 :::note Antigravity onboarding cache
-Antigravity stores onboarding flags in `~/.gemini/antigravity-cli/cache/onboarding.json` (`onboardingComplete`, `consumerOnboardingComplete`, `enterpriseOnboardingComplete`). Review the [Antigravity Terms of Service](https://antigravity.google/terms) and [Privacy Policy](https://policies.google.com/privacy) before declaring acceptance.
+Antigravity stores onboarding flags in `~/.gemini/antigravity-cli/cache/onboarding.json` (`onboardingComplete`, `consumerOnboardingComplete`, `enterpriseOnboardingComplete`). No supported local JSON key exists for `dataSharing` in Antigravity 1.6.1, so kubeadp does not write one. Review the [Antigravity Terms of Service](https://antigravity.google/terms) and [Privacy Policy](https://policies.google.com/privacy) before declaring acceptance.
 :::
 
 ## Declare engine terms
@@ -111,3 +111,7 @@ When the agent reports its setup state, the operator mirrors it to the `EngineSe
 | *(omitted)* | *(removed)* | — | Older agent version does not report setup state. |
 
 When `EngineSetupRequired` is `True`, the console highlights it in the alert banner on the Agent detail page and in the Conditions panel.
+
+## Unknown startup screens
+
+If a session shows no ready prompt before its startup limit (the session's hang timeout, or 60 seconds when unset), it transitions once to `StartBlocked`. The last readable terminal lines—with control characters removed and common secrets redacted—are recorded in session status, logged once, and reported in `engine_setup` with state `blocked`.

@@ -409,6 +409,10 @@ fn var_for_section_key(section: &str, key: &str) -> Option<String> {
         ("compaction", "instructions") => Some("KUBEADP_COMPACTION_INSTRUCTIONS".to_string()),
         ("compaction", "before_retry") => Some("KUBEADP_COMPACTION_BEFORE_RETRY".to_string()),
 
+        // --- [engine_terms]: administrator engine terms declaration (both roles) ---
+        ("engine_terms", "accepted") => Some("KUBEADP_ENGINE_TERMS_ACCEPTED".to_string()),
+        ("engine_terms", "data_sharing") => Some("KUBEADP_ENGINE_TERMS_DATA_SHARING".to_string()),
+
         _ => None,
     }
 }
@@ -432,10 +436,15 @@ pub fn apply_to_env_for_role(map: &HashMap<String, String>, role: &str) -> usize
             };
             match role {
                 "orchestrator" => {
-                    matches!(section, "common" | "orchestrator" | "quota" | "compaction")
-                        || (section == "worker" && key.starts_with("hindsight_"))
+                    matches!(
+                        section,
+                        "common" | "orchestrator" | "quota" | "compaction" | "engine_terms"
+                    ) || (section == "worker" && key.starts_with("hindsight_"))
                 }
-                "worker" => matches!(section, "common" | "worker" | "quota" | "compaction"),
+                "worker" => matches!(
+                    section,
+                    "common" | "worker" | "quota" | "compaction" | "engine_terms"
+                ),
                 "agent" => true,
                 _ => section == "common",
             }
@@ -460,7 +469,14 @@ pub fn apply_to_env_for_role(map: &HashMap<String, String>, role: &str) -> usize
 /// The canonical TOML `section` for a mapped variable (the inverse of
 /// [`var_for_section_key`]). Returns `None` for variables without a TOML key.
 fn section_and_key_for_var(var: &str) -> Option<(&'static str, String)> {
-    const SECTIONS: &[&str] = &["common", "orchestrator", "worker", "quota", "compaction"];
+    const SECTIONS: &[&str] = &[
+        "common",
+        "orchestrator",
+        "worker",
+        "quota",
+        "compaction",
+        "engine_terms",
+    ];
     for &section in SECTIONS {
         for key in section_keys(section) {
             if var_for_section_key(section, key) == Some(var.to_string()) {
@@ -560,6 +576,7 @@ fn section_keys(section: &str) -> Vec<&'static str> {
             "instructions",
             "before_retry",
         ],
+        "engine_terms" => vec!["accepted", "data_sharing"],
         _ => Vec::new(),
     }
 }

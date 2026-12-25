@@ -187,6 +187,29 @@ pub struct ConfigFile {
     pub quota: Option<QuotaConfigFile>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub compaction: Option<CompactionConfigFile>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub engine_terms: Option<EngineTerms>,
+}
+
+/// `[engine_terms]` declaration forwarded from `spec.engineTerms`.
+/// kubeadp never sets `accepted` to `true` on its own.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct EngineTerms {
+    #[serde(default)]
+    pub accepted: bool,
+    #[serde(default)]
+    pub data_sharing: bool,
+}
+
+#[cfg(test)]
+impl EngineTerms {
+    /// Test helper representing an administrator-accepted declaration without data sharing.
+    pub(crate) fn accepted_for_test() -> Option<Self> {
+        Some(Self {
+            accepted: true,
+            data_sharing: false,
+        })
+    }
 }
 
 /// `[quota]` section in `config.toml`.
@@ -562,6 +585,9 @@ pub struct Config {
     /// Conversation compaction settings (`[compaction]` / `KUBEADP_COMPACTION_*`).
     #[serde(default)]
     pub compaction: CompactionConfig,
+    /// Administrator-declared engine terms (`[engine_terms]` / `KUBEADP_ENGINE_TERMS_*`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine_terms: Option<EngineTerms>,
     /// Per-process boot UUID, stable within a process and distinct across restarts.
     #[serde(skip, default = "generate_boot_id")]
     pub boot_id: String,
@@ -622,6 +648,7 @@ impl Default for Config {
             a2a_echo: DEFAULT_A2A_ECHO,
             quota: crate::core::quota::QuotaPolicyConfig::default(),
             compaction: CompactionConfig::default(),
+            engine_terms: None,
             boot_id: generate_boot_id(),
         }
     }
@@ -1368,6 +1395,7 @@ impl Config {
             a2a_echo,
             quota: resolve_quota_policy(file_cfg.quota.as_ref(), env_vars),
             compaction: resolve_compaction_policy(file_cfg.compaction.as_ref(), env_vars),
+            engine_terms: resolve_engine_terms(file_cfg.engine_terms.as_ref(), env_vars),
             boot_id: generate_boot_id(),
         })
     }
@@ -1527,6 +1555,31 @@ fn resolve_quota_policy(
         }
     }
     p
+}
+
+fn resolve_engine_terms(
+    file: Option<&EngineTerms>,
+    env_vars: &HashMap<String, String>,
+) -> Option<EngineTerms> {
+    let env_accepted = env_vars
+        .get("KUBEADP_ENGINE_TERMS_ACCEPTED")
+        .and_then(|raw| parse_bool_env("KUBEADP_ENGINE_TERMS_ACCEPTED", raw).ok());
+    let env_data_sharing = env_vars
+        .get("KUBEADP_ENGINE_TERMS_DATA_SHARING")
+        .and_then(|raw| parse_bool_env("KUBEADP_ENGINE_TERMS_DATA_SHARING", raw).ok());
+
+    if file.is_none() && env_accepted.is_none() && env_data_sharing.is_none() {
+        return None;
+    }
+
+    let mut out = file.cloned().unwrap_or_default();
+    if let Some(v) = env_accepted {
+        out.accepted = v;
+    }
+    if let Some(v) = env_data_sharing {
+        out.data_sharing = v;
+    }
+    Some(out)
 }
 
 fn resolve_compaction_policy(

@@ -1321,6 +1321,14 @@ fn message_response(name: &str, outcome: DeliverOutcome) -> Response {
             .into_response(),
         DeliverOutcome::NotRunning => (StatusCode::CONFLICT, Json(json!({ "code": "not_running" }))).into_response(),
         DeliverOutcome::InteractiveAttached => (StatusCode::CONFLICT, Json(json!({ "code": "interactive_tui_attached" }))).into_response(),
+        DeliverOutcome::EngineSetupRequired(reason) => (
+            StatusCode::CONFLICT,
+            Json(json!({
+                "code": "engine_setup_required",
+                "error": reason
+            })),
+        )
+            .into_response(),
     }
 }
 
@@ -1388,6 +1396,9 @@ pub enum DeliverOutcome {
     /// conversation; `stream-json` message injection is refused (`409
     /// interactive_tui_attached`).
     InteractiveAttached,
+    /// Engine setup/terms declaration is required before this session can start.
+    /// Messages are refused immediately with `409 engine_setup_required`.
+    EngineSetupRequired(String),
 }
 
 /// Shared message-delivery core behind both `POST /api/v1/sessions/{name}/message`
@@ -1416,6 +1427,20 @@ pub fn deliver_message(
     }
     if text.len() > MESSAGE_MAX_BYTES {
         return DeliverOutcome::TooLarge;
+    }
+
+    // Refuse immediately when the session is waiting on EngineSetupRequired.
+    if let Some(reason) = state
+        .supervisor_state
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .sessions
+        .get(name)
+        .and_then(|s| s.last_exit_reason.as_deref())
+        .filter(|r| r.starts_with("EngineSetupRequired"))
+        .map(str::to_string)
+    {
+        return DeliverOutcome::EngineSetupRequired(reason);
     }
 
     // A session that was told to stop takes no message, also while its child
@@ -2924,5 +2949,34 @@ mod tests {
         let meta = serde_json::json!({});
         let out = deliver_synthetic_message(&st, "sess-a", "p", "msg_1", "hi", "", &meta, false);
         assert!(matches!(out, DeliverOutcome::NotRunning), "{out:?}");
+    }
+
+    #[test]
+    fn engine_setup_required_refuses_message_immediately() {
+        let st = seeded_registry_state();
+        let pty = crate::orchestrate::pty::Pty::open().expect("pty");
+        let control = st.controls.get("sess-a").unwrap();
+        seed_pty_input(&control, &pty);
+        {
+            let mut sup = st
+                .supervisor_state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let sess = sup
+                .sessions
+                .entry("sess-a".to_string())
+                .or_insert_with(|| SessionState::new("sess-a".to_string()));
+            sess.status = SessionStatus::Failed;
+            sess.last_exit_reason = Some(
+                "EngineSetupRequired: Set spec.engineTerms.accepted to true on the Agent."
+                    .to_string(),
+            );
+        }
+
+        let out = deliver_message(&st, "sess-a", REST_SENDER, "hi", false);
+        assert!(
+            matches!(out, DeliverOutcome::EngineSetupRequired(ref r) if r.contains("engineTerms.accepted")),
+            "expected EngineSetupRequired refusal, got {out:?}"
+        );
     }
 }
