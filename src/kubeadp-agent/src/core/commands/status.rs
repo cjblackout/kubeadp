@@ -74,12 +74,8 @@ pub fn run(config: &Config, args: &JobIdArg) -> Result<CommandOutput> {
     // `git log` executes no worktree program, but it follows the worktree's
     // (job-tamperable) gitdir: run it in the job's sandbox while the job's
     // policy file is still available.
-    let commit_policy_path = crate::core::git::job_policy_path(&config.state_root, &meta.job_id);
-    let commits = worktree_job_commits(
-        &meta.worktree_path,
-        &meta.base_ref,
-        commit_policy_path.is_file().then_some(&commit_policy_path),
-    );
+    let policy = crate::core::git::existing_job_policy(&config.state_root, &meta.job_id);
+    let commits = worktree_job_commits(&meta.worktree_path, &meta.base_ref, policy.as_deref());
     if !commits.is_empty() {
         // Newest of base_ref..HEAD is the job's own tip (never the base).
         job["commit"] = json!(commits[0].clone());

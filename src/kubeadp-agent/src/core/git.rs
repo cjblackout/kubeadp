@@ -424,6 +424,14 @@ pub fn job_policy_path(state_root: &Path, job_id: &str) -> PathBuf {
     crate::core::job::JobMetadata::log_dir(state_root).join(format!("{job_id}.policy.json"))
 }
 
+/// The sandbox policy file of a job while it exists. `None` once cleanup has
+/// removed it (or for a job started without a sandbox): a read in the
+/// worktree then runs in the one-command sandbox, see
+/// [`worktree_git_command`].
+pub fn existing_job_policy(state_root: &Path, job_id: &str) -> Option<PathBuf> {
+    Some(job_policy_path(state_root, job_id)).filter(|path| path.is_file())
+}
+
 /// The policy file of the session whose workdir is `workdir`:
 /// `<state_root>/logs/session-policy-<workdir>.policy.json`, with every `/` in
 /// the canonicalised workdir replaced by `-`. The engine layer knows the
@@ -1361,31 +1369,14 @@ pub fn create_worktree(
     Ok(resolved_sha)
 }
 
-/// Removes a git worktree.
+/// Removes the worktree of a run and its entry in the repository.
 ///
-/// NOTE on `--force`: `git worktree remove` will refuse to delete a worktree if it
-/// contains uncommitted modifications or untracked files left by the agent. `--force`
-/// bypasses this check to tear down the worktree cleanly.
-///
-/// Without `--force`, git checks the worktree for modifications, which runs
-/// `git status` inside it (a clean filter the job may have planted is
-/// executed). `policy` is the owning run's policy file: when the worktree
-/// belongs to a job or session, the remove runs in that run's sandbox;
-/// `--force` performs no worktree check, so it may stay `None`.
-pub fn remove_worktree(
-    repo_dir: &Path,
-    worktree_path: &Path,
-    force: bool,
-    policy: Option<&Path>,
-) -> Result<()> {
-    let mut c = worktree_git_command(policy, repo_dir)?;
-    let mut args = vec!["worktree", "remove"];
-    if force {
-        args.push("--force");
-    }
-    let worktree_str = worktree_path.to_string_lossy().to_string();
-    args.push(&worktree_str);
-    c.args(&args);
+/// Always with `--force`: git then runs nothing inside the worktree. Whether
+/// it holds changes is the caller's question, answered before with
+/// [`is_worktree_dirty`] in a sandbox.
+pub fn remove_worktree(repo_dir: &Path, worktree_path: &Path) -> Result<()> {
+    let mut c = hardened_git(repo_dir)?;
+    c.args(["worktree", "remove", "--force"]).arg(worktree_path);
 
     let output = crate::core::reaper::output_tracked(&mut c).with_context(|| {
         format!(
@@ -1395,23 +1386,11 @@ pub fn remove_worktree(
     })?;
 
     if !output.status.success() {
-        let err = String::from_utf8_lossy(&output.stderr);
-        let trimmed_err = err.trim();
-        if trimmed_err.contains("contains modified or untracked files")
-            || trimmed_err.contains("use --force")
-        {
-            bail!(
-                "Worktree at {} contains uncommitted modifications or untracked files. Use --force to discard changes: {}",
-                worktree_path.display(),
-                trimmed_err
-            );
-        } else {
-            bail!(
-                "git worktree remove failed for {}: {}",
-                worktree_path.display(),
-                trimmed_err
-            );
-        }
+        bail!(
+            "git worktree remove failed for {}: {}",
+            worktree_path.display(),
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
     }
 
     // Ensure directory is cleaned up if git worktree remove left a directory shell
@@ -3049,7 +3028,7 @@ mod tests {
     }
 
     #[test]
-    fn test_remove_worktree_uncommitted_changes_requires_force() {
+    fn changes_are_reported_before_a_worktree_is_removed() {
         let temp = tempdir().unwrap();
         let repo_dir = temp.path().join("myrepo");
         std::fs::create_dir_all(&repo_dir).unwrap();
@@ -3061,22 +3040,9 @@ mod tests {
         // Write an uncommitted modification in the worktree
         std::fs::write(wt_path.join("uncommitted.txt"), "dirty worktree").unwrap();
 
-        // Without force -> must fail and advise using --force
-        let err = remove_worktree(&repo_dir, &wt_path, false, None).unwrap_err();
-        let msg = err.to_string();
-        assert!(
-            msg.contains("--force"),
-            "Error message should mention --force: {}",
-            msg
-        );
-        assert!(
-            msg.contains("uncommitted modifications or untracked files"),
-            "Error message should identify uncommitted/untracked files: {}",
-            msg
-        );
-
-        // With force -> must succeed
-        assert!(remove_worktree(&repo_dir, &wt_path, true, None).is_ok());
+        assert!(is_worktree_dirty(&wt_path, None).unwrap());
+        remove_worktree(&repo_dir, &wt_path).unwrap();
+        assert!(!wt_path.exists());
     }
 
     #[test]

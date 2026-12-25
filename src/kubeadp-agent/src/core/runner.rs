@@ -1760,20 +1760,14 @@ fn retain_job_memory(
     .unwrap_or_default();
     let agent = std::env::var("KUBEADP_AGENT_NAME").unwrap_or_default();
     let engine = meta.engine.clone().unwrap_or_default();
-    // The post-job status runs in the job's sandbox: `git status` executes
-    // the clean filter for every file whose stat data changed, and a finished
-    // job may have planted one in its worktree's gitdir (a writable part of
-    // the project repo). If the job's policy file is already gone (retention)
-    // the list of changed files is left out instead of running git at worker
-    // privilege.
-    let policy_path = crate::core::git::job_policy_path(&config.state_root, &meta.job_id);
-    let changed = if policy_path.is_file() {
-        crate::core::git::worktree_status(&meta.worktree_path, &[], &[], Some(&policy_path))
+    // `git status` runs the clean filter of the worktree, which the job may
+    // have planted: it runs in the job's sandbox, or in the one-command
+    // sandbox after its policy file is gone.
+    let policy = crate::core::git::existing_job_policy(&config.state_root, &meta.job_id);
+    let changed =
+        crate::core::git::worktree_status(&meta.worktree_path, &[], &[], policy.as_deref())
             .map(|v| v.into_iter().map(|f| f.path).collect::<Vec<_>>())
-            .unwrap_or_default()
-    } else {
-        Vec::new()
-    };
+            .unwrap_or_default();
     let (content, context, tags) = crate::core::hindsight::build_job_retain_document(
         &meta.job_id,
         &meta.project,

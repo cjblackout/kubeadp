@@ -540,31 +540,16 @@ impl EmulatingEngine {
             // commit. A source that is not a git worktree is a hard error --
             // there is no faithful way to fork it as a job.
             Some(src) => {
-                // The source is the forked job's own worktree: reading its
-                // uncommitted state runs `git diff HEAD` / `git status`, which
-                // execute the clean filter for files whose stat data changed.
-                // A finished job may have planted one in its worktree's gitdir,
-                // so the read must run in the SOURCE job's sandbox. Its policy
-                // file must still exist (retention removes it long after the
-                // job ended); when it is gone the source's uncommitted state
-                // cannot be read safely and the fork is refused.
+                // `git diff HEAD` and `git status` run the clean filter of the
+                // worktree, which the source job may have planted: they run in
+                // its sandbox, or in the one-command sandbox after its policy
+                // file is gone.
                 let state_root = state_root
                     .as_deref()
                     .expect("a source job row was loaded from a state root");
-                let src_policy = crate::core::git::job_policy_path(state_root, &from.id);
-                if !src_policy.is_file() {
-                    return Err(EngineError::AgentRun(
-                        crate::core::error::AgentRunError::invalid(
-                            "fork_source_policy_gone",
-                            format!(
-                                "cannot fork job '{}': its sandbox policy file {} is gone (the job ended long ago), so its uncommitted changes cannot be read safely; re-run the job and fork it while it is recent",
-                                from.id,
-                                src_policy.display()
-                            ),
-                        ),
-                    ));
-                }
-                let head = crate::core::git::worktree_head_sha(&from.workdir, Some(&src_policy))
+                let src_policy = crate::core::git::existing_job_policy(state_root, &from.id);
+                let src_policy = src_policy.as_deref();
+                let head = crate::core::git::worktree_head_sha(&from.workdir, src_policy)
                     .ok_or_else(|| {
                     EngineError::AgentRun(crate::core::error::AgentRunError::invalid(
                         "fork_source_not_git",
@@ -575,14 +560,13 @@ impl EmulatingEngine {
                         ),
                     ))
                 })?;
-                let carried =
-                    crate::core::git::worktree_carried_changes(&from.workdir, Some(&src_policy))
-                        .map_err(|e| {
-                            EngineError::Internal(format!(
+                let carried = crate::core::git::worktree_carried_changes(&from.workdir, src_policy)
+                    .map_err(|e| {
+                        EngineError::Internal(format!(
                         "failed to read the uncommitted changes of job '{}' for its fork: {e:#}",
                         from.id
                     ))
-                        })?;
+                    })?;
                 let config = self.config().ok_or_else(|| {
                     EngineError::Internal(format!(
                         "cannot fork job '{}': no worker configuration available to resolve its repository",
@@ -609,7 +593,7 @@ impl EmulatingEngine {
                     crate::core::git::worktree_copy_untracked(
                         &from.workdir,
                         &new_workdir,
-                        Some(&src_policy),
+                        src_policy,
                     )?;
                     Ok(())
                 })();

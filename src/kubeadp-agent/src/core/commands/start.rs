@@ -126,7 +126,7 @@ pub fn cleanup_failed_start_worktree(
     // `--force`: the worktree is the one this failed start created (no run
     // ever executed in it) and the dirty check is skipped, so a plain
     // removal is safe.
-    if let Err(e) = remove_worktree(repo_dir, worktree_path, true, None) {
+    if let Err(e) = remove_worktree(repo_dir, worktree_path) {
         tracing::warn!(
             component = "worker",
             worktree = %worktree_path.display(),
@@ -476,20 +476,15 @@ fn prepare_worktree(
         source_job_id,
     }) = from_worktree_source
     {
-        // The source is another job's worktree: its uncommitted state is read
-        // with `git diff HEAD`, which executes the clean filter for files
-        // whose stat data changed, and a finished source job may have planted
-        // one in its worktree's gitdir. The read must run in the source
-        // job's sandbox, so a gone policy file (retention removes it long
-        // after the job ended) refuses the fork.
-        let source_policy = crate::core::git::job_policy_path(&config.state_root, source_job_id);
-        if !source_policy.is_file() {
-            bail!(
-                "cannot fork from job '{source_job_id}': its sandbox policy file {} is gone (the job ended long ago), so its uncommitted changes cannot be read safely; re-run the job and fork from it while it is recent",
-                source_policy.display()
-            );
-        }
-        carry_over_worktree_changes(source_path, &worktree.worktree_path, Some(&source_policy))?;
+        // The source is another job's worktree: the read runs in its sandbox,
+        // or in the one-command sandbox after its policy file is gone.
+        let source_policy =
+            crate::core::git::existing_job_policy(&config.state_root, source_job_id);
+        carry_over_worktree_changes(
+            source_path,
+            &worktree.worktree_path,
+            source_policy.as_deref(),
+        )?;
         output.push_out(format!(
             "Carried over uncommitted and untracked changes from job '{source_job_id}'."
         ));
@@ -1622,7 +1617,7 @@ mod tests {
         // Tidy up (worktree, branch, record) so the test leaves no state behind.
         // The worktree/branch live in the project's private repo now.
         let git_repo = crate::core::repos::project_git_repo(&config, "test-repo");
-        let _ = remove_worktree(&git_repo, &job.worktree_path, true, None);
+        let _ = remove_worktree(&git_repo, &job.worktree_path);
         let _ = delete_branch(&git_repo, &job.branch);
         let _ = JobMetadata::delete(&config.state_root, &job.job_id);
     }
@@ -1693,7 +1688,7 @@ mod tests {
 
         // The worktree/branch live in the project's private repo now.
         let git_repo = crate::core::repos::project_git_repo(&config, "test-repo");
-        let _ = remove_worktree(&git_repo, &jobs[0].worktree_path, true, None);
+        let _ = remove_worktree(&git_repo, &jobs[0].worktree_path);
         let _ = delete_branch(&git_repo, &jobs[0].branch);
         let _ = JobMetadata::delete(&config.state_root, &jobs[0].job_id);
     }
@@ -1751,7 +1746,7 @@ mod tests {
 
         // The worktree/branch live in the project's private repo now.
         let git_repo = crate::core::repos::project_git_repo(&config, "test-repo");
-        let _ = remove_worktree(&git_repo, &jobs[0].worktree_path, true, None);
+        let _ = remove_worktree(&git_repo, &jobs[0].worktree_path);
         let _ = delete_branch(&git_repo, &jobs[0].branch);
         let _ = JobMetadata::delete(&config.state_root, &jobs[0].job_id);
     }
@@ -2260,7 +2255,7 @@ mod tests {
 
         // The worktree/branch live in the project's private repo now.
         let git_repo = crate::core::repos::project_git_repo(&config, "test-repo");
-        let _ = remove_worktree(&git_repo, &jobs[0].worktree_path, true, None);
+        let _ = remove_worktree(&git_repo, &jobs[0].worktree_path);
         let _ = delete_branch(&git_repo, &jobs[0].branch);
         let _ = JobMetadata::delete(&config.state_root, &jobs[0].job_id);
     }
@@ -2398,7 +2393,7 @@ mod tests {
 
         // The worktree/branch live in the project's private repo now.
         let git_repo = crate::core::repos::project_git_repo(&config, "test-repo");
-        let _ = remove_worktree(&git_repo, &jobs[0].worktree_path, true, None);
+        let _ = remove_worktree(&git_repo, &jobs[0].worktree_path);
         let _ = delete_branch(&git_repo, &jobs[0].branch);
         let _ = JobMetadata::delete(&config.state_root, &jobs[0].job_id);
     }

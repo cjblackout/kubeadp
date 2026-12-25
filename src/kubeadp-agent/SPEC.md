@@ -1938,12 +1938,12 @@ worktree outside of all run-writable places keeps the guarded plain command.
 The remaining worker-side git in a run-writable tree is governed by the
 sandbox rule, per case:
 
-- **Reading a source job's uncommitted state for a fork** (`diff HEAD` /
-  `status` for the carried changes, from `emulated_fork` or a
-  `--from-worktree` start) runs in the *source* job's sandbox. A source job
-  whose policy file is already gone (retention) cannot have its uncommitted
-  state read safely, so the fork is refused with a clear error rather than
-  falling back to plain git.
+- **Every read in a job's worktree** (diff, export, status, commits, the dirty
+  check of gc and clean, the carried changes of a fork, the summary for the
+  retry of a fork, the changed files for the memory) runs in the job's
+  sandbox while its policy file exists and in the one-command sandbox
+  afterwards (`existing_job_policy`). A job stays readable, can be forked and
+  is cleaned up however old it is.
 - **The emulated checkpoint / revert / unrevert / compact** run git in the
   run's workdir under `run_worktree_policy` (a job's worktree under the jobs
   directory is guarded by the job's policy; a session's workdir by the
@@ -1954,24 +1954,12 @@ sandbox rule, per case:
   attached config (test/registry usage) runs the same calls WITHOUT a
   policy: the place-based guard still applies (one-command sandbox in a
   run-writable place, hardened git elsewhere).
-- **The gc/clean dirty check and worktree removal** (`git status`, `git
-  worktree remove` without `--force`) run in the job's sandbox while its
-  policy file exists. A gone policy means the worktree cannot be proven
-  clean, so gc keeps the job and clean refuses (with `--force` as the escape
-  hatch), never running the check at worker privilege. `git worktree remove`
-  always runs from the private repository with the path from the job's
-  metadata, never `-C` into the worktree (the worktree's `.git` file could
-  point anywhere).
+- **The removal of a worktree** (`git worktree remove --force`) runs in the
+  private repository with the path from the job's metadata, never `-C` into
+  the worktree, and git runs nothing inside it. gc and clean ask for changes
+  before: gc keeps a worktree with changes, clean refuses without `--force`.
 - **The discard tracked check** (`git ls-files --error-unmatch`) runs in the
   job's sandbox; a gone policy file refuses the discard.
-- **The read-only status of a finished job** (memory retention) runs in the
-  job's sandbox while its policy file exists; if the file is already gone the
-  status is not run at all and the list of changed files is simply omitted.
-- **The read-only diff / export of a finished job** runs in the job's
-  sandbox while its policy file exists; once the file is gone (retention)
-  the same read runs in the one-command sandbox -- the worktree, its admin
-  dir and the common repository's git data stay readable, nothing is
-  writable, and a planted filter still executes only inside the sandbox.
 
 ## 7. A2A Mesh Messaging
 

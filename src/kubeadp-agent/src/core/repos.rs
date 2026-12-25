@@ -526,6 +526,7 @@ pub fn worktree_gitdir_dangling(worktree_path: &Path) -> bool {
         Err(e) => {
             tracing::warn!(
                 error = %e,
+                action = "degraded",
                 "cannot build the worktree gitdir probe; treating the link as dangling"
             );
             return true;

@@ -39,8 +39,8 @@ pub fn job_diff_text(meta: &JobMetadata, state_root: &Path) -> Result<(String, b
     // the read runs in the one-command sandbox (the `None` arm of
     // `worktree_git_command` picks it for the run-writable place), never at
     // worker privilege.
-    let policy = crate::core::git::job_policy_path(state_root, &meta.job_id);
-    let policy = policy.is_file().then_some(policy.as_path());
+    let policy = crate::core::git::existing_job_policy(state_root, &meta.job_id);
+    let policy = policy.as_deref();
     let uncommitted = run_diff(&meta.worktree_path, None, &[], &[], policy)?;
     if uncommitted.is_empty() {
         // If no uncommitted changes, check committed diff against base_ref
@@ -125,8 +125,8 @@ pub fn run(config: &Config, args: &DiffArgs) -> Result<CommandOutput> {
     // policy file is available; after the job's policy is gone (retention)
     // the read runs in the one-command sandbox (see `job_diff_text`), never
     // at worker privilege.
-    let policy = crate::core::git::job_policy_path(&config.state_root, &meta.job_id);
-    let policy = policy.is_file().then_some(policy.as_path());
+    let policy = crate::core::git::existing_job_policy(&config.state_root, &meta.job_id);
+    let policy = policy.as_deref();
 
     if args.stat {
         let files = if args.base {
