@@ -521,14 +521,6 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 	roPathsMap[DefaultPluginsMountBase] = true
 	roPathsMap[filepath.Dir(OpenCodeConfigPath)] = true
 
-	if agentCfg.worker != nil && agentCfg.worker.Sandbox != nil {
-		for _, p := range agentCfg.worker.Sandbox.ROPaths {
-			if filepath.IsAbs(p) && !hasDotDotElement(p) {
-				roPathsMap[filepath.Clean(p)] = true
-			}
-		}
-	}
-
 	// Check extraEnv for existing KUBEADP_SANDBOX_RO_PATHS
 	for _, ev := range extraEnvVars(agentCfg) {
 		if ev.Name == "KUBEADP_SANDBOX_RO_PATHS" && ev.Value != "" {
@@ -562,11 +554,6 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 		if cred.Env != nil && *cred.Env != "" {
 			sandboxAllowList = append(sandboxAllowList, *cred.Env)
 		}
-	}
-	// Names the Agent's worker config allows explicitly (worker.sandbox.envAllow); the environment variable
-	// wins over the config file in the worker, so they must be part of it.
-	if agentCfg.worker != nil && agentCfg.worker.Sandbox != nil {
-		sandboxAllowList = append(sandboxAllowList, agentCfg.worker.Sandbox.EnvAllow...)
 	}
 	// spec.proxy puts the proxy variables into the pod; the job sandbox only passes what is allowed.
 	if agentCfg.proxy != nil {

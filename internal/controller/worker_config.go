@@ -135,17 +135,6 @@ func RenderWorkerConfig(
 			})
 		}
 	}
-	if merged.Sandbox != nil {
-		for _, p := range merged.Sandbox.ROPaths {
-			if !strings.HasPrefix(p, "/") || hasDotDotElement(p) {
-				errors = append(errors, WorkerConfigError{
-					Key:     "common.sandbox_ro_paths",
-					Message: fmt.Sprintf("path %q must be absolute and contain no '..'", p),
-				})
-			}
-		}
-	}
-
 	var envVars []corev1.EnvVar
 	commonKeys := make(map[string]string)
 	workerKeys := make(map[string]string)
@@ -170,24 +159,6 @@ func RenderWorkerConfig(
 		handleValueOrSecret(merged.Proxy.HTTP, "http_proxy", "AGENT_RUN_HTTP_PROXY")
 		handleValueOrSecret(merged.Proxy.HTTPS, "https_proxy", "AGENT_RUN_HTTPS_PROXY")
 		handleValueOrSecret(merged.Proxy.NoProxy, "no_proxy", "AGENT_RUN_NO_PROXY")
-	}
-
-	// Sandbox
-	if merged.Sandbox != nil {
-		if len(merged.Sandbox.ROPaths) > 0 {
-			var quoted []string
-			for _, p := range merged.Sandbox.ROPaths {
-				quoted = append(quoted, quoteTOML(p))
-			}
-			commonKeys["sandbox_ro_paths"] = "[" + strings.Join(quoted, ", ") + "]"
-		}
-		if len(merged.Sandbox.EnvAllow) > 0 {
-			var quoted []string
-			for _, ea := range merged.Sandbox.EnvAllow {
-				quoted = append(quoted, quoteTOML(ea))
-			}
-			commonKeys["sandbox_env_allow"] = "[" + strings.Join(quoted, ", ") + "]"
-		}
 	}
 
 	// Worker fields
@@ -611,12 +582,6 @@ func MergeWorkerConfigs(
 		if c.Sandbox != nil {
 			if merged.Sandbox == nil {
 				merged.Sandbox = &kubeadpv1alpha1.WorkerSandboxConfig{}
-			}
-			if c.Sandbox.ROPaths != nil {
-				merged.Sandbox.ROPaths = c.Sandbox.ROPaths
-			}
-			if c.Sandbox.EnvAllow != nil {
-				merged.Sandbox.EnvAllow = c.Sandbox.EnvAllow
 			}
 		}
 	}

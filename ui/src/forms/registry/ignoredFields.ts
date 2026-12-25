@@ -23,6 +23,7 @@ export const IGNORED_FIELDS: Record<CrdKind, Readonly<Record<string, string>>> =
     "spec.orchestrator.supervisor.shutdownGraceSecs": "Deprecated: use spec.sessions.supervisor.shutdownGraceSecs instead.",
     "spec.orchestrator.supervisor.staleHeartbeatSecs": "Deprecated: use spec.sessions.supervisor.staleHeartbeatSecs instead.",
     "spec.persistence.deletionPolicy": "Deprecated: use spec.persistence.sessions.deletionPolicy and spec.persistence.workspace.deletionPolicy instead. Kept as a fallback for volumes without their own policy.",
+    "spec.worker.sandbox": "Removed fields envAllow and roPaths moved to Project/Job/AgentSession spec.grants.",
   },
   AgentSession: {
   },
@@ -42,12 +43,14 @@ export const IGNORED_FIELDS: Record<CrdKind, Readonly<Record<string, string>>> =
     "spec.orchestrator.supervisor.shutdownGraceSecs": "Deprecated: use spec.sessions.supervisor.shutdownGraceSecs instead.",
     "spec.orchestrator.supervisor.staleHeartbeatSecs": "Deprecated: use spec.sessions.supervisor.staleHeartbeatSecs instead.",
     "spec.persistence.deletionPolicy": "Deprecated: use spec.persistence.sessions.deletionPolicy and spec.persistence.workspace.deletionPolicy instead. Kept as a fallback for volumes without their own policy.",
+    "spec.worker.sandbox": "Removed fields envAllow and roPaths moved to Project/Job/AgentSession spec.grants.",
   },
   CronJob: {
   },
   Job: {
   },
   KubeadpConfig: {
+    "spec.workerDefaults.sandbox": "Removed fields envAllow and roPaths moved to Project/Job/AgentSession spec.grants.",
   },
   Project: {
   },

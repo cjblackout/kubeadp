@@ -133,6 +133,20 @@ type AgentSessionSpec struct {
 	// +optional
 	Grants *SessionGrants `json:"grants,omitempty"`
 
+	// Contexts provides additional context for this session.
+	// +optional
+	Contexts []ContextItem `json:"contexts,omitempty"`
+
+	// Skills configures external skills for this session.
+	// +optional
+	Skills []SkillSource `json:"skills,omitempty"`
+
+	// MCPServers configures MCP servers for this session.
+	// +optional
+	// +listType=map
+	// +listMapKey=name
+	MCPServers []MCPServerSpec `json:"mcpServers,omitempty"`
+
 	// ReadinessPollSecs specifies auth-readiness check interval in seconds.
 	// +optional
 	// +kubebuilder:validation:Minimum=1
@@ -294,6 +308,10 @@ type AgentSessionStatus struct {
 	// Conditions represent the latest available observations of the session's state.
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
+
+	// Effective reports the resolved settings and their origins (session > project > agent > config).
+	// +optional
+	Effective *RunEffectiveSettings `json:"effective,omitempty"`
 
 	// Credentials reports the effective per-run credentials and their origins
 	// (project or session). Secret values are never stored here.

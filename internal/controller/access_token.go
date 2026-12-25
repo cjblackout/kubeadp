@@ -527,5 +527,29 @@ func (r *AgentSessionReconciler) sessionApplyBody(
 		body.Credentials = &payload
 		body.credsHash = hash
 	}
+	if session.Spec.Project != "" {
+		var proj kubeadpv1alpha1.Project
+		if err := r.Get(ctx, types.NamespacedName{Namespace: session.Namespace, Name: session.Spec.Project}, &proj); err == nil {
+			resolved := resolveRunSettings(RunSettingsInput{
+				RunOrigin:           kubeadpv1alpha1.RunSettingOriginSession,
+				ProjectGrants:       proj.Spec.Grants,
+				RunGrants:           session.Spec.Grants,
+				ProjectCredentials:  proj.Spec.Credentials,
+				RunCredentials:      session.Spec.Credentials,
+				AgentContexts:       agent.Spec.Contexts,
+				ProjectContexts:     projectContexts(&proj),
+				RunContexts:         session.Spec.Contexts,
+				AgentSkills:         agent.Spec.Skills,
+				ProjectSkills:       projectSkills(&proj),
+				RunSkills:           session.Spec.Skills,
+				AgentMCPServers:     agent.Spec.MCPServers,
+				ProjectMCPServers:   proj.Spec.MCPServers,
+				RunMCPServers:       session.Spec.MCPServers,
+				ProjectInstructions: proj.Spec.Instructions,
+				RunInstructions:     session.Spec.Instructions,
+			})
+			session.Status.Effective = resolved.Status
+		}
+	}
 	return body, nil
 }

@@ -42,13 +42,11 @@ func TestDetectMountVisibility(t *testing.T) {
 			wantSubstrings: []string{"/tmp/credentials", "private tmpfs"},
 		},
 		{
-			name: "extra volume mount under /tmp covered by roPaths not flagged",
+			name: "extra volume mount under /tmp covered by KUBEADP_SANDBOX_RO_PATHS not flagged",
 			cfg: agentConfig{
 				workspaceDir: "/workspace",
-				worker: &kubeadpv1alpha1.WorkerConfig{
-					Sandbox: &kubeadpv1alpha1.WorkerSandboxConfig{ROPaths: []string{"/tmp/credentials"}},
-				},
 				podSpec: &kubeadpv1alpha1.AgentPodSpec{
+					ExtraEnv: []corev1.EnvVar{{Name: "KUBEADP_SANDBOX_RO_PATHS", Value: "/tmp/credentials"}},
 					ExtraVolumeMounts: []corev1.VolumeMount{
 						{MountPath: "/tmp/credentials"},
 					},
@@ -117,9 +115,6 @@ func TestDetectMountVisibility(t *testing.T) {
 			name: "env var under /tmp and allow-listed flagged",
 			cfg: agentConfig{
 				workspaceDir: "/workspace",
-				worker: &kubeadpv1alpha1.WorkerConfig{
-					Sandbox: &kubeadpv1alpha1.WorkerSandboxConfig{EnvAllow: []string{"CI_KUBECONFIG_PATH"}},
-				},
 				podSpec: &kubeadpv1alpha1.AgentPodSpec{
 					ExtraEnv: []corev1.EnvVar{
 						{Name: "CI_KUBECONFIG_PATH", Value: "/tmp/kube/config"},
@@ -157,9 +152,6 @@ func TestDetectMountVisibility(t *testing.T) {
 			name: "env var pointing at ro path not flagged",
 			cfg: agentConfig{
 				workspaceDir: "/workspace",
-				worker: &kubeadpv1alpha1.WorkerConfig{
-					Sandbox: &kubeadpv1alpha1.WorkerSandboxConfig{EnvAllow: []string{"K"}},
-				},
 				podSpec: &kubeadpv1alpha1.AgentPodSpec{
 					ExtraEnv: []corev1.EnvVar{
 						{Name: "K", Value: "/etc/secrets/k"},
@@ -231,15 +223,13 @@ func TestEnvMatchesPattern(t *testing.T) {
 
 func TestEffectiveEnvAllow(t *testing.T) {
 	cfg := agentConfig{
-		worker: &kubeadpv1alpha1.WorkerConfig{
-			Sandbox: &kubeadpv1alpha1.WorkerSandboxConfig{EnvAllow: []string{"CI_KUBECONFIG", "MY_*"}},
-		},
 		credentials: []kubeadpv1alpha1.Credential{
 			{Name: "k", SecretRef: kubeadpv1alpha1.SecretReference{Name: "s", Key: ptr.To("k")}, Env: ptr.To("API_TOKEN")},
 		},
 		proxy: &kubeadpv1alpha1.ProxyConfig{HttpProxy: "http://p:3128"},
 		podSpec: &kubeadpv1alpha1.AgentPodSpec{
 			ExtraEnv: []corev1.EnvVar{
+				{Name: "CI_KUBECONFIG", Value: "/etc/kube/config"},
 				{Name: "GIT_AUTHOR_NAME", Value: "dev"},
 				{Name: "CA_FILE", Value: "/etc/ssl/certs/custom-ca/ca.pem"},
 				{Name: "KUBEADP_GIT_TOKEN", Value: "s3cret"},
@@ -254,9 +244,6 @@ func TestEffectiveEnvAllow(t *testing.T) {
 	}
 	if !envIsAllowed(allow, "OPENCODE_CONFIG") {
 		t.Errorf("OPENCODE_CONFIG should match OPENCODE_*: %v", allow)
-	}
-	if !envIsAllowed(allow, "MY_THING") {
-		t.Errorf("MY_THING should match MY_*: %v", allow)
 	}
 	if envIsAllowed(allow, "UNRELATED") {
 		t.Errorf("UNRELATED should not be allowed: %v", allow)

@@ -204,22 +204,9 @@ type WorkerA2AConfig struct {
 }
 
 // WorkerSandboxConfig defines sandbox read-only paths and environment allowlist.
+// WorkerSandboxConfig configures sandbox behavior for the worker.
+// Per-run path and environment grants moved to Project/Job/AgentSession spec.grants.
 type WorkerSandboxConfig struct {
-	// ROPaths specifies absolute paths appended to the read-only list of every sandbox policy.
-	// Must be absolute paths without '..' directory traversal.
-	// Maps to [common] sandbox_ro_paths / KUBEADP_SANDBOX_RO_PATHS.
-	//
-	// +optional
-	// +listType=atomic
-	// +kubebuilder:validation:MaxItems=100
-	// +kubebuilder:validation:items:MaxLength=4096
-	// +kubebuilder:validation:XValidation:rule="self.all(p, p.startsWith('/') && !p.contains('..'))",message="roPaths entries must be absolute paths without .."
-	ROPaths []string `json:"roPaths,omitempty"`
-
-	// EnvAllow specifies environment variable names allowed into the sandbox.
-	// +optional
-	// +listType=atomic
-	EnvAllow []string `json:"envAllow,omitempty"`
 }
 
 // WorkerConfig defines typed configuration for the kubeadp-agent worker daemon,

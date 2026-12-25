@@ -19,14 +19,6 @@ fn golden_worker_config_toml_parses_and_maps_all_keys() {
         vars.get("AGENT_RUN_NO_PROXY").map(String::as_str),
         Some("localhost,127.0.0.1,.cluster.local")
     );
-    assert_eq!(
-        vars.get("KUBEADP_SANDBOX_RO_PATHS").map(String::as_str),
-        Some("/etc/ssl/certs:/opt/tools")
-    );
-    assert_eq!(
-        vars.get("KUBEADP_SANDBOX_ENV_ALLOW").map(String::as_str),
-        Some("CUSTOM_VAR,ANOTHER_VAR")
-    );
 
     // [quota]
     assert_eq!(

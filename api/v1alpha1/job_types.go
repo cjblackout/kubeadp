@@ -499,6 +499,25 @@ type JobSpec struct {
 	// +optional
 	StallPolicy *StallPolicy `json:"stallPolicy,omitempty"`
 
+	// Grants re-expose selected resources (env, roPaths, rwPaths) to a sandboxed Job.
+	// +optional
+	Grants *SessionGrants `json:"grants,omitempty"`
+
+	// Skills configures external skills for this Job.
+	// +optional
+	Skills []SkillSource `json:"skills,omitempty"`
+
+	// MCPServers configures MCP servers for this Job.
+	// +optional
+	// +listType=map
+	// +listMapKey=name
+	MCPServers []MCPServerSpec `json:"mcpServers,omitempty"`
+
+	// Instructions selects a ConfigMap key holding instructions for this Job,
+	// appended after Agent and Project instructions.
+	// +optional
+	Instructions *corev1.ConfigMapKeySelector `json:"instructions,omitempty"`
+
 	// Credentials attach Secrets of the namespace to this Job only, over the
 	// daemon's private per-run directory. They are never mounted into the Agent
 	// pod, stored in the state database, or written to logs.
@@ -930,6 +949,10 @@ type JobExecutionStatus struct {
 	// +listType=map
 	// +listMapKey=type
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
+
+	// Effective reports the resolved settings and their origins (job > project > agent > config).
+	// +optional
+	Effective *RunEffectiveSettings `json:"effective,omitempty"`
 
 	// Credentials reports the effective per-run credentials and their origins
 	// (project or job). Secret values are never stored here.

@@ -387,8 +387,8 @@ func TestBuildServerDeployment_SandboxAllowsProxyAndConfiguredNames(t *testing.T
 		kubeadpImage: "kubeadp:v1",
 		workspaceDir: "/workspace",
 		proxy:        &kubeadpv1alpha1.ProxyConfig{HttpProxy: "http://proxy:3128", HttpsProxy: "http://proxy:3128"},
-		worker: &kubeadpv1alpha1.WorkerConfig{
-			Sandbox: &kubeadpv1alpha1.WorkerSandboxConfig{EnvAllow: []string{"MY_TOKEN", "OPENCODE_*"}},
+		podSpec: &kubeadpv1alpha1.AgentPodSpec{
+			ExtraEnv: []corev1.EnvVar{{Name: "MY_TOKEN", Value: "val"}},
 		},
 	}
 	d := BuildServerDeployment(agent, cfg, defaultSystemConfig(), nil, nil, nil, nil, nil)

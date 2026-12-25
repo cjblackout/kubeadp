@@ -74,8 +74,6 @@ const edit = [
   'spec.workerDefaults.remoteControl.autostart',
   'spec.workerDefaults.remoteControl.checkSecs',
   'spec.workerDefaults.remoteControl.enabled',
-  'spec.workerDefaults.sandbox.envAllow[]',
-  'spec.workerDefaults.sandbox.roPaths[]',
   'spec.workerDefaults.shutdownGraceSecs',
   'spec.workerDefaults.stallMinutes',
   'spec.workerDefaults.stallPolicy.backoff',

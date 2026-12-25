@@ -131,6 +131,14 @@ pub fn continue_interrupted_jobs(config: &Config) -> usize {
                 continued += 1;
             }
             Err(e) => {
+                if crate::core::run_creds::is_job_creds_awaiting(&config.state_root, &meta.job_id) {
+                    tracing::info!(
+                        component = "recovery",
+                        job = %meta.job_id,
+                        "job waiting for per-run credentials before continuation"
+                    );
+                    continue;
+                }
                 let reason = format!(
                     "job interrupted by a worker restart could not be continued automatically: {e}"
                 );

@@ -152,10 +152,7 @@ func TestAgentWorkerConfigJSONRoundTrip(t *testing.T) {
 					LiveStdin:        ptrBool(true),
 					Echo:             ptrBool(true),
 				},
-				Sandbox: &WorkerSandboxConfig{
-					ROPaths:  []string{"/workspace/read-only", "/etc/instructions"},
-					EnvAllow: []string{"CUSTOM_FLAG"},
-				},
+				Sandbox: &WorkerSandboxConfig{},
 			},
 		},
 		Status: AgentStatus{

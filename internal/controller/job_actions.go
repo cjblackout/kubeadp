@@ -228,10 +228,16 @@ func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeadpv1a
 			if len(retryCreds.Items) == 0 {
 				job.Status.Credentials = nil
 				run.setCondition(metav1.ConditionFalse, runCredsReasonRevoked, "All per-run credentials were removed")
-				_ = run.record(ctx, r.Client, "", "")
+				if err := run.record(ctx, r.Client, "", ""); err != nil {
+					logging.Fail(logger, logging.LevelWarn, "job-run-creds-clear:"+job.Namespace+"/"+job.Name, "clear per-run credential annotations after retry", err,
+						logging.Object("Job", job.Namespace, job.Name), logging.Action("degraded"), logging.Hint("annotations will be cleared on the next reconcile"))
+				}
 			} else {
 				run.setCondition(metav1.ConditionTrue, runCredsReasonDelivered, "Per-run credentials were delivered")
-				_ = run.record(ctx, r.Client, retryCredsHash, agentBootID(retryAgent))
+				if err := run.record(ctx, r.Client, retryCredsHash, agentBootID(retryAgent)); err != nil {
+					logging.Fail(logger, logging.LevelWarn, "job-run-creds-record:"+job.Namespace+"/"+job.Name, "record per-run credential annotations after retry", err,
+						logging.Object("Job", job.Namespace, job.Name), logging.Action("degraded"), logging.Hint("the credentials were delivered; their fingerprint will be recorded on the next reconcile"))
+				}
 			}
 		}
 		if slot && actionErr != nil && isWorkerAtParallelLimit(actionErr) {

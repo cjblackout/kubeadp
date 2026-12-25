@@ -14,6 +14,19 @@ This document describes how to upgrade kubeadp on an existing cluster.
 
 `Agent.spec.credentials` and `AgentTemplate.spec.credentials` remain supported for engine sign-in and provider keys. Git tokens used by `repo-sync` remain with `repo-sync`.
 
+## Moved Run Settings (Grants, Contexts, Skills, MCP Servers, Instructions)
+
+Precedence order everywhere: `Job` / `AgentSession` > `Project` > `Agent` > `KubeadpConfig`. Effective values and their origins are reported in `status.effective` on `Job` and `AgentSession`.
+
+| Old field | New place | Example |
+|---|---|---|
+| `Agent.spec.worker.sandbox.envAllow` | `Project.spec.grants.env`, `Job.spec.grants.env`, `AgentSession.spec.grants.env` | `grants: { env: ["MY_FLAG"] }` |
+| `Agent.spec.worker.sandbox.roPaths` | `Project.spec.grants.roPaths`, `Job.spec.grants.roPaths`, `AgentSession.spec.grants.roPaths` | `grants: { roPaths: ["/opt/shared"] }` |
+| `Agent.spec.mcpServers` / `AgentTemplate.spec.mcpServers` | `Project.spec.mcpServers`, `Job.spec.mcpServers`, `AgentSession.spec.mcpServers` | `mcpServers: [{ name: "docs", type: "remote", url: "https://..." }]` |
+| `Project` / `Job` instructions | `Project.spec.instructions`, `Job.spec.instructions` (joined after Agent, then Project, then run) | `instructions: { name: "proj-inst", key: "rules.md" }` |
+| `AgentSession` contexts/skills | `AgentSession.spec.contexts`, `AgentSession.spec.skills` | `skills: [{ name: "lint", ... }]` |
+| `Job` skills | `Job.spec.skills` | `skills: [{ name: "deploy", ... }]` |
+
 ## Prerequisites
 
 - `helm` CLI installed

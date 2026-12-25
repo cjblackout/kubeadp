@@ -5510,29 +5510,6 @@ spec:
                   sandbox:
                     description: Sandbox defines sandbox read-only paths and allowed
                       environment variables.
-                    properties:
-                      envAllow:
-                        description: EnvAllow specifies environment variable names
-                          allowed into the sandbox.
-                        items:
-                          type: string
-                        type: array
-                        x-kubernetes-list-type: atomic
-                      roPaths:
-                        description: |-
-                          ROPaths specifies absolute paths appended to the read-only list of every sandbox policy.
-                          Must be absolute paths without '..' directory traversal.
-                          Maps to [common] sandbox_ro_paths / KUBEADP_SANDBOX_RO_PATHS.
-                        items:
-                          maxLength: 4096
-                          type: string
-                        maxItems: 100
-                        type: array
-                        x-kubernetes-list-type: atomic
-                        x-kubernetes-validations:
-                        - message: roPaths entries must be absolute paths without
-                            ..
-                          rule: self.all(p, p.startsWith('/') && !p.contains('..'))
                     type: object
                   shutdownGraceSecs:
                     description: |-

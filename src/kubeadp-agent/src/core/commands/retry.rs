@@ -29,6 +29,20 @@ pub fn run(config: &Config, args: &RetryArgs) -> Result<CommandOutput> {
     run_inner(config, args, false)
 }
 
+/// Resumes a job whose continuation or retry was held waiting for per-run
+/// credentials once those credentials have been delivered.
+pub fn resume_waiting_job(config: &Config, job_id: &str) -> Result<CommandOutput> {
+    let args = RetryArgs {
+        job_id: job_id.to_string(),
+        hindsight: None,
+        hindsight_query: None,
+        hindsight_turn_sync: None,
+        prompt: None,
+        credentials: None,
+    };
+    run(config, &args)
+}
+
 /// Resumes a paused job by reusing the retry path (slot check, quota admission,
 /// conversation resume, and message-queue drain), while excluding the paused
 /// duration from the job's `max_runtime` clock.

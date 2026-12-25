@@ -1752,6 +1752,17 @@ async fn job_run_creds_put(
         } else {
             crate::core::run_creds::install_job_creds(&config.state_root, &meta.job_id, &payload)
                 .map_err(|e| anyhow::anyhow!("cannot write the run's credentials: {e}"))?;
+            if awaiting {
+                if let Err(e) = commands::retry::resume_waiting_job(&config, &meta.job_id) {
+                    tracing::warn!(
+                        component = "worker",
+                        job = %meta.job_id,
+                        error = %e,
+                        action = "retry",
+                        "failed to resume job waiting for credentials"
+                    );
+                }
+            }
         }
         Ok(Ok(serde_json::json!({"status": "ok"})))
     })
@@ -5691,6 +5702,136 @@ printf '%s\n' '{"conversation_id":"","status":"SUCCESS","response":"Gemini Model
                 .await
                 .unwrap();
             assert_eq!(res.status(), StatusCode::NO_CONTENT);
+        });
+        std::env::remove_var("KUBEADP_ACCESS_ROOT");
+    }
+
+    #[test]
+    fn job_run_creds_router_refuses_finished_allows_awaiting_and_clears_on_empty() {
+        let _guard = crate::core::access_token::lock_access_root_env();
+        let tmp = TempDir::new().unwrap();
+        let state = tmp.path().join("state");
+        let root = tmp.path().join("runtime");
+        crate::core::job::ensure_state_store(&state).unwrap();
+        let mut meta = JobMetadata {
+            job_id: "cred-job".to_string(),
+            project: "p".to_string(),
+            prompt: "p".to_string(),
+            resolved_prompt: "p".to_string(),
+            model: None,
+            effort: None,
+            sandbox: false,
+            mode: "accept-edits".to_string(),
+            add_dirs: vec![],
+            print_timeout: None,
+            created_at: chrono::Utc::now(),
+            worktree_path: tmp.path().join("wt"),
+            branch: "agent-run/cred-job".to_string(),
+            base_ref: "main".to_string(),
+            conversation_id: None,
+            retry_count: 0,
+            pid: Some(1),
+            exit_code: None,
+            status: Some(crate::core::job::JobStatus::Done),
+            hindsight: None,
+            auto_recall: None,
+            auto_retain: None,
+            hindsight_turn_sync: None,
+            retry_prompt: None,
+            read_only: false,
+            external_worktree: false,
+            pid_start_time: None,
+            hindsight_bank: None,
+            proxy: None,
+            max_runtime: None,
+            started_at: Some(chrono::Utc::now()),
+            hindsight_query: None,
+            sandbox_info: None,
+            engine: None,
+            finished_at: None,
+            forked_from: None,
+            continuation_count: 0,
+        };
+        meta.save(&state).unwrap();
+
+        let body = serde_json::json!({
+            "items": [{
+                "name": "api",
+                "env": "API_TOKEN",
+                "value_b64": "c2VjcmV0LXYx"
+            }]
+        })
+        .to_string();
+
+        std::env::set_var("KUBEADP_ACCESS_ROOT", &root);
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async {
+            let app = access_router(&state);
+
+            // 1. Finished job without awaiting marker => 409 Conflict.
+            let res = app
+                .clone()
+                .oneshot(access_request(
+                    "PUT",
+                    "/api/v1/jobs/cred-job/credentials",
+                    Some(&body),
+                ))
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::CONFLICT);
+
+            // 2. Retry without credentials while expected marker is set => refused and marks awaiting.
+            crate::core::run_creds::set_job_creds_expected_for_test(&state, "cred-job");
+            let res = app
+                .clone()
+                .oneshot(access_request(
+                    "POST",
+                    "/api/v1/jobs/cred-job/retry",
+                    Some(r#"{"prompt":"continue"}"#),
+                ))
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+            assert!(crate::core::run_creds::is_job_creds_awaiting(
+                &state, "cred-job"
+            ));
+
+            // 3. PUT while awaiting => 200 OK, installs credentials, clears awaiting.
+            let res = app
+                .clone()
+                .oneshot(access_request(
+                    "PUT",
+                    "/api/v1/jobs/cred-job/credentials",
+                    Some(&body),
+                ))
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::OK);
+            assert!(!crate::core::run_creds::is_job_creds_awaiting(
+                &state, "cred-job"
+            ));
+            assert_eq!(
+                crate::core::run_creds::load_job_env("cred-job"),
+                vec![("API_TOKEN".to_string(), "secret-v1".to_string())]
+            );
+
+            // 4. Empty payload on a running job clears expected marker and removes files.
+            meta.status = Some(crate::core::job::JobStatus::Running);
+            meta.save(&state).unwrap();
+            let res = app
+                .clone()
+                .oneshot(access_request(
+                    "PUT",
+                    "/api/v1/jobs/cred-job/credentials",
+                    Some(r#"{"items":[]}"#),
+                ))
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::OK);
+            assert!(!crate::core::run_creds::has_job_creds_expected(
+                &state, "cred-job"
+            ));
+            assert!(crate::core::run_creds::load_job_env("cred-job").is_empty());
         });
         std::env::remove_var("KUBEADP_ACCESS_ROOT");
     }

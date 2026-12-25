@@ -782,6 +782,13 @@ impl JobMessageSink {
         if synthetic {
             crate::core::a2a_live::mark_synthetic_resume(&meta.job_id, meta.retry_count + 1);
         }
+        if crate::core::run_creds::has_job_creds_expected(&config.state_root, &meta.job_id)
+            && !crate::core::run_creds::has_job_creds(&meta.job_id)
+        {
+            return Err(SdkA2AError::internal(
+                "this job uses per-run credentials; retry the Job in kubeadp instead of sending an A2A follow-up",
+            ));
+        }
         let args = RetryArgs {
             job_id: meta.job_id.clone(),
             prompt: Some(prompt.to_string()),

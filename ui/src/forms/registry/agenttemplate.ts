@@ -162,8 +162,6 @@ const PATHS = [
   'spec.worker.remoteControl.autostart',
   'spec.worker.remoteControl.checkSecs',
   'spec.worker.remoteControl.enabled',
-  'spec.worker.sandbox.envAllow[]',
-  'spec.worker.sandbox.roPaths[]',
   'spec.worker.shutdownGraceSecs',
   'spec.worker.stallMinutes',
   'spec.worker.stallPolicy.backoff',

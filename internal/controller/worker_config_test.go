@@ -41,9 +41,7 @@ func TestRenderWorkerConfigGolden(t *testing.T) {
 					LiveStdin:        ptrBool(true),
 					Echo:             ptrBool(true),
 				},
-				Sandbox: &kubeadpv1alpha1.WorkerSandboxConfig{
-					ROPaths: []string{"/etc/global-instructions", "/workspace/shared"},
-				},
+				Sandbox: &kubeadpv1alpha1.WorkerSandboxConfig{},
 			},
 		},
 	}
@@ -98,7 +96,6 @@ func TestRenderWorkerConfigGolden(t *testing.T) {
 	expectedLines := []string{
 		"[common]",
 		`http_proxy = "http://proxy.corp.internal:8080"`,
-		`sandbox_ro_paths = ["/etc/global-instructions", "/workspace/shared"]`,
 		"[worker]",
 		`a2a_echo = true`,
 		`a2a_interrupt_min_secs = 15`,
@@ -161,16 +158,14 @@ func TestRenderWorkerConfigValidationErrors(t *testing.T) {
 				A2A: &kubeadpv1alpha1.WorkerA2AConfig{
 					InboxTTLDurationSecs: ptrInt32(3), // Minimum 10
 				},
-				Sandbox: &kubeadpv1alpha1.WorkerSandboxConfig{
-					ROPaths: []string{"relative/path", "/var/../etc"},
-				},
+				Sandbox: &kubeadpv1alpha1.WorkerSandboxConfig{},
 			},
 		},
 	}
 
 	rendered := RenderWorkerConfig(agent, nil, nil)
-	if len(rendered.Errors) != 9 {
-		t.Fatalf("expected 9 validation errors, got %d: %+v", len(rendered.Errors), rendered.Errors)
+	if len(rendered.Errors) != 7 {
+		t.Fatalf("expected 7 validation errors, got %d: %+v", len(rendered.Errors), rendered.Errors)
 	}
 
 	errorKeys := make(map[string]bool)
@@ -186,7 +181,6 @@ func TestRenderWorkerConfigValidationErrors(t *testing.T) {
 		"worker.shutdown_grace_secs",
 		"worker.remote_control_check_secs",
 		"worker.a2a_inbox_ttl_secs",
-		"common.sandbox_ro_paths",
 	} {
 		if !errorKeys[expectedKey] {
 			t.Errorf("expected validation error for key %q, got errors: %+v", expectedKey, rendered.Errors)
@@ -198,9 +192,7 @@ func TestRenderWorkerConfigSandboxROPathsDotsInName(t *testing.T) {
 	agent := &kubeadpv1alpha1.Agent{
 		Spec: kubeadpv1alpha1.AgentSpec{
 			Worker: &kubeadpv1alpha1.WorkerConfig{
-				Sandbox: &kubeadpv1alpha1.WorkerSandboxConfig{
-					ROPaths: []string{"/srv/a..b", "/etc/..data"},
-				},
+				Sandbox: &kubeadpv1alpha1.WorkerSandboxConfig{},
 			},
 		},
 	}

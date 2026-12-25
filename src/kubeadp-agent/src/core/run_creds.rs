@@ -559,6 +559,13 @@ pub fn has_job_creds_expected(state_root: &Path, job_id: &str) -> bool {
     job_creds_expected_dir(state_root).join(job_id).exists()
 }
 
+#[cfg(test)]
+pub fn set_job_creds_expected_for_test(state_root: &Path, job_id: &str) {
+    let dir = job_creds_expected_dir(state_root);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join(job_id), b"").unwrap();
+}
+
 pub fn clear_job_creds_expected(state_root: &Path, job_id: &str) {
     let _ = fs::remove_file(job_creds_expected_dir(state_root).join(job_id));
 }

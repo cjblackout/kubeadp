@@ -324,6 +324,30 @@ func (r *JobReconciler) submitJobToWorker(
 		return ctrl.Result{RequeueAfter: runCredsRetryBackoff}, nil
 	}
 	req.Credentials = runCreds
+	if job.Spec.Project != "" {
+		var proj kubeadpv1alpha1.Project
+		if err := r.Get(ctx, types.NamespacedName{Namespace: job.Namespace, Name: job.Spec.Project}, &proj); err == nil {
+			resolved := resolveRunSettings(RunSettingsInput{
+				RunOrigin:           kubeadpv1alpha1.RunSettingOriginJob,
+				ProjectGrants:       proj.Spec.Grants,
+				RunGrants:           job.Spec.Grants,
+				ProjectCredentials:  proj.Spec.Credentials,
+				RunCredentials:      job.Spec.Credentials,
+				AgentContexts:       agent.Spec.Contexts,
+				ProjectContexts:     projectContexts(&proj),
+				RunContexts:         job.Spec.Contexts,
+				AgentSkills:         agent.Spec.Skills,
+				ProjectSkills:       projectSkills(&proj),
+				RunSkills:           job.Spec.Skills,
+				AgentMCPServers:     agent.Spec.MCPServers,
+				ProjectMCPServers:   proj.Spec.MCPServers,
+				RunMCPServers:       job.Spec.MCPServers,
+				ProjectInstructions: proj.Spec.Instructions,
+				RunInstructions:     job.Spec.Instructions,
+			})
+			job.Status.Effective = resolved.Status
+		}
+	}
 	submitCtx, cancel := context.WithTimeout(ctx, directSubmitTimeout)
 	defer cancel()
 

@@ -3,6 +3,7 @@
 package v1alpha1
 
 import (
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -61,6 +62,21 @@ type ProjectSpec struct {
 	// Skills are added to every attached Agent, before the Agent's own skills.
 	// +optional
 	Skills []SkillSource `json:"skills,omitempty"`
+
+	// Grants specifies default sandbox grants (env, roPaths, rwPaths) for every run of this Project.
+	// +optional
+	Grants *SessionGrants `json:"grants,omitempty"`
+
+	// MCPServers configures MCP servers for every run of this Project.
+	// +optional
+	// +listType=map
+	// +listMapKey=name
+	MCPServers []MCPServerSpec `json:"mcpServers,omitempty"`
+
+	// Instructions selects a ConfigMap key holding project-wide instructions,
+	// joined between the Agent's instructions and the run's instructions.
+	// +optional
+	Instructions *corev1.ConfigMapKeySelector `json:"instructions,omitempty"`
 
 	// Plugins are added to every attached Agent, before the Agent's own plugins.
 	// +optional
