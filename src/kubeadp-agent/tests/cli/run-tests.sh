@@ -4774,9 +4774,11 @@ t_t180() {
 # because the black-box suite drives them end to end (T172-T180). Also
 # asserts antigravity declares the same set native (parity). Since S2, every
 # job control endpoint the emulation layer fronts is declared emulated (never
-# unsupported) for BOTH engines: claude interrupt/pause/fork/compact/revert,
-# message, and antigravity pause/fork/compact/revert -- so no /api/v1/jobs control
-# route can answer 501 because of the engine.
+# unsupported) for BOTH engines: claude interrupt/pause/fork/revert/message,
+# and antigravity pause/fork/revert/todo -- so no /api/v1/jobs control
+# route can answer 501 because of the engine. Every engine's compact is native
+# (claude/antigravity compact via a /compact turn, openCode via its served
+# session), so compact is asserted native for all three.
 t_t181() {
   local body antigravity_claude claude_joblist claude_jobkill claude_jobresult claude_ws
   local antigravity_joblist antigravity_jobkill antigravity_jobresult antigravity_ws claude_interrupt claude_fork
@@ -4835,15 +4837,13 @@ EOF
   # answers 501 because of the engine).
   if [ "$claude_interrupt" != "emulated" ] || [ "$claude_fork" != "emulated" ] \
      || [ "$claude_pause" != "emulated" ] || [ "$claude_message" != "emulated" ] \
-     || [ "$claude_compact" != "emulated" ] || [ "$claude_revert" != "emulated" ] \
-     || [ "$claude_todo" != "emulated" ]; then
-    rec T181 FAIL "claude capability table must declare the emulated job control endpoints emulated (interrupt=$claude_interrupt fork=$claude_fork pause=$claude_pause message=$claude_message compact=$claude_compact revert=$claude_revert todo=$claude_todo): $body"
+     || [ "$claude_revert" != "emulated" ] || [ "$claude_todo" != "emulated" ]; then
+    rec T181 FAIL "claude capability table must declare the emulated job control endpoints emulated (interrupt=$claude_interrupt fork=$claude_fork pause=$claude_pause message=$claude_message revert=$claude_revert todo=$claude_todo): $body"
     return
   fi
   if [ "$antigravity_pause" != "emulated" ] || [ "$antigravity_fork" != "emulated" ] \
-     || [ "$antigravity_compact" != "emulated" ] || [ "$antigravity_revert" != "emulated" ] \
-     || [ "$antigravity_todo" != "emulated" ]; then
-    rec T181 FAIL "antigravity capability table must declare the emulated job control endpoints emulated (pause=$antigravity_pause fork=$antigravity_fork compact=$antigravity_compact revert=$antigravity_revert todo=$antigravity_todo): $body"
+     || [ "$antigravity_revert" != "emulated" ] || [ "$antigravity_todo" != "emulated" ]; then
+    rec T181 FAIL "antigravity capability table must declare the emulated job control endpoints emulated (pause=$antigravity_pause fork=$antigravity_fork revert=$antigravity_revert todo=$antigravity_todo): $body"
     return
   fi
   if [ "$opencode_interrupt" != "emulated" ] || [ "$opencode_fork" != "emulated" ] \
@@ -4852,13 +4852,15 @@ EOF
     rec T181 FAIL "opencode capability table must declare the emulated job control endpoints emulated (interrupt=$opencode_interrupt fork=$opencode_fork pause=$opencode_pause message=$opencode_message revert=$opencode_revert todo=$opencode_todo): $body"
     return
   fi
-  # OpenCode's compact is native: its server-backed session surface compacts
-  # for real (claude and antigravity compact is still emulated).
-  if [ "$opencode_compact" != "native" ]; then
-    rec T181 FAIL "opencode capability table must declare compact native (compact=$opencode_compact): $body"
+  # Every engine's compact is native: claude and antigravity compact for real
+  # via a /compact retry turn / live-session checkpoint (openCode via its
+  # server-backed session surface).
+  if [ "$claude_compact" != "native" ] || [ "$antigravity_compact" != "native" ] \
+     || [ "$opencode_compact" != "native" ]; then
+    rec T181 FAIL "capability table must declare compact native for every engine (claude=$claude_compact antigravity=$antigravity_compact opencode=$opencode_compact): $body"
     return
   fi
-  rec T181 PASS "capabilities: antigravity, claude, and opencode declare job.list/kill/result/workspace.* native; every emulated job-control endpoint (interrupt/pause/message/fork/compact/revert/todo) declared emulated for all except opencode compact, which is native"
+  rec T181 PASS "capabilities: antigravity, claude, and opencode declare job.list/kill/result/workspace.* native; every emulated job-control endpoint (interrupt/pause/message/fork/revert/todo) declared emulated for all engines; compact is native for every engine"
 }
 
 # ---- T182+ : emulated job-control surface (S2) --------------------------

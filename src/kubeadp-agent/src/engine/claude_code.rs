@@ -21,7 +21,7 @@ use crate::engine::claude_code::stream_json::{
 };
 use crate::engine::opencode::serve::ServeProcessGuard;
 use crate::engine::run::{
-    Compaction, ContextId, EngineEvent, EngineId, ExitInfo, Run, RunId, RunKind, RunStatus,
+    Compaction, ContextId, EngineEvent, EngineId, ExitInfo, Role, Run, RunId, RunKind, RunStatus,
 };
 use crate::engine::{
     Engine, EngineCtx, EngineError, JobSpec, LaunchPlan, ResumeMode, SessionDef, SessionSpec,
@@ -2389,12 +2389,15 @@ impl ClaudeCodeEngine {
     /// The cursor is recorded BEFORE the `/compact` is sent and only events
     /// behind (after) that cursor are consulted, so a boundary left by an
     /// EARLIER compaction never counts as success — a session must be
-    /// compactable again. The outcome is driven solely by the program's own
-    /// compact boundary: "Not enough messages to compact." is honoured only as
-    /// the program's answer, never as incidental assistant text, so it is not
-    /// sought in message bodies here. The `/compact` is delivered through the
-    /// session's normal input path; a session that cannot take input now
-    /// (stopped, paused or otherwise not ready) answers with a conflict.
+    /// compactable again. The outcome is driven by the program's own compact
+    /// boundary, or by the program's local-command answer "Not enough messages
+    /// to compact." when there is nothing to compact. Both are recognised by
+    /// their transcript type (the local-command output arrives as a tool-result
+    /// entry, never as an assistant message), so incidental assistant text that
+    /// happens to contain the same words is never mistaken for either. The
+    /// `/compact` is delivered through the session's normal input path; a
+    /// session that cannot take input now (stopped, paused or otherwise not
+    /// ready) answers with a conflict.
     async fn compact_session(
         &self,
         run: &Run,
@@ -2421,6 +2424,9 @@ impl ClaudeCodeEngine {
             let events = adapter.events(&probe, cursor)?;
             if let Some(compaction) = compact_from_events(&events) {
                 return Ok(compaction);
+            }
+            if compact_from_events_nothing(&events) {
+                return Ok(Compaction::NothingToCompact);
             }
             for ev in &events {
                 match ev {
@@ -2457,6 +2463,25 @@ fn compact_from_events(events: &[EngineEvent]) -> Option<Compaction> {
             tokens_after: *tokens_after,
         }),
         _ => None,
+    })
+}
+
+/// Whether the events confirm there is nothing to compact: the program answers
+/// a `/compact` it cannot satisfy with "Not enough messages to compact." as
+/// OUTPUT OF THE LOCAL COMMAND (a tool-result entry in the transcript), never
+/// as an assistant message. So only a tool-result (role [`Role::Tool`]) event
+/// bearing that exact answer counts; an ordinary assistant message that
+/// happens to contain the same words does not — it yields `false` and the loop
+/// keeps waiting for a real boundary.
+fn compact_from_events_nothing(events: &[EngineEvent]) -> bool {
+    events.iter().any(|ev| {
+        matches!(
+            ev,
+            EngineEvent::MessageDelta {
+                role: Role::Tool,
+                text,
+            } if text.contains(NOT_ENOUGH_MESSAGES)
+        )
     })
 }
 
@@ -4825,6 +4850,40 @@ exit 0
             text: "Not enough messages to compact.".to_string(),
         }];
         assert_eq!(compact_from_events(&events), None);
+    }
+
+    /// The program's "not enough messages to compact." answer arrives as the
+    /// OUTPUT OF THE LOCAL COMMAND (a tool-result entry, role `Tool`), so it
+    /// counts as "nothing to compact" behind the cursor.
+    #[test]
+    fn compact_from_events_nothing_recognises_the_local_command_answer() {
+        let events = vec![EngineEvent::MessageDelta {
+            role: crate::engine::run::Role::Tool,
+            text: "Not enough messages to compact.".to_string(),
+        }];
+        assert!(compact_from_events_nothing(&events));
+    }
+
+    /// Ordinary assistant message text containing the same words must NOT be
+    /// mistaken for the program's "nothing to compact" answer.
+    #[test]
+    fn compact_from_events_nothing_ignores_assistant_text() {
+        let events = vec![EngineEvent::MessageDelta {
+            role: crate::engine::run::Role::Assistant,
+            text: "Not enough messages to compact. Otherwise it would fail.".to_string(),
+        }];
+        assert!(!compact_from_events_nothing(&events));
+    }
+
+    /// A user turn that merely quotes the phrase is not the program's answer
+    /// either.
+    #[test]
+    fn compact_from_events_nothing_ignores_user_text() {
+        let events = vec![EngineEvent::MessageDelta {
+            role: crate::engine::run::Role::User,
+            text: "Not enough messages to compact.".to_string(),
+        }];
+        assert!(!compact_from_events_nothing(&events));
     }
 
     /// The reader must be joined (not merely given a fixed sleep) before the

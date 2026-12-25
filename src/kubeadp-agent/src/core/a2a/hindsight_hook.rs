@@ -1003,7 +1003,7 @@ mod tests {
         assert!(read_compact_position(&marker) > pos);
 
         // A transcript rewritten to be shorter restarts the scan at 0 again.
-        let shorter = write_transcript(&home, "conv-a", &[user_line.clone()]);
+        let shorter = write_transcript(&home, "conv-a", std::slice::from_ref(&user_line));
         assert_eq!(shorter, path);
         assert!(!antigravity_compact_scan(&path));
         assert_eq!(read_compact_position(&marker), 0);

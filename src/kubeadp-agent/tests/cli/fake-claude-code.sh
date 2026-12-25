@@ -257,6 +257,20 @@ if [ -n "$PROMPT" ]; then
 fi
 
 # --- final structured output ---------------------------------------------------
+# FAKE_COMPACT (a `/compact` prompt): the engine's native job compaction drives
+# this fake with a `/compact` stream-json prompt (compact_job_plan). The REAL
+# claude program answers a `/compact` by emitting a compact boundary (system
+# `compact_boundary`), a success `status`, and a clean success result, then
+# exits 0. Mirror that so the engine's confirmation check succeeds (the
+# compact-boundary line is what `compact_await_job` looks for).
+if [ -n "$PROMPT" ] && [[ "$PROMPT" == *"/compact"* ]]; then
+  printf '{"type":"system","subtype":"status","status":"compacting"}\n'
+  printf '{"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"manual","pre_tokens":38554,"post_tokens":7514}}\n'
+  printf '{"type":"system","subtype":"status","status":null,"compact_result":"success"}\n'
+  emit_result "ok"
+  exit 0
+fi
+
 if [ -n "$PROMPT" ] && [[ "$PROMPT" == *FAKE_FAIL* ]]; then
   echo "error: the simulated failure happened" >&2
   emit_error_result "boom"
