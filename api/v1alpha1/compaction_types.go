@@ -6,7 +6,7 @@ package v1alpha1
 // every session and every job of the Agent, on every engine. A field that is not
 // set is inherited: from the Agent's template, then from the platform defaults
 // (KubeadpConfig.spec.agentDefaults), then the built-in default.
-// +kubebuilder:validation:XValidation:rule="self.keepTokens == null || self.thresholdTokens == null || self.keepTokens < self.thresholdTokens",message="keepTokens must be smaller than thresholdTokens"
+// +kubebuilder:validation:XValidation:rule="!has(self.keepTokens) || !has(self.thresholdTokens) || self.keepTokens < self.thresholdTokens",message="keepTokens must be smaller than thresholdTokens"
 type CompactionConfig struct {
 	// Auto enables automatic compaction of the conversation before the context is
 	// full. Built-in default: true.

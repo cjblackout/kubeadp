@@ -139,8 +139,8 @@ spec:
                 type: object
                 x-kubernetes-validations:
                 - message: keepTokens must be smaller than thresholdTokens
-                  rule: self.keepTokens == null || self.thresholdTokens == null ||
-                    self.keepTokens < self.thresholdTokens
+                  rule: '!has(self.keepTokens) || !has(self.thresholdTokens) || self.keepTokens
+                    < self.thresholdTokens'
               config:
                 description: |-
                   Config provides OpenCode configuration as an inline object.
