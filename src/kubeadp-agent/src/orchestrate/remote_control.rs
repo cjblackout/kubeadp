@@ -1,23 +1,26 @@
 //! Reading a session's remote control from the engine's terminal output.
 //!
 //! The session's PTY forwarder feeds every raw output chunk into
-//! [`RemoteControlDetector::feed`]. The detector parses the terminal stream
-//! with the `vte` parser (escape sequences, overwrites and line breaks are
-//! handled by the parser, not by hand) and matches the engine's complete
-//! banner lines with regular expressions. Conversation text printed by the
-//! model never changes the state: only the banner lines the engine itself
-//! prints are believed, and of the links it prints only the ones pointing to
-//! the engine's own host are read (Claude Code: `claude.ai`, Antigravity:
-//! the host of its own banner). Detected values are carried in the session
-//! status only: the detector never logs what it reads, and the URL it learns
-//! is redacted from log tails by [`RemoteControlDetector::redact`].
+//! [`RemoteControlDetector::feed`]. The detector keeps the terminal's state
+//! in a screen model (`vt100`): cursor movement, overwrites and line wraps
+//! are handled by the model, not by hand, so the detector reads each line
+//! the way the engine's text interface left it. A line is complete once the
+//! cursor leaves it (a wrapped line continues on the next physical row).
+//! The complete banner lines are matched with regular expressions.
+//! Conversation text printed by the model never changes the state: only the
+//! banner lines the engine itself prints are believed, and of the links it
+//! prints only the ones pointing to the engine's own host are read (Claude
+//! Code: `claude.ai`, Antigravity: the host of its own banner). Detected
+//! values are carried in the session status only: the detector never logs
+//! what it reads, and the URL it learns is redacted from log tails by
+//! [`RemoteControlDetector::redact`].
 
+use std::num::NonZeroU16;
 use std::sync::OnceLock;
 
 use regex::Regex;
 use serde::{Deserialize, Serialize};
-use vte::Parser;
-use vte::Perform;
+use vt100::Parser;
 
 /// States the detector reports. The capitalized strings match the
 /// operator's session status states.
@@ -26,10 +29,10 @@ pub const STATE_ON: &str = "On";
 pub const STATE_OFF: &str = "Off";
 pub const STATE_UNAVAILABLE: &str = "Unavailable";
 
-/// A terminal line that does not end is dropped once it grows beyond this:
-/// no banner line is that long, and an endless run of prints must not grow
-/// the detector's memory.
-const MAX_LINE_BYTES: usize = 8 * 1024;
+/// The screen model the detector keeps (the terminal size the engine's
+/// text interface prints into).
+const SCREEN_ROWS: u16 = 24;
+const SCREEN_COLS: u16 = 80;
 
 /// The session's remote control as reported by the engine's output.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -72,8 +75,10 @@ pub fn detector_active(engine: &str, remote_control: Option<bool>) -> bool {
 }
 
 /// The banner-line patterns of the engines. Matching is case-insensitive,
-/// but the captured values (the name, the URL, the reason) are taken from
-/// the line as the engine printed them.
+/// and the whitespace between the words is arbitrary: a text interface
+/// positions its words with cursor movement, not printed spaces. The
+/// captured values (the name, the URL, the reason) are taken from the line
+/// as the engine printed them.
 struct Patterns {
     /// The Antigravity on-phrase banner line.
     agy_on: Regex,
@@ -93,13 +98,16 @@ struct Patterns {
 fn patterns() -> &'static Patterns {
     static PATTERNS: OnceLock<Patterns> = OnceLock::new();
     PATTERNS.get_or_init(|| Patterns {
-        agy_on: Regex::new(r"(?i)^\s*remote control on for this session\.?\s*$").unwrap(),
-        agy_host: Regex::new(r"(?i)^\s*hostname:\s*([A-Za-z0-9._-]+)").unwrap(),
-        agy_takeover: Regex::new(r"(?i)open\s+(https://\S+?)\s+on another device to take over")
+        agy_on: Regex::new(r"(?i)^\s*remote\s+control\s+on\s+for\s+this\s+session\.?\s*$").unwrap(),
+        agy_host: Regex::new(r"(?i)^\s*host\s*name\s*:\s*([A-Za-z0-9._-]+)").unwrap(),
+        agy_takeover: Regex::new(
+            r"(?i)open\s+(https://\S+?)\s+on\s+another\s+device\s+to\s+take\s+over",
+        )
+        .unwrap(),
+        claude_link: Regex::new(r"(?i)remote\s+control.*?(https://\S+)").unwrap(),
+        off: Regex::new(r"(?i)^\s*remote\s+control\s+(?:is\s+)?off\.?\s*$").unwrap(),
+        unavailable: Regex::new(r"(?i)^\s*remote\s+control\s+(?:is\s+)?unavailable\s*:\s*(.*)$")
             .unwrap(),
-        claude_link: Regex::new(r"(?i)remote control.*?(https://\S+)").unwrap(),
-        off: Regex::new(r"(?i)^\s*remote control (is )?off\.?\s*$").unwrap(),
-        unavailable: Regex::new(r"(?i)^\s*remote control (is )?unavailable:?\s*(.*)$").unwrap(),
     })
 }
 
@@ -115,10 +123,17 @@ fn host_of(url: &str) -> Option<String> {
     (!host.is_empty()).then_some(host)
 }
 
-/// The hosts an engine's remote-control link may point to.
+/// The hosts an engine's remote-control link may point to. The Antigravity
+/// banner uses `antigravity.google.com`; both it and the bare
+/// `antigravity.google` host (and their subdomains) are the engine's own.
 fn host_allowed(engine: &str, host: &str) -> bool {
     match engine {
-        "antigravity" => host == "antigravity.google" || host.ends_with(".antigravity.google"),
+        "antigravity" => {
+            host == "antigravity.google"
+                || host == "antigravity.google.com"
+                || host.ends_with(".antigravity.google")
+                || host.ends_with(".antigravity.google.com")
+        }
         "claude-code" => host == "claude.ai" || host.ends_with(".claude.ai"),
         _ => false,
     }
@@ -130,63 +145,14 @@ fn clean_url(raw: &str) -> String {
         .to_string()
 }
 
-/// Assembles the terminal's visible lines from the parser's events: a line
-/// break closes the current line, a carriage return means the next print
-/// overwrites the line, a backspace removes the last character.
-#[derive(Default)]
-struct LineSink {
-    current: String,
-    overwrite: bool,
-    dropping: bool,
-    /// The complete lines of the last fed chunk, in order.
-    pending: Vec<String>,
-}
-
-impl Perform for LineSink {
-    fn print(&mut self, c: char) {
-        if self.dropping {
-            return;
-        }
-        if self.overwrite {
-            self.current.clear();
-            self.overwrite = false;
-        }
-        self.current.push(c);
-        if self.current.len() > MAX_LINE_BYTES {
-            // A line that does not end is dropped (no banner is that long).
-            self.current.clear();
-            self.dropping = true;
-        }
-    }
-
-    fn execute(&mut self, byte: u8) {
-        match byte {
-            b'\n' => {
-                let line = std::mem::take(&mut self.current);
-                self.overwrite = false;
-                self.dropping = false;
-                if !line.trim().is_empty() {
-                    self.pending.push(line);
-                }
-            }
-            b'\r' => self.overwrite = true,
-            b'\x08' => {
-                if !self.dropping {
-                    self.current.pop();
-                }
-            }
-            _ => {}
-        }
-    }
-}
-
 /// A streaming detector fed from the session's PTY output. See the module
 /// docs.
 pub struct RemoteControlDetector {
     engine: String,
     fallback_name: Option<String>,
-    parser: Parser,
-    sink: LineSink,
+    screen: Parser,
+    /// The row the cursor last left: everything above it has been read.
+    last_cursor_row: u16,
     state: String,
     name: Option<String>,
     url: Option<String>,
@@ -198,8 +164,12 @@ impl RemoteControlDetector {
         Self {
             engine,
             fallback_name,
-            parser: Parser::new(),
-            sink: LineSink::default(),
+            screen: Parser::new(
+                NonZeroU16::new(SCREEN_ROWS).unwrap(),
+                NonZeroU16::new(SCREEN_COLS).unwrap(),
+                0,
+            ),
+            last_cursor_row: 0,
             state: STATE_PENDING.to_string(),
             name: None,
             url: None,
@@ -210,10 +180,45 @@ impl RemoteControlDetector {
     /// Feed one raw PTY output chunk. Returns the new status only when the
     /// detected state, name, URL, or message changed.
     pub fn feed(&mut self, chunk: &[u8]) -> Option<SessionRemoteControlStatus> {
-        self.parser.advance(&mut self.sink, chunk);
+        self.screen.process(chunk);
         let mut changed = false;
-        for line in self.sink.pending.drain(..) {
-            changed = self.on_line(&line) || changed;
+        let cursor_row = self.screen.screen().cursor_position().0;
+        if cursor_row > self.last_cursor_row {
+            // The rows the cursor left behind are complete lines.
+            let rows: Vec<String> = self.screen.screen().rows(0, SCREEN_COLS).collect();
+            let mut row = self.last_cursor_row;
+            while row < cursor_row {
+                let mut logical = rows.get(usize::from(row)).cloned().unwrap_or_default();
+                // A wrapped row continues on the next physical row(s), once
+                // those rows are complete too (strictly below the cursor).
+                let mut consumed: u16 = 0;
+                while self.screen.screen().row_wrapped(row + consumed)
+                    && row + 1 + consumed < cursor_row
+                {
+                    match rows.get(usize::from(row + 1 + consumed)) {
+                        Some(next) => {
+                            logical.push_str(next);
+                            consumed += 1;
+                        }
+                        None => break,
+                    }
+                }
+                if !logical.trim().is_empty() {
+                    changed = self.on_line(&logical) || changed;
+                }
+                row += 1 + consumed;
+            }
+            // A wrapped row whose continuation is still the in-progress
+            // cursor row is finalized when the cursor moves below it.
+            self.last_cursor_row =
+                if cursor_row > 0 && self.screen.screen().row_wrapped(cursor_row - 1) {
+                    cursor_row - 1
+                } else {
+                    cursor_row
+                };
+        } else if cursor_row < self.last_cursor_row {
+            // The cursor moved up (a redraw); nothing new is complete.
+            self.last_cursor_row = cursor_row;
         }
         if changed {
             Some(self.current())
@@ -419,6 +424,60 @@ mod tests {
     }
 
     #[test]
+    fn antigravity_unavailable_reason_without_is() {
+        let mut d = agy();
+        let s = d
+            .feed(b"Remote control unavailable: no sign-in on this device\r\n")
+            .expect("unavailable");
+        assert_eq!(s.state, "Unavailable");
+        assert_eq!(s.message.as_deref(), Some("no sign-in on this device"));
+        assert!(s.url.is_none());
+    }
+
+    #[test]
+    fn antigravity_google_and_google_com_hosts_are_accepted() {
+        // The engine's own hosts: antigravity.google.com (the real banner)
+        // and antigravity.google, plus their subdomains.
+        for host in [
+            "antigravity.google.com",
+            "antigravity.google",
+            "rc.antigravity.google.com",
+            "rc.antigravity.google",
+        ] {
+            let mut d = agy();
+            d.feed(b"Remote control on for this session.\r\n");
+            d.feed(b"Hostname: my-host\r\n");
+            let line =
+                format!("Open https://{host}/r/abc12def456 on another device to take over;\r\n");
+            let s = d.feed(line.as_bytes()).expect("on");
+            assert_eq!(s.state, "On", "host {host} must be accepted");
+            assert_eq!(
+                s.url.as_deref(),
+                Some(format!("https://{host}/r/abc12def456").as_str())
+            );
+        }
+        // Lookalike hosts that merely contain the engine's domain are not
+        // the engine's own and must not be believed.
+        for host in [
+            "antigravity.google.com.evil.com",
+            "notantigravity.google",
+            "xantigravity.google.com",
+        ] {
+            let mut d = agy();
+            d.feed(b"Remote control on for this session.\r\n");
+            d.feed(b"Hostname: my-host\r\n");
+            let line =
+                format!("Open https://{host}/r/abc12def456 on another device to take over;\r\n");
+            assert!(
+                d.feed(line.as_bytes()).is_none(),
+                "host {host} must be rejected"
+            );
+            let s = d.current();
+            assert_eq!(s.state, "Pending", "host {host} must not switch the state");
+        }
+    }
+
+    #[test]
     fn antigravity_off_after_on() {
         let mut d = agy();
         d.feed(b"Remote control on for this session.\r\n");
@@ -481,6 +540,48 @@ mod tests {
             .feed(b"Open https://antigravity.google.com/r/abc12def456 on another device to take over;\r\n")
             .expect("on");
         assert_eq!(s.name.as_deref(), Some("my-host"));
+    }
+
+    #[test]
+    fn banner_printed_with_cursor_forward_instead_of_spaces() {
+        // A text interface positions the second half of a line with a
+        // cursor-forward escape instead of printing spaces.
+        let mut d = agy();
+        d.feed(b"Remote control");
+        d.feed(b"\x1b[4C");
+        d.feed(b"on for this session.\r\n");
+        d.feed(b"Hostname: my-host\r\n");
+        let s = d
+            .feed(
+                b"Open https://antigravity.google.com/r/abc12def456 on another device to take over;\r\n",
+            )
+            .expect("on");
+        assert_eq!(s.state, "On");
+        assert_eq!(s.name.as_deref(), Some("my-host"));
+        assert_eq!(
+            s.url.as_deref(),
+            Some("https://antigravity.google.com/r/abc12def456")
+        );
+    }
+
+    #[test]
+    fn link_wrapped_at_80_columns() {
+        // A long link wraps over two rows of the 80-column screen; the
+        // logical line is the two rows read together.
+        let mut d = agy();
+        d.feed(b"Remote control on for this session.\r\n");
+        d.feed(b"Hostname: my-host\r\n");
+        let line = format!(
+            "{}Open https://antigravity.google.com/r/abc12def456 on another device to take over;\r\n",
+            " ".repeat(85)
+        );
+        let s = d.feed(line.as_bytes()).expect("on");
+        assert_eq!(s.state, "On");
+        assert_eq!(s.name.as_deref(), Some("my-host"));
+        assert_eq!(
+            s.url.as_deref(),
+            Some("https://antigravity.google.com/r/abc12def456")
+        );
     }
 
     #[test]

@@ -386,7 +386,7 @@ processes run at nice 10, so a busy job does not starve the worker.
   `ResumeMode` distinguishes fresh starts (`Start`) from resumes (`Resume`).
   No launcher or command outside the engine may branch on an engine name, and no
   engine-independent endpoint may require another engine's binary: `models`,
-  `remote-control`, `auth*` and `quota/refresh` dispatch through the target
+  `auth*` and `quota/refresh` dispatch through the target
   engine's own trait method (§5.4.1), and the conformance suite (§12.6) fails
   any engine that answers through another engine's binary.
 
@@ -563,10 +563,12 @@ ladder (§7.14): antigravity, claude, and opencode all expose `hook`, `tool_resu
 server API as a synthetic message (its own message kind, never a user message), while
 the `hook` channel serves the mid-run delivery of a single-turn opencode **job**
 (§7.14).
-`models` (`GET /api/v1/models`), `remote-control/*`, `auth*`, and
+`models` (`GET /api/v1/models`), `auth*`, and
 `quota/refresh` are all on the `Engine` trait and dispatch through the target
-engine (`list_models`, `supports_remote_control`/`remote_control_enable|
-disable|status`, `supports_auth`/`auth_status`, `refresh_quota`). A capability
+engine (`list_models`, `supports_auth`/`auth_status`, `refresh_quota`).
+Whether an engine reports its per-session remote control — and how to read it
+— is asked of the target engine the same way (`supports_remote_control`,
+§4.5). A capability
 question is answered by the target engine, never by assuming antigravity. The
 `auth*` surface (§5.4.1): every engine answers `supports_auth` and
 `auth_status`; `auth_start`/`auth_submit_code`/`auth_cancel` are native for
@@ -780,26 +782,35 @@ session config JSON.
 (opencode) and absent otherwise.
 `remote_control` (`{state,name,url,message}`; `name`/`url`/`message` optional)
 is present for sessions whose engine reports its remote control (Claude Code
-and Antigravity, unless switched off): the supervisor reads the state, the
-name and the URL from the engine's terminal output, parsed as a terminal
-stream — only the complete banner lines the engine itself prints are
-believed, and of the links it prints only the ones pointing to the
-engine's own host are read (Claude Code: `claude.ai`, Antigravity: the
-host of its own banner). Conversation text printed by the model never
-changes the state. `state` is `Pending` until the engine reports,
-`On` with `name` and `url` once it does, `Unavailable` with
-the printed reason in `message`, and `Off` when the engine confirms it
-switched off; the values are cleared to `Pending` at every engine restart
+and Antigravity, unless switched off). The engine is asked through its own
+trait implementation how it reports it; the session never compares engine
+names. Antigravity prints a banner into the terminal — the supervisor reads
+the state, the hostname and the take-over link only as complete lines of the
+engine itself (cursor movement, overwrites and line wraps are handled by a
+terminal screen model), and of the links it prints only the ones pointing to
+`antigravity.google` or `antigravity.google.com` and their subdomains are
+believed. Claude Code is never read from the terminal: the supervisor reads
+the per-process state file the engine writes (`$CLAUDE_CONFIG_DIR` or
+`~/.claude`, `sessions/<pid>.json`, matched to the session's own process and
+session id) for the state and the connection, and the `bridge_status` line of
+its own transcript for the link (`claude.ai`). Conversation text printed by
+the model never changes the state. `state` is `Pending` until the engine
+reports — a missing or unreadable state file, or an unknown status, is
+`Pending`, never a guess — `On` with `name` and `url` once it does,
+`Unavailable` with the reason in `message` (`Claude Code did not connect`
+after 60 seconds without a connection), and `Off` when the engine confirms
+it switched off; the values are cleared to `Pending` at every engine restart
 until re-read. The field is absent for OpenCode sessions and switched-off
 sessions (the operator reports `NotSupported`/`Off` itself) and on older
 programs. The `url` is carried only in this status (and the terminal itself);
 it never goes into logs or events. A change of the remote-control
 setting alone is applied to a running session without restarting it: the
-supervisor waits for the end of the engine's turn — observed through the
-engine's turn hooks and result events, with output silence only as the
-fallback where no turn state has been observed — and sends the engine's
-remote-control command as terminal input; while it waits, the state is
-`Pending` with a message. A second change of the setting during a running
+supervisor waits for the end of the engine's turn — a turn runs from the
+engine's start hook to its end hook, the engine's own report of a busy turn
+(Claude Code's state file) takes precedence, and output silence is only the
+fallback where no turn has been observed — and sends the engine's
+remote-control command as terminal input at the end of the turn; while it
+waits, the state is `Pending` with a message. A second change of the setting during a running
 switch wins (the last request is evaluated from the current state). If
 the engine does not report the requested state within 60 seconds of the
 command being sent or reports an error, only the engine process is
@@ -876,12 +887,11 @@ arguments — on at start and after every restart in the same conversation. Unkn
 | >30/min per (session,sender) | 429 + Retry-After | `rate_limited` |
 
 ### 4.6 PTY protocol (claude remote control)
-Sessions run with `--remote-control`. The supervisor also watches the terminal
-output for the remote-control banner — Claude Code prints its own link,
-Antigravity prints the on-phrase, the hostname and the take-over link — and
-reports the state, name and URL in the session state JSON `remote_control`
-(§4.5, where the banner is read only as complete lines of the engine
-itself), redacting the URL from the process-exit log. The PTY adapter reads the transcript with a
+Sessions run with `--remote-control`. The supervisor reports the state, name
+and URL in the session state JSON `remote_control` (§4.5) — for Antigravity by
+reading the engine's own banner lines from the terminal, for Claude Code by
+reading the engine's per-process state file and its transcript — and redacts
+the URL from the process-exit log. The PTY adapter reads the transcript with a
 monotone event cursor and injects text via bracketed paste; outcome→error mapping
 follows the sessions table. Transcript at
 `~/.claude/projects/<cwd-slug>/<session-id>.jsonl` (or configured path): a
@@ -1114,9 +1124,6 @@ GET    /api/v1/auth/status              engine auth status (§5.4.1)
 POST   /api/v1/auth                     start native login (§5.4.1)
 POST   /api/v1/auth/code                submit login code (§5.4.1)
 POST   /api/v1/auth/cancel              cancel parked login (§5.4.1)
-POST   /api/v1/remote-control/enable
-POST   /api/v1/remote-control/disable
-GET    /api/v1/remote-control/status
 ```
 `start` body: `{project, prompt, idempotency_key, git_ref, model, effort, sandbox,
 add_dirs, plan, print_timeout, hindsight, hindsight_bank, hindsight_query,
@@ -2535,9 +2542,6 @@ are NOT config-file sections; they are the separate trusted config of §4.2.
 | `hindsight_auto_retain` | `AGENT_RUN_HINDSIGHT_AUTO_RETAIN` | boolean |
 | `hindsight_url` | `AGENT_RUN_HINDSIGHT_URL` | remote API base |
 | `hindsight_profile` | `AGENT_RUN_HINDSIGHT_PROFILE` | profile name |
-| `remote_control` | `AGENT_RUN_REMOTE_CONTROL` | boolean |
-| `remote_control_autostart` | `AGENT_RUN_REMOTE_CONTROL_AUTOSTART` | boolean |
-| `remote_control_check_secs` | `AGENT_RUN_REMOTE_CONTROL_CHECK_SECS` | 60 (min 10) |
 | `antigravity_mcp_source` | `AGENT_RUN_ANTIGRAVITY_MCP_SOURCE` | template MCP config path |
 | `a2a_interrupt_min_secs` | `AGENT_RUN_A2A_INTERRUPT_MIN_SECS` | 20 (0 = off); minimum interval between `interrupt` steps on one job |
 | `a2a_live_stdin` | `AGENT_RUN_A2A_LIVE_STDIN` | boolean, default true; live stdin transport for the antigravity `idle_turn` channel |

@@ -1268,6 +1268,18 @@ impl Engine for EmulatingEngine {
         self.inner
             .materialize_instructions(home, workdir, global_text, per_session_text, log)
     }
+
+    fn supports_remote_control(&self) -> bool {
+        self.inner.supports_remote_control()
+    }
+
+    fn new_remote_control_observer(
+        &self,
+        session: &crate::orchestrate::config::SessionConfig,
+        pid: i32,
+    ) -> Option<Box<dyn crate::engine::RemoteControlObserver>> {
+        self.inner.new_remote_control_observer(session, pid)
+    }
 }
 
 fn find_state_root(run: &Run) -> Option<PathBuf> {

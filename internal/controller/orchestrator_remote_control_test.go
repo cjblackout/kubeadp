@@ -16,7 +16,7 @@ import (
 func rcAgent(engine *kubeadpv1alpha1.AgentEngine, features ...string) *kubeadpv1alpha1.Agent {
 	return &kubeadpv1alpha1.Agent{
 		ObjectMeta: metav1.ObjectMeta{Name: "orch", Namespace: "default"},
-		Spec:       kubeadpv1alpha1.AgentSpec{Role: kubeadpv1alpha1.AgentRoleOrchestrator, Engine: engine},
+		Spec:       kubeadpv1alpha1.AgentSpec{Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostSessions}, Engine: engine},
 		Status:     kubeadpv1alpha1.AgentStatus{Worker: &kubeadpv1alpha1.WorkerStatus{Features: features}},
 	}
 }
@@ -168,6 +168,34 @@ func TestRenderSupervisorSession_RemoteControl(t *testing.T) {
 	}
 	if got.RemoteName != "orch-s1" {
 		t.Fatalf("antigravity via status: want RemoteName orch-s1, got %q", got.RemoteName)
+	}
+}
+
+func TestStripRemoteControlArgs(t *testing.T) {
+	cases := []struct {
+		name string
+		in   []string
+		want []string
+	}{
+		{"value is dropped with the flag", []string{"--remote-control", "name", "--headless"}, []string{"--headless"}},
+		{"an option after the flag is not the value", []string{"--model", "m", "--remote-control", "--verbose", "--remote-control"}, []string{"--model", "m", "--verbose"}},
+		{"a single-dash option after the flag is kept", []string{"--remote-control", "-x"}, []string{"-x"}},
+		{"the = form is removed on its own", []string{"--model", "m", "--remote-control=given"}, []string{"--model", "m"}},
+		{"a trailing flag without a value is removed on its own", []string{"--keep", "--remote-control"}, []string{"--keep"}},
+		{"nothing to strip", []string{"--model", "m"}, []string{"--model", "m"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := stripRemoteControlArgs(c.in)
+			if len(got) != len(c.want) {
+				t.Fatalf("want %v, got %v", c.want, got)
+			}
+			for i := range c.want {
+				if got[i] != c.want[i] {
+					t.Fatalf("want %v, got %v", c.want, got)
+				}
+			}
+		})
 	}
 }
 

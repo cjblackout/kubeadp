@@ -546,6 +546,27 @@ impl Engine for AntigravityEngine {
         true
     }
 
+    fn supports_remote_control(&self) -> bool {
+        true
+    }
+
+    fn new_remote_control_observer(
+        &self,
+        session: &crate::orchestrate::config::SessionConfig,
+        _pid: i32,
+    ) -> Option<Box<dyn crate::engine::RemoteControlObserver>> {
+        if session.remote_control.unwrap_or(true) {
+            Some(Box::new(AntigravityRemoteControlObserver {
+                detector: crate::orchestrate::remote_control::RemoteControlDetector::new(
+                    "antigravity".to_string(),
+                    session.remote_name.clone(),
+                ),
+            }))
+        } else {
+            None
+        }
+    }
+
     fn job_command(
         &self,
         job: &JobMetadata,
@@ -1272,6 +1293,47 @@ pub(crate) fn write_antigravity_api_key(
 
 pub(crate) fn delete_antigravity_api_key(home: &std::path::Path) -> anyhow::Result<bool> {
     crate::core::auth::remove_secret_file(&antigravity_api_key_path(home))
+}
+
+/// The Antigravity remote-control observer: reads the engine's own banner
+/// lines from the session's terminal output (the Antigravity engine reports
+/// its remote control in the PTY).
+pub(crate) struct AntigravityRemoteControlObserver {
+    detector: crate::orchestrate::remote_control::RemoteControlDetector,
+}
+
+impl crate::engine::RemoteControlObserver for AntigravityRemoteControlObserver {
+    fn feed(
+        &mut self,
+        chunk: &[u8],
+    ) -> Option<crate::orchestrate::remote_control::SessionRemoteControlStatus> {
+        self.detector.feed(chunk)
+    }
+
+    fn poll(&mut self) -> Option<crate::orchestrate::remote_control::SessionRemoteControlStatus> {
+        // Antigravity reports in the terminal; there is no file to poll.
+        None
+    }
+
+    fn current(&self) -> crate::orchestrate::remote_control::SessionRemoteControlStatus {
+        self.detector.current()
+    }
+
+    fn url(&self) -> Option<&str> {
+        self.detector.url()
+    }
+
+    fn switch_command(&self, target_on: bool) -> Option<String> {
+        Some(if target_on {
+            "/remote-control on".to_string()
+        } else {
+            "/remote-control off".to_string()
+        })
+    }
+
+    fn redact(&self, line: &str) -> String {
+        self.detector.redact(line)
+    }
 }
 
 #[cfg(test)]

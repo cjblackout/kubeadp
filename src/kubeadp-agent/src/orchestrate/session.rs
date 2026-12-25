@@ -661,9 +661,9 @@ impl crate::core::a2a::local_api::LocalMemorySink for SessionMemorySink {
         turn_key: Option<&str>,
         user_text: &str,
     ) -> Result<Option<String>, String> {
-        // The turn activity is noted regardless of the memory sync: the live
+        // The turn start is noted regardless of the memory sync: the live
         // remote-control switch reads it.
-        self.turn_state.note_output();
+        self.turn_state.note_turn_start();
         if !self.turn_sync_enabled {
             return Ok(None);
         }
@@ -759,12 +759,13 @@ impl crate::core::a2a::local_api::LocalMemorySink for SessionMemorySink {
 }
 
 /// The activity of the engine's current turn, as the session observes it. A
-/// turn ends when the engine reports it (the Stop hook of Claude Code, the
-/// result event of the Antigravity stream, or the last line of the
-/// transcript); output after the last observed turn end means the turn is
-/// active.
+/// turn starts with the engine's start hook (UserPromptSubmit, the
+/// Antigravity pre-invocation hook, the delivery-socket turn-start) and ends
+/// with its end hook; output in between is irrelevant — a terminal program
+/// redraws its input line and echoes what is typed.
 #[derive(Default)]
 pub(crate) struct TurnState {
+    turn_start_ms: AtomicU64,
     last_turn_end_ms: AtomicU64,
     last_output_ms: AtomicU64,
 }
@@ -774,7 +775,8 @@ impl TurnState {
         Self::default()
     }
 
-    /// The engine produced output (a chunk on the PTY, a turn start).
+    /// The engine produced output (the silence-fallback timestamp only; it
+    /// does not mark a turn).
     pub(crate) fn note_output(&self) {
         self.last_output_ms.store(
             crate::orchestrate::state::now_epoch_millis(),
@@ -782,7 +784,17 @@ impl TurnState {
         );
     }
 
+    /// The engine reported the start of a turn (its start hook).
+    #[cfg_attr(not(feature = "a2a"), allow(dead_code))]
+    pub(crate) fn note_turn_start(&self) {
+        self.turn_start_ms.store(
+            crate::orchestrate::state::now_epoch_millis(),
+            Ordering::SeqCst,
+        );
+    }
+
     /// The engine reported the end of its turn.
+    #[cfg_attr(not(feature = "a2a"), allow(dead_code))]
     pub(crate) fn note_turn_end(&self) {
         self.last_turn_end_ms.store(
             crate::orchestrate::state::now_epoch_millis(),
@@ -790,15 +802,15 @@ impl TurnState {
         );
     }
 
-    /// Whether a turn is active. `None` when no turn end has been observed
-    /// yet: the turn state is unknown and the caller falls back to output
-    /// silence.
+    /// Whether a turn is active: a start was observed and no end after it.
+    /// `None` before any turn start has been observed: the turn state is
+    /// unknown and the caller falls back to output silence.
     pub(crate) fn turn_active(&self) -> Option<bool> {
-        let end = self.last_turn_end_ms.load(Ordering::SeqCst);
-        if end == 0 {
+        let start = self.turn_start_ms.load(Ordering::SeqCst);
+        if start == 0 {
             return None;
         }
-        Some(self.last_output_ms.load(Ordering::SeqCst) > end)
+        Some(start > self.last_turn_end_ms.load(Ordering::SeqCst))
     }
 
     /// Whether the last output is at least `stale_ms` old (the silence
@@ -809,41 +821,13 @@ impl TurnState {
     }
 }
 
-/// Whether the last JSON line of a Claude transcript ends a turn (the
-/// `result` line the engine writes at the end of one).
-fn transcript_turn_ended(path: &Path) -> bool {
-    use std::io::{Read, Seek, SeekFrom};
-    let mut f = match std::fs::File::open(path) {
-        Ok(f) => f,
-        Err(_) => return false,
-    };
-    let len = match f.metadata().ok().and_then(|m| m.len().ok()) {
-        Some(l) => l,
-        None => return false,
-    };
-    if f.seek(SeekFrom::Start(len.saturating_sub(8 * 1024)))
-        .is_err()
-    {
-        return false;
-    }
-    let mut tail = Vec::new();
-    if f.read_to_end(&mut tail).is_err() {
-        return false;
-    }
-    let last = String::from_utf8_lossy(&tail)
-        .lines()
-        .rev()
-        .find(|l| !l.trim().is_empty());
-    matches!(last, Some(l) if l.contains("\"type\":\"result\""))
-}
-
 /// Phases of a live remote-control switch inside the session read loop.
 enum RcSwitchPhase {
     /// No switch in progress.
     Idle,
-    /// Wait (without a limit) for the end of the engine's turn, then send
-    /// the command as terminal input.
-    SendWhenQuiet { cmd: String, target_on: bool },
+    /// Wait (without a limit) for the end of the engine's turn, then send the
+    /// engine's toggle command (from its observer) as terminal input.
+    SendWhenQuiet { target_on: bool },
     /// The command was sent (or is not needed); wait for the new state.
     Await { deadline: Instant, target_on: bool },
     /// The engine did not react in time or reported an error: only the engine
@@ -870,12 +854,7 @@ fn rc_switch_durations() -> (f64, f64) {
 /// The switch phase for the current state and the requested target. A new
 /// request re-evaluates from scratch, so a newer request wins over a
 /// running switch.
-fn rc_switch_decide(
-    engine: &str,
-    cur: &str,
-    target_on: bool,
-    detector_present: bool,
-) -> RcSwitchPhase {
+fn rc_switch_decide(cur: &str, target_on: bool, detector_present: bool) -> RcSwitchPhase {
     let already = (cur == "On" && target_on) || (cur == "Off" && !target_on);
     if already {
         return RcSwitchPhase::Idle;
@@ -901,16 +880,7 @@ fn rc_switch_decide(
             target_on,
         };
     }
-    let cmd = if engine == "antigravity" {
-        if target_on {
-            "/remote-control on".to_string()
-        } else {
-            "/remote-control off".to_string()
-        }
-    } else {
-        "/remote-control".to_string()
-    };
-    RcSwitchPhase::SendWhenQuiet { cmd, target_on }
+    RcSwitchPhase::SendWhenQuiet { target_on }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1689,6 +1659,14 @@ fn run_session_iteration(
         (ticks > 0).then_some(ticks)
     };
 
+    // Remote-control observer: each engine reports its own remote control
+    // the way it exposes it (Antigravity in the terminal, Claude Code in a
+    // state file beside the process). OpenCode never reports it, and a
+    // disabled session keeps `remote_control` None so the operator can
+    // render its own state.
+    let mut rc_observer: Option<Box<dyn crate::engine::RemoteControlObserver>> =
+        eng.new_remote_control_observer(session, child_pid as i32);
+
     // Clone state snapshot before writing (fix #1: release lock before I/O)
     let state_snapshot = {
         let mut st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
@@ -1700,14 +1678,9 @@ fn run_session_iteration(
             sess_st.restart_count = *restart_count;
             // Every spawn starts with a fresh pending state: the old
             // name/url are cleared until the engine reports them again.
-            sess_st.remote_control = if crate::orchestrate::remote_control::detector_active(
-                &engine,
-                session.remote_control,
-            ) {
-                Some(crate::orchestrate::remote_control::SessionRemoteControlStatus::pending())
-            } else {
-                None
-            };
+            sess_st.remote_control = rc_observer
+                .as_ref()
+                .map(|_| crate::orchestrate::remote_control::SessionRemoteControlStatus::pending());
         }
         st.clone()
     };
@@ -1726,9 +1699,6 @@ fn run_session_iteration(
     let mut tail_buf: Vec<u8> = Vec::with_capacity(4096);
     let mut line_buf: Vec<u8> = Vec::new();
     let mut last_pty_output = Instant::now();
-    // Rolling tail of the Antigravity stream, so a result event split
-    // across two chunks is still seen.
-    let mut rc_result_roll: Vec<u8> = Vec::new();
     let mut exit_reason = None;
     let mut captured_status = None;
     let mut child_is_unkillable = false;
@@ -1741,22 +1711,6 @@ fn run_session_iteration(
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .notify_state_change();
-
-    // Remote-control detector: enabled sessions of engines that report
-    // their remote control in the terminal (Antigravity, Claude Code).
-    // OpenCode never reports it, and a disabled session keeps
-    // `remote_control` None so the operator can render its own state.
-    let mut rc_detector: Option<crate::orchestrate::remote_control::RemoteControlDetector> =
-        if crate::orchestrate::remote_control::detector_active(&engine, session.remote_control) {
-            Some(
-                crate::orchestrate::remote_control::RemoteControlDetector::new(
-                    engine.clone(),
-                    session.remote_name.clone(),
-                ),
-            )
-        } else {
-            None
-        };
 
     let mut rc_phase = RcSwitchPhase::Idle;
 
@@ -1778,19 +1732,19 @@ fn run_session_iteration(
                 .clone();
             let target_on = new_cfg.remote_control.unwrap_or(true);
             // Whether this engine reports its remote control at all
-            // (OpenCode does not).
-            if !crate::orchestrate::remote_control::detector_active(&engine, Some(true)) {
+            // (OpenCode does not: the switch applies only after a restart).
+            if !eng.supports_remote_control() {
                 log_event(
                     &session.name,
                     "Remote control switch applied: the engine does not report remote control.",
                 );
                 rc_phase = RcSwitchPhase::Idle;
             } else {
-                let cur = rc_detector
+                let cur = rc_observer
                     .as_ref()
-                    .map(|d| d.current().state.clone())
+                    .map(|o| o.current().state.clone())
                     .unwrap_or_else(|| "Pending".to_string());
-                let phase = rc_switch_decide(&engine, &cur, target_on, rc_detector.is_some());
+                let phase = rc_switch_decide(&cur, target_on, rc_observer.is_some());
                 // Keep the session status in step with the switch: waiting
                 // for the end of the turn is Pending with a message, and an
                 // already-matching request reports the current state.
@@ -1825,8 +1779,8 @@ fn run_session_iteration(
                         );
                     }
                     RcSwitchPhase::Idle => {
-                        if let Some(d) = rc_detector.as_ref() {
-                            set_rc_status(d.current());
+                        if let Some(o) = rc_observer.as_ref() {
+                            set_rc_status(o.current());
                         }
                     }
                     _ => {}
@@ -1836,20 +1790,23 @@ fn run_session_iteration(
                         &session.name,
                         "Remote control switch applied: already in the requested state.",
                     );
+                } else {
+                    // A switch is running: the observer polls more often
+                    // while it matters.
+                    if let Some(o) = rc_observer.as_mut() {
+                        o.note_switch();
+                    }
                 }
                 rc_phase = phase;
             }
         }
-        // The end of the turn comes from the session's turn state (the
-        // engine's hooks, its result events, its transcript); silence is
-        // only the fallback where no turn state has been observed yet.
+        // The end of the turn comes from the engine's own report (its busy
+        // or idle state) where it has one, then the session's turn state
+        // (the engine's turn hooks); silence is only the fallback where no
+        // turn has been observed yet.
         let is_quiet = || -> bool {
-            if turn_state.turn_active().is_none() && engine == "claude-code" {
-                // The Claude transcript ends a turn with a result line.
-                let path = supervisor_config.resolve_session_file(session);
-                if transcript_turn_ended(&path) {
-                    turn_state.note_turn_end();
-                }
+            if let Some(busy) = rc_observer.as_ref().and_then(|o| o.turn_busy()) {
+                return !busy;
             }
             match turn_state.turn_active() {
                 Some(active) => !active,
@@ -1858,10 +1815,16 @@ fn run_session_iteration(
         };
         match rc_phase {
             RcSwitchPhase::Idle => {}
-            RcSwitchPhase::SendWhenQuiet { ref cmd, target_on } => {
+            RcSwitchPhase::SendWhenQuiet { target_on } => {
                 // No limit while the engine's turn is still going: a long
                 // tool call is silent, but it is not the end of the turn.
                 if is_quiet() {
+                    // The toggle command comes from the engine's observer
+                    // (the command differs per engine and per target state).
+                    let cmd = rc_observer
+                        .as_ref()
+                        .and_then(|o| o.switch_command(target_on))
+                        .unwrap_or_default();
                     let frame = eng.frame_pty_message(cmd.as_bytes());
                     let written = pty_input
                         .lock()
@@ -1887,9 +1850,9 @@ fn run_session_iteration(
                 deadline,
                 target_on,
             } => {
-                let cur = rc_detector
+                let cur = rc_observer
                     .as_ref()
-                    .map(|d| d.current().state.clone())
+                    .map(|o| o.current().state.clone())
                     .unwrap_or_else(|| "Pending".to_string());
                 let matches = (cur == "On" && target_on) || (cur == "Off" && !target_on);
                 if matches {
@@ -1939,25 +1902,12 @@ fn run_session_iteration(
             Ok(Some(n)) => {
                 last_pty_output = Instant::now();
                 let chunk = &buf[..n];
-                // Turn state: every chunk is output; Antigravity ends a
-                // turn with a result event in its stream-json output.
+                // Turn state: every chunk is output (the silence fallback).
                 turn_state.note_output();
-                if engine == "antigravity" {
-                    rc_result_roll.extend_from_slice(chunk);
-                    if rc_result_roll.len() > 96 {
-                        rc_result_roll.drain(..rc_result_roll.len() - 96);
-                    }
-                    if rc_result_roll
-                        .windows(15)
-                        .any(|w| w == b"\"type\":\"result\"")
-                    {
-                        turn_state.note_turn_end();
-                    }
-                }
-                // Remote-control detector: the single PTY reader feeds it,
+                // Remote-control observer: the single PTY reader feeds it,
                 // so no second reader is needed.
-                if let Some(d) = rc_detector.as_mut() {
-                    if let Some(status) = d.feed(chunk) {
+                if let Some(o) = rc_observer.as_mut() {
+                    if let Some(status) = o.feed(chunk) {
                         let rc_snapshot = {
                             let mut st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
                             if let Some(sess_st) = st.sessions.get_mut(&session.name) {
@@ -2038,6 +1988,27 @@ fn run_session_iteration(
                     formatted.extend_from_slice(&line_buf);
                     session_logs.append(&session.name, &formatted);
                     line_buf.clear();
+                }
+
+                // Remote-control observer: an engine that reports its
+                // remote control without terminal output (Claude Code's
+                // state file) is polled here, at most once per second while
+                // it matters and once per ten seconds otherwise.
+                if let Some(o) = rc_observer.as_mut() {
+                    if let Some(status) = o.poll() {
+                        let rc_snapshot = {
+                            let mut st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
+                            if let Some(sess_st) = st.sessions.get_mut(&session.name) {
+                                sess_st.remote_control = Some(status);
+                            }
+                            st.clone()
+                        };
+                        let _ = save_supervisor_state(state_root, &rc_snapshot);
+                        pty_input
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .notify_state_change();
+                    }
                 }
 
                 // Hang detection
@@ -2275,8 +2246,8 @@ fn run_session_iteration(
 
     // The tail can contain the remote-control URL; keep it out of the log.
     let tail_snapshot = format_tail_utf8_safe(&tail_buf, 500);
-    let sanitized_tail = match rc_detector.as_ref() {
-        Some(d) => d.redact(&tail_snapshot),
+    let sanitized_tail = match rc_observer.as_ref() {
+        Some(o) => o.redact(&tail_snapshot),
         None => tail_snapshot,
     };
     let exit_desc = match (exit_code, exit_signal) {
@@ -3419,19 +3390,21 @@ exit 0\n"
                     .unwrap_or(false)
             },
         );
-        let st = it.shared.lock().unwrap();
-        let sess = st.sessions.get("rc-antigravity").expect("session tracked");
-        assert_eq!(sess.engine.as_deref(), Some("antigravity"));
-        let rc = sess
-            .remote_control
-            .as_ref()
-            .expect("remote control reported");
-        assert_eq!(rc.state, "On");
-        assert_eq!(rc.name.as_deref(), Some("my-host"));
-        assert_eq!(
-            rc.url.as_deref(),
-            Some("https://antigravity.google.com/r/abc12def456")
-        );
+        {
+            let st = it.shared.lock().unwrap();
+            let sess = st.sessions.get("rc-antigravity").expect("session tracked");
+            assert_eq!(sess.engine.as_deref(), Some("antigravity"));
+            let rc = sess
+                .remote_control
+                .as_ref()
+                .expect("remote control reported");
+            assert_eq!(rc.state, "On");
+            assert_eq!(rc.name.as_deref(), Some("my-host"));
+            assert_eq!(
+                rc.url.as_deref(),
+                Some("https://antigravity.google.com/r/abc12def456")
+            );
+        }
         it.finish();
     }
 
@@ -3440,13 +3413,12 @@ exit 0\n"
         let it = start_rc_iteration(
             "rc-claude",
             "claude-code",
-            |_root| {
-                "#!/bin/sh\n\
-if [ \"$1\" = auth ]; then echo '{\"loggedIn\": true}'; exit 0; fi\n\
-printf '\\033[1mRemote control is active: https://claude.ai/code/r/xyz987\\033[0m\\n'\n\
-printf '\\n> '\\nsleep 0.3\n\
-exit 0\n"
-                    .to_string()
+            |root| {
+                claude_rc_fake_script(
+                    &root.join("transcripts").join("sid-rc-claude.jsonl"),
+                    "idle",
+                    false,
+                )
             },
             Some(true),
             Some("rc-name".to_string()),
@@ -3468,15 +3440,17 @@ exit 0\n"
                     .unwrap_or(false)
             },
         );
-        let st = it.shared.lock().unwrap();
-        let sess = st.sessions.get("rc-claude").expect("session tracked");
-        let rc = sess
-            .remote_control
-            .as_ref()
-            .expect("remote control reported");
-        assert_eq!(rc.state, "On");
-        assert_eq!(rc.name.as_deref(), Some("rc-name"));
-        assert_eq!(rc.url.as_deref(), Some("https://claude.ai/code/r/xyz987"));
+        {
+            let st = it.shared.lock().unwrap();
+            let sess = st.sessions.get("rc-claude").expect("session tracked");
+            let rc = sess
+                .remote_control
+                .as_ref()
+                .expect("remote control reported");
+            assert_eq!(rc.state, "On");
+            assert_eq!(rc.name.as_deref(), Some("rc-name"));
+            assert_eq!(rc.url.as_deref(), Some("https://claude.ai/code/r/xyz987"));
+        }
         it.finish();
     }
 
@@ -3507,14 +3481,15 @@ exit 0\n"
                     .lock()
                     .unwrap()
                     .sessions
-                    .get("rc-disabled")
-                    .is_some()
+                    .contains_key("rc-disabled")
             },
         );
-        let st = it.shared.lock().unwrap();
-        let sess = st.sessions.get("rc-disabled").expect("session tracked");
-        // A disabled session is not watched; the operator reports Off for it.
-        assert!(sess.remote_control.is_none());
+        {
+            let st = it.shared.lock().unwrap();
+            let sess = st.sessions.get("rc-disabled").expect("session tracked");
+            // A disabled session is not watched; the operator reports Off for it.
+            assert!(sess.remote_control.is_none());
+        }
         it.finish();
     }
 
@@ -3527,30 +3502,60 @@ exit 0\n"
         }
     }
 
-    /// The script of a Claude stand-in: it reports its remote-control link,
-    /// then reacts to the remote-control command it receives on stdin. With
-    /// `busy` it keeps a turn going for a few seconds first.
-    fn reacting_claude_fake_script(transcript: &std::path::Path, busy: bool) -> String {
-        let burst = if busy {
+    /// The shell PID variable (two dollar signs), assembled at runtime
+    /// from two single dollars: the source must not carry a literal
+    /// double dollar, because the gate's patch pipeline collapses it
+    /// to a single one.
+    fn shell_pid() -> String {
+        format!("{}{}", '$', '$')
+    }
+
+    /// The script of a Claude stand-in: it writes the session state file the
+    /// engine maintains (its remote control) and the bridge status line of
+    /// the transcript, then reacts to the remote-control command on stdin by
+    /// dropping the bridge from the state file. With a `busy` start it keeps
+    /// a turn going for a few seconds first; `end_turn` rewrites the file as
+    /// idle when that turn ends.
+    fn claude_rc_fake_script(
+        transcript: &std::path::Path,
+        initial_status: &str,
+        end_turn: bool,
+    ) -> String {
+        let burst = if initial_status == "busy" {
             "for i in 1 2 3 4 5; do\n  printf 'working %s\\n' \"$i\"\n  sleep 0.3\ndone\n"
         } else {
             ""
         };
+        let end = if end_turn { "write_file idle on\n" } else { "" };
+        let dd = shell_pid();
         format!(
             "#!/bin/sh\n\
              if [ \"$1\" = auth ]; then echo '{{\"loggedIn\": true}}'; exit 0; fi\n\
-             echo '{{\"type\": \"test\"}}' >> {t}\n\
-             printf '\\033[1mRemote control is active: https://claude.ai/code/r/xyz987\\033[0m\\n'\n\
+             SID=\"$RANDOM\"\n\
+             CFG=\"${{CLAUDE_CONFIG_DIR:-$HOME/.claude}}\"\n\
+             mkdir -p \"$CFG/sessions\"\n\
+             write_file() {{\n\
+               if [ \"$2\" = on ]; then\n\
+                 printf '{{\"pid\":%s,\"sessionId\":\"%s\",\"status\":\"%s\",\"bridgeSessionId\":\"session_%s\",\"updatedAt\":\"now\"}}\\n' \"{dd}\" \"$SID\" \"$1\" \"$SID\" > \"$CFG/sessions/{dd}.json\"\n\
+               else\n\
+                 printf '{{\"pid\":%s,\"sessionId\":\"%s\",\"status\":\"%s\",\"updatedAt\":\"now\"}}\\n' \"{dd}\" \"$SID\" \"$1\" > \"$CFG/sessions/{dd}.json\"\n\
+               fi\n\
+             }}\n\
+             write_file {init} on\n\
+             printf '{{\"type\":\"system\",\"subtype\":\"bridge_status\",\"url\":\"https://claude.ai/code/r/xyz987\",\"content\":\"/remote-control is active\"}}\\n' >> {t}\n\
              printf '>\\n'\n\
              {burst}\
+             {end}\
              while IFS= read -r line; do\n\
                case \"$line\" in\n\
-                 *remote-control*) printf 'Remote control off\\n'; sleep 5 ;;\n\
+                 *remote-control*) write_file idle off; sleep 5 ;;\n\
                esac\n\
              done\n\
              sleep 30\n",
+            init = initial_status,
             t = transcript.display(),
             burst = burst,
+            end = end,
         )
     }
 
@@ -3560,7 +3565,6 @@ exit 0\n"
     /// in its own thread. `finish` stops the iteration and restores the
     /// environment.
     struct RcIteration {
-        root: std::path::PathBuf,
         shared: Arc<Mutex<SupervisorState>>,
         config_slot: Arc<Mutex<SessionConfig>>,
         rc_switch: Arc<AtomicBool>,
@@ -3570,13 +3574,17 @@ exit 0\n"
         saved_home: Option<String>,
         quiet: bool,
         timeout: bool,
-        dir: tempfile::TempDir,
+        _dir: tempfile::TempDir,
         _env: std::sync::MutexGuard<'static, ()>,
     }
 
     impl RcIteration {
         /// Stop the iteration and restore the environment.
         fn finish(mut self) {
+            // Signal the iteration to stop so the read-loop thread exits
+            // (it otherwise blocks on the live PTY) and the join returns.
+            self.shutdown
+                .store(true, std::sync::atomic::Ordering::SeqCst);
             if let Some(t) = self.thread.take() {
                 let _ = t.join();
             }
@@ -3640,10 +3648,7 @@ exit 0\n"
         session.remote_control = remote_control;
         session.remote_name = remote_name;
 
-        let supervisor_config = SupervisorConfig {
-            claude_config_dir: Some(root.join("cc")),
-            ..Default::default()
-        };
+        let supervisor_config = SupervisorConfig::default();
         let cfg_path = root.join(".claude.json");
         let settings_path = root.join("cc").join("settings.json");
         let saved_engine = std::env::var("AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE").ok();
@@ -3683,7 +3688,6 @@ exit 0\n"
             Arc::clone(&rc_switch),
         ));
         RcIteration {
-            root: root.to_path_buf(),
             shared,
             config_slot,
             rc_switch,
@@ -3693,7 +3697,7 @@ exit 0\n"
             saved_home,
             quiet,
             timeout,
-            dir,
+            _dir: dir,
             _env: _g,
         }
     }
@@ -3755,8 +3759,9 @@ exit 0\n"
             "rc-idle",
             "claude-code",
             |root| {
-                reacting_claude_fake_script(
+                claude_rc_fake_script(
                     &root.join("transcripts").join("sid-rc-idle.jsonl"),
+                    "idle",
                     false,
                 )
             },
@@ -3834,8 +3839,9 @@ exit 0\n"
             "rc-busy",
             "claude-code",
             |root| {
-                reacting_claude_fake_script(
+                claude_rc_fake_script(
                     &root.join("transcripts").join("sid-rc-busy.jsonl"),
+                    "busy",
                     true,
                 )
             },
@@ -3913,8 +3919,9 @@ exit 0\n"
                 // A long quiet window: a superseded request must not be
                 // able to send its command before the winning one is
                 // evaluated.
-                reacting_claude_fake_script(
+                claude_rc_fake_script(
                     &root.join("transcripts").join("sid-rc-last.jsonl"),
+                    "busy",
                     false,
                 )
             },
@@ -3991,7 +3998,9 @@ exit 0\n"
         let fake = bin_dir.join("claude");
         // Run 1 (remote control off): record the argv, create the
         // transcript, ignore stdin. Run 2 (restarted with remote control on
-        // and the same conversation resumed): report the link.
+        // and the same conversation resumed): write the session state file
+        // and the bridge status line of the transcript.
+        let dd = shell_pid();
         std::fs::write(
             &fake,
             format!(
@@ -4001,11 +4010,15 @@ exit 0\n"
                  echo '{{\"type\": \"test\"}}' >> {t}\n\
                  case \" $@ \" in\n\
                    *\" --remote-control \"*)\n\
-                     printf '\\033[1mRemote control is active: https://claude.ai/code/r/xyz987\\033[0m\\n'\n\
-                     printf '>\\n'\n\
+                     SID=\"$RANDOM\"\n\
+                     CFG=\"${{CLAUDE_CONFIG_DIR:-$HOME/.claude}}\"\n\
+                     mkdir -p \"$CFG/sessions\"\n\
+                     printf '{{\"pid\":%s,\"sessionId\":\"%s\",\"status\":\"idle\",\"bridgeSessionId\":\"session_%s\",\"updatedAt\":\"now\"}}\\n' \"{dd}\" \"$SID\" \"$SID\" > \"$CFG/sessions/{dd}.json\"\n\
+                     printf '{{\"type\":\"system\",\"subtype\":\"bridge_status\",\"url\":\"https://claude.ai/code/r/xyz987\",\"content\":\"/remote-control is active\"}}\\n' >> {t}\n\
                      sleep 30\n\
                      ;;\n\
                    *)\n\
+                     printf '>\\n'\n\
                      sleep 30\n\
                      ;;\n\
                  esac\n",
@@ -4024,14 +4037,11 @@ exit 0\n"
         std::fs::create_dir_all(&session.workdir).unwrap();
         session.readiness_poll_secs = 0.05;
         session.transcript_path = Some(transcript.clone());
-        // Started without remote control: the detector is inactive.
+        // Started without remote control: the observer is not created.
         session.remote_control = Some(false);
         session.remote_name = None;
 
-        let supervisor_config = SupervisorConfig {
-            claude_config_dir: Some(root.join("cc")),
-            ..Default::default()
-        };
+        let supervisor_config = SupervisorConfig::default();
         session.use_supervisor_antigravity(&supervisor_config);
         let control = Arc::new(
             crate::orchestrate::session_control::SessionControl::with_source(

@@ -192,6 +192,50 @@ pub enum ServerDelivery {
     Err(String),
 }
 
+/// The per-session observation of an engine's remote control. The session read
+/// loop feeds it the PTY output and polls it on its timer; each engine reports
+/// remote control the way it exposes it (Antigravity in the terminal, Claude
+/// Code in a state file beside the process). The session asks this trait and
+/// never compares engine names.
+pub trait RemoteControlObserver: Send {
+    /// Feed one raw PTY output chunk. Returns the new status only when the
+    /// detected state, name, URL, or message changed.
+    fn feed(
+        &mut self,
+        chunk: &[u8],
+    ) -> Option<crate::orchestrate::remote_control::SessionRemoteControlStatus>;
+
+    /// Read the engine's own report (a state file beside the process). Returns
+    /// the new status only when it changed.
+    fn poll(&mut self) -> Option<crate::orchestrate::remote_control::SessionRemoteControlStatus>;
+
+    /// The currently observed status.
+    fn current(&self) -> crate::orchestrate::remote_control::SessionRemoteControlStatus;
+
+    /// The detected link, if any.
+    fn url(&self) -> Option<&str>;
+
+    /// The engine's remote-control toggle command for the requested state,
+    /// sent as terminal input when the engine's turn ends.
+    fn switch_command(&self, target_on: bool) -> Option<String>;
+
+    /// The turn in progress right now, from the engine's own report; `None`
+    /// when the engine does not report it (the session falls back to its turn
+    /// hooks / output silence).
+    fn turn_busy(&self) -> Option<bool> {
+        None
+    }
+
+    /// A remote-control switch was requested: read the engine's report more
+    /// often while it matters.
+    fn note_switch(&mut self) {}
+
+    /// Redact the observed link from a log line.
+    fn redact(&self, line: &str) -> String {
+        line.to_string()
+    }
+}
+
 /// The engine trait (design 2.2). Object-safe, async where needed,
 /// `Send + Sync`. Methods without an explicit default return an
 /// `Unsupported` error via [`agnostic`] so a partial engine implementation
@@ -610,6 +654,24 @@ pub trait Engine: Send + Sync {
     /// the warm-up has succeeded, `Some(false)` while the engine is still
     /// starting.
     fn engine_ready(&self, _session: &SessionDef) -> Option<bool> {
+        None
+    }
+
+    /// Whether the engine reports the remote control of its sessions at all
+    /// (Claude Code and Antigravity do; OpenCode has no remote control).
+    fn supports_remote_control(&self) -> bool {
+        false
+    }
+
+    /// Creates the per-session remote-control observer for a running session,
+    /// or `None` when the engine does not report its remote control (OpenCode
+    /// has no remote control) or the session was started without it. `pid` is
+    /// the session's child process.
+    fn new_remote_control_observer(
+        &self,
+        _session: &SessionDef,
+        _pid: i32,
+    ) -> Option<Box<dyn RemoteControlObserver>> {
         None
     }
 

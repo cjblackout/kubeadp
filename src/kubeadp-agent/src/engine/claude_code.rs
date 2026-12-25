@@ -651,6 +651,22 @@ impl Engine for ClaudeCodeEngine {
         true
     }
 
+    fn supports_remote_control(&self) -> bool {
+        true
+    }
+
+    fn new_remote_control_observer(
+        &self,
+        session: &crate::orchestrate::config::SessionConfig,
+        pid: i32,
+    ) -> Option<Box<dyn crate::engine::RemoteControlObserver>> {
+        if session.remote_control.unwrap_or(true) {
+            Some(Box::new(ClaudeRemoteControlObserver::new(pid, session)))
+        } else {
+            None
+        }
+    }
+
     fn job_command(
         &self,
         job: &JobMetadata,
@@ -1945,6 +1961,284 @@ fn run_id_from_workdir(workdir: &std::path::Path) -> String {
 /// alone, the final path component is the natural name.
 fn session_name_from_workdir(workdir: &std::path::Path) -> String {
     run_id_from_workdir(workdir)
+}
+
+/// The Claude Code remote-control observer. Claude Code does not report its
+/// remote control in the terminal: an interactive session with remote control
+/// writes a state file `$CLAUDE_CONFIG_DIR/sessions/<pid>.json` (the config
+/// dir falls back to `~/.claude`) with `pid`, `sessionId`, `status`
+/// (`busy` or `idle`), `bridgeSessionId` (present while remote control is
+/// connected), `name` and `updatedAt`, and a `bridge_status` line in the
+/// transcript. The observer reads that file (the pid of the child or of its
+/// descendant) and the transcript, never the terminal.
+pub(crate) struct ClaudeRemoteControlObserver {
+    pid: i32,
+    config_dir: std::path::PathBuf,
+    transcript: std::path::PathBuf,
+    pgrp: Option<i32>,
+    state: String,
+    url: Option<String>,
+    name: Option<String>,
+    message: Option<String>,
+    turn_status: Option<String>,
+    ever_connected: bool,
+    last_poll: std::time::Instant,
+    first_poll: Option<std::time::Instant>,
+    last_switch: Option<std::time::Instant>,
+}
+
+impl ClaudeRemoteControlObserver {
+    fn new(pid: i32, session: &crate::orchestrate::config::SessionConfig) -> Self {
+        let config_dir = std::env::var_os("CLAUDE_CONFIG_DIR")
+            .map(std::path::PathBuf::from)
+            .or_else(|| {
+                std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".claude"))
+            })
+            .unwrap_or_else(|| std::path::PathBuf::from("/root/.claude"));
+        Self {
+            pid,
+            config_dir,
+            transcript: session.transcript_path.clone().unwrap_or_default(),
+            pgrp: pgrp_of(pid),
+            state: crate::orchestrate::remote_control::STATE_PENDING.to_string(),
+            url: None,
+            // The name of the connection as shown by the operator; the
+            // state file's own `name` replaces it when present.
+            name: session.remote_name.clone(),
+            message: None,
+            turn_status: None,
+            ever_connected: false,
+            last_poll: std::time::Instant::now() - std::time::Duration::from_secs(1),
+            first_poll: None,
+            last_switch: None,
+        }
+    }
+
+    /// The pids the state file may belong to: the child and any process in the
+    /// child's process group (a descendant that actually runs the engine).
+    fn candidate_pids(&self) -> Vec<i32> {
+        let mut c = vec![self.pid];
+        if let Some(pgrp) = self.pgrp {
+            if let Ok(entries) = std::fs::read_dir("/proc") {
+                for e in entries.flatten() {
+                    let name = e.file_name();
+                    if let Ok(p) = name.to_string_lossy().parse::<i32>() {
+                        if p != self.pid && pgrp_of(p) == Some(pgrp) {
+                            c.push(p);
+                        }
+                    }
+                }
+            }
+        }
+        c
+    }
+
+    /// The state file of the child or its descendant, if any is readable.
+    fn read_sessions_file(&self) -> Option<serde_json::Value> {
+        let dir = self.config_dir.join("sessions");
+        let cands = self.candidate_pids();
+        for e in std::fs::read_dir(&dir).ok()?.flatten() {
+            let s = e.file_name().to_string_lossy().to_string();
+            let stem = s.strip_suffix(".json")?;
+            let Ok(n) = stem.parse::<i32>() else {
+                continue;
+            };
+            if !cands.contains(&n) {
+                continue;
+            }
+            if let Ok(b) = std::fs::read(e.path()) {
+                if let Ok(v) = serde_json::from_slice(&b) {
+                    return Some(v);
+                }
+            }
+        }
+        None
+    }
+
+    /// The URL of the last `bridge_status` line in the transcript.
+    fn transcript_link(&self) -> Option<String> {
+        use std::io::{Read, Seek, SeekFrom};
+        let mut f = std::fs::File::open(&self.transcript).ok()?;
+        let len = f.metadata().ok()?.len();
+        let start = len.saturating_sub(64 * 1024);
+        let mut buf = vec![0u8; (len - start) as usize];
+        f.seek(SeekFrom::Start(start)).ok()?;
+        f.read_exact(&mut buf).ok()?;
+        let text = String::from_utf8_lossy(&buf);
+        let mut url = None;
+        // The first line may be partial (the read starts mid-file); skip it
+        // only when the window is truncated, so a short transcript still
+        // yields its link.
+        let mut lines = text.lines();
+        if start > 0 {
+            lines.next();
+        }
+        for line in lines {
+            if line.contains("\"bridge_status\"") {
+                if let Ok(v) = serde_json::from_str::<serde_json::Value>(line) {
+                    if let Some(u) = v.get("url").and_then(|u| u.as_str()) {
+                        url = Some(u.to_string());
+                    }
+                }
+            }
+        }
+        url
+    }
+
+    /// Re-read the state file and the transcript; `true` when the observed
+    /// status changed.
+    fn refresh(&mut self) -> bool {
+        use crate::orchestrate::remote_control::{
+            STATE_OFF, STATE_ON, STATE_PENDING, STATE_UNAVAILABLE,
+        };
+        let before = (
+            self.state.clone(),
+            self.url.clone(),
+            self.name.clone(),
+            self.message.clone(),
+        );
+        let link = self.transcript_link();
+        match self.read_sessions_file() {
+            Some(v) => {
+                self.turn_status = v
+                    .get("status")
+                    .and_then(|s| s.as_str())
+                    .map(|s| s.to_string());
+                let bridge = v
+                    .get("bridgeSessionId")
+                    .and_then(|s| s.as_str())
+                    .filter(|s| !s.is_empty());
+                if bridge.is_some() {
+                    self.state = STATE_ON.to_string();
+                    self.ever_connected = true;
+                    self.message = None;
+                    if let Some(n) = v
+                        .get("name")
+                        .and_then(|s| s.as_str())
+                        .map(|s| s.to_string())
+                    {
+                        self.name = Some(n);
+                    }
+                } else {
+                    self.state = STATE_OFF.to_string();
+                }
+                self.url = link;
+            }
+            None => {
+                self.turn_status = None;
+                if self.ever_connected {
+                    // The process ran and was connected; the file is gone.
+                    self.state = STATE_OFF.to_string();
+                } else if self
+                    .first_poll
+                    .map(|fp| fp.elapsed() >= std::time::Duration::from_secs(60))
+                    .unwrap_or(false)
+                {
+                    self.state = STATE_UNAVAILABLE.to_string();
+                    self.message = Some("Claude Code did not connect".to_string());
+                } else {
+                    self.state = STATE_PENDING.to_string();
+                }
+            }
+        }
+        self.state != before.0
+            || self.url != before.1
+            || self.name != before.2
+            || self.message != before.3
+    }
+}
+
+impl crate::engine::RemoteControlObserver for ClaudeRemoteControlObserver {
+    fn feed(
+        &mut self,
+        _chunk: &[u8],
+    ) -> Option<crate::orchestrate::remote_control::SessionRemoteControlStatus> {
+        // Claude Code does not report remote control in the terminal.
+        None
+    }
+
+    fn poll(&mut self) -> Option<crate::orchestrate::remote_control::SessionRemoteControlStatus> {
+        let now = std::time::Instant::now();
+        // Read at most once per second while it matters (the state is not
+        // settled, or a switch is recent), otherwise every 10 s.
+        let matters = self.state == crate::orchestrate::remote_control::STATE_PENDING
+            || self
+                .last_switch
+                .map(|t| now.duration_since(t) < std::time::Duration::from_secs(10))
+                .unwrap_or(false);
+        let interval = if matters {
+            std::time::Duration::from_secs(1)
+        } else {
+            std::time::Duration::from_secs(10)
+        };
+        if now < self.last_poll + interval {
+            return None;
+        }
+        self.last_poll = now;
+        if self.first_poll.is_none() {
+            self.first_poll = Some(now);
+        }
+        let changed = self.refresh();
+        changed.then(
+            || crate::orchestrate::remote_control::SessionRemoteControlStatus {
+                state: self.state.clone(),
+                name: self.name.clone(),
+                url: self.url.clone(),
+                message: self.message.clone(),
+            },
+        )
+    }
+
+    fn current(&self) -> crate::orchestrate::remote_control::SessionRemoteControlStatus {
+        crate::orchestrate::remote_control::SessionRemoteControlStatus {
+            state: self.state.clone(),
+            name: self.name.clone(),
+            url: self.url.clone(),
+            message: self.message.clone(),
+        }
+    }
+
+    fn url(&self) -> Option<&str> {
+        self.url.as_deref()
+    }
+
+    fn switch_command(&self, target_on: bool) -> Option<String> {
+        Some(if target_on {
+            "/remote-control on".to_string()
+        } else {
+            "/remote-control off".to_string()
+        })
+    }
+
+    fn turn_busy(&self) -> Option<bool> {
+        match self.turn_status.as_deref() {
+            Some("busy") => Some(true),
+            Some("idle") => Some(false),
+            _ => None,
+        }
+    }
+
+    fn note_switch(&mut self) {
+        self.last_switch = Some(std::time::Instant::now());
+        self.last_poll = std::time::Instant::now();
+    }
+
+    fn redact(&self, line: &str) -> String {
+        match &self.url {
+            Some(u) if !u.is_empty() => line.replace(u.as_str(), "[remote-control-url]"),
+            _ => line.to_string(),
+        }
+    }
+}
+
+/// The process group of `pid` from `/proc/<pid>/stat` (field 5). The `comm`
+/// field may contain spaces, so the fields after the last `)` are split on
+/// whitespace: `state ppid pgrp ...`.
+fn pgrp_of(pid: i32) -> Option<i32> {
+    let content = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let rest = content.rfind(')')?;
+    let fields: Vec<&str> = content[rest + 1..].split_whitespace().collect();
+    fields.get(2)?.parse().ok()
 }
 
 #[cfg(test)]

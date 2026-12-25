@@ -61,9 +61,6 @@ Parameters are resolved in descending order of precedence:
 | `AGENT_RUN_HTTP_PROXY` | String | None | Server/Core | Proxy URL for outbound HTTP requests from spawned processes. |
 | `AGENT_RUN_HTTPS_PROXY` | String | None | Server/Core | Proxy URL for outbound HTTPS requests from spawned processes. |
 | `AGENT_RUN_NO_PROXY` | String | None | Server/Core | Comma-separated list of destination domains bypassing the proxy. |
-| `AGENT_RUN_REMOTE_CONTROL` | Boolean | `false` | Server/Core | Safety gate enabling the engine remote-control daemon lifecycle management (`1`/`true`). The daemon instance name is the server hostname, picked up automatically. |
-| `AGENT_RUN_REMOTE_CONTROL_AUTOSTART` | Boolean | `false` | Server/Core | Automatically start and supervise the engine remote-control daemon on server boot (`1`/`true`). Requires `AGENT_RUN_REMOTE_CONTROL`. |
-| `AGENT_RUN_REMOTE_CONTROL_CHECK_SECS` | Integer | `60` | Server/Core | Interval in seconds between remote-control daemon health checks (minimum `10`). |
 | `KUBEADP_QUOTA_MODE` | String | `off` | Quota | Quota enforcement mode: `off`, `audit`, `warn`, `strict`. |
 | `KUBEADP_QUOTA_FIVE_HOUR_MIN_REMAINING_PERCENT` | Float | `10.0` | Quota | Minimum remaining % for `five_hour` windows. |
 | `KUBEADP_QUOTA_WEEKLY_MIN_REMAINING_PERCENT` | Float | `5.0` | Quota | Minimum remaining % for `weekly` windows. |

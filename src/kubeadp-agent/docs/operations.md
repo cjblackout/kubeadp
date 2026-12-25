@@ -59,17 +59,3 @@ Deployments use `strategy: Recreate` due to ReadWriteOnce volume attachments:
 1. Update the container image in the worker manifest.
 2. Allow up to 60 seconds (`terminationGracePeriodSeconds`) for `AGENT_RUN_SHUTDOWN_GRACE` (default 25s) to signal active `antigravity` processes to persist conversation state before the pod terminates.
 3. Verify new pod startup with `kubeadp-cli worker info`.
-
-## Remote Control Operation
-
-Remote control allows the server host to appear in the Antigravity instance list:
-
-- **Deployment configuration**: Enabled by setting `AGENT_RUN_REMOTE_CONTROL="true"` on the server Deployment container in the worker manifest. The built-in code default remains `false`. Setting the environment variable permits remote control management.
-- **Autostart and supervision**: When `AGENT_RUN_REMOTE_CONTROL_AUTOSTART="true"` is set alongside `AGENT_RUN_REMOTE_CONTROL`, the server launches an asynchronous background supervisor once the server listener is active. The supervisor executes the idempotent enable logic at boot and periodically polls daemon health every `AGENT_RUN_REMOTE_CONTROL_CHECK_SECS` (default 60s, minimum 10s). If the daemon crashes or terminates, the supervisor automatically restarts it. Command errors invoke exponential backoff capped at 5 minutes (300s). Log entries are emitted exclusively on state transitions (`started`, `found inactive and restarted`, `error`), suppressing per-tick output.
-- **Suppression by disable**: A manual `kubeadp-cli worker remote-control disable` request sets an in-memory suppression flag on the API server. While suppressed, the supervisor leaves the daemon stopped. Calling `kubeadp-cli worker remote-control enable` clears the suppression flag and re-arms supervision. Container or server restarts clear the in-memory flag, allowing autostart to bring up the daemon upon reboot.
-- **Cold-start latency**: Initial engine `remote-control` start and `status` invocations following an idle period incur cold-start latency between 30 and 60 seconds (subsequent invocations complete in 1–2 seconds). Internal execution timeouts are set to 180 seconds server-side, and CLI client read timeouts are enforced at a minimum of 200 seconds to prevent premature transport aborts.
-- **Instance naming on rollout**: The instance name is derived from the server pod hostname (e.g. `agent-run-api-7dd98d589f-9hbdd`) and changes whenever the pod is replaced on rollout. With autostart enabled, the supervisor automatically registers the new pod hostname upon startup.
-- **Commands**:
-  - `kubeadp-cli worker remote-control enable`: Starts and registers the background engine `remote-control` daemon under the current pod hostname, clearing supervisor suppression.
-  - `kubeadp-cli worker remote-control disable`: Stops the background daemon and engages in-memory supervisor suppression.
-  - `kubeadp-cli worker remote-control status`: Queries daemon status, reporting active state, PID, assigned instance name, and message.
