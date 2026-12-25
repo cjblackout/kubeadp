@@ -1525,7 +1525,8 @@ test_t21() {
     local stderr_file="$tdir/supervisor_stderr.log"
     local panic_trigger="$tdir/panic_trigger"
 
-    touch "$panic_trigger"
+    # A default session runs beside the configured one and must not take it.
+    printf sess_panic > "$panic_trigger"
 
     cat <<EOF > "$cfg_file"
 {

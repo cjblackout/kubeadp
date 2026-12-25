@@ -145,8 +145,11 @@ pub fn run_session_loop(
             // Test-only trigger: simulate an unhandled panic in the session loop
             #[cfg(feature = "test-hooks")]
             if let Ok(panic_file) = std::env::var("CLAUDE_SUPERVISOR_TEST_PANIC_ONCE") {
+                // The file names the session that panics; an empty file means
+                // the first one that gets here.
                 let p = Path::new(&panic_file);
-                if p.exists() {
+                let wanted = std::fs::read_to_string(p).ok();
+                if wanted.is_some_and(|w| w.trim().is_empty() || w.trim() == session.name) {
                     let _ = std::fs::remove_file(p);
                     panic!("test-induced intentional panic");
                 }
