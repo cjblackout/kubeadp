@@ -1454,7 +1454,7 @@ t_t20() {
     return
   fi
   case "$loser_out" in
-    *"another retry already claimed"*|*"currently running"*) ;;
+    *"another retry already claimed"*|*"currently running"*|*"already being written by"*) ;;
     *) cleanup_job "$id"; rec T20 FAIL "the losing retry did not report a duplicate/run refusal: $loser_out"; return ;;
   esac
   # The banner is written to the log BEFORE the atomic claim, so the racy
@@ -2338,7 +2338,7 @@ t_t38() {
   log=$(ar log "$id" 2>&1)
   case "$log" in
     *"error: interrupted"*) ;;
-    *) cleanup_job "$id"; rec T38 FAIL "job log lacks the SIGTERM interrupt line: $(tail -n 5 "$log")"; return ;;
+    *) cleanup_job "$id"; rec T38 FAIL "job log lacks the SIGTERM interrupt line: $(tail -n 5 <<<"$log")"; return ;;
   esac
   cleanup_job "$id"
   rec T38 PASS "SIGTERM on the server drained the FAKE_HANG job: no fake-antigravity left, server log shows the SIGTERM, the interrupt line is in its log, the restarted server continued it (job $id)"
@@ -6580,6 +6580,7 @@ echo "READTMPFILE:$(cat "$2")"
 pw "$2" WRITETMPFILE
 echo "READCONF:$(cat "$sbx/state/conf.json")"
 pw "$sbx/state/conf.json" WRITECONF
+pw .probe-relative WRITERELATIVE
 EOF
   local out rc
   out=$(
@@ -6598,6 +6599,7 @@ EOF
         printf "secret-state\n" > "$SBX/state/state.sqlite"
         printf "conf" > "$SBX/state/conf.json"
         mkdir -p "$SBX/state/job-data/job1" "$SBX/state/job-data/job2"
+        cd "$SBX/ws/.agent-jobs/job1"
         AGENT_RUN_WORKSPACE_ROOT="$SBX/ws" AGENT_RUN_JOBS_DIR_NAME=.agent-jobs AGENT_RUN_REPOS_ROOT="$SBX/ws/not-there-yet" AGENT_RUN_STATE_ROOT="$SBX/state" exec "$KAGENT" sandbox-exec --policy "$SBXPOL" -- sh "$SBXPROBE" "$SBX" "$SBXTMPFILE"
       ' 2>&1
   )
@@ -6608,7 +6610,7 @@ EOF
     return
   fi
   local missing="" want
-  for want in "WRITEJOB2:deny" "WRITEPROJ:deny" "WRITESTATE:deny" "WRITEJOBS:deny" "WRITEOWN:ok" "WRITEJOBDATA:ok" "WRITETMP:ok" "READTMPFILE:tmp-file" "WRITETMPFILE:deny" "READCONF:conf" "WRITECONF:deny"; do
+  for want in "WRITEJOB2:deny" "WRITEPROJ:deny" "WRITESTATE:deny" "WRITEJOBS:deny" "WRITEOWN:ok" "WRITEJOBDATA:ok" "WRITETMP:ok" "READTMPFILE:tmp-file" "WRITETMPFILE:deny" "READCONF:conf" "WRITECONF:deny" "WRITERELATIVE:ok"; do
     case "$out" in
       *"$want"*) ;;
       *) missing="$missing $want" ;;

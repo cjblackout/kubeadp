@@ -28,7 +28,8 @@
 
 use super::exec::exec_target;
 use super::init_shim::{
-    arm_pdeathsig, close_fds_above_2, install_shim_signal_handlers, run_init_shim, zeroize_bytes,
+    arm_pdeathsig, block_shim_signals, close_fds_above_2, pending_end_signal, reset_child_signals,
+    run_init_shim, zeroize_bytes,
 };
 use super::policy::SandboxPolicy;
 use super::relay as relay_lib;
@@ -150,6 +151,7 @@ pub fn execute_gvisor(
     // process, while the proxy itself must run in the pod's network namespace
     // (which this launcher process keeps -- only the shim below unshares
     // CLONE_NEWNET for the sandbox side).
+    block_shim_signals();
     let relay_setup = if relay {
         Some(relay_lib::setup_relay_launcher(policy)?)
     } else {
@@ -189,13 +191,6 @@ pub fn execute_gvisor(
     // 1. If the launcher (our parent, outside the namespace) dies abnormally,
     //    take the whole sandbox down with us.
     //
-    // Install the SIGTERM/SIGINT handlers FIRST, before any setup work or
-    // entry into run_init_shim: as PID 1 of a fresh PID namespace the kernel
-    // drops a default-disposition signal, so a SIGTERM forwarded by the
-    // launcher before the handler exists would be consumed and never reach the
-    // agent (R08.sigterm_launcher). The re-install inside run_init_shim is a
-    // harmless no-op with the same handler.
-    install_shim_signal_handlers();
     arm_pdeathsig(libc::SIGKILL, unsafe { libc::getppid() });
 
     // 2. Stop /proc/1/{mem,environ} and ptrace from exposing us to same-uid
@@ -260,7 +255,17 @@ pub fn execute_gvisor(
         let _ = fs::create_dir_all(root);
     }
     let (plan, private_tmp) = plan_mounts(&spec);
-    if let Err(e) = apply_mount_plan(&plan) {
+    // The working directory still refers to the tree below the new mounts: it
+    // would stay read-only, and could lie in a hidden directory. Enter the
+    // same path again.
+    let applied = env::current_dir()
+        .map_err(|e| format!("read the working directory: {e}"))
+        .and_then(|cwd| {
+            apply_mount_plan(&plan)?;
+            env::set_current_dir(&cwd)
+                .map_err(|e| format!("enter {} inside the sandbox: {e}", cwd.display()))
+        });
+    if let Err(e) = applied {
         eprintln!("kubeadp-agent sandbox setup error: {e}");
         unsafe { libc::_exit(125) };
     }
@@ -336,8 +341,14 @@ pub fn execute_gvisor(
             // --- INSIDE RELAY-INNER ---
             // If the shim (our parent, PID 1) dies, take ourselves down.
             arm_pdeathsig(libc::SIGKILL, shim_pid);
+            reset_child_signals();
             execute_target(&argv[0], &argv[1..], &inner_env);
         }
+    }
+
+    // Asked to end before the program exists: there is nobody to pass it on to.
+    if let Some(sig) = pending_end_signal() {
+        unsafe { libc::_exit(128 + sig) };
     }
 
     // Fork the actual agent root process
@@ -352,6 +363,7 @@ pub fn execute_gvisor(
         // If the shim (our parent, PID 1 of the namespace) dies, take ourselves
         // down too: close the race by re-checking the parent after the prctl.
         arm_pdeathsig(libc::SIGKILL, shim_pid);
+        reset_child_signals();
         // The shim's environment was already cleared and its fds closed; drop
         // any inherited fds once more here (belt and suspenders for the exec).
         close_fds_above_2();
