@@ -169,7 +169,20 @@ static SAVE_ORDER: Mutex<()> = Mutex::new(());
 pub fn save_shared_state(state_root: &Path, shared: &Mutex<SupervisorState>) -> Result<(), String> {
     let _turn = SAVE_ORDER.lock().unwrap_or_else(|e| e.into_inner());
     let current = shared.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    save_supervisor_state(state_root, &current)
+    match save_supervisor_state(state_root, &current) {
+        Ok(()) => crate::logging::succeeded("supervisor-state:save"),
+        Err(err) => crate::logging::fail_event(
+            tracing::Level::ERROR,
+            "supervisor-state:save",
+            &crate::logging::FailureContext {
+                component: "orchestrator",
+                msg: "failed to write supervisor state",
+                ..Default::default()
+            },
+            "retry",
+            &err,
+        ),
+    }
 }
 
 pub fn load_supervisor_state(state_root: &Path) -> Result<Option<SupervisorState>, String> {
@@ -715,7 +728,7 @@ mod tests {
                                 .or_insert_with(|| SessionState::new(name.clone()));
                             sess.restart_count = count;
                         }
-                        save_shared_state(&root, &shared).unwrap();
+                        save_shared_state(&root, &shared);
                         let stored = load_supervisor_state(&root).unwrap().unwrap();
                         assert_eq!(stored.sessions[&name].restart_count, count);
                     }

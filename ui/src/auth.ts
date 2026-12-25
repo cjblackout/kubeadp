@@ -246,8 +246,9 @@ export async function logout(): Promise<void> {
       credentials: 'same-origin',
     });
     if (r.ok) endSession = ((await r.json()) as { endSession?: string }).endSession ?? '';
-  } catch {
+  } catch (err) {
     /* offline: still forget the token */
+    console.warn('Sign-out request failed; clearing local session', err);
   }
   setToken('');
   setSession({ signedIn: false });

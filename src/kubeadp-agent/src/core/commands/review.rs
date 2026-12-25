@@ -19,9 +19,12 @@ const MAX_DIFF_CHARS: usize = 24_000;
 /// reported on stderr and never replace the caller's error.
 fn discard_new_job_row(config: &Config, job_id: &str) {
     if let Err(e) = JobMetadata::delete(&config.state_root, job_id) {
-        eprintln!(
-            "Warning: failed to delete job record '{}' of a failed review: {}",
-            job_id, e
+        tracing::warn!(
+            component = "review",
+            job = %job_id,
+            error = %e,
+            action = "degraded",
+            "failed to delete job record of a failed review"
         );
     }
 }

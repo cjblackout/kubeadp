@@ -134,7 +134,13 @@ fn terminate_with_kill_path(config: &Config, job: &DueJob) -> KillOutcome {
     ) {
         Ok(()) => KillOutcome::Terminated,
         Err(e) => {
-            tracing::error!(component = "max-runtime", job = %job.job_id, error = %e, "failed to terminate job");
+            tracing::error!(
+                component = "max-runtime",
+                job = %job.job_id,
+                error = %e,
+                action = "retry",
+                "failed to terminate job"
+            );
             KillOutcome::AlreadyGone
         }
     }
@@ -170,9 +176,22 @@ where
 {
     let state_root = &config.state_root;
     let jobs = match crate::core::job::list_jobs(state_root, None) {
-        Ok(jobs) => jobs,
+        Ok(jobs) => {
+            crate::logging::succeeded("max-runtime:list");
+            jobs
+        }
         Err(e) => {
-            tracing::error!(component = "max-runtime", error = %e, "failed to list jobs");
+            crate::logging::fail_event(
+                tracing::Level::ERROR,
+                "max-runtime:list",
+                &crate::logging::FailureContext {
+                    component: "max-runtime",
+                    msg: "failed to list jobs",
+                    ..Default::default()
+                },
+                "retry",
+                &e.to_string(),
+            );
             return Vec::new();
         }
     };
@@ -242,7 +261,13 @@ where
                     }
                     Ok(_) => {}
                     Err(e) => {
-                        tracing::warn!(component = "max-runtime", job = %job.job_id, error = %e, "failed to re-read job after termination");
+                        tracing::warn!(
+                            component = "max-runtime",
+                            job = %job.job_id,
+                            error = %e,
+                            action = "ignored",
+                            "failed to re-read job after termination"
+                        );
                     }
                 }
             }
@@ -251,7 +276,13 @@ where
                 match mark_job_killed(&job.state_root, &job.job_id, job.retry_count) {
                     Ok(a) => applied = a,
                     Err(e) => {
-                        tracing::error!(component = "max-runtime", job = %job.job_id, error = %e, "failed to mark job killed");
+                        tracing::error!(
+                            component = "max-runtime",
+                            job = %job.job_id,
+                            error = %e,
+                            action = "degraded",
+                            "failed to mark job killed"
+                        );
                     }
                 }
             }
@@ -291,6 +322,8 @@ where
                 tracing::warn!(
                     component = "max-runtime",
                     budget_secs = ENFORCE_PASS_BUDGET_SECS,
+                    error = "pass budget exhausted",
+                    action = "retry",
                     "pass budget exhausted; unfinished terminations continue in the background"
                 );
                 break;

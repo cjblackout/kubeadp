@@ -28,7 +28,6 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::engine::opencode::serve;
-use crate::orchestrate::logging::log_event;
 use crate::orchestrate::pty::{
     kill_process_group_with_grace, poll_and_read_pty, spawn_in_pty, Pty, PtyInput,
     PTY_WRITE_TOTAL_DEADLINE,
@@ -305,14 +304,13 @@ impl Drop for AttachGuard {
             self.control.rw_attached.store(false, Ordering::SeqCst);
         }
         let duration_secs = self.started_at.elapsed().as_secs();
-        log_event(
-            &self.session_name,
-            &format!(
-                "attach_end caller={} mode={} duration_secs={}",
-                self.caller,
-                self.mode.as_str(),
-                duration_secs
-            ),
+        tracing::info!(
+            component = "supervisor",
+            session = %self.session_name,
+            caller = %self.caller,
+            mode = %self.mode.as_str(),
+            duration_secs = duration_secs,
+            "attach_end"
         );
     }
 }
@@ -520,9 +518,12 @@ pub async fn attach_session(
         .unwrap_or("anonymous")
         .to_string();
 
-    log_event(
-        &name,
-        &format!("attach_start caller={} mode={}", caller, mode.as_str()),
+    tracing::info!(
+        component = "supervisor",
+        session = %name,
+        caller = %caller,
+        mode = %mode.as_str(),
+        "attach_start"
     );
 
     let guard = AttachGuard {

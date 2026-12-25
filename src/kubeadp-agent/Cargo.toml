@@ -53,6 +53,7 @@ engine = ["server", "dep:async-trait"]
 tempfile = "=3.10.1"
 clap = { version = "=4.5.20", features = ["derive", "env"] }
 serde = { version = "1.0", features = ["derive"] }
+regex = { version = "=1.13.1", default-features = false, features = ["std", "unicode-perl", "unicode-case"] }
 tar = { version = "0.4.47", default-features = false }
 serde_json = { version = "1.0", features = ["preserve_order"] }
 toml = "0.8"

@@ -202,10 +202,7 @@ impl ClusterClient {
             req = req.set("Authorization", &format!("Bearer {}", tok));
         }
         let resp = req.call().map_err(|e| match e {
-            ureq::Error::Status(code, r) => {
-                let body = r.into_string().unwrap_or_default();
-                anyhow!("HTTP {} from {}: {}", code, path, body.trim())
-            }
+            ureq::Error::Status(code, r) => format_status_error(code, path, r),
             ureq::Error::Transport(t) => anyhow!("request to {} failed: {}", url, t),
         })?;
         let val: Value = resp
@@ -221,10 +218,7 @@ impl ClusterClient {
             req = req.set("Authorization", &format!("Bearer {}", tok));
         }
         let resp = req.call().map_err(|e| match e {
-            ureq::Error::Status(code, r) => {
-                let body = r.into_string().unwrap_or_default();
-                anyhow!("HTTP {} from {}: {}", code, path, body.trim())
-            }
+            ureq::Error::Status(code, r) => format_status_error(code, path, r),
             ureq::Error::Transport(t) => anyhow!("request to {} failed: {}", url, t),
         })?;
         resp.into_string()
@@ -286,10 +280,7 @@ impl ClusterClient {
             None => req.send_json(serde_json::json!({})),
         }
         .map_err(|e| match e {
-            ureq::Error::Status(code, r) => {
-                let body = r.into_string().unwrap_or_default();
-                anyhow!("HTTP {} from {}: {}", code, path, body.trim())
-            }
+            ureq::Error::Status(code, r) => format_status_error(code, path, r),
             ureq::Error::Transport(t) => anyhow!("request to {} failed: {}", url, t),
         })?;
         let text = resp.into_string().unwrap_or_default();
@@ -306,10 +297,7 @@ impl ClusterClient {
             req = req.set("Authorization", &format!("Bearer {}", tok));
         }
         let resp = req.call().map_err(|e| match e {
-            ureq::Error::Status(code, r) => {
-                let body = r.into_string().unwrap_or_default();
-                anyhow!("HTTP {} from {}: {}", code, path, body.trim())
-            }
+            ureq::Error::Status(code, r) => format_status_error(code, path, r),
             ureq::Error::Transport(t) => anyhow!("request to {} failed: {}", url, t),
         })?;
         let text = resp.into_string().unwrap_or_default();
@@ -317,6 +305,26 @@ impl ClusterClient {
             return Ok(serde_json::json!({ "ok": true }));
         }
         serde_json::from_str(&text).with_context(|| format!("invalid JSON from {}", path))
+    }
+}
+
+fn format_status_error(code: u16, path: &str, r: ureq::Response) -> anyhow::Error {
+    let request_id = r
+        .header(crate::logging::REQUEST_ID_HEADER)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let body = r.into_string().unwrap_or_default();
+    let trimmed = body.trim();
+    match request_id {
+        Some(id) => anyhow!(
+            "HTTP {} from {}: {} (requestId: {})",
+            code,
+            path,
+            trimmed,
+            id
+        ),
+        None => anyhow!("HTTP {} from {}: {}", code, path, trimmed),
     }
 }
 

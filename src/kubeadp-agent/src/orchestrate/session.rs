@@ -1,6 +1,6 @@
 use crate::orchestrate::backoff::{BackoffManager, CrashWindowTracker, SlideWindowBackoff};
 use crate::orchestrate::config::{warn_if_symlink_workdir, SessionConfig, SupervisorConfig};
-use crate::orchestrate::logging::log_event;
+use crate::orchestrate::logging::{log_error, log_event};
 use crate::orchestrate::pty::{
     kill_process_group_with_grace, poll_and_read_pty, spawn_in_pty, KillResult, Pty,
 };
@@ -221,7 +221,7 @@ pub fn run_session_loop(
                         }
                     }
                 }
-                let _ = save_shared_state(&state_root, &shared_state);
+                save_shared_state(&state_root, &shared_state);
 
                 if failed {
                     // Fix #3: failed cooldown instead of sleeping forever.
@@ -344,23 +344,25 @@ pub fn handle_failed_cooldown_custom<F>(
     let cooldown = Duration::from_secs_f64(session.failed_cooldown_secs.max(0.01));
 
     if let Some(pid) = stuck_pid {
-        log_event(
-            &session.name,
-            &format!(
-                "Session marked failed (unkillable child pid {}). Entering cooldown for {:.0}s before checking for pid disappearance.",
-                pid,
-                cooldown.as_secs_f64()
-            ),
+        tracing::error!(
+            component = "supervisor",
+            session = %session.name,
+            pid = pid,
+            next_retry = %format!("{}s", cooldown.as_secs()),
+            error = %format!("unkillable child pid {pid}"),
+            action = "retry",
+            "session marked failed"
         );
     } else {
-        log_event(
-            &session.name,
-            &format!(
-                "Session marked failed after {} crashes within {:.1}s. Entering cooldown for {:.0}s before retrying.",
-                session.max_crashes,
-                session.crash_window_secs,
-                cooldown.as_secs_f64()
-            ),
+        tracing::error!(
+            component = "supervisor",
+            session = %session.name,
+            max_crashes = session.max_crashes,
+            crash_window_secs = session.crash_window_secs,
+            next_retry = %format!("{}s", cooldown.as_secs()),
+            error = %format!("exceeded {} crashes within {:.1}s", session.max_crashes, session.crash_window_secs),
+            action = "retry",
+            "session marked failed"
         );
     }
 
@@ -418,7 +420,7 @@ pub fn handle_failed_cooldown_custom<F>(
             sess_st.status = SessionStatus::Starting;
         }
     }
-    let _ = save_shared_state(state_root, shared_state);
+    save_shared_state(state_root, shared_state);
 }
 
 /// Bounded escalation helper:
@@ -602,6 +604,8 @@ impl SessionMemorySink {
             tracing::warn!(
                 component = "hindsight",
                 session = %session.name,
+                error = "no bank configured",
+                action = "ignored",
                 "per-turn session memory is enabled but no bank is configured; skipping session memory"
             );
         }
@@ -1224,11 +1228,22 @@ fn run_session_iteration(
             Some(memory),
         );
         match bound {
-            Ok(sock) => sock,
+            Ok(sock) => {
+                crate::logging::succeeded(&format!("delivery-sock:{}", session.name));
+                sock
+            }
             Err(e) => {
-                log_event(
-                    &session.name,
-                    &format!("cannot bind the delivery socket: {}", e),
+                crate::logging::fail_event(
+                    tracing::Level::ERROR,
+                    &format!("delivery-sock:{}", session.name),
+                    &crate::logging::FailureContext {
+                        component: "supervisor",
+                        session: Some(&session.name),
+                        msg: "cannot bind the delivery socket",
+                        ..Default::default()
+                    },
+                    "retry",
+                    &e.to_string(),
                 );
                 handle_spawn_error(
                     &ctx,
@@ -1482,7 +1497,7 @@ fn run_session_iteration(
     let mut pty = match Pty::open() {
         Ok(p) => p,
         Err(e) => {
-            log_event(&session.name, &format!("Failed to open PTY: {}", e));
+            log_error(&session.name, "retry", &e.to_string(), "failed to open PTY");
             handle_spawn_error(
                 &ctx,
                 swb,
@@ -1585,7 +1600,7 @@ fn run_session_iteration(
             sess_st.restart_count = *restart_count;
         }
     }
-    let _ = save_shared_state(state_root, shared_state);
+    save_shared_state(state_root, shared_state);
 
     // 6b. Post-spawn hook: a server-backed engine (opencode) starts a
     // background warm-up here. The per-spawn `spawn_stop` flag is set when this
@@ -1744,7 +1759,12 @@ fn run_session_iteration(
                 }
             }
             Err(e) => {
-                log_event(&session.name, &format!("PTY forwarder error: {}", e));
+                log_error(
+                    &session.name,
+                    "degraded",
+                    &e.to_string(),
+                    "PTY forwarder error",
+                );
                 break;
             }
         }
@@ -2072,7 +2092,7 @@ fn run_session_iteration(
             }
         }
     }
-    let _ = save_shared_state(state_root, shared_state);
+    save_shared_state(state_root, shared_state);
 
     if shutdown.load(Ordering::SeqCst) {
         {
@@ -2081,7 +2101,7 @@ fn run_session_iteration(
                 sess_st.status = SessionStatus::Stopped;
             }
         }
-        let _ = save_shared_state(state_root, shared_state);
+        save_shared_state(state_root, shared_state);
         return false;
     }
 
@@ -2096,7 +2116,7 @@ fn run_session_iteration(
                 sess_st.status = SessionStatus::Stopped;
             }
         }
-        let _ = save_shared_state(state_root, shared_state);
+        save_shared_state(state_root, shared_state);
         return false;
     }
 
@@ -2156,7 +2176,7 @@ fn run_session_iteration(
                     sess_st.status = SessionStatus::Failed;
                 }
             }
-            let _ = save_shared_state(state_root, shared_state);
+            save_shared_state(state_root, shared_state);
 
             // Fix #3: cooldown + resume instead of sleeping forever.
             handle_failed_cooldown(
@@ -2190,7 +2210,7 @@ fn run_session_iteration(
             sess_st.status = SessionStatus::Backoff;
         }
     }
-    let _ = save_shared_state(state_root, shared_state);
+    save_shared_state(state_root, shared_state);
 
     log_event(
         &session.name,
@@ -2244,7 +2264,7 @@ fn handle_spawn_error(
             }
         }
     }
-    let _ = save_shared_state(state_root, shared_state);
+    save_shared_state(state_root, shared_state);
 
     if failed {
         // Fix #3: cooldown + resume.

@@ -140,12 +140,15 @@ pub fn quarantine_corrupt_file(path: &Path) {
             component = "hindsight",
             path = %path.display(),
             quarantine = %quarantine_path.display(),
+            error = "corrupt file quarantined",
+            action = "degraded",
             "quarantined corrupt file"
         ),
         Err(e) => tracing::warn!(
             component = "hindsight",
             path = %path.display(),
             error = %e,
+            action = "degraded",
             "failed to quarantine corrupt file"
         ),
     }
@@ -299,6 +302,7 @@ impl HindsightRetainQueue {
                     component = "hindsight",
                     path = %path.display(),
                     error = %e,
+                    action = "degraded",
                     "failed to read retain queue"
                 );
                 quarantine_corrupt_file(&path);
@@ -315,6 +319,7 @@ impl HindsightRetainQueue {
                     component = "hindsight",
                     path = %path.display(),
                     error = %e,
+                    action = "degraded",
                     "corrupt retain queue"
                 );
                 quarantine_corrupt_file(&path);

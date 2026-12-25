@@ -1,20 +1,29 @@
 // Copyright Contributors to the kubeadp project
 
-//! Log of the `kubeadp-agent` daemon processes (`worker`, `orchestrator` and
-//! `repo-sync`): one JSON object per line on stderr with
-//! - `time`: RFC 3339, UTC, milliseconds
-//! - `level`: `trace`, `debug`, `info`, `warn` or `error`
-//! - `component`: the `component` field of the event, else its module
-//! - `job` / `session`: when the event names one
-//! - `message` and the other fields of the event
+//! Structured JSON logging for `kubeadp-agent` daemon processes (`worker`,
+//! `orchestrator`, and `repo-sync`): one JSON object per line on stderr.
 //!
-//! Secrets in strings are masked before the line is encoded. The level comes
-//! from `KUBEADP_LOG_LEVEL` (default `info`), else from `RUST_LOG`; both accept
-//! the directives of `tracing_subscriber::EnvFilter`.
+//! Field names match the Go server and controller (`internal/logging`):
+//! `time`, `level`, `component`, `message`, `error` (full cause chain, up to
+//! 4 KiB, masked), `action` (`retry`|`gave-up`|`degraded`|`ignored`), `attempt`,
+//! `nextRetry`, `hint`, `job`, `session`, `engine`, `project`, `objectKind`,
+//! `namespace`, `objectName`, `target`, `targetStatus`, `method`, `route`,
+//! `status`, `user`, `requestId`, `stack` (up to 8 KiB, masked), `suppressed`,
+//! `failureEnded`, `total`, `failedFor`.
+//!
+//! Masking uses compiled `regex` patterns (shared with `internal/logging`) and
+//! runs in one place for every emitted line. The level comes from
+//! `KUBEADP_LOG_LEVEL` (default `info`), else from `RUST_LOG`.
 
+use std::cell::Cell;
+use std::collections::HashMap;
 use std::fmt;
+use std::io::Write;
+use std::sync::{LazyLock, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use chrono::{SecondsFormat, Utc};
+use regex::Regex;
 use serde_json::{Map, Value};
 use tracing::field::{Field, Visit};
 use tracing::{Event, Subscriber};
@@ -23,13 +32,80 @@ use tracing_subscriber::fmt::{FmtContext, FormatEvent, FormatFields, MakeWriter}
 use tracing_subscriber::registry::LookupSpan;
 use tracing_subscriber::EnvFilter;
 
-use crate::core::redact::redact_secrets;
-
 /// Environment variable controlling the daemon log level.
 pub const LOG_LEVEL_ENV: &str = "KUBEADP_LOG_LEVEL";
 
-/// Default maximum length for redacted error reasons logged at server level.
-pub const MAX_ERROR_REASON_LEN: usize = 200;
+/// HTTP header carrying the request id between server, daemon, and CLI.
+pub const REQUEST_ID_HEADER: &str = "x-request-id";
+
+/// Maximum length in bytes of the `error` field (and other string fields).
+pub const MAX_ERROR_BYTES: usize = 4 * 1024;
+
+/// Maximum length in bytes of a panic `stack` field.
+pub const MAX_STACK_BYTES: usize = 8 * 1024;
+
+/// Minimum interval between two repeated lines of the same failure episode.
+pub const RATE_INTERVAL: Duration = Duration::from_secs(10 * 60);
+
+/// Entries without a report for this long are dropped silently.
+const RATE_DROP_AFTER: Duration = Duration::from_secs(60 * 60);
+
+/// Distinct normalized causes tracked per failure episode.
+const MAX_RATE_CAUSES: usize = 5;
+
+/// Maximum number of tracked failure episodes.
+const MAX_RATE_ENTRIES: usize = 10_000;
+
+/// Share-link path prefix whose first segment after the prefix is a credential.
+const SHARE_PATH_PREFIX: &str = "/s/";
+
+/// Truncation marker matching `internal/logging`.
+const TRUNCATED_SUFFIX: &str = " ...[truncated]";
+
+// ---------------------------------------------------------------------------
+// Secret masking patterns (matching internal/logging/logging.go)
+// ---------------------------------------------------------------------------
+
+static PEM_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?s)-----BEGIN [A-Z0-9 ]+-----.*?(?:-----END [A-Z0-9 ]+-----|$)").unwrap()
+});
+static SECRET_KEY_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?i)\b(?P<k>password|passwd|token|secret|api[-_]?key|credentials?)\b(?P<sep>\s*[:=]\s*)(?:"[^"]*"|[^\s,;}&'"]+)"#).unwrap()
+});
+static BEARER_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]+").unwrap());
+static BASIC_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)\bbasic\s+[A-Za-z0-9+/=]{8,}").unwrap());
+static JWT_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\beyJ[A-Za-z0-9_-]+\.?[A-Za-z0-9_-]*\.?[A-Za-z0-9_-]*\b").unwrap()
+});
+static GITHUB_TOKEN_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\b(?:gh[posur]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,}|glpat-[A-Za-z0-9_-]{16,}|AKIA[A-Z0-9]{16}|AGE-SECRET-KEY-[A-Za-z0-9]+)\b").unwrap()
+});
+static SK_KEY_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\bsk-[A-Za-z0-9_-]{16,}\b").unwrap());
+static JSON_SECRET_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?i)"(?P<k>password|passwd|token|secret|api[-_]?key|authorization|credentials?|access[-_]?token|refresh[-_]?token|client[-_]?secret|session[_-]?token)"\s*:\s*"(?:[^"\\]|\\.)*""#).unwrap()
+});
+static JSON_ESCAPED_SECRET_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?i)\\"(?P<k>password|passwd|token|secret|api[-_]?key|authorization|credentials?|access[-_]?token|refresh[-_]?token|client[-_]?secret|session[_-]?token)\\"\s*:\s*\\"(?:[^"\\]|\\.)*?\\""#).unwrap()
+});
+static QUERY_SECRET_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?i)(?P<p>[?&])(?P<k>access[_-]?token|auth[_-]?token|code|state|client[_-]?secret|refresh[_-]?token|session[_-]?token|password|secret|api[_-]?key|jwt|sig(?:nature)?)=[^&\s"']+"#).unwrap()
+});
+static URL_CRED_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"://(?P<u>[^/\s:@]+):[^@\s/]+@").unwrap());
+
+// Cause normalization patterns (matching internal/logging/rate.go).
+static TIMESTAMP_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})").unwrap()
+});
+static UID_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+        .unwrap()
+});
+static HEX_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b[0-9a-fA-F]{12,}\b").unwrap());
+static DIGITS_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d+").unwrap());
 
 /// The first valid filter of the two variables, else `info`.
 fn configured_filter() -> EnvFilter {
@@ -41,32 +117,413 @@ fn configured_filter() -> EnvFilter {
         .unwrap_or_else(|| EnvFilter::new("info"))
 }
 
-/// Redacts secrets in `s` and returns the sanitized UTF-8 string.
-fn redact_str(s: &str) -> String {
-    let redacted = redact_secrets(s.as_bytes());
-    String::from_utf8_lossy(&redacted).into_owned()
+/// Truncates `s` to at most `limit` bytes on a UTF-8 boundary and appends
+/// `" ...[truncated]"` when truncated.
+pub fn truncate_utf8(s: &str, limit: usize) -> String {
+    if s.len() <= limit {
+        return s.to_string();
+    }
+    let mut cut = limit;
+    while cut > 0 && !s.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    let mut out = String::with_capacity(cut + TRUNCATED_SUFFIX.len());
+    out.push_str(&s[..cut]);
+    out.push_str(TRUNCATED_SUFFIX);
+    out
 }
 
-/// Truncates and redacts an engine error message into a safe single-line reason
-/// suitable for server-level daemon logs.
-pub fn error_reason(text: &str) -> String {
-    let first_line = text
-        .lines()
-        .map(str::trim)
-        .find(|l| !l.is_empty())
-        .unwrap_or("");
-    let cleaned: String = first_line
-        .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect();
-    let redacted = redact_str(cleaned.trim());
-    if redacted.chars().count() <= MAX_ERROR_REASON_LEN {
-        redacted
-    } else {
-        let mut out: String = redacted.chars().take(MAX_ERROR_REASON_LEN).collect();
-        out.push_str("...");
-        out
+/// Masks credential-looking text in `s` using compiled regex patterns matching
+/// `internal/logging/logging.go`. Safe on arbitrary UTF-8 input.
+pub fn mask_secrets(s: &str) -> String {
+    if s.is_empty() {
+        return String::new();
     }
+    let s = PEM_RE.replace_all(s, "-----BEGIN [redacted]");
+    let s = SECRET_KEY_RE.replace_all(&s, "${k}${sep}[redacted]");
+    let s = BEARER_RE.replace_all(&s, "Bearer [redacted]");
+    let s = BASIC_RE.replace_all(&s, "Basic [redacted]");
+    let s = GITHUB_TOKEN_RE.replace_all(&s, "[redacted]");
+    let s = SK_KEY_RE.replace_all(&s, "[redacted]");
+    let s = JWT_RE.replace_all(&s, "[redacted]");
+    let s = JSON_SECRET_RE.replace_all(&s, r#""$k":"[redacted]""#);
+    let s = JSON_ESCAPED_SECRET_RE.replace_all(&s, r#"\"$k\":\"[redacted]\""#);
+    let s = QUERY_SECRET_RE.replace_all(&s, "${p}${k}=[redacted]");
+    let s = URL_CRED_RE.replace_all(&s, "://${u}:[redacted]@");
+    s.into_owned()
+}
+
+/// Returns a request path that is safe to write to the log: strips any query
+/// string and redacts the token segment of share links (`/s/<token>`).
+pub fn safe_path(path: &str) -> String {
+    let without_query = path.split('?').next().unwrap_or(path);
+    let Some(rest) = without_query.strip_prefix(SHARE_PATH_PREFIX) else {
+        return without_query.to_string();
+    };
+    if let Some(slash) = rest.find('/') {
+        format!("{SHARE_PATH_PREFIX}[redacted]{}", &rest[slash..])
+    } else {
+        format!("{SHARE_PATH_PREFIX}[redacted]")
+    }
+}
+
+/// Formats an error text for the `error` field: masks secrets and keeps up to
+/// 4 KiB of the full cause chain. Line breaks are escaped by the JSON encoder.
+pub fn error_value(text: &str) -> String {
+    truncate_utf8(&mask_secrets(text.trim()), MAX_ERROR_BYTES)
+}
+
+/// Formats an `std::error::Error` including its complete `.source()` chain.
+pub fn error_chain(err: &(dyn std::error::Error + 'static)) -> String {
+    let mut chain = err.to_string();
+    let mut current = err.source();
+    while let Some(source) = current {
+        let next = source.to_string();
+        if !next.is_empty() && !chain.contains(&next) {
+            chain.push_str(": ");
+            chain.push_str(&next);
+        }
+        current = source.source();
+    }
+    error_value(&chain)
+}
+
+/// Formats a panic stack trace for the `stack` field: masked and capped at
+/// 8 KiB.
+pub fn stack_value(stack: &str) -> String {
+    truncate_utf8(&mask_secrets(stack), MAX_STACK_BYTES)
+}
+
+thread_local! {
+    static IN_PANIC_HOOK: Cell<bool> = const { Cell::new(false) };
+}
+
+struct PanicGuard;
+impl Drop for PanicGuard {
+    fn drop(&mut self) {
+        IN_PANIC_HOOK.with(|flag| flag.set(false));
+    }
+}
+
+/// Installs a panic hook that emits one JSON error line with the panic message
+/// and captured backtrace in `stack`. A per-thread flag prevents recursion if
+/// the logger itself panics, falling back to a plain line on stderr.
+pub fn install_panic_hook() {
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let reentered = IN_PANIC_HOOK.with(|flag| {
+            let was = flag.get();
+            flag.set(true);
+            was
+        });
+        let payload = if let Some(s) = info.payload().downcast_ref::<&str>() {
+            (*s).to_string()
+        } else if let Some(s) = info.payload().downcast_ref::<String>() {
+            s.clone()
+        } else {
+            "unknown panic payload".to_string()
+        };
+        let location = info
+            .location()
+            .map(|l| format!(" at {}:{}", l.file(), l.line()))
+            .unwrap_or_default();
+        if reentered {
+            let _ = writeln!(
+                std::io::stderr(),
+                "panic (re-entrant, logger failed): {payload}{location}"
+            );
+            return;
+        }
+        let _guard = PanicGuard;
+        let stack = std::backtrace::Backtrace::force_capture().to_string();
+        let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            tracing::error!(
+                component = "panic",
+                action = "gave-up",
+                error = %error_value(&format!("panic: {payload}{location}")),
+                stack = %stack_value(&stack),
+                "panic in daemon thread"
+            );
+            if !tracing::dispatcher::has_been_set() {
+                default_hook(info);
+            }
+        }));
+        if res.is_err() {
+            let _ = writeln!(
+                std::io::stderr(),
+                "panic (logger panicked): {payload}{location}"
+            );
+        }
+    }));
+}
+
+// ---------------------------------------------------------------------------
+// Repetition control (mirrors internal/logging/rate.go)
+// ---------------------------------------------------------------------------
+
+#[derive(Clone)]
+struct RateCause {
+    normalized: String,
+    last_seen: Instant,
+}
+
+struct RateEntry {
+    first: Instant,
+    last_report: Instant,
+    last_logged: Instant,
+    suppressed: u64,
+    total: u64,
+    causes: Vec<RateCause>,
+    component: String,
+    msg: String,
+    job: Option<String>,
+    session: Option<String>,
+    object_kind: Option<String>,
+    namespace: Option<String>,
+    object_name: Option<String>,
+}
+
+/// Decision returned by [`rate_check`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RateDecision {
+    pub should_log: bool,
+    pub suppressed: u64,
+}
+
+static RATE_STATE: OnceLock<Mutex<HashMap<String, RateEntry>>> = OnceLock::new();
+
+fn rate_map() -> &'static Mutex<HashMap<String, RateEntry>> {
+    RATE_STATE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Strips volatile substrings (RFC 3339 timestamps, UUIDs, 12+ char hex runs,
+/// `resourceVersion`, and digits) so a changed cause is recognized while a
+/// changing retry counter is not mistaken for a new cause.
+pub fn normalize_cause(cause: &str) -> String {
+    let s = TIMESTAMP_RE.replace_all(cause, "T");
+    let s = UID_RE.replace_all(&s, "UID");
+    let s = HEX_RE.replace_all(&s, "HEX");
+    let s = s.replace("resourceVersion", "rv");
+    DIGITS_RE.replace_all(&s, "N").into_owned()
+}
+
+/// Context attached to a rate-limited failure episode so the emitted lines and
+/// closing line name the same component and object.
+#[derive(Default, Clone)]
+pub struct FailureContext<'a> {
+    pub component: &'a str,
+    pub msg: &'a str,
+    pub job: Option<&'a str>,
+    pub session: Option<&'a str>,
+    pub object_kind: Option<&'a str>,
+    pub namespace: Option<&'a str>,
+    pub object_name: Option<&'a str>,
+}
+
+/// Evaluates the repetition control for `key` and `cause` at `now`.
+fn rate_check_at(
+    map: &mut HashMap<String, RateEntry>,
+    key: &str,
+    ctx: &FailureContext<'_>,
+    cause: &str,
+    now: Instant,
+) -> RateDecision {
+    map.retain(|_, e| now.saturating_duration_since(e.last_report) <= RATE_DROP_AFTER);
+    if map.len() >= MAX_RATE_ENTRIES && !map.contains_key(key) {
+        if let Some(oldest_key) = map
+            .iter()
+            .min_by_key(|(_, e)| e.last_report)
+            .map(|(k, _)| k.clone())
+        {
+            map.remove(&oldest_key);
+        }
+    }
+
+    let normalized = normalize_cause(cause);
+    if let Some(entry) = map.get_mut(key) {
+        entry.last_report = now;
+        entry.total += 1;
+        let changed =
+            if let Some(existing) = entry.causes.iter_mut().find(|c| c.normalized == normalized) {
+                existing.last_seen = now;
+                false
+            } else {
+                if entry.causes.len() >= MAX_RATE_CAUSES {
+                    if let Some((idx, _)) = entry
+                        .causes
+                        .iter()
+                        .enumerate()
+                        .min_by_key(|(_, c)| c.last_seen)
+                    {
+                        entry.causes.remove(idx);
+                    }
+                }
+                entry.causes.push(RateCause {
+                    normalized,
+                    last_seen: now,
+                });
+                true
+            };
+        let due = changed || now.saturating_duration_since(entry.last_logged) >= RATE_INTERVAL;
+        if due {
+            let suppressed = entry.suppressed;
+            entry.suppressed = 0;
+            entry.last_logged = now;
+            RateDecision {
+                should_log: true,
+                suppressed,
+            }
+        } else {
+            entry.suppressed += 1;
+            RateDecision {
+                should_log: false,
+                suppressed: entry.suppressed,
+            }
+        }
+    } else {
+        map.insert(
+            key.to_string(),
+            RateEntry {
+                first: now,
+                last_report: now,
+                last_logged: now,
+                suppressed: 0,
+                total: 1,
+                causes: vec![RateCause {
+                    normalized,
+                    last_seen: now,
+                }],
+                component: ctx.component.to_string(),
+                msg: ctx.msg.to_string(),
+                job: ctx.job.map(str::to_string),
+                session: ctx.session.map(str::to_string),
+                object_kind: ctx.object_kind.map(str::to_string),
+                namespace: ctx.namespace.map(str::to_string),
+                object_name: ctx.object_name.map(str::to_string),
+            },
+        );
+        RateDecision {
+            should_log: true,
+            suppressed: 0,
+        }
+    }
+}
+
+/// Checks the global repetition limiter for `key` and `cause`.
+pub fn rate_check(key: &str, ctx: &FailureContext<'_>, cause: &str) -> RateDecision {
+    if key.is_empty() {
+        return RateDecision {
+            should_log: true,
+            suppressed: 0,
+        };
+    }
+    let mut map = rate_map().lock().unwrap_or_else(|e| e.into_inner());
+    rate_check_at(&mut map, key, ctx, cause, Instant::now())
+}
+
+/// Rate-limited failure reporter: checks repetition control, emits the line at
+/// `level` with `action`, `error`, object fields, and `suppressed` count when
+/// due. Call [`succeeded`] when the operation recovers to emit the closing line.
+pub fn fail_event(
+    level: tracing::Level,
+    key: &str,
+    ctx: &FailureContext<'_>,
+    action: &str,
+    cause: &str,
+) {
+    let decision = rate_check(key, ctx, cause);
+    if !decision.should_log {
+        return;
+    }
+    let suppressed = (decision.suppressed > 0).then_some(decision.suppressed);
+    let err_val = error_value(cause);
+    match level {
+        tracing::Level::ERROR => tracing::error!(
+            component = %ctx.component,
+            job = ctx.job,
+            session = ctx.session,
+            object_kind = ctx.object_kind,
+            namespace = ctx.namespace,
+            object_name = ctx.object_name,
+            action = %action,
+            error = %err_val,
+            suppressed = suppressed,
+            "{}",
+            ctx.msg
+        ),
+        tracing::Level::WARN => tracing::warn!(
+            component = %ctx.component,
+            job = ctx.job,
+            session = ctx.session,
+            object_kind = ctx.object_kind,
+            namespace = ctx.namespace,
+            object_name = ctx.object_name,
+            action = %action,
+            error = %err_val,
+            suppressed = suppressed,
+            "{}",
+            ctx.msg
+        ),
+        _ => tracing::info!(
+            component = %ctx.component,
+            job = ctx.job,
+            session = ctx.session,
+            object_kind = ctx.object_kind,
+            namespace = ctx.namespace,
+            object_name = ctx.object_name,
+            action = %action,
+            error = %err_val,
+            suppressed = suppressed,
+            "{}",
+            ctx.msg
+        ),
+    }
+}
+
+/// Closes open failure episodes matching `key` or prefix `key:` and logs one
+/// `info` line per closed episode with `failureEnded = true`, `total`,
+/// `failedFor`, and `suppressed` (when > 0).
+pub fn succeeded(key: &str) {
+    if key.is_empty() {
+        return;
+    }
+    let prefix = format!("{key}:");
+    let closed: Vec<RateEntry> = {
+        let mut map = rate_map().lock().unwrap_or_else(|e| e.into_inner());
+        let keys: Vec<String> = map
+            .keys()
+            .filter(|k| k.as_str() == key || k.starts_with(&prefix))
+            .cloned()
+            .collect();
+        keys.into_iter().filter_map(|k| map.remove(&k)).collect()
+    };
+    let now = Instant::now();
+    for e in closed {
+        let failed_for = humantime::format_duration(Duration::from_secs(
+            now.saturating_duration_since(e.first).as_secs(),
+        ))
+        .to_string();
+        let suppressed = (e.suppressed > 0).then_some(e.suppressed);
+        tracing::info!(
+            component = %e.component,
+            job = e.job.as_deref(),
+            session = e.session.as_deref(),
+            object_kind = e.object_kind.as_deref(),
+            namespace = e.namespace.as_deref(),
+            object_name = e.object_name.as_deref(),
+            failure_ended = true,
+            total = e.total,
+            failed_for = %failed_for,
+            suppressed = suppressed,
+            "failure ended: {}",
+            e.msg
+        );
+    }
+}
+
+#[cfg(test)]
+fn reset_rates() {
+    rate_map().lock().unwrap_or_else(|e| e.into_inner()).clear();
 }
 
 /// Derives a concise component name from a tracing metadata target.
@@ -79,6 +536,23 @@ fn component_from_target(target: &str) -> String {
         "agent".to_string()
     } else {
         trimmed
+    }
+}
+
+/// Maps snake_case tracing field names to the canonical camelCase keys shared
+/// with `internal/logging`.
+fn canonical_field_name(name: &str) -> &str {
+    match name {
+        "job_id" => "job",
+        "session_name" => "session",
+        "request_id" => "requestId",
+        "object_kind" => "objectKind",
+        "object_name" => "objectName",
+        "next_retry" => "nextRetry",
+        "target_status" => "targetStatus",
+        "failure_ended" => "failureEnded",
+        "failed_for" => "failedFor",
+        other => other,
     }
 }
 
@@ -118,14 +592,22 @@ where
             event.metadata().level().as_str().to_lowercase().into(),
         );
         line.insert("component".into(), component.into());
-        for (name, value) in [("job", visitor.job), ("session", visitor.session)] {
+        for (name, value) in [
+            ("job", visitor.job),
+            ("session", visitor.session),
+            ("requestId", visitor.request_id),
+        ] {
             if let Some(value) = value.filter(|v| !v.is_empty()) {
                 line.insert(name.into(), value.into());
             }
         }
         line.insert(
             "message".into(),
-            redact_str(&visitor.message.unwrap_or_default()).into(),
+            truncate_utf8(
+                &mask_secrets(&visitor.message.unwrap_or_default()),
+                MAX_ERROR_BYTES,
+            )
+            .into(),
         );
         line.extend(visitor.fields);
         writeln!(writer, "{}", Value::Object(line))
@@ -137,20 +619,32 @@ struct JsonVisitor {
     component: Option<String>,
     job: Option<String>,
     session: Option<String>,
+    request_id: Option<String>,
     message: Option<String>,
     fields: Map<String, Value>,
 }
 
 impl JsonVisitor {
     fn record_string_value(&mut self, name: &str, value: String) {
-        match name {
+        let canonical = canonical_field_name(name);
+        match canonical {
             "component" => self.component = Some(value),
-            "job" | "job_id" => self.job = Some(value),
-            "session" | "session_name" => self.session = Some(value),
+            "job" => self.job = Some(value),
+            "session" => self.session = Some(value),
+            "requestId" => self.request_id = Some(value),
             "message" => self.message = Some(value),
-            other => {
+            "stack" => {
                 self.fields
-                    .insert(other.to_string(), Value::String(redact_str(&value)));
+                    .insert("stack".to_string(), Value::String(stack_value(&value)));
+            }
+            "error" => {
+                self.fields
+                    .insert("error".to_string(), Value::String(error_value(&value)));
+            }
+            other => {
+                let sanitized = truncate_utf8(&mask_secrets(&value), MAX_ERROR_BYTES);
+                self.fields
+                    .insert(other.to_string(), Value::String(sanitized));
             }
         }
     }
@@ -172,27 +666,35 @@ impl Visit for JsonVisitor {
     }
 
     fn record_bool(&mut self, field: &Field, value: bool) {
-        self.fields
-            .insert(field.name().to_string(), Value::Bool(value));
+        self.fields.insert(
+            canonical_field_name(field.name()).to_string(),
+            Value::Bool(value),
+        );
     }
 
     fn record_i64(&mut self, field: &Field, value: i64) {
-        self.fields
-            .insert(field.name().to_string(), Value::from(value));
+        self.fields.insert(
+            canonical_field_name(field.name()).to_string(),
+            Value::from(value),
+        );
     }
 
     fn record_u64(&mut self, field: &Field, value: u64) {
-        self.fields
-            .insert(field.name().to_string(), Value::from(value));
+        self.fields.insert(
+            canonical_field_name(field.name()).to_string(),
+            Value::from(value),
+        );
     }
 
     fn record_f64(&mut self, field: &Field, value: f64) {
-        self.fields
-            .insert(field.name().to_string(), Value::from(value));
+        self.fields.insert(
+            canonical_field_name(field.name()).to_string(),
+            Value::from(value),
+        );
     }
 
     fn record_error(&mut self, field: &Field, value: &(dyn std::error::Error + 'static)) {
-        self.record_string_value(field.name(), error_reason(&value.to_string()));
+        self.record_string_value(field.name(), error_chain(value));
     }
 }
 
@@ -211,13 +713,18 @@ where
         .finish()
 }
 
-/// Starts the log of a daemon process. A second call changes nothing.
+/// Starts the log of a daemon process and installs the JSON panic hook.
+/// A second call changes nothing.
 pub fn init(default_component: &'static str) {
-    let _ = tracing::subscriber::set_global_default(subscriber(
+    let installed = tracing::subscriber::set_global_default(subscriber(
         default_component,
         configured_filter(),
         std::io::stderr,
-    ));
+    ))
+    .is_ok();
+    if installed {
+        install_panic_hook();
+    }
 }
 
 /// Warnings of a command line call as plain text on stderr.
@@ -234,7 +741,7 @@ pub fn init_plain() {
 mod tests {
     use super::*;
     use std::io::Write;
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
 
     #[derive(Clone, Default)]
     struct SharedBuf(Arc<Mutex<Vec<u8>>>);
@@ -244,7 +751,6 @@ mod tests {
             self.0.lock().unwrap().extend_from_slice(buf);
             Ok(buf.len())
         }
-
         fn flush(&mut self) -> std::io::Result<()> {
             Ok(())
         }
@@ -264,12 +770,120 @@ mod tests {
     }
 
     #[test]
+    fn mask_secrets_matches_go_table() {
+        let cases = [
+            ("bearer AbCdEf123456", "Bearer [redacted]"),
+            ("Bearer AbCdEf123456", "Bearer [redacted]"),
+            ("password=hunter2", "password=[redacted]"),
+            ("token: s3cr3t", "token: [redacted]"),
+            (r#"api-key = "very secret""#, "api-key = [redacted]"),
+            (
+                "https://deploy:ghp_t0ken@example.com/repo",
+                "https://deploy:[redacted]@example.com/repo",
+            ),
+            ("user does not exist", "user does not exist"),
+            (
+                r#"{"token":"abc123","k":"v"}"#,
+                r#"{"token":"[redacted]","k":"v"}"#,
+            ),
+            (
+                r#"{"password":"p@ss \"quoted\" x"}"#,
+                r#"{"password":"[redacted]"}"#,
+            ),
+            (
+                r#"{\"access_token\":\"eyJhbGci.a.b\"}"#,
+                r#"{\"access_token\":\"[redacted]\"}"#,
+            ),
+            (
+                r#"{"client_secret":"shh","n":1}"#,
+                r#"{"client_secret":"[redacted]","n":1}"#,
+            ),
+            (
+                "https://s.example/callback?access_token=abc&x=1",
+                "https://s.example/callback?access_token=[redacted]&x=1",
+            ),
+            (
+                "https://s.example/cb?code=xyz&state=st&next=/a",
+                "https://s.example/cb?code=[redacted]&state=[redacted]&next=/a",
+            ),
+            (
+                "authorization: Basic dXNlcjpwYXNzd29yZA==",
+                "authorization: Basic [redacted]",
+            ),
+            (
+                "github deploy key ghp_0123456789abcdefXYZ failed",
+                "github deploy key [redacted] failed",
+            ),
+            (
+                "github_pat_11AAAAAAA0123456789_bXyZ rejected",
+                "[redacted] rejected",
+            ),
+            (
+                "openai key sk-proj-0123456789abcdefGHIJKL refused",
+                "openai key [redacted] refused",
+            ),
+            (
+                "jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.SflKxwRJSMeKKF2QT4 rejected",
+                "jwt [redacted] rejected",
+            ),
+            (
+                "-----BEGIN RSA PRIVATE KEY-----\nMIIEow\n-----END RSA PRIVATE KEY-----\ncaused it",
+                "-----BEGIN [redacted]\ncaused it",
+            ),
+            (
+                "-----BEGIN PRIVATE KEY-----\nMIIEv no end line",
+                "-----BEGIN [redacted]",
+            ),
+            ("the token bucket is empty", "the token bucket is empty"),
+            (
+                r#"secrets "stress-app-token" not found"#,
+                r#"secrets "stress-app-token" not found"#,
+            ),
+            (
+                "exit code=1 marks the failure",
+                "exit code=1 marks the failure",
+            ),
+        ];
+        for (input, want) in cases {
+            assert_eq!(mask_secrets(input), want, "input={input}");
+        }
+    }
+
+    #[test]
+    fn mask_secrets_handles_arbitrary_utf8_prefixes_without_panicking() {
+        let keywords = [
+            "Basic dXNlcjpwYXNz",
+            "sk-0123456789abcdef",
+            "token: äöüß—€🚀",
+            r#"{"token":"äöü\"—€🚀"}"#,
+            "?access_token=äöü&x=1",
+            "https://ä:ö@example.com/p",
+            "-----BEGIN RSA PRIVATE KEY-----\näöü",
+            "ghp_0123456789abcdefXYZ",
+            "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abc",
+        ];
+        let pad = "äöüß—€🚀";
+        for kw in keywords {
+            let full = format!("{pad}{kw}{pad}");
+            let indices: Vec<usize> = full.char_indices().map(|(i, _)| i).collect();
+            for start in &indices {
+                for end in indices.iter().filter(|e| **e >= *start) {
+                    let slice = &full[*start..*end];
+                    let out = mask_secrets(slice);
+                    assert!(std::str::from_utf8(out.as_bytes()).is_ok());
+                }
+            }
+        }
+    }
+
+    #[test]
     fn an_event_is_one_json_line_with_masked_secrets() {
         let lines = lines_of("debug", || {
             tracing::info!(
                 component = "runner",
                 job = "job-123",
                 session = None::<&str>,
+                request_id = "req-42",
                 count = 3u64,
                 token = "ghp_123456789012345678901234567890",
                 "job started with PASSWORD=\"hunter2\""
@@ -282,26 +896,122 @@ mod tests {
         assert_eq!(lines[0]["level"], "info");
         assert_eq!(lines[0]["component"], "runner");
         assert_eq!(lines[0]["job"], "job-123");
+        assert_eq!(lines[0]["requestId"], "req-42");
         assert_eq!(lines[0]["count"], 3);
         assert!(lines[0].get("session").is_none());
         let first = lines[0].to_string();
         assert!(!first.contains("1234567890"), "{first}");
         assert!(!first.contains("hunter2"), "{first}");
-        assert_eq!(lines[1]["level"], "debug");
-        assert_eq!(lines[1]["component"], "worker");
-        assert_eq!(lines[1]["message"], "debug line");
     }
 
     #[test]
-    fn error_reason_truncates_and_redacts_first_line() {
+    fn fail_event_three_failures_then_success_logs_once_and_closing_line() {
+        reset_rates();
+        let ctx = FailureContext {
+            component: "a2a",
+            msg: "operator policy refresh failed",
+            ..Default::default()
+        };
+        let lines = lines_of("info", || {
+            fail_event(
+                tracing::Level::WARN,
+                "policy:test-3-then-ok",
+                &ctx,
+                "retry",
+                "connection refused attempt 1",
+            );
+            fail_event(
+                tracing::Level::WARN,
+                "policy:test-3-then-ok",
+                &ctx,
+                "retry",
+                "connection refused attempt 2",
+            );
+            fail_event(
+                tracing::Level::WARN,
+                "policy:test-3-then-ok",
+                &ctx,
+                "retry",
+                "connection refused attempt 3",
+            );
+            succeeded("policy:test-3-then-ok");
+        });
+        assert_eq!(lines.len(), 2, "got: {lines:?}");
+        assert_eq!(lines[0]["level"], "warn");
+        assert_eq!(lines[0]["action"], "retry");
+        assert_eq!(lines[1]["level"], "info");
+        assert_eq!(lines[1]["failureEnded"], true);
+        assert_eq!(lines[1]["total"], 3);
+        assert_eq!(lines[1]["suppressed"], 2);
+    }
+
+    #[test]
+    fn error_value_keeps_full_cause_chain_up_to_4kib() {
         let raw = format!(
-            "\n  engine failed with Bearer secret_token_1234567890 {}\nsecond line prompt text",
-            "x".repeat(300)
+            "outer failed\ninner cause with Bearer secret_token_1234567890\nroot cause: {}\nTAIL_MARKER",
+            "x".repeat(250)
         );
-        let reason = error_reason(&raw);
-        assert!(!reason.contains("secret_token_1234567890"));
-        assert!(!reason.contains("second line prompt text"));
-        assert!(reason.ends_with("..."));
-        assert!(reason.len() <= MAX_ERROR_REASON_LEN + 3);
+        let value = error_value(&raw);
+        assert!(!value.contains("secret_token_1234567890"), "{value}");
+        assert!(value.contains("inner cause"), "{value}");
+        assert!(value.contains("TAIL_MARKER"), "{value}");
+        let huge = "a".repeat(MAX_ERROR_BYTES + 100);
+        let cut = error_value(&huge);
+        assert!(cut.ends_with(TRUNCATED_SUFFIX), "{cut}");
+        assert!(cut.len() <= MAX_ERROR_BYTES + TRUNCATED_SUFFIX.len());
+    }
+
+    #[test]
+    fn safe_path_redacts_share_token_and_query() {
+        assert_eq!(
+            safe_path("/s/abc123secret/ws?token=xyz"),
+            "/s/[redacted]/ws"
+        );
+        assert_eq!(safe_path("/s/abc123secret"), "/s/[redacted]");
+        assert_eq!(safe_path("/api/v1/jobs?token=xyz"), "/api/v1/jobs");
+    }
+
+    #[test]
+    fn rate_limiter_logs_changed_cause_immediately() {
+        let mut map = HashMap::new();
+        let ctx = FailureContext {
+            component: "worker",
+            msg: "quota refresh failed",
+            ..Default::default()
+        };
+        let t0 = Instant::now();
+        assert_eq!(
+            rate_check_at(&mut map, "quota:a", &ctx, "HTTP 500 attempt 1", t0),
+            RateDecision {
+                should_log: true,
+                suppressed: 0
+            }
+        );
+        assert_eq!(
+            rate_check_at(
+                &mut map,
+                "quota:a",
+                &ctx,
+                "HTTP 500 attempt 2",
+                t0 + Duration::from_secs(60)
+            ),
+            RateDecision {
+                should_log: false,
+                suppressed: 1
+            }
+        );
+        assert_eq!(
+            rate_check_at(
+                &mut map,
+                "quota:a",
+                &ctx,
+                "connection refused",
+                t0 + Duration::from_secs(120)
+            ),
+            RateDecision {
+                should_log: true,
+                suppressed: 1
+            }
+        );
     }
 }

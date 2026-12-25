@@ -1211,10 +1211,26 @@ pub async fn refresh_policy_once() -> bool {
     };
     let since = global_enforcer().bundle().map(|b| b.revision);
     match fetch_policy_bundle(&ctx.operator_url, ctx.token.as_deref(), since).await {
-        Ok(Some(bundle)) => install_global(bundle),
-        Ok(None) => true, // 304: unchanged, still installed
+        Ok(Some(bundle)) => {
+            crate::logging::succeeded("policy:refresh");
+            install_global(bundle)
+        }
+        Ok(None) => {
+            crate::logging::succeeded("policy:refresh");
+            true // 304: unchanged, still installed
+        }
         Err(err) => {
-            tracing::warn!(component = "a2a", error = %err, "operator policy refresh failed");
+            crate::logging::fail_event(
+                tracing::Level::WARN,
+                "policy:refresh",
+                &crate::logging::FailureContext {
+                    component: "a2a",
+                    msg: "operator policy refresh failed",
+                    ..Default::default()
+                },
+                "retry",
+                &err.to_string(),
+            );
             false
         }
     }

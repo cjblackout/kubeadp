@@ -672,6 +672,7 @@ pub fn mark_child_subreaper() {
         tracing::warn!(
             component = "runner",
             error = %std::io::Error::last_os_error(),
+            action = "degraded",
             "prctl(PR_SET_CHILD_SUBREAPER, 1) failed; orphaned descendants will reparent to PID 1"
         );
     }
@@ -861,7 +862,8 @@ pub fn launch_background_job_with_timeout(
                 tracing::error!(
                     component = "runner",
                     job = %thread_job_id,
-                    error = %crate::logging::error_reason(&e.to_string()),
+                    error = %crate::logging::error_value(&format!("{e:#}")),
+                    action = "gave-up",
                     "job monitor exited with error"
                 );
             }

@@ -96,6 +96,7 @@ pub fn access_root() -> PathBuf {
                     component = "worker",
                     dir = %fallback.display(),
                     error = %e,
+                    action = "degraded",
                     "cannot create the directory for access tokens"
                 );
             }

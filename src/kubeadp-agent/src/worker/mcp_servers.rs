@@ -62,7 +62,7 @@ pub fn from_env() -> Vec<MCPServer> {
         Ok(raw) if !raw.trim().is_empty() => match serde_json::from_str::<Vec<MCPServer>>(&raw) {
             Ok(servers) => servers,
             Err(e) => {
-                tracing::warn!(component = "mcp-servers", env = MCP_SERVERS_ENV, error = %e, "ignoring unparseable MCP servers env");
+                tracing::warn!(component = "mcp-servers", env = MCP_SERVERS_ENV, error = %e, action = "ignored", "ignoring unparseable MCP servers env");
                 Vec::new()
             }
         },
@@ -107,6 +107,7 @@ pub fn resolve_entry(server: &MCPServer) -> Option<PathBuf> {
                 server = %server.name,
                 path = %manifest.display(),
                 error = %e,
+                action = "ignored",
                 "skipping MCP server: cannot read package.json"
             );
             return None;
@@ -120,6 +121,7 @@ pub fn resolve_entry(server: &MCPServer) -> Option<PathBuf> {
                 server = %server.name,
                 path = %manifest.display(),
                 error = %e,
+                action = "ignored",
                 "skipping MCP server: package.json is not valid JSON"
             );
             return None;
@@ -148,6 +150,8 @@ pub fn resolve_entry(server: &MCPServer) -> Option<PathBuf> {
             component = "mcp-servers",
             server = %server.name,
             package = %server.package,
+            error = "package has no resolvable bin entry",
+            action = "ignored",
             "skipping MCP server: package has no resolvable bin entry"
         );
         return None;
@@ -159,6 +163,8 @@ pub fn resolve_entry(server: &MCPServer) -> Option<PathBuf> {
         tracing::warn!(
             component = "mcp-servers",
             path = %entry.display(),
+            error = "entry point does not exist",
+            action = "ignored",
             "skipping MCP server: entry point does not exist"
         );
         return None;

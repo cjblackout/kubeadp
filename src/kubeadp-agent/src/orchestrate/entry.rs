@@ -708,12 +708,7 @@ fn run_supervisor(config_path: Option<PathBuf>) {
     };
 
     // Write initial state (into the state database)
-    if let Err(e) = save_shared_state(&state_root, &state) {
-        log_event(
-            "supervisor",
-            &format!("Failed to write initial supervisor state: {}", e),
-        );
-    }
+    save_shared_state(&state_root, &state);
 
     // Terminal output of the sessions goes to their own ring buffers (read by
     // the sessions REST API), never to the output of the daemon.
@@ -890,7 +885,12 @@ fn run_supervisor(config_path: Option<PathBuf>) {
     ) {
         Ok(t) => Some(t),
         Err(e) => {
-            log_event("supervisor", &format!("Failed to start HTTP server: {e:#}"));
+            tracing::error!(
+                component = "orchestrator",
+                error = %format!("{e:#}"),
+                action = "gave-up",
+                "failed to start HTTP server"
+            );
             None
         }
     };
@@ -923,11 +923,12 @@ fn run_supervisor(config_path: Option<PathBuf>) {
                         if sess_st.status != SessionStatus::Stopped
                             && sess_st.status != SessionStatus::Failed
                         {
-                            log_event(
-                                "supervisor",
-                                &format!(
-                                    "Session thread for '{name}' exited unexpectedly. Marking session failed."
-                                ),
+                            tracing::error!(
+                                component = "supervisor",
+                                session = %name,
+                                error = "session thread exited unexpectedly",
+                                action = "gave-up",
+                                "session thread exited unexpectedly; marking session failed"
                             );
                             sess_st.status = SessionStatus::Failed;
                             sess_st.pid = None;
@@ -939,7 +940,7 @@ fn run_supervisor(config_path: Option<PathBuf>) {
                     }
                 };
                 if changed {
-                    let _ = save_shared_state(&state_root, &state);
+                    save_shared_state(&state_root, &state);
                 }
                 handles.lock().unwrap().remove(&name);
                 control.running.store(false, Ordering::SeqCst);
@@ -964,7 +965,13 @@ fn run_supervisor(config_path: Option<PathBuf>) {
                     controls.insert(Arc::new(fresh));
                     handles.lock().unwrap().insert(name.clone(), h);
                 } else {
-                    log_event(&name, "Failed to spawn fresh session thread (spawn error).");
+                    tracing::error!(
+                        component = "supervisor",
+                        session = %name,
+                        error = "thread spawn failed",
+                        action = "gave-up",
+                        "failed to spawn fresh session thread"
+                    );
                 }
             }
         }
@@ -975,9 +982,7 @@ fn run_supervisor(config_path: Option<PathBuf>) {
                 let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
                 st.update_heartbeat();
             }
-            if let Err(e) = save_shared_state(&state_root, &state) {
-                log_event("supervisor", &format!("Failed to write state: {}", e));
-            }
+            save_shared_state(&state_root, &state);
             last_heartbeat = Instant::now();
         }
 
@@ -1103,7 +1108,7 @@ fn run_supervisor(config_path: Option<PathBuf>) {
         }
         st.update_heartbeat();
     }
-    let _ = save_shared_state(&state_root, &state);
+    save_shared_state(&state_root, &state);
 
     log_event("supervisor", "Shutdown complete. Clean exit.");
     std::process::exit(0);
