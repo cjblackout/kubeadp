@@ -1704,6 +1704,46 @@ command verbatim; empty element = `.`; fallback
   launcher return the plain engine command so fake-binary tests run sandboxless;
   `set_sandbox_passthrough(bool)` opts back in. Never compiled in production.
 
+### 6.10 Worker-side git in a job worktree
+Every git command the worker runs in a job's own worktree (commit, the
+selection helpers, diff, export) is built by `worktree_git_command`. When the
+policy file of the job that owns the worktree exists
+(`<state_root>/logs/<job_id>.policy.json`), the command is wrapped in that
+job's sandbox (`<kubeadp-agent> sandbox-exec --policy <file> -- git ...`);
+when it is missing the command is a hard error: a git command in a job
+worktree must never run without the job sandbox.
+
+The sandbox is required here, not only for the engine, because git executes
+programs defined in repository scope: clean/smudge filters
+(`.gitattributes` + `filter.<name>.clean`/`smudge`), the hooks in
+`core.hooksPath`, `gpg.program` for signed commits, `core.fsmonitor` and the
+`ext::` transport. A job's engine can plant such definitions in the parts of
+the repository it may write (notably its own per-worktree config, which the
+job policy makes writable). Unsandboxed, those programs would run with the
+worker's environment, which carries the git credentials; in the job sandbox
+the same program runs with the policy's filtered environment, which carries
+none. The hardening below pins only the global and system config, so it does NOT
+neutralise repository-scope definitions: the sandbox is what contains a
+planted filter.
+
+On top of the sandbox, every worker git invocation is hardened
+(`harden_git`): `-c core.fsmonitor=false -c core.hooksPath=/dev/null -c
+protocol.ext.allow=never -c core.pager=cat`; the ambient
+`GIT_DIR`/`GIT_WORK_TREE`/`GIT_INDEX_FILE`/`GIT_OBJECT_DIRECTORY`/
+`GIT_ALTERNATE_OBJECT_DIRECTORIES`/`GIT_COMMON_DIR`/`GIT_CEILING_DIRECTORIES`
+are removed, and `GIT_CONFIG_GLOBAL`/`GIT_CONFIG_SYSTEM` are pinned to
+`/dev/null` with `GIT_TERMINAL_PROMPT=0` (the job policy allows exactly these
+names, so the pinning survives the environment filter). The diff family is
+computed by git's built-in diff (`--no-ext-diff --no-textconv`), so a
+`diff.external` driver or a textconv filter is never invoked even when
+repository config defines one.
+
+Git calls on worktrees a job cannot write (fresh worker-created worktrees,
+external `--from-worktree` worktrees) and pre-launch calls (base-ref
+resolution) keep the plain hardened `git` without a sandbox; read-only status
+of a finished job whose policy file may already be gone does the same, and
+may not fail because of the missing file.
+
 ## 7. A2A Mesh Messaging
 
 ### 7.1 Model
@@ -2710,6 +2750,12 @@ repository reaches it.
    copy of the credential is zeroized after use.
 4. Every engine process of every role is launched through `sandbox-exec`; the
    sandbox is engine-independent.
+5. Worker-side git in a job's own worktree (commit, diff, export and the
+   selection helpers) runs in that job's sandbox, never at worker privilege: a
+   filter, hook or gpg program a job plants in a job-writable part of the
+   repository can only ever run inside the job sandbox, which carries no
+   credentials (§6.10). A missing job policy file is a hard error
+   (fail-closed).
 
 ### 10.5 Outer layer
 Operator-side hardening (outside this crate): CiliumNetworkPolicies restrict

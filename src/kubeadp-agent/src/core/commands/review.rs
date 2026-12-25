@@ -57,8 +57,9 @@ pub fn run(config: &Config, args: &ReviewArgs) -> Result<CommandOutput> {
         )?;
     }
 
-    let (diff_text, _fell_back) = crate::core::commands::diff::job_diff_text(&target)
-        .context("Failed to compute diff for review")?;
+    let (diff_text, _fell_back) =
+        crate::core::commands::diff::job_diff_text(&target, &config.state_root)
+            .context("Failed to compute diff for review")?;
     if diff_text.trim().is_empty() {
         return Err(crate::core::error::AgentRunError::invalid(
             "review_no_diff",

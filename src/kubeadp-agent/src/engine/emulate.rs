@@ -1607,7 +1607,7 @@ mod tests {
             .status()
             .unwrap();
         std::fs::write(workdir.join("a.txt"), "a\n").unwrap();
-        crate::core::git::commit_uncommitted_changes(&workdir, "summ", "add a").unwrap();
+        crate::core::git::commit_uncommitted_changes(&workdir, "summ", "add a", None).unwrap();
 
         let calls: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
         let inner = Arc::new(MockInner::new("mock", &[], &[], Arc::clone(&calls)));
@@ -2018,7 +2018,7 @@ mod tests {
 
         // Commit the fork's carried changes on its own branch.
         assert!(
-            crate::core::git::commit_uncommitted_changes(&fwt, &new_id, "carry").unwrap(),
+            crate::core::git::commit_uncommitted_changes(&fwt, &new_id, "carry", None).unwrap(),
             "the fork's uncommitted work must be committable"
         );
         let rev = |args: &[&str]| -> String {
