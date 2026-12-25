@@ -793,6 +793,11 @@ type WorkerJobLiveness struct {
 	// observed at the sample time, when known.
 	// +optional
 	ChildCount *int32 `json:"childCount,omitempty"`
+
+	// Compacting is true while the worker compacts the conversation before a retry
+	// starts. The Job is running and holds its slot, but has no process yet.
+	// +optional
+	Compacting bool `json:"compacting,omitempty"`
 }
 
 // WorkerJobStatus reflects the live state mirrored from the kubeadp-agent worker job.

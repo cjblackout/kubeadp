@@ -16,6 +16,7 @@ export const jobStatusStyles: Record<string, JobStatusStyle> = {
   queued: { bg: 'bg-amber-50', text: 'text-amber-700', dot: 'bg-amber-400', border: 'border-amber-200' },
   paused: { bg: 'bg-amber-50', text: 'text-amber-700', dot: 'bg-amber-400', border: 'border-amber-200' },
   running: { bg: 'bg-blue-50', text: 'text-blue-700', dot: 'bg-blue-400', border: 'border-blue-200' },
+  compacting: { bg: 'bg-blue-50', text: 'text-blue-700', dot: 'bg-blue-400', border: 'border-blue-200' },
   completed: { bg: 'bg-emerald-50', text: 'text-emerald-700', dot: 'bg-emerald-400', border: 'border-emerald-200' },
   failed: { bg: 'bg-red-50', text: 'text-red-700', dot: 'bg-red-400', border: 'border-red-200' },
   killed: { bg: 'bg-red-50', text: 'text-red-700', dot: 'bg-red-400', border: 'border-red-200' },
@@ -27,11 +28,12 @@ export const jobStatusStyles: Record<string, JobStatusStyle> = {
  * Single user-facing state label for a job, folding worker status into the
  * phase only when the phase alone is ambiguous (killed / lost).
  */
-export function jobStateLabel(job: { phase?: string; worker?: { status?: string } }): string {
+export function jobStateLabel(job: { phase?: string; worker?: { status?: string; live?: { compacting?: boolean } } }): string {
   const workerStatus = job.worker?.status?.toLowerCase();
   if (workerStatus === 'killed') return 'Killed';
   if (workerStatus === 'lost') return 'Lost';
   if (workerStatus === 'paused') return 'Paused';
+  if (workerStatus === 'running' && job.worker?.live?.compacting) return 'Compacting';
   return job.phase || 'Pending';
 }
 

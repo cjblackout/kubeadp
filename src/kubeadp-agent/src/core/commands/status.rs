@@ -8,13 +8,13 @@ use crate::core::config::Config;
 use crate::core::git::worktree_job_commits;
 use crate::core::job::{
     compute_and_persist_status, extract_conversation_id_from_log, job_elapsed_seconds,
-    last_attempt_log, JobMetadata, JobStatus, RECOVERY_LINE_PREFIX,
+    last_attempt_log, not_started_reason, JobMetadata, JobStatus,
 };
 use crate::core::output::CommandOutput;
 
 /// Why the last attempt ended, for an ending that is neither a success nor a
-/// kill: what the recovery after a worker restart noted, else the error of the
-/// engine.
+/// kill: what the agent noted when it did not start the attempt, else the error
+/// of the engine.
 fn ending_reason(config: &Config, meta: &JobMetadata, status: JobStatus) -> Option<String> {
     if !status.is_terminal() || matches!(status, JobStatus::Done | JobStatus::Killed) {
         return None;
@@ -22,12 +22,8 @@ fn ending_reason(config: &Config, meta: &JobMetadata, status: JobStatus) -> Opti
     let bytes = std::fs::read(JobMetadata::log_path(&config.state_root, &meta.job_id)).ok()?;
     let log = String::from_utf8_lossy(&bytes);
     let log = last_attempt_log(&log);
-    let recovery = log
-        .lines()
-        .rev()
-        .find_map(|line| line.strip_prefix(RECOVERY_LINE_PREFIX));
-    if let Some(reason) = recovery {
-        return Some(reason.trim().to_string());
+    if let Some(reason) = not_started_reason(log) {
+        return Some(reason.to_string());
     }
     crate::engine::EngineRegistry::with_builtin(config)
         .for_job(meta)

@@ -26,6 +26,7 @@ pub mod args;
 pub mod auth;
 pub mod backoff;
 pub mod commands;
+pub mod compacting;
 pub mod config;
 pub mod contexts;
 pub mod crypto;

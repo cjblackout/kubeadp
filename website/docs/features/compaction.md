@@ -37,6 +37,16 @@ compaction unless compaction is explicitly turned off. A retry whose compaction
 fails does not start and shows the error; only `compact: false` on the retry or
 `beforeRetry: false` on the job or Agent starts the retry without compaction.
 
+The order is: checks (state, free slot, quota), compaction, memory recall, start.
+While the conversation is compacted, the job:
+
+- is running, holds its slot and is shown as **Compacting**
+  (`status.worker.live.compacting`),
+- does not count as stalled,
+- queues messages and delivers them with the start,
+- can be killed or paused: the compaction ends and nothing starts; a resume
+  compacts again.
+
 ### Inheritance
 
 Every field is resolved per field from the Agent, then the AgentTemplate, then

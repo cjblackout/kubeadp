@@ -495,6 +495,18 @@ fn run_with_meta(config: &Config, job_id: &str, meta: JobMetadata) -> Result<Com
         return Ok(output);
     }
 
+    // A job that compacts before a retry has no process yet: its compaction
+    // ends and nothing starts.
+    if crate::core::compacting::stop(&meta.job_id) {
+        let _ = mark_job_killed(&config.state_root, &meta.job_id, meta.retry_count);
+        output.push_out(format!(
+            "Job '{}' terminated while compacting its conversation.",
+            meta.job_id
+        ));
+        output.data["terminated"] = json!(true);
+        return Ok(output);
+    }
+
     let pid = match meta.pid {
         Some(p) if is_pid_alive(p) => p,
         _ => {

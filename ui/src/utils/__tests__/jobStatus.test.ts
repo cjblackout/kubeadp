@@ -34,6 +34,13 @@ describe('jobStateLabel', () => {
     expect(getJobStatusStyle('Lost').text).toBe('text-red-700');
   });
 
+  it('names the compaction before a retry only while the job runs', () => {
+    const live = { compacting: true };
+    expect(jobStateLabel({ phase: 'Running', worker: { status: 'running', live } })).toBe('Compacting');
+    expect(jobStateLabel({ phase: 'Failed', worker: { status: 'failed', live } })).toBe('Failed');
+    expect(getJobStatusStyle('Compacting').text).toBe('text-blue-700');
+  });
+
   it('maps Paused to amber style', () => {
     expect(getJobStatusStyle('Paused').text).toBe('text-amber-700');
   });

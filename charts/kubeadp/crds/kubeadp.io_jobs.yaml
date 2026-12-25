@@ -1765,6 +1765,11 @@ spec:
                           observed at the sample time, when known.
                         format: int32
                         type: integer
+                      compacting:
+                        description: |-
+                          Compacting is true while the worker compacts the conversation before a retry
+                          starts. The Job is running and holds its slot, but has no process yet.
+                        type: boolean
                       hasBusyChild:
                         description: |-
                           HasBusyChild reports whether the worker observed at least one live

@@ -38,6 +38,9 @@ type JobLiveness struct {
 	HasBusyChild *bool `json:"busy_child,omitempty"`
 	// ChildCount is the number of live descendant processes observed, when known.
 	ChildCount *int32 `json:"child_count,omitempty"`
+	// Compacting is true while the worker compacts the conversation before a
+	// retry starts. The job has no process of its own then.
+	Compacting bool `json:"compacting,omitempty"`
 }
 
 // JobContexts are files and repositories the worker writes into the worktree of a job before its
@@ -351,6 +354,11 @@ func (j *Job) unmarshalTolerant(b []byte) error {
 				if err := json.Unmarshal(r, &v); err == nil {
 					l.HasBusyChild = &v
 				} else {
+					TolerantDecodeFallbacks.Add(1)
+				}
+			}
+			if r, ok := liveObj["compacting"]; ok && len(r) > 0 && string(r) != "null" {
+				if err := json.Unmarshal(r, &l.Compacting); err != nil {
 					TolerantDecodeFallbacks.Add(1)
 				}
 			}

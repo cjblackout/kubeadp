@@ -181,6 +181,14 @@ pub fn end_conversation_write(job_id: &str) {
         .remove(job_id);
 }
 
+/// Whether a program of this process writes the conversation of `job_id` now.
+pub fn is_conversation_written(job_id: &str) -> bool {
+    CONVERSATION_WRITERS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .contains_key(job_id)
+}
+
 /// RAII guard that holds the per-job conversation-write mark for as long as it
 /// lives and releases it on drop, so a start/retry (or a compaction) holds the
 /// marker for its whole duration -- including on every early-return error path
@@ -211,8 +219,22 @@ impl Drop for ConversationWriterGuard {
 static INTERRUPTED_BY_SHUTDOWN: LazyLock<Mutex<HashSet<String>>> =
     LazyLock::new(|| Mutex::new(HashSet::new()));
 
-/// Starts the log line that says why a job was not continued after a restart.
+/// Starts the log line that says why an attempt was not started: after a
+/// restart of the worker, or because the compaction before it failed.
 pub const RECOVERY_LINE_PREFIX: &str = "[recovery] ";
+
+/// Why the last attempt in `log` was not started, when the agent noted that.
+pub fn not_started_reason(log: &str) -> Option<&str> {
+    last_attempt_log(log)
+        .lines()
+        .rev()
+        .find_map(|line| {
+            // The log line may start with the time in brackets.
+            let (time, reason) = line.split_once(RECOVERY_LINE_PREFIX)?;
+            (time.is_empty() || (time.starts_with('[') && time.ends_with("] "))).then_some(reason)
+        })
+        .map(str::trim)
+}
 
 /// Marks a job as ended by the shutdown of the worker. Its failure is then not
 /// stored: the row stays `running`, which is what makes the next worker start
@@ -1009,6 +1031,9 @@ pub struct LiveJobInfo {
     /// when the job has no live descendants; `None` when `/proc` is
     /// unavailable. This is the busy-child evidence the operator consumes.
     pub busy_child: Option<bool>,
+    /// The agent compacts the conversation before a retry starts.
+    #[serde(default)]
+    pub compacting: bool,
 }
 
 /// Computes live process and activity info for non-terminal jobs; returns `None`
@@ -1048,13 +1073,17 @@ pub fn compute_live_info(
     let child_count = meta
         .pid
         .and_then(|pid| crate::core::activity::live_children_in_proc_with_context(pid, &ctx));
-    let busy_child = child_count.map(|c| c > 0);
+    // A job that compacts before a retry has no process of its own: the agent
+    // works for it, so it is neither lost nor stalled.
+    let compacting = crate::core::compacting::is_compacting(&meta.job_id);
+    let busy_child = child_count.map(|c| c > 0).or(compacting.then_some(true));
     Some(LiveJobInfo {
-        pid_alive,
-        pid_start_time_match,
+        pid_alive: pid_alive || compacting,
+        pid_start_time_match: pid_start_time_match || compacting,
         last_activity_at,
         child_count,
         busy_child,
+        compacting,
     })
 }
 

@@ -452,6 +452,7 @@ pub fn compact_job_serve(
     session_id: &str,
     limit: Duration,
 ) -> Result<Compaction, String> {
+    let stop = crate::core::compacting::stop_flag(&meta.job_id);
     let (mut cmd, policy_path) = build_serve_command(config, meta, port, password)?;
     let child = match cmd.spawn() {
         Ok(c) => c,
@@ -467,15 +468,14 @@ pub fn compact_job_serve(
     // waiting for or performing the compaction.
     let _guard = ServeProcessGuard::new(child, policy_path);
 
-    let shutdown = AtomicBool::new(false);
-    let ready = wait_ready(
+    wait_ready(
         port,
         Some(password),
         Duration::from_millis(200),
-        &shutdown,
+        &stop,
         Duration::from_secs(30),
-    );
-    ready.and_then(|()| compact(port, Some(password), session_id, limit))
+    )?;
+    compact(port, Some(password), session_id, limit, &stop)
 }
 
 /// Holds the serve child for `compact_job_serve` and guarantees the whole
@@ -808,6 +808,7 @@ pub fn compact(
     password: Option<&str>,
     session_id: &str,
     limit: Duration,
+    stop: &AtomicBool,
 ) -> Result<Compaction, String> {
     if !valid_session_id(session_id) {
         return Err(format!("invalid session id: {session_id}"));
@@ -839,6 +840,9 @@ pub fn compact(
     // compaction that never settles gives up cleanly at `limit`.
     let deadline = Instant::now() + limit;
     loop {
+        if stop.load(Ordering::SeqCst) {
+            return Err("the compaction was stopped".to_string());
+        }
         if Instant::now() >= deadline {
             return Err(format!(
                 "compaction did not finish within {limit:?} (opencode runs it on an idle session)"
@@ -1550,7 +1554,14 @@ mod tests {
                 r#"{"data":[{"type":"compaction","id":"msg_1","status":"completed","reason":"manual","tokens":{"input":14510,"output":63}}]}"#,
             ),
         ]);
-        let outcome = compact(srv.port, None, "ses_abc", Duration::from_secs(5)).unwrap();
+        let outcome = compact(
+            srv.port,
+            None,
+            "ses_abc",
+            Duration::from_secs(5),
+            &AtomicBool::new(false),
+        )
+        .unwrap();
         assert_eq!(
             outcome,
             Compaction::Done {
@@ -1574,7 +1585,14 @@ mod tests {
                 r#"{"data":[{"type":"compaction","id":"msg_2","status":"completed","summary":"..."}]}"#,
             ),
         ]);
-        let outcome = compact(srv.port, None, "ses_abc", Duration::from_secs(5)).unwrap();
+        let outcome = compact(
+            srv.port,
+            None,
+            "ses_abc",
+            Duration::from_secs(5),
+            &AtomicBool::new(false),
+        )
+        .unwrap();
         assert_eq!(
             outcome,
             Compaction::Done {
@@ -1592,7 +1610,14 @@ mod tests {
                 r#"{"data":[{"type":"compaction","id":"msg_3","status":"failed","error":{"type":"compaction.failed","message":"Compaction summary did not match the required template"}}]}"#,
             ),
         ]);
-        let err = compact(srv.port, None, "ses_abc", Duration::from_secs(5)).unwrap_err();
+        let err = compact(
+            srv.port,
+            None,
+            "ses_abc",
+            Duration::from_secs(5),
+            &AtomicBool::new(false),
+        )
+        .unwrap_err();
         assert!(
             err.contains("Compaction summary did not match the required template"),
             "{err}"
@@ -1610,7 +1635,14 @@ mod tests {
                 r#"{"data":[{"type":"compaction","id":"msg_4","status":"completed","tokens":{"input":200}}]}"#,
             ),
         ]);
-        let outcome = compact(srv.port, None, "ses_abc", Duration::from_secs(5)).unwrap();
+        let outcome = compact(
+            srv.port,
+            None,
+            "ses_abc",
+            Duration::from_secs(5),
+            &AtomicBool::new(false),
+        )
+        .unwrap();
         assert_eq!(
             outcome,
             Compaction::Done {
@@ -1632,7 +1664,14 @@ mod tests {
                 r#"{"data":[{"type":"compaction","id":"msg_old","status":"completed","tokens":{"input":100}},{"type":"compaction","id":"msg_new","status":"failed","error":{"message":"cancelled"}}]}"#,
             ),
         ]);
-        let err = compact(srv.port, None, "ses_abc", Duration::from_secs(5)).unwrap_err();
+        let err = compact(
+            srv.port,
+            None,
+            "ses_abc",
+            Duration::from_secs(5),
+            &AtomicBool::new(false),
+        )
+        .unwrap_err();
         assert!(err.contains("cancelled"), "{err}");
     }
 
@@ -1642,7 +1681,14 @@ mod tests {
             "HTTP/1.1 404 Not Found\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}"
                 .to_string(),
         ]);
-        let err = compact(srv.port, None, "ses_abc", Duration::from_secs(5)).unwrap_err();
+        let err = compact(
+            srv.port,
+            None,
+            "ses_abc",
+            Duration::from_secs(5),
+            &AtomicBool::new(false),
+        )
+        .unwrap_err();
         assert!(err.contains("unknown session: ses_abc"), "{err}");
     }
 
@@ -1654,7 +1700,14 @@ mod tests {
             ok_json(r#"{"data":{"id":"msg_5","type":"compaction"}}"#),
             ok_json(r#"{"not":"a message list"}"#),
         ]);
-        let err = compact(srv.port, None, "ses_abc", Duration::from_secs(5)).unwrap_err();
+        let err = compact(
+            srv.port,
+            None,
+            "ses_abc",
+            Duration::from_secs(5),
+            &AtomicBool::new(false),
+        )
+        .unwrap_err();
         assert!(
             err.contains("unexpected shape") || err.contains("not JSON"),
             "{err}"
@@ -1670,15 +1723,28 @@ mod tests {
             ok_json(r#"{"data":{"id":"msg_6","type":"compaction"}}"#),
             ok_json(r#"{"data":[{"type":"compaction","id":"msg_6","status":"started"}]}"#),
         ]);
-        let err = compact(srv.port, None, "ses_abc", Duration::from_millis(200)).unwrap_err();
+        let err = compact(
+            srv.port,
+            None,
+            "ses_abc",
+            Duration::from_millis(200),
+            &AtomicBool::new(false),
+        )
+        .unwrap_err();
         assert!(err.contains("did not finish"), "{err}");
     }
 
     #[test]
     fn compact_rejects_an_invalid_session_id() {
-        assert!(compact(1, None, "bad", Duration::from_secs(5))
-            .unwrap_err()
-            .contains("invalid session id"));
+        assert!(compact(
+            1,
+            None,
+            "bad",
+            Duration::from_secs(5),
+            &AtomicBool::new(false)
+        )
+        .unwrap_err()
+        .contains("invalid session id"));
     }
 
     #[test]

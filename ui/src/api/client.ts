@@ -107,7 +107,9 @@ export interface WorkerJobStatus {
     pidStartTimeMatch?: boolean;
     lastActivityAt?: string;
     childCount?: number;
-    busyChild?: boolean;
+    hasBusyChild?: boolean;
+    /** The conversation is compacted before a retry starts. */
+    compacting?: boolean;
   };
 }
 

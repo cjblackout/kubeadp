@@ -603,7 +603,9 @@ impl AntigravityEngine {
             JobMetadata::load(&config.state_root, &run.id).map_err(|_| EngineError::NotFound {
                 run: run.id.clone(),
             })?;
-        if compute_status(&meta, &config.state_root) == JobStatus::Running {
+        if compute_status(&meta, &config.state_root) == JobStatus::Running
+            && !crate::core::compacting::is_own(&run.id)
+        {
             return Err(EngineError::Conflict(format!(
                 "job '{}' is still running; wait for it to finish before compacting",
                 run.id

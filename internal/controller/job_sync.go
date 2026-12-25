@@ -1015,6 +1015,7 @@ func mirrorJobLiveness(live *kubeadp.JobLiveness) *kubeadpv1alpha1.WorkerJobLive
 		PIDStartTimeMatch: live.PIDStartTimeMatch,
 		HasBusyChild:      live.HasBusyChild,
 		ChildCount:        live.ChildCount,
+		Compacting:        live.Compacting,
 	}
 	if live.LastActivityAt != "" {
 		if t, err := time.Parse(time.RFC3339, live.LastActivityAt); err == nil {

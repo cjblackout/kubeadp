@@ -336,7 +336,9 @@ impl OpenCodeEngine {
                 run: run.id.clone(),
             }
         })?;
-        if compute_status(&meta, &self.config.state_root) == JobStatus::Running {
+        if compute_status(&meta, &self.config.state_root) == JobStatus::Running
+            && !crate::core::compacting::is_own(&run.id)
+        {
             return Err(EngineError::Conflict(format!(
                 "opencode job '{}' is still running; wait for it to finish before compacting",
                 run.id
@@ -565,7 +567,13 @@ impl Engine for OpenCodeEngine {
         let session_id = session_id.to_string();
         let limit = COMPACTION_LIMIT;
         tokio::task::spawn_blocking(move || {
-            serve::compact(port, password.as_deref(), &session_id, limit)
+            serve::compact(
+                port,
+                password.as_deref(),
+                &session_id,
+                limit,
+                &std::sync::atomic::AtomicBool::new(false),
+            )
         })
         .await
         .map_err(|e| EngineError::Internal(format!("opencode compaction task failed: {e}")))?

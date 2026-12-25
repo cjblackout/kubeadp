@@ -4,6 +4,7 @@ package controller
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -1112,5 +1113,24 @@ func TestSyncWorkerJobSecretReadError(t *testing.T) {
 	}
 	if len(fw.Requests()) != 0 {
 		t.Errorf("expected no worker calls after a secret read failure, got %d", len(fw.Requests()))
+	}
+}
+
+// A worker job that compacts its conversation before a retry has no process: the
+// operator shows that and takes it neither for lost nor for stalled.
+func TestCompactionBeforeRetryIsMirrored(t *testing.T) {
+	for _, body := range []string{
+		`{"job":{"job_id":"j1","status":"running","live":{"pid_alive":true,"busy_child":true,"compacting":true}}}`,
+		// Decoded field by field, because the job id has a wrong type.
+		`{"job_id":7,"status":"running","live":{"pid_alive":true,"busy_child":true,"compacting":true}}`,
+	} {
+		var job kubeadp.Job
+		if err := json.Unmarshal([]byte(body), &job); err != nil {
+			t.Fatalf("decode %s: %v", body, err)
+		}
+		live := mirrorJobLiveness(job.Live)
+		if live == nil || !live.Compacting || live.HasBusyChild == nil || !*live.HasBusyChild {
+			t.Errorf("mirrored liveness of %s = %+v", body, live)
+		}
 	}
 }

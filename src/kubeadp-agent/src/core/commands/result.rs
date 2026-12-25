@@ -52,6 +52,9 @@ pub fn run(config: &Config, args: &ResultArgs) -> Result<CommandOutput> {
     } else {
         (extract_final_response(&log), final_error_text(&log), None)
     };
+    let error_text = crate::core::job::not_started_reason(&log)
+        .map(str::to_string)
+        .or(error_text);
 
     // The `data` payload is exactly the object the client pretty-prints for
     // `--json` (the server always runs result in human mode; the remote

@@ -27,7 +27,8 @@ use crate::core::commands;
 use crate::core::config::Config;
 use crate::core::hindsight::append_to_log_file;
 use crate::core::job::{
-    compute_status, is_restart_interrupt, list_jobs, JobMetadata, JobStatus, RECOVERY_LINE_PREFIX,
+    compute_status, is_active_start, is_restart_interrupt, list_jobs, JobMetadata, JobStatus,
+    RECOVERY_LINE_PREFIX,
 };
 
 /// Re-discovers and resumes jobs that were interrupted by a worker restart.
@@ -66,9 +67,22 @@ pub fn continue_interrupted_jobs(config: &Config) -> usize {
         // match); anything it classifies as Running is not interrupted.
         let computed = compute_status(meta, &config.state_root);
         // The job is still genuinely running or explicitly paused: nothing to do.
-        if computed == JobStatus::Running || computed == JobStatus::Paused {
+        if computed == JobStatus::Paused {
             continue;
         }
+        // Without a process a row counts as running for a while, because its
+        // program may be about to start. After a restart nothing is about to:
+        // the start, or the compaction before it, ended with the old worker.
+        let never_started =
+            computed == JobStatus::Running && meta.pid.is_none() && !is_active_start(&meta.job_id);
+        if computed == JobStatus::Running && !never_started {
+            continue;
+        }
+        let computed = if never_started {
+            JobStatus::SelfTerminated
+        } else {
+            computed
+        };
         // The process is gone but the stored row is non-terminal. The daemon
         // loaded its config with `load_skipping_startup_scan`, so it must do
         // the scan's job itself: persist the computed terminal status for any
@@ -108,6 +122,17 @@ pub fn continue_interrupted_jobs(config: &Config) -> usize {
                 &format!("job interrupted by a worker restart could not be continued automatically: {e:#}"),
             );
             continue;
+        }
+        if never_started {
+            // Ends the time in which the row counts as running.
+            let _ = crate::core::job::save_final_status_unless_killed(
+                &config.state_root,
+                &meta.job_id,
+                computed,
+                None,
+                meta.conversation_id.as_deref(),
+                Some(meta.retry_count),
+            );
         }
         // Continue the same conversation in the same worktree with a bare
         // retry (no follow-up prompt).
@@ -277,7 +302,7 @@ mod tests {
             started_at: Some(Utc::now() - chrono::Duration::minutes(10)),
             hindsight_query: None,
             hindsight_turn_sync: None,
-            compact_before_retry: None,
+            compact_before_retry: Some(false),
             sandbox_info: None,
             engine: None,
             finished_at: None,
@@ -317,6 +342,29 @@ mod tests {
             after.conversation_id.is_some(),
             "the resumed job must carry a conversation id"
         );
+    }
+
+    #[test]
+    fn continues_a_job_whose_program_was_about_to_start() {
+        let tmp = tempdir().unwrap();
+        let bin = tmp.path().join("fake-antigravity");
+        fake_antigravity(&bin, "recovered");
+        let config = make_config(&tmp, bin.to_str().unwrap());
+        let wt = tmp.path().join("wt");
+        fs::create_dir_all(&wt).unwrap();
+        // The worker ended while it compacted the conversation for a retry.
+        let mut job = interrupted_job(&config.state_root, "jabout", Some("conv-1"), &wt);
+        job.pid = None;
+        job.pid_start_time = None;
+        job.exit_code = None;
+        job.status = Some(JobStatus::Running);
+        job.started_at = Some(Utc::now());
+        job.save(&config.state_root).unwrap();
+        assert_eq!(compute_status(&job, &config.state_root), JobStatus::Running);
+
+        assert_eq!(continue_interrupted_jobs(&config), 1);
+        let after = JobMetadata::load(&config.state_root, "jabout").unwrap();
+        assert_eq!((after.continuation_count, after.retry_count), (1, 1));
     }
 
     #[test]

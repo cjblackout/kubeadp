@@ -1531,6 +1531,13 @@ Admission is evaluated by `core/quota/policy.rs::admit` before `start` and `retr
   `decide_compact_before_retry(retry_flag, job, compaction)` decides whether a
   retry compacts first (explicit retry flag > job own value > the agent's live
   default, passed as `&config.compaction_live()`).
+  A retry that compacts first is answered after the checks and the claim
+  (`compacting: true`, no pid); a thread compacts, recalls, builds the prompt
+  and starts the program (`core/compacting.rs`). Meanwhile the job is `running`
+  with `live.compacting`, `live.pid_alive` and `live.busy_child` true; kill and
+  pause end the compaction and start nothing. When a step before the start
+  fails, the attempt is `failed` with the reason `not started: ...`. A restart
+  of the worker in this time is continued like one during a run.
   Engine support (single source of truth: the "Engine Support" table in
   `website/docs/features/compaction.md`): OpenCode applies `auto`
   (`compaction.auto`), `keep_tokens` (`compaction.keep.tokens`) and `model`

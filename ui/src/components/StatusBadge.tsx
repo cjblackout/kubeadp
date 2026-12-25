@@ -9,7 +9,7 @@ function StatusBadge({ phase }: StatusBadgeProps) {
   const lowerPhase = phase.toLowerCase();
 
   const style = getJobStatusStyle(phase);
-  const isActive = lowerPhase === 'running' || lowerPhase === 'queued';
+  const isActive = lowerPhase === 'running' || lowerPhase === 'queued' || lowerPhase === 'compacting';
 
   return (
     <span

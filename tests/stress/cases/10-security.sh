@@ -1362,7 +1362,8 @@ EOF
 #
 # The probes run inside the job and report over the job log. For claude-code
 # and antigravity the engine binary is a stand-in that executes the job's
-# RUN command and completes with the engine's own result line.
+# RUN command and completes with the engine's own result line; it compacts on
+# /compact, unless the job left a file .rh-fail in its home.
 
 RH_STANDINS_CM="stress-rh-standins"
 RH_TEAM="stress-rh-team"
@@ -1386,6 +1387,7 @@ data:
   claude-code: |
     #!/bin/sh
     exec node -e "\$(tail -n +3 "\$0")" -- "\$@"
+    const fs = require("fs");
     const { execSync } = require("child_process");
     if (process.argv[1] === "auth") { console.log('{"loggedIn": true}'); process.exit(0); }
     const emit = (s) => process.stdout.write(s + "\n");
@@ -1406,10 +1408,20 @@ data:
       try {
         const line = buf.split("\n").filter((l) => l.trim()).join("") || "";
         const c = promptOf(JSON.parse(line));
-        if (typeof c === "string" && c.indexOf("RUN: ") !== -1) cmd = c.slice(c.indexOf("RUN: ") + 5).trim();
+        if (typeof c === "string" && c.startsWith("/compact")) {
+          fin = true;
+          const home = process.env.HOME;
+          fs.appendFileSync(home + "/.rh-engine", "compact\n");
+          if (fs.existsSync(home + "/.rh-fail")) { console.error("the stand-in cannot compact"); process.exit(1); }
+          emit(JSON.stringify({ type: "system", subtype: "compact_boundary", session_id: sid }));
+          emit(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "" }));
+          process.exit(0);
+        }
+        if (typeof c === "string" && c.indexOf("RUN: ") !== -1) cmd = c.slice(c.indexOf("RUN: ") + 5).split("\n")[0].trim();
       } catch (e) {}
       if (cmd) {
         fin = true;
+        fs.appendFileSync(process.env.HOME + "/.rh-engine", "run\n");
         let out = "";
         try { out = execSync(cmd, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 120000 }); }
         catch (e) { out = "CMDERR:" + String(e.message || e).slice(0, 300); }
@@ -1423,6 +1435,7 @@ data:
   antigravity: |
     #!/bin/sh
     exec node -e "\$(tail -n +3 "\$0")" -- "\$@"
+    const fs = require("fs");
     const { execSync } = require("child_process");
     if (process.argv[1] === "auth") { console.log('{"loggedIn": true}'); process.exit(0); }
     const emit = (s) => process.stdout.write(s + "\n");
@@ -1443,10 +1456,20 @@ data:
       try {
         const line = buf.split("\n").filter((l) => l.trim()).join("") || "";
         const c = promptOf(JSON.parse(line));
-        if (typeof c === "string" && c.indexOf("RUN: ") !== -1) cmd = c.slice(c.indexOf("RUN: ") + 5).trim();
+        if (typeof c === "string" && c.startsWith("/compact")) {
+          fin = true;
+          const home = process.env.HOME;
+          fs.appendFileSync(home + "/.rh-engine", "compact\n");
+          if (fs.existsSync(home + "/.rh-fail")) { console.error("the stand-in cannot compact"); process.exit(1); }
+          emit(JSON.stringify({ event: "step_update", step_update: { step_type: "checkpoint", state: "DONE" } }));
+          emit(JSON.stringify({ event: "result", result: { conversation_id: cid, status: "SUCCESS", response: "" } }));
+          process.exit(0);
+        }
+        if (typeof c === "string" && c.indexOf("RUN: ") !== -1) cmd = c.slice(c.indexOf("RUN: ") + 5).split("\n")[0].trim();
       } catch (e) {}
       if (cmd) {
         fin = true;
+        fs.appendFileSync(process.env.HOME + "/.rh-engine", "run\n");
         let out = "";
         try { out = execSync(cmd, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 120000 }); }
         catch (e) { out = "CMDERR:" + String(e.message || e).slice(0, 300); }
@@ -1721,6 +1744,70 @@ case_security_18_run_home_isolation_claude_code() {
 # As case 17, for antigravity.
 case_security_19_run_home_isolation_antigravity() {
   _rh_isolation antigravity
+}
+
+# A retry compacts the conversation first and starts then; when the compaction
+# fails, the attempt ends with the reason and the engine is not started.
+_rh_compact_before_retry() {
+  local eng="$1"
+  local name="stress-rh-${eng}" job="stress-rh-cmp-${eng}"
+  cleanup_init
+  trap cleanup_run RETURN
+  _rh_ensure_agent "$eng" || return 1
+  require_agent_ready "$name" || return 1
+  cleanup_k8s jobs.kubeadp.io "$job" "$STRESS_NS"
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Job
+metadata:
+  name: ${job}
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: ${name}
+  project: ${name}
+  model: mock/mock-model
+  description: |
+    RUN: echo first
+EOF
+  wait_job_phase "$job" "Completed" 300 || return 1
+  local pod wid
+  pod="$(_rh_pod "$name")"
+  wid="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "$job" -o jsonpath='{.status.jobId}' 2>/dev/null || true)"
+  [[ -n "$pod" && -n "$wid" ]] || { fail_case "pod and worker job" "pod=${pod} job=${wid}" "$job"; return 1; }
+  local want
+  _rh_engine_log_is() {
+    [[ "$(kctl -n "$STRESS_NS" exec "$pod" -- cat "/data/sessions/job-data/${wid}/home/.rh-engine" 2>/dev/null | tr '\n' ' ')" == "$want" ]]
+  }
+  want="run "
+  _rh_engine_log_is || { fail_case "the first start does not compact" "other engine log" "$job"; return 1; }
+
+  kctl -n "$STRESS_NS" annotate jobs.kubeadp.io "$job" --overwrite \
+    "kubeadp.io/retry=cmp1" 'kubeadp.io/retry-prompt=RUN: touch "$HOME/.rh-fail"' >/dev/null || return 1
+  want="run compact run "
+  poll_until 180 3 "${eng}: the retry compacts, then starts" _rh_engine_log_is || return 1
+  wait_job_phase "$job" "Completed" 120 || return 1
+
+  kctl -n "$STRESS_NS" annotate jobs.kubeadp.io "$job" --overwrite \
+    "kubeadp.io/retry=cmp2" 'kubeadp.io/retry-prompt=RUN: echo never' >/dev/null || return 1
+  wait_job_phase "$job" "Failed" 180 || return 1
+  want="run compact run compact "
+  _rh_engine_log_is || { fail_case "a failed compaction starts nothing" "other engine log" "$job"; return 1; }
+  local status
+  status="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "$job" -o json | jq -c .status)"
+  assert_contains "$status" "compacting the conversation failed" "the job names the failed compaction (${eng})" || return 1
+  cover_surface worker_home "a retry compacts first (${eng})"
+}
+
+# A retry compacts first, a failed compaction starts nothing (claude-code).
+case_security_23_compact_before_retry_claude_code() {
+  _rh_compact_before_retry claude-code
+}
+
+# As case 23, for antigravity.
+case_security_24_compact_before_retry_antigravity() {
+  _rh_compact_before_retry antigravity
 }
 
 # The inventory case body for one engine: a job lists, one line per place with

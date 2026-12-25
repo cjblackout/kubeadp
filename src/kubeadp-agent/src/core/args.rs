@@ -24,6 +24,55 @@ pub enum HindsightFlag {
     Off,
 }
 
+/// Whether a retry compacts the conversation before starting (`on`/`off`).
+///
+/// Maps to `RetryArgs.compact_before_retry`. The CLI surfaces it as `--compact
+/// on|off`; the REST body accepts either the boolean `compact`/`compact_before_retry`
+/// (the operator sends a bool) or the string `on`/`off`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum CompactFlag {
+    On,
+    Off,
+}
+
+impl CompactFlag {
+    /// The boolean form used by the core retry decision.
+    pub fn as_bool(self) -> bool {
+        match self {
+            CompactFlag::On => true,
+            CompactFlag::Off => false,
+        }
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for CompactFlag {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        struct CompactVisitor;
+        impl<'de> serde::de::Visitor<'de> for CompactVisitor {
+            type Value = CompactFlag;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a boolean or one of `on`/`off`")
+            }
+            fn visit_bool<E: serde::de::Error>(self, v: bool) -> Result<Self::Value, E> {
+                Ok(if v { CompactFlag::On } else { CompactFlag::Off })
+            }
+            fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                match v {
+                    "on" | "true" | "1" | "yes" => Ok(CompactFlag::On),
+                    "off" | "false" | "0" | "no" => Ok(CompactFlag::Off),
+                    _ => Err(E::custom(format!(
+                        "invalid compaction flag '{v}': expected on or off"
+                    ))),
+                }
+            }
+        }
+        deserializer.deserialize_any(CompactVisitor)
+    }
+}
+
 /// Runtime setup: ensure job state directories exist and optionally extract a
 /// secret env var to a 0600 file. Runs on the API server (server-side env).
 #[derive(Debug, Args, Clone, Default, serde::Deserialize)]
@@ -115,7 +164,7 @@ pub struct StartArgs {
     pub hindsight_turn_sync: Option<bool>,
 
     /// Whether the agent should compact the conversation before a retry of
-    /// this job (from the Job compaction.beforeRetry; unset = agent default).
+    /// this job (stored on the job; unset = agent default).
     #[arg(long)]
     pub compact_before_retry: Option<bool>,
 
@@ -266,10 +315,15 @@ pub struct RetryArgs {
     #[arg(long)]
     pub hindsight_turn_sync: Option<bool>,
 
-    /// Whether the agent should compact the conversation before this retry
-    /// (unset = the job's compaction.beforeRetry / agent default).
-    #[arg(long)]
-    pub compact_before_retry: Option<bool>,
+    /// Whether to compact the conversation before this retry
+    /// (`on`/`off`; unset = the job's compaction.beforeRetry, else the agent
+    /// default, which is on).
+    #[arg(
+        long = "compact",
+        alias = "compact_before_retry",
+        value_name = "<on|off>"
+    )]
+    pub compact_before_retry: Option<CompactFlag>,
 
     /// Follow-up prompt for the new turn: continue the job's existing
     /// conversation with this prompt instead of re-running the stored one.
@@ -295,8 +349,8 @@ struct RetryArgsDeserialize {
     pub hindsight_query: Option<String>,
     #[serde(default)]
     pub hindsight_turn_sync: Option<bool>,
-    #[serde(default)]
-    pub compact_before_retry: Option<bool>,
+    #[serde(default, alias = "compact")]
+    pub compact_before_retry: Option<CompactFlag>,
     #[serde(default)]
     pub prompt: Option<String>,
     #[serde(default)]

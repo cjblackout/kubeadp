@@ -471,6 +471,11 @@ impl EmulatingEngine {
                                 ))
                             })?;
                         self.topic_mut(run, |t| t.paused = true);
+                        // Before a retry there is no process: the compaction
+                        // ends, and a resume compacts and starts the attempt.
+                        if crate::core::compacting::stop(&meta.job_id) {
+                            return Ok(());
+                        }
                         if let Err(err) = self.emulated_interrupt(run).await {
                             let _ = crate::core::job::set_job_paused(
                                 &config.state_root,
@@ -1034,17 +1039,23 @@ impl Engine for EmulatingEngine {
         // engine's compaction path is covered regardless of engine.
         // The guard also releases the marker when the caller goes away and the
         // future is dropped in the middle.
-        let _writer = crate::core::job::ConversationWriterGuard::begin(
-            run.id.as_str(),
-            crate::core::job::ConversationWriter::Compact,
-        )
-        .map_err(|existing| {
-            EngineError::Conflict(format!(
-                "job '{}' is already being written by {}; a compaction cannot start while it is in progress",
-                run.id,
-                existing.label()
-            ))
-        })?;
+        // The compaction before a retry runs under the marker of that retry.
+        let _writer = if crate::core::compacting::is_own(&run.id) {
+            None
+        } else {
+            let writer = crate::core::job::ConversationWriterGuard::begin(
+                run.id.as_str(),
+                crate::core::job::ConversationWriter::Compact,
+            )
+            .map_err(|existing| {
+                EngineError::Conflict(format!(
+                    "job '{}' is already being written by {}; a compaction cannot start while it is in progress",
+                    run.id,
+                    existing.label()
+                ))
+            })?;
+            Some(writer)
+        };
         // Compaction is native in every engine (claude, opencode, antigravity);
         // there is no emulated git-summary fallback any more.
         self.inner.compact(run, instructions).await
@@ -2409,7 +2420,7 @@ mod tests {
                 started_at: Some(started_at),
                 hindsight_query: None,
                 hindsight_turn_sync: None,
-                compact_before_retry: None,
+                compact_before_retry: Some(false),
                 sandbox_info: None,
                 engine: Some(engine_id.to_string()),
                 finished_at: None,
