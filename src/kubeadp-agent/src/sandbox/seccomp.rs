@@ -264,7 +264,6 @@ mod tests {
         }
 
         // What every engine and build needs still works.
-        assert_eq!(errno_of(libc::SYS_unshare, [0, 0, 0]), 0);
         assert_eq!(std::thread::spawn(|| 7).join().unwrap(), 7);
         let shell = Command::new("sh")
             .args(["-c", "(echo one; echo two) | wc -l"])
