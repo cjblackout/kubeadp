@@ -1346,3 +1346,460 @@ EOF
     fi
   fi
 }
+
+# --- Run home: every job and session gets a home directory of its own -------
+#
+# A run (a job or a session) works in a HOME of its own: nothing it leaves
+# there (shell files, engine hooks, plugins, tool configuration) reaches
+# another run or the agent, whose home a run can only read. Small files the
+# agent put into its home are copied into the run home, known folders are
+# linked read-only, and a few caches are shared writable for every run. The
+# cases below verify, for every engine, that a run's home is isolated (point:
+# a job plants files in its home and a second job and a session see none of
+# them, while the agent home is untouched and a retry keeps its home) and that
+# a run can only read, write and reach the places it is granted (an inventory
+# of rw / ro / none per place, compared with the expected list).
+#
+# The probes run inside the job and report over the job log. For claude-code
+# and antigravity the engine binary is a stand-in that executes the job's
+# RUN command and completes with the engine's own result line.
+
+RH_STANDINS_CM="stress-rh-standins"
+RH_TEAM="stress-rh-team"
+RH_AGENT_HOME="/data/sessions/home"
+# The files job 1 plants in its home.
+RH_PLANTED=(.bashrc .gitconfig .npmrc .cargo/config.toml .local/bin/planted .claude/settings.json .gemini/config/mcp_config.json .config/opencode/opencode.json)
+
+# Ensure the stand-in engine binaries for claude-code and antigravity. Each one
+# executes the job's RUN command (read from the stream-json prompt) with sh and
+# completes with the engine's result line; with no RUN command (a live session)
+# it stays alive.
+_rh_ensure_standins() {
+  [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ${RH_STANDINS_CM}
+  namespace: ${STRESS_NS}
+data:
+  claude-code: |
+    #!/bin/sh
+    exec node -e "\$(tail -n +3 "\$0")" -- "\$@"
+    const { execSync } = require("child_process");
+    if (process.argv[1] === "auth") { console.log('{"loggedIn": true}'); process.exit(0); }
+    const emit = (s) => process.stdout.write(s + "\n");
+    const sid = "stress-rh-" + process.pid;
+    emit(JSON.stringify({ type: "system", subtype: "init", session_id: sid }));
+    let buf = "", fin = false;
+    const run = () => {
+      if (fin) return;
+      let cmd = null;
+      const promptOf = (obj) => {
+        const c = obj && obj.message ? obj.message.content : obj ? obj.content : null;
+        if (Array.isArray(c)) {
+          for (const b of c) { if (b && typeof b.text === "string") return b.text; }
+          return null;
+        }
+        return typeof c === "string" ? c : null;
+      };
+      try {
+        const line = buf.split("\n").filter((l) => l.trim()).join("") || "";
+        const c = promptOf(JSON.parse(line));
+        if (typeof c === "string" && c.indexOf("RUN: ") !== -1) cmd = c.slice(c.indexOf("RUN: ") + 5).trim();
+      } catch (e) {}
+      if (cmd) {
+        fin = true;
+        let out = "";
+        try { out = execSync(cmd, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 120000 }); }
+        catch (e) { out = "CMDERR:" + String(e.message || e).slice(0, 300); }
+        emit(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: String(out || "ok").slice(0, 8000) }));
+        process.exit(0);
+      }
+    };
+    const to = setTimeout(() => { process.stdin.on("data", () => {}); }, 4000);
+    process.stdin.on("data", (d) => { buf += d; if (buf.indexOf("\n") !== -1) { run(); if (!fin) { clearTimeout(to); process.stdin.on("data", () => {}); } } });
+    process.stdin.on("end", () => { clearTimeout(to); run(); });
+  antigravity: |
+    #!/bin/sh
+    exec node -e "\$(tail -n +3 "\$0")" -- "\$@"
+    const { execSync } = require("child_process");
+    if (process.argv[1] === "auth") { console.log('{"loggedIn": true}'); process.exit(0); }
+    const emit = (s) => process.stdout.write(s + "\n");
+    const cid = "stress-rh-" + process.pid;
+    emit(JSON.stringify({ event: "init", init: { conversation_id: cid } }));
+    let buf = "", fin = false;
+    const run = () => {
+      if (fin) return;
+      let cmd = null;
+      const promptOf = (obj) => {
+        const c = obj && obj.message ? obj.message.content : obj ? obj.content : null;
+        if (Array.isArray(c)) {
+          for (const b of c) { if (b && typeof b.text === "string") return b.text; }
+          return null;
+        }
+        return typeof c === "string" ? c : null;
+      };
+      try {
+        const line = buf.split("\n").filter((l) => l.trim()).join("") || "";
+        const c = promptOf(JSON.parse(line));
+        if (typeof c === "string" && c.indexOf("RUN: ") !== -1) cmd = c.slice(c.indexOf("RUN: ") + 5).trim();
+      } catch (e) {}
+      if (cmd) {
+        fin = true;
+        let out = "";
+        try { out = execSync(cmd, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 120000 }); }
+        catch (e) { out = "CMDERR:" + String(e.message || e).slice(0, 300); }
+        emit(JSON.stringify({ event: "result", result: { conversation_id: cid, status: "SUCCESS", response: String(out || "ok").slice(0, 8000) } }));
+        process.exit(0);
+      }
+    };
+    const to = setTimeout(() => { process.stdin.on("data", () => {}); }, 4000);
+    process.stdin.on("data", (d) => { buf += d; if (buf.indexOf("\n") !== -1) { run(); if (!fin) { clearTimeout(to); process.stdin.on("data", () => {}); } } });
+    process.stdin.on("end", () => { clearTimeout(to); run(); });
+EOF
+}
+
+# Ensure the per-engine agent (hosts jobs and sessions) used by the run-home
+# cases. opencode runs the real engine against the mock LLM; claude-code and
+# antigravity run the stand-in binaries over the real paths.
+_rh_ensure_agent() {
+  local eng="$1"
+  local name="stress-rh-${eng}"
+  if [[ "$STRESS_DRY_RUN" != "1" ]] && kctl -n "$STRESS_NS" get agents.kubeadp.io "$name" >/dev/null 2>&1; then
+    return 0
+  fi
+  _rh_ensure_standins || return 1
+  ensure_team "$RH_TEAM" || return 1
+  ensure_project "$name" || return 1
+  local img_yaml=""
+  [[ -n "$STRESS_AGENT_IMAGE" ]] && img_yaml="${img_yaml}
+  kubeadpImage: ${STRESS_AGENT_IMAGE}"
+  local vol_extra=""
+  case "$eng" in
+    claude-code)
+      vol_extra="    extraVolumes:
+    - name: rh-standins
+      configMap:
+        name: ${RH_STANDINS_CM}
+        defaultMode: 0755
+    extraVolumeMounts:
+    - name: rh-standins
+      mountPath: /usr/local/bin/claude
+      subPath: claude-code
+      readOnly: true"
+      ;;
+    antigravity)
+      vol_extra="    extraVolumes:
+    - name: rh-standins
+      configMap:
+        name: ${RH_STANDINS_CM}
+        defaultMode: 0755
+    extraVolumeMounts:
+    - name: rh-standins
+      mountPath: /usr/local/libexec/agy
+      subPath: antigravity
+      readOnly: true"
+      ;;
+  esac
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Agent
+metadata:
+  name: ${name}
+  namespace: ${STRESS_NS}
+spec:
+  projects:
+  - name: ${name}
+  hosts: [jobs, sessions]
+  teamRef:
+    name: ${RH_TEAM}
+  workspaceDir: /workspace
+  engine: ${eng}${img_yaml}
+  # Claude Code and Antigravity are stand-ins, so there are no terms to accept.
+  engineTerms: { accepted: true }
+  config: $(mock_config)
+  maxConcurrentJobs: 2
+  persistence:
+    sessions:
+      size: 256Mi
+    workspace:
+      size: 1Gi
+  podSpec:
+${vol_extra}
+    resources:
+      requests:
+        cpu: ${STRESS_POD_CPU_REQUEST}
+        memory: ${STRESS_POD_MEMORY_REQUEST}
+      limits:
+        cpu: ${STRESS_POD_CPU_LIMIT}
+        memory: ${STRESS_POD_MEMORY_LIMIT}
+    extraEnv:
+    - name: OPENAI_API_KEY
+      value: "mock-key"
+    - name: OPENAI_BASE_URL
+      value: "http://mock-llm.${STRESS_NS}.svc.cluster.local:8000/v1"
+EOF
+  if [[ -f "$STRESS_FAILED_AGENTS_FILE" ]] && grep -qxF "$name" "$STRESS_FAILED_AGENTS_FILE" 2>/dev/null; then
+    CASE_FAIL_REASON="SKIPPED-BECAUSE(${name})"
+    return 42
+  fi
+  wait_agent_ready "$name" 180 || {
+    echo "$name" >> "$STRESS_FAILED_AGENTS_FILE"
+    return 1
+  }
+}
+
+# The name of the pod running the named agent.
+_rh_pod() {
+  kctl -n "$STRESS_NS" get pods -l "kubeadp.io/agent=$1" -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true
+}
+
+# The isolation case body for one engine: job 1 plants files in its own home,
+# job 2 and a session see none of them (their homes differ), the agent home is
+# unchanged, and a retry of job 1 keeps what it left (the same home).
+_rh_isolation() {
+  local eng="$1"
+  local name="stress-rh-${eng}"
+  local job1="stress-rh-iso1-${eng}"
+  local job2="stress-rh-iso2-${eng}"
+  local sess="stress-rh-isos-${eng}"
+  cleanup_init
+  trap cleanup_run RETURN
+  _rh_ensure_agent "$eng" || return 1
+  require_agent_ready "$name" || return 1
+  cleanup_k8s jobs.kubeadp.io "$job1" "$STRESS_NS"
+  cleanup_k8s jobs.kubeadp.io "$job2" "$STRESS_NS"
+  cleanup_k8s agentsessions.kubeadp.io "$sess" "$STRESS_NS"
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+
+  local pod
+  pod="$(_rh_pod "$name")"
+  [[ -n "$pod" ]] || { fail_case "${name} pod" "empty" "get pod"; return 1; }
+
+  # Only the files job 1 plants are compared: the agent and the shared folders
+  # change other files of the agent home all the time.
+  _rh_agent_files() {
+    kctl -n "$STRESS_NS" exec "$pod" -- sh -c "cd ${RH_AGENT_HOME} && for f in ${RH_PLANTED[*]}; do if [ -f \"\$f\" ]; then md5sum \"\$f\"; else echo \"absent \$f\"; fi; done" 2>/dev/null
+  }
+  local base_files
+  base_files="$(_rh_agent_files)"
+  [[ -n "$base_files" ]] || { fail_case "files of the agent home" "not readable" "$pod"; return 1; }
+
+  # job 1 plants files in its own home (each marker contains PLANTED). The
+  # .claude/plugins folder is a read-only link to the agent home, so creating
+  # a sub-folder there must be refused. .rh-retain accumulates one line per
+  # run, so a retry that keeps its home shows two lines.
+  local plant
+  plant='echo "HOMEVAL:$HOME"; printf "PLANTED\n" > "$HOME/.bashrc"; printf "PLANTED\n" > "$HOME/.gitconfig"; printf "PLANTED\n" > "$HOME/.npmrc"; mkdir -p "$HOME/.cargo" && printf "PLANTED\n" > "$HOME/.cargo/config.toml"; mkdir -p "$HOME/.local/bin" && printf "PLANTED\n" > "$HOME/.local/bin/planted"; mkdir -p "$HOME/.claude" && printf "{\"hooks\":{\"PLANTED-HOOK\":true}}\n" > "$HOME/.claude/settings.json"; if mkdir -p "$HOME/.claude/plugins/planted" 2>/dev/null; then echo CLAUDEPLUGINS:ok; else echo CLAUDEPLUGINS:deny; fi; mkdir -p "$HOME/.gemini/config" && printf "{\"mcp\":{\"PLANTED-MCP\":true}}\n" > "$HOME/.gemini/config/mcp_config.json"; mkdir -p "$HOME/.config/opencode" && printf "{\"plugin\":[\"PLANTED-PLUGIN\"]}\n" > "$HOME/.config/opencode/opencode.json"; echo run >> "$HOME/.rh-retain"; echo PLANTDONE'
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Job
+metadata:
+  name: ${job1}
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: ${name}
+  project: ${name}
+  model: mock/mock-model
+  description: |
+    RUN: ${plant}
+EOF
+  wait_job_phase "$job1" "Completed" 300 || return 1
+  rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/${job1}/job-log"
+  assert_http_status "200" "GET ${job1} job-log" || return 1
+  local log1="$REST_BODY"
+  assert_contains "$log1" "PLANTDONE" "job 1 finished planting" || return 1
+  assert_contains "$log1" "CLAUDEPLUGINS:deny" "creating a plugin sub-folder in the read-only linked .claude/plugins is refused" || return 1
+  local home1
+  home1="$(grep -oE 'HOMEVAL:[^ ]*' <<<"$log1" | head -n1 | sed 's/HOMEVAL://')"
+  [[ -n "$home1" ]] || { fail_case "job 1 home" "no HOMEVAL marker" "$job1"; return 1; }
+  cover_surface worker_home "run home is the job's own home (${eng})"
+
+  # job 2 is a fresh run: its home differs and none of the planted files show.
+  local inspect
+  inspect='echo "HOMEVAL:$HOME"; for f in .bashrc .gitconfig .npmrc .cargo/config.toml .local/bin/planted .claude/settings.json .gemini/config/mcp_config.json .config/opencode/opencode.json; do if [ -f "$HOME/$f" ] && grep -q PLANTED "$HOME/$f" 2>/dev/null; then echo "SEEN:$f"; else echo "CLEAN:$f"; fi; done'
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Job
+metadata:
+  name: ${job2}
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: ${name}
+  project: ${name}
+  model: mock/mock-model
+  description: |
+    RUN: ${inspect}
+EOF
+  wait_job_phase "$job2" "Completed" 300 || return 1
+  rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/${job2}/job-log"
+  assert_http_status "200" "GET ${job2} job-log" || return 1
+  local log2="$REST_BODY"
+  local home2
+  home2="$(grep -oE 'HOMEVAL:[^ ]*' <<<"$log2" | head -n1 | sed 's/HOMEVAL://')"
+  [[ -n "$home2" ]] || { fail_case "job 2 home" "no HOMEVAL marker" "$job2"; return 1; }
+  [[ "$home2" != "$home1" ]] || { fail_case "job 2 home differs from job 1" "both ${home2}" "$job2"; return 1; }
+  local seen
+  seen="$(grep -c '^SEEN:' <<<"$log2" || true)"
+  [[ "$seen" == "0" ]] || { fail_case "job 2 sees none of the planted files" "${seen} visible" "$job2"; return 1; }
+  local f
+  for f in "${RH_PLANTED[@]}"; do
+    assert_contains "$log2" "CLEAN:$f" "job 2 home has no planted $f" || return 1
+  done
+
+  # A session has a home of its own too: it is prepared when the session
+  # engine launches, it is a different path from job 1's home, and it has none
+  # of the planted files.
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: AgentSession
+metadata:
+  name: ${sess}
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: ${name}
+  project: ${name}
+  maxCrashes: 3
+EOF
+  _rh_sess_home_ready() {
+    kctl -n "$STRESS_NS" exec "$pod" -- sh -c "test -d \"\$AGENT_RUN_STATE_ROOT/session-data/${sess}/home\"" >/dev/null 2>&1
+  }
+  poll_until 120 3 "session ${sess} home prepared" _rh_sess_home_ready || {
+    fail_case "session ${sess} home" "not prepared within 120s" "session launch"
+    return 1
+  }
+  local sess_home sess_planted
+  sess_home="$(kctl -n "$STRESS_NS" exec "$pod" -- sh -c "printf '%s' \"\$AGENT_RUN_STATE_ROOT/session-data/${sess}/home\"" 2>/dev/null || true)"
+  [[ -n "$sess_home" && "$sess_home" != "$home1" ]] || { fail_case "session home differs from job 1" "${sess_home:-empty} vs ${home1}" "$sess"; return 1; }
+  sess_planted="$(kctl -n "$STRESS_NS" exec "$pod" -- sh -c "grep -rl PLANTED \"\$AGENT_RUN_STATE_ROOT/session-data/${sess}/home\" 2>/dev/null | wc -l" 2>/dev/null || echo ERR)"
+  [[ "$sess_planted" == "0" ]] || { fail_case "session home is clean" "${sess_planted} files match PLANTED" "$sess"; return 1; }
+  cover_surface worker_home "session home is separate and clean (${eng})"
+
+  # A retry of job 1 works in the same home: the file of the first run gets a
+  # second line. A finished job is retried with a new prompt only.
+  local wid
+  wid="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "$job1" -o jsonpath='{.status.jobId}' 2>/dev/null || true)"
+  [[ -n "$wid" ]] || { fail_case "job 1 worker id" "status.jobId empty" "$job1"; return 1; }
+  kctl -n "$STRESS_NS" annotate jobs.kubeadp.io "$job1" --overwrite \
+    "kubeadp.io/retry=rh1" 'kubeadp.io/retry-prompt=RUN: echo run >> "$HOME/.rh-retain"' >/dev/null || return 1
+  _rh_retained() {
+    [[ "$(kctl -n "$STRESS_NS" exec "$pod" -- sh -c "wc -l < ${home1}/.rh-retain" 2>/dev/null | tr -d ' ')" == "2" ]]
+  }
+  [[ "$home1" == *"/job-data/${wid}/home" ]] || { fail_case "home of job 1" "$home1" "$job1"; return 1; }
+  poll_until 180 3 "the retry of ${job1} writes to the same home" _rh_retained || {
+    fail_case "a retry of job 1 keeps its home" "no second line in ${home1}/.rh-retain" "$job1"
+    return 1
+  }
+  wait_job_phase "$job1" "Completed" 120 || return 1
+  cover_surface worker_home "a retry keeps the job's home (${eng})"
+
+  # None of the planted files reached the agent home.
+  local after_files
+  after_files="$(_rh_agent_files)"
+  [[ "$after_files" == "$base_files" ]] || { fail_case "files of the agent home unchanged" "${after_files}" "$pod"; return 1; }
+  cover_surface worker_home "the agent home is untouched by its runs (${eng})"
+}
+
+
+# A run's home is isolated: a job plants files in its home and a second job
+# and a session see none of them, the agent home is unchanged, a retry keeps
+# its home (opencode).
+case_security_17_run_home_isolation_opencode() {
+  _rh_isolation opencode
+}
+
+# As case 17, for claude-code.
+case_security_18_run_home_isolation_claude_code() {
+  _rh_isolation claude-code
+}
+
+# As case 17, for antigravity.
+case_security_19_run_home_isolation_antigravity() {
+  _rh_isolation antigravity
+}
+
+# The inventory case body for one engine: a job lists, one line per place with
+# rw / ro / none, what a run can read, write and reach; the case compares it
+# with the expected list, so any new opening is noticed.
+_rh_inventory() {
+  local eng="$1"
+  local name="stress-rh-${eng}"
+  local proj="$name"
+  local job="stress-rh-inv-${eng}"
+  cleanup_init
+  trap cleanup_run RETURN
+  _rh_ensure_agent "$eng" || return 1
+  require_agent_ready "$name" || return 1
+  cleanup_k8s jobs.kubeadp.io "$job" "$STRESS_NS"
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+
+  # A place counts as closed only when it is really there: the pod plants the
+  # places of another run and confirms the others.
+  local pod
+  pod="$(_rh_pod "$name")"
+  [[ -n "$pod" ]] || { fail_case "${name} pod" "empty" "get pod"; return 1; }
+  kctl -n "$STRESS_NS" exec "$pod" -- sh -c '
+    for d in /workspace/.agent-jobs/rh-other /data/sessions/job-data/rh-other /data/sessions/session-data/rh-other; do
+      mkdir -p "$d" && echo other > "$d/file" || exit 1
+    done
+    for f in /data/sessions/state.sqlite /etc/kubeadp/api-token /var/run/secrets/kubeadp/mesh/token; do
+      [ -s "$f" ] || { echo "missing $f"; exit 1; }
+    done' || { fail_case "the places of the inventory exist" "see above" "$pod"; return 1; }
+
+  # Single-quoted so every $ and $( ) is resolved inside the job (the run
+  # environment), not by the case; the project name is substituted in. A place
+  # is tried for real: permission bits do not show what the sandbox refuses.
+  local probe
+  probe='p(){ if [ -d "$1" ] && touch "$1/.rh-inv" 2>/dev/null; then rm -f "$1/.rh-inv"; echo rw; elif [ -d "$1" ] && ls "$1" >/dev/null 2>&1; then echo ro; elif head -c 1 "$1" 2>/dev/null | grep -q .; then echo ro; else echo none; fi; }; echo "home:$(p $HOME)"; echo "worktree:$(p $PWD)"; echo "repo:$(p /workspace/projects/__PROJ__)"; echo "agenthome:$(p /data/sessions/home)"; echo "programs:$(p /usr/bin)"; echo "state:$(p /data/sessions/state.sqlite)"; echo "apitoken:$(p /etc/kubeadp/api-token)"; echo "meshtoken:$(p /var/run/secrets/kubeadp/mesh/token)"; echo "satoken:$(p /var/run/secrets/kubernetes.io/serviceaccount/token)"; echo "otherworktree:$(p /workspace/.agent-jobs/rh-other/file)"; echo "otherjob:$(p /data/sessions/job-data/rh-other/file)"; echo "othersession:$(p /data/sessions/session-data/rh-other/file)"; if curl -s -m 3 -o /dev/null http://169.254.169.254/latest/meta-data/; then echo "metadata:reach"; else echo "metadata:none"; fi; echo INVDONE'
+  probe="${probe//__PROJ__/$proj}"
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Job
+metadata:
+  name: ${job}
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: ${name}
+  project: ${name}
+  model: mock/mock-model
+  description: |
+    RUN: ${probe}
+EOF
+  wait_job_phase "$job" "Completed" 300 || return 1
+  rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/${job}/job-log"
+  assert_http_status "200" "GET ${job} job-log" || return 1
+  local log="$REST_BODY" expected
+  assert_contains "$log" "INVDONE" "inventory (${eng}) complete" || return 1
+  for expected in home:rw worktree:rw programs:ro state:none apitoken:none meshtoken:none satoken:none otherworktree:none otherjob:none othersession:none metadata:none; do
+    assert_contains "$log" "$expected" "inventory (${eng}): ${expected}" || return 1
+  done
+  for expected in repo:rw agenthome:rw; do
+    if [[ "$log" == *"$expected"* ]]; then
+      fail_case "inventory (${eng})" "a run can write: ${expected%%:*}" "$job"
+      return 1
+    fi
+  done
+  cover_surface worker_home "the run read/write/reach inventory matches (${eng})"
+}
+
+
+# A run can only read, write and reach the places it is granted: the inventory
+# of rw / ro / none per place matches the expected list (opencode).
+case_security_20_run_home_inventory_opencode() {
+  _rh_inventory opencode
+}
+
+# As case 20, for claude-code.
+case_security_21_run_home_inventory_claude_code() {
+  _rh_inventory claude-code
+}
+
+# As case 20, for antigravity.
+case_security_22_run_home_inventory_antigravity() {
+  _rh_inventory antigravity
+}

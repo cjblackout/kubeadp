@@ -365,6 +365,8 @@ You can override these defaults or add stricter settings using `podSpec.security
 
 The job and session sandbox isolates the filesystem, the process tree and (on some backends) Unix-socket access, but it does **not** isolate the network by default: a run shares the Agent pod's network namespace, so its egress is whatever the cluster allows. To restrict an Agent's network access, apply Kubernetes **NetworkPolicies** — the sandbox provides no default network isolation (the opt-in `net: relay` mode is the exception).
 
+Every job and session also works in a home directory of its own, separate from the Agent's home and from the other runs: nothing a run leaves there (shell files, engine hooks, plugins, tool configuration) is visible to another run or to the Agent, and the Agent's home is readable by a run but writable by none of them. The small configuration files of the Agent's home are copied into the run's home, the known engine folders are linked read-only, and a few shared caches and the session transcripts the Agent needs to continue and retry a session stay writable for all runs. A sign-in an engine renews inside a run goes back to the Agent's home. A job's home lives with the job (kept for its retries) and a session's home until the session is deleted; a session that sets `HOME` in its environment works in that directory instead. See the `kubeadp-agent` SPEC (§6.5a) for the full list.
+
 For production deployments, consider additional isolation measures:
 
 - Configuring Pod Security Standards (PSS) at the namespace level

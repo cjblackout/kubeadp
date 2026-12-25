@@ -285,7 +285,7 @@ and secrets.
   where `<project>` is the job's `meta.project`. Failures and missing files are
   logged once each; the job always proceeds. HOME for the witnesses is the job
   child's HOME: they are written to the home of the agent (`sandbox_home`,
-  default `/home/agent`) and taken over into the home of the job (§6.4).
+  default `/home/agent`) and taken over into the home of the job (§6.5a).
 
 ### 2.5 Conversation identity
 - A job may carry a `conversation_id`, recovered from the engine's structured
@@ -911,10 +911,11 @@ has:
 
 - **State:** `<state_root>/session-data/<name>/antigravity/.gemini/antigravity-cli`
   (conversations, presence, cache, logs), mode 0700. Removed with the session.
-- **`HOME`:** `<access_root>/sessions/<name>/antigravity/settings/agy-home`, in
-  memory, rebuilt at every start. Links to the entries of the agent's home and to
-  the state above; MCP servers, skills and instructions of the session are merged in.
-  A new file directly in `HOME` does not outlive the process.
+- **`HOME`:** the session's run home, `<state_root>/session-data/<name>/home`
+  (§6.5a), kept for its restarts and removed with the session. It takes over the
+  configuration of the agent's home (the small files copied, the known folders
+  linked read-only) and the shared folders; MCP servers, skills and instructions
+  of the session are merged in.
 - **First start:** the conversation of the working directory is copied from the
   agent's home, together with `settings.json`, `keybindings.json` and
   `cache/onboarding.json`. The installation id is not copied.
@@ -922,7 +923,8 @@ has:
   a new sign-in on the agent. Each copy renews itself. Signing out on the agent
   removes all copies.
 
-Jobs use the agent's home and never have remote control.
+A job works in a home of its own (§6.5a), kept for its retries, and never has
+remote control.
 
 ### 4.6 PTY protocol (claude remote control)
 Sessions run with `--remote-control`. The supervisor reports the state, name
@@ -1702,6 +1704,43 @@ is a pod-projected file read via `KUBEADP_A2A_SA_TOKEN_FILE` (§7.3, §9.3), and
 the per-run inbox token reaches the sandbox through the environment variable
 `KUBEADP_A2A_INBOX_TOKEN` (§7.14). The launcher passes no credential file and
 no HMAC tuples; the pre-mesh `jobset-credentials.json` shape no longer exists.
+
+### 6.5a The home of a run
+Every job and session works in a `HOME` of its own, separate from the agent's
+home and from the homes of the other runs: a job's home is
+`<state_root>/job-data/<job_id>/home`, a session's home is
+`<state_root>/session-data/<session>/home`. Nothing a run leaves in its home
+(shell files, engine hooks, plugins, tool configuration) reaches the agent or
+another run; the agent's home stays readable by a run but writable by none of
+them. At every start the run home is prepared from the agent home (no process
+of the run may be alive):
+- **Copied:** the small configuration files the agent, the operator or an
+  administrator put into its home (at most 32 MiB; data files and leftovers
+  excluded) are copied into the run home, so a run starts with the same
+  settings but owns its own copies.
+- **Linked read-only:** the known engine and tool folders of the agent home
+  (the skills, plugins, commands and rules beside an engine's configuration,
+  the credential and cloud folders at the home root) are linked into the run
+  home read-only: a run uses them but cannot change them.
+- **Shared read-write:** a few folders every run writes are symlinked to the
+  agent home and stay writable for all runs: the session transcripts and state
+  the agent reads to continue and retry a session (`.claude/projects`,
+  `.claude/sessions`, the antigravity `brain`/`conversations`/`implicit`), and
+  the download and build caches (`.cargo/registry`, `.cargo/git`,
+  `.npm/_cacache`, `go/pkg/mod`, `.cache/go-build`, `.cache/pip`,
+  `.cache/uv`). OpenCode conversations (`.local/share/opencode`,
+  `.local/state/opencode`) are shared the same way for the runs without a data
+  folder of their own: sessions, and retries of jobs from before those folders
+  existed.
+
+The engine sign-in files (`.claude/.credentials.json`,
+`.gemini/oauth_creds.json`, `.gemini/antigravity-cli/antigravity-oauth-token`)
+are handed out with the home and renewed by the engine itself; a renewed copy
+goes back to the agent home, so the next run and the agent use it, and signing
+out on the agent removes the copies. A job's home is kept for its retries and
+removed with its data; a session's home is kept for its restarts and removed
+with the session. A session that sets `HOME` in its environment does not get a
+run home and works in the named directory instead.
 
 ### 6.6 Session grants
 - Grants are trusted supervisor config (validated at load), never a runtime API.
