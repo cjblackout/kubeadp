@@ -155,6 +155,80 @@ EOF
   assert_http_in "403 401" "no-rights caller refused on roles" || return 1
 }
 
+# ClusterRole lifecycle plus the guarantee that rules the editor cannot show
+# (nonResourceURLs) survive a save, and that system ClusterRoles are read-only.
+case_roles_02_clusterrole_and_preservation() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+  cleanup_init
+  trap cleanup_run RETURN
+
+  local cr="stress-roles-cluster"
+  local grant_cr="kubeadp-grant-${cr}"
+  local grant_crbind="kubeadp-grant-bind-${cr}"
+  cleanup_k8s clusterrolebinding "$grant_crbind"
+  cleanup_k8s clusterrole "$grant_cr"
+  cleanup_k8s clusterrole "$cr"
+
+  # Create the ClusterRole only through the dashboard API.
+  rest_call admin POST "/api/v1/clusterroles" \
+    "{\"name\":\"${cr}\",\"rules\":[{\"apiGroups\":[\"apps\"],\"resources\":[\"deployments\"],\"verbs\":[\"get\",\"list\"]}]}"
+  assert_http_status "201" "POST clusterroles ${cr}" || return 1
+
+  # It is listed and can be read back.
+  rest_call admin GET "/api/v1/clusterroles"
+  assert_http_status "200" "GET clusterroles" || return 1
+  jq -e ".items[] | select(.name == \"${cr}\")" <<<"$REST_BODY" >/dev/null || {
+    fail_case "clusterrole listed" "kubeadp ClusterRole ${cr} missing from list" "REST"; return 1; }
+
+  rest_call admin GET "/api/v1/clusterroles/${cr}"
+  assert_http_status "200" "GET clusterrole ${cr}" || return 1
+
+  # Edit the rules and add a nonResourceURLs rule: it must survive the round
+  # trip (the console re-sends rules it cannot display).
+  local rv edit
+  rv="$(jq -r .resourceVersion <<<"$REST_BODY")"
+  edit="{\"name\":\"${cr}\",\"resourceVersion\":\"${rv}\",\"rules\":[{\"apiGroups\":[\"apps\"],\"resources\":[\"deployments\"],\"verbs\":[\"get\",\"list\"]},{\"nonResourceURLs\":[\"/healthz\"]}]}"
+  rest_call admin PUT "/api/v1/clusterroles/${cr}" "$edit"
+  assert_http_status "200" "edit rules of ${cr}" || return 1
+  rest_call admin GET "/api/v1/clusterroles/${cr}"
+  jq -e ".rules[] | select(.nonResourceURLs == [\"/healthz\"])" <<<"$REST_BODY" >/dev/null || {
+    fail_case "nonResourceURLs preserved" "the nonResourceURLs rule was lost on edit" "REST"; return 1; }
+
+  # Release it for Access: the grant ClusterRole and ClusterRoleBinding appear.
+  rest_call admin POST "/api/v1/clusterroles/${cr}/available" '{"available":true}'
+  assert_http_status "200" "release ${cr}" || return 1
+  kubectl get clusterrole "$grant_cr" >/dev/null 2>&1 || {
+    fail_case "grant ClusterRole created" "kubeadp-grant-${cr} missing" "$cr"; return 1; }
+  kubectl get clusterrolebinding "$grant_crbind" >/dev/null 2>&1 || {
+    fail_case "grant ClusterRoleBinding created" "kubeadp-grant-bind-${cr} missing" "$cr"; return 1; }
+
+  # Deleting the ClusterRole removes it and its grant objects.
+  rest_call admin DELETE "/api/v1/clusterroles/${cr}"
+  assert_http_in "204 200" "delete clusterrole ${cr}" || return 1
+  if kubectl get clusterrole "$grant_cr" >/dev/null 2>&1; then
+    fail_case "deleting removes the grant ClusterRole" "kubeadp-grant-${cr} still present" "$cr"; return 1
+  fi
+  if kubectl get clusterrolebinding "$grant_crbind" >/dev/null 2>&1; then
+    fail_case "deleting removes the grant ClusterRoleBinding" "kubeadp-grant-bind-${cr} still present" "$cr"; return 1
+  fi
+
+  # System ClusterRoles are read-only: updating one is refused.
+  rest_call admin GET "/api/v1/clusterroles"
+  local system_cr sys_rv sys_rules sys_body
+  system_cr="$(jq -r '.items[] | select(.system == true and (.name | startswith("system:"))) | .name' <<<"$REST_BODY" | head -1)"
+  if [[ -n "$system_cr" ]]; then
+    rest_call admin GET "/api/v1/clusterroles/${system_cr}"
+    assert_http_status "200" "GET system clusterrole ${system_cr}" || return 1
+    sys_rv="$(jq -r .resourceVersion <<<"$REST_BODY")"
+    sys_rules="$(jq -c '.rules' <<<"$REST_BODY")"
+    sys_body="{\"name\":\"${system_cr}\",\"resourceVersion\":\"${sys_rv}\",\"rules\":${sys_rules}}"
+    rest_call admin PUT "/api/v1/clusterroles/${system_cr}" "$sys_body"
+    assert_http_status "403" "update system clusterrole refused" || return 1
+  fi
+
+  return 0
+}
+
 # _check_role_binding_state <job> <want_state> [want_reason_substring]
 # Poll predicate: the job's first access binding matches the wanted state and,
 # when given, contains the wanted reason substring.

@@ -433,6 +433,14 @@ function createFixtures() {
     JSON.stringify({ ts: '2026-12-20T08:20:13Z', level: 'info', logger: 'events', msg: 'agent updated', type: 'Normal', reason: 'Updated', action: 'Updated', message: 'Agent configuration applied', object: { kind: 'Agent', namespace: 'default', name: 'agent-alpha', uid: '8f14e45f-ceea-4f32-9a1e-5b2f1f4f1e1a' }, related: { kind: 'Agent', namespace: 'default', name: 'agent-alpha', uid: '8f14e45f-ceea-4f32-9a1e-5b2f1f4f1e1a' } }),
   ];
 
+  const roles = [
+    { kind: 'Role', name: 'configmap-reader', namespace: 'default', scope: 'namespace', system: false, availableForAccess: true, releasedHere: true, usedBy: [{ kind: 'Job', name: 'job-running-01', namespace: 'default' }], creationTimestamp: now, resourceVersion: '1000', rules: [{ apiGroups: [''], resources: ['configmaps'], resourceNames: [], verbs: ['get', 'list', 'watch'] }] },
+    { kind: 'Role', name: 'system:namespaced', namespace: 'default', scope: 'namespace', system: true, availableForAccess: null, releasedHere: false, usedBy: [], creationTimestamp: now, resourceVersion: '1001', rules: [{ nonResourceURLs: ['/healthz'] }] },
+  ];
+  const clusterRoles = [
+    { kind: 'ClusterRole', name: 'view', scope: 'cluster', system: false, availableForAccess: true, releasedHere: false, usedBy: [], creationTimestamp: now, resourceVersion: '2000', rules: [{ apiGroups: [''], resources: ['pods', 'services'], verbs: ['get', 'list', 'watch'] }, { nonResourceURLs: ['/healthz'] }] },
+  ];
+
   return {
     emptyMode: false,
     errorMode: false,
@@ -448,6 +456,8 @@ function createFixtures() {
     projects,
     teams,
     serviceAccounts,
+    roles,
+    clusterRoles,
     systemLogSources,
     systemLogLines,
   };
@@ -567,6 +577,38 @@ async function installMockRoutes(page, state) {
     }
 
     const last = p.split('/').filter(Boolean).pop();
+
+    // Roles and Cluster Roles (native RBAC, run as the caller).
+    if (req.method() === 'GET' && /^\/api\/v1\/namespaces\/[^/]+\/roles$/.test(p)) return json({ items: forNs(state.roles) });
+    if (req.method() === 'POST' && /^\/api\/v1\/namespaces\/[^/]+\/roles$/.test(pn)) {
+      const body = req.postDataJSON() || {};
+      const created = { kind: 'Role', name: body.name || nextId('role'), namespace: reqNs || 'default', scope: 'namespace', system: false, availableForAccess: !!body.availableForAccess, releasedHere: true, usedBy: [], creationTimestamp: FIXED_NOW, resourceVersion: nextId('rv'), rules: body.rules || [] };
+      state.roles.unshift(created);
+      return json({ item: created }, 201);
+    }
+    if (req.method() === 'DELETE' && /^\/api\/v1\/namespaces\/[^/]+\/roles\/[^/]+$/.test(p)) return noContent();
+    if (req.method() === 'POST' && /^\/api\/v1\/namespaces\/[^/]+\/roles\/[^/]+\/available$/.test(p)) return json({ available: !!(req.postDataJSON() || {}).available });
+    if (/^\/api\/v1\/namespaces\/[^/]+\/roles\/[^/]+$/.test(p) && (req.method() === 'GET' || req.method() === 'PUT')) {
+      const found = state.roles.find((r) => r.name === last);
+      if (!found) return json({ error: 'Not found' }, 404);
+      if (req.method() === 'PUT') found.rules = (req.postDataJSON() || {}).rules || found.rules;
+      return req.method() === 'PUT' ? json({ item: found }) : json(found);
+    }
+    if (p === '/api/v1/clusterroles' && req.method() === 'GET') return json({ items: empty(state.clusterRoles) });
+    if (pn === '/api/v1/clusterroles' && req.method() === 'POST') {
+      const body = req.postDataJSON() || {};
+      const created = { kind: 'ClusterRole', name: body.name || nextId('clusterrole'), scope: 'cluster', system: false, availableForAccess: !!body.availableForAccess, releasedHere: true, usedBy: [], creationTimestamp: FIXED_NOW, resourceVersion: nextId('rv'), rules: body.rules || [] };
+      state.clusterRoles.unshift(created);
+      return json({ item: created }, 201);
+    }
+    if (req.method() === 'DELETE' && /^\/api\/v1\/clusterroles\/[^/]+$/.test(p)) return noContent();
+    if (req.method() === 'POST' && /^\/api\/v1\/clusterroles\/[^/]+\/available$/.test(p)) return json({ available: !!(req.postDataJSON() || {}).available });
+    if (/^\/api\/v1\/clusterroles\/[^/]+$/.test(p) && (req.method() === 'GET' || req.method() === 'PUT')) {
+      const found = state.clusterRoles.find((r) => r.name === last);
+      if (!found) return json({ error: 'Not found' }, 404);
+      if (req.method() === 'PUT') found.rules = (req.postDataJSON() || {}).rules || found.rules;
+      return req.method() === 'PUT' ? json({ item: found }) : json(found);
+    }
 
     // Jobs. The fixture mirrors the server: a phase filter (comma separated,
     // case-insensitive) narrows the total, and limit/offset page the result
