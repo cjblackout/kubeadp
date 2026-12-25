@@ -258,6 +258,8 @@ def _cel_patch(kind, path, message):
         return ("set", p, v)
 
     ctx = CTX.get(kind)
+    # The settings of a run are in the job template of a CronJob.
+    run = "spec.jobTemplate.spec" if kind == "CronJob" else "spec"
 
     if message == "an A2A principal selector must match on at least one field":
         if path.endswith("from"):
@@ -286,7 +288,7 @@ def _cel_patch(kind, path, message):
             "text", "configMap", "git", "url", "skill"):
         return [setp(ctx, [{"name": "gen-ctx", "type": _ctx_type.group(2)}])], message
     if message == "env can only be set when secretRef.key is specified":
-        return [setp("spec.credentials",
+        return [setp(f"{run}.credentials",
                      [{"name": "gen-cred", "secretRef": {"name": "gen-secret"},
                        "env": "GEN_VAR"}])], message
     if message == "at least one of data or dataFrom is required":
@@ -313,7 +315,7 @@ def _cel_patch(kind, path, message):
         base = "spec.agentDefaults.compaction" if "agentDefaults" in path else "spec.compaction"
         return [setp(base, {"keepTokens": 2000, "thresholdTokens": 1000})], message
     if message == "git source is required":
-        return [setp("spec.skills", [{"name": "gen-skill"}])], message
+        return [setp(f"{run}.skills", [{"name": "gen-skill"}])], message
     if message == "exactly one of value or secretKeyRef must be specified":
         return [setp(path,
                      {"value": "http://gen-proxy:3128",
@@ -324,10 +326,12 @@ def _cel_patch(kind, path, message):
     if message == "session names must not look like a job id (8 hex characters)":
         return [("__name__", "12345678")], message
     if message == "grants require sandbox=true":
-        return [setp("spec.sandbox", False), setp("spec.grants", {})], message
+        return [setp(f"{run}.sandbox", False), setp(f"{run}.grants", {})], message
     if message.startswith("paths must be absolute and must not be"):
         which = "roPaths" if "roPaths" in path else "rwPaths"
-        return [setp("spec.sandbox", True), setp(f"spec.grants.{which}", ["/gen-ok", "/proc"])], message
+        grants = setp(f"{run}.grants.{which}", ["/gen-ok", "/proc"])
+        # A Project has no sandbox switch of its own.
+        return ([grants] if kind == "Project" else [setp(f"{run}.sandbox", True), grants]), message
     if message == "a template belongs to a team or to a project, not to both":
         return [setp("spec.teamRef", {"name": "default"}),
                 setp("spec.projectRef", {"name": "gen-project"})], message

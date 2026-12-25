@@ -211,6 +211,7 @@ _check_share_secret_gone() {
 # Verify AgentSession share link lifecycle, annotations, read-only enforcement,
 # expiry, IP restriction, paused session, isolation (A != B), and cleanup.
 case_agents_05_share_link_lifecycle() {
+  ensure_orchestrator "stress-orch" "stress-team" || return 1
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: AgentSession
@@ -219,8 +220,8 @@ metadata:
   namespace: ${STRESS_NS}
 spec:
   agentRef:
-    name: stress-orchestrator
-  project: stress-default
+    name: stress-orch
+  project: stress-orch
   share:
     enabled: true
 ---
@@ -231,8 +232,8 @@ metadata:
   namespace: ${STRESS_NS}
 spec:
   agentRef:
-    name: stress-orchestrator
-  project: stress-default
+    name: stress-orch
+  project: stress-orch
   share:
     enabled: true
 EOF

@@ -1163,7 +1163,7 @@ case_crds_118_cronjob_cel_env_can_only_be_set_when_secre() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule env can only be set when secretRef.key is specified" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min"}}, "credentials": [{"name": "gen-cred", "secretRef": {"name": "gen-secret"}, "env": "GEN_VAR"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "credentials": [{"name": "gen-cred", "secretRef": {"name": "gen-secret"}, "env": "GEN_VAR"}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_reject "CEL rule violated: env can only be set when secretRef.key is specified" 'env can only be set when secretRef.key is specified' || return 1
 }
 
@@ -1181,7 +1181,7 @@ case_crds_120_cronjob_cel_paths_must_be_absolute_and_mus() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule paths must be absolute and must not be /, /proc, /dev or contain .." || return 1
-  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min"}}, "sandbox": true, "grants": {"roPaths": ["/gen-ok", "/proc"]}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "sandbox": true, "grants": {"roPaths": ["/gen-ok", "/proc"]}}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_reject "CEL rule violated: paths must be absolute and must not be /, /proc, /dev or contain .." 'paths must be absolute and must not be /, /proc, /dev or contain ..' || return 1
 }
 
@@ -1190,7 +1190,7 @@ case_crds_121_cronjob_cel_paths_must_be_absolute_and_mus_2() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule paths must be absolute and must not be /, /proc, /dev or contain .." || return 1
-  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min"}}, "sandbox": true, "grants": {"rwPaths": ["/gen-ok", "/proc"]}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "sandbox": true, "grants": {"rwPaths": ["/gen-ok", "/proc"]}}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_reject "CEL rule violated: paths must be absolute and must not be /, /proc, /dev or contain .." 'paths must be absolute and must not be /, /proc, /dev or contain ..' || return 1
 }
 
@@ -1199,7 +1199,7 @@ case_crds_122_cronjob_cel_git_source_is_required() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule git source is required" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min"}}, "skills": [{"name": "gen-skill"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "skills": [{"name": "gen-skill"}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_reject "CEL rule violated: git source is required" 'git source is required' || return 1
 }
 
@@ -1815,7 +1815,7 @@ case_crds_176_project_cel_paths_must_be_absolute_and_mus() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   _gen_apply $STRESS_NS '{"spec": {"displayName": "Stress Gen Project"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Project", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule paths must be absolute and must not be /, /proc, /dev or contain .." || return 1
-  _gen_apply $STRESS_NS '{"spec": {"displayName": "Stress Gen Project", "sandbox": true, "grants": {"roPaths": ["/gen-ok", "/proc"]}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Project", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"displayName": "Stress Gen Project", "grants": {"roPaths": ["/gen-ok", "/proc"]}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Project", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_reject "CEL rule violated: paths must be absolute and must not be /, /proc, /dev or contain .." 'paths must be absolute and must not be /, /proc, /dev or contain ..' || return 1
 }
 
@@ -1824,7 +1824,7 @@ case_crds_177_project_cel_paths_must_be_absolute_and_mus_2() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   _gen_apply $STRESS_NS '{"spec": {"displayName": "Stress Gen Project"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Project", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule paths must be absolute and must not be /, /proc, /dev or contain .." || return 1
-  _gen_apply $STRESS_NS '{"spec": {"displayName": "Stress Gen Project", "sandbox": true, "grants": {"rwPaths": ["/gen-ok", "/proc"]}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Project", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"displayName": "Stress Gen Project", "grants": {"rwPaths": ["/gen-ok", "/proc"]}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Project", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_reject "CEL rule violated: paths must be absolute and must not be /, /proc, /dev or contain .." 'paths must be absolute and must not be /, /proc, /dev or contain ..' || return 1
 }
 

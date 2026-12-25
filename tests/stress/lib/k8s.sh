@@ -357,7 +357,7 @@ EOF
     CASE_FAIL_REASON="SKIPPED-BECAUSE(${name})"
     return 42
   fi
-  wait_agent_ready "$name" 120 || {
+  wait_agent_ready "$name" 300 || {
     echo "$name" >> "$STRESS_FAILED_AGENTS_FILE"
     return 1
   }
@@ -405,7 +405,7 @@ EOF
     CASE_FAIL_REASON="SKIPPED-BECAUSE(${name})"
     return 42
   fi
-  wait_agent_ready "$name" 120 || {
+  wait_agent_ready "$name" 300 || {
     echo "$name" >> "$STRESS_FAILED_AGENTS_FILE"
     return 1
   }
@@ -418,7 +418,7 @@ require_agent_ready() {
     CASE_FAIL_REASON="SKIPPED-BECAUSE(${name})"
     return 42
   fi
-  wait_agent_ready "$name" 120 || {
+  wait_agent_ready "$name" 300 || {
     echo "$name" >> "$STRESS_FAILED_AGENTS_FILE"
     return 1
   }

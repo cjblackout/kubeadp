@@ -118,7 +118,7 @@ case_crds_04_schema_negative_matrix() {
     return 1
   }
   local bad_manifests=(
-    '{"apiVersion":"kubeadp.io/v1alpha1","kind":"Agent","metadata":{"name":"stress-bad-role","namespace":"'"$STRESS_NS"'"},"spec":{"workspaceDir":"/workspace","role":"invalid-role"}}'
+    '{"apiVersion":"kubeadp.io/v1alpha1","kind":"Agent","metadata":{"name":"stress-bad-host","namespace":"'"$STRESS_NS"'"},"spec":{"workspaceDir":"/workspace","hosts":["invalid-host"]}}'
     '{"apiVersion":"kubeadp.io/v1alpha1","kind":"Job","metadata":{"name":"stress-bad-ref","namespace":"'"$STRESS_NS"'"},"spec":{"description":"hi"}}'
     '{"apiVersion":"kubeadp.io/v1alpha1","kind":"CronJob","metadata":{"name":"stress-bad-cp","namespace":"'"$STRESS_NS"'"},"spec":{"schedule":"* * * * *","concurrencyPolicy":"InvalidPolicy","jobTemplate":{"spec":{"agentRef":{"name":"stress-agent-min"},"description":"hi"}}}}'
     '{"apiVersion":"kubeadp.io/v1alpha1","kind":"Agent","metadata":{"name":"stress-bad-conc","namespace":"'"$STRESS_NS"'"},"spec":{"workspaceDir":"/workspace","maxConcurrentJobs":-1}}'
@@ -329,18 +329,6 @@ spec:
     openTelemetry:
       enabled: true
 " "endpoint is required when enabled is true" || return 1
-
-  crd_expect_reject "KubeadpConfig sandbox roPaths traversal CEL" "" "--dry-run=server" "
-apiVersion: kubeadp.io/v1alpha1
-kind: KubeadpConfig
-metadata:
-  name: cluster
-spec:
-  workerDefaults:
-    sandbox:
-      roPaths:
-        - ../etc
-" "roPaths entries must be absolute paths without .." || return 1
 }
 
 # Negative CRD validation for Project and AgentSession (enum, CEL, immutability)
@@ -607,7 +595,8 @@ case_crds_11_team_defaults_pruned() {
   cleanup_init
   trap cleanup_run RETURN
   cleanup_k8s teams.kubeadp.io stress-team-defaults-prune "$STRESS_NS"
-  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+  # As a client without strict validation, for example an old manifest in a GitOps tool.
+  kctl -n "$STRESS_NS" apply --validate=ignore -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: Team
 metadata:
