@@ -1727,6 +1727,16 @@ t_t29() {
   out=$(ar quota --fresh 2>"$TMPROOT/quota.err")
   rc=$?
   err=$(cat "$TMPROOT/quota.err" 2>/dev/null)
+  if [ $rc -ne 0 ]; then
+    rec T29 FAIL "quota exited $rc: $out | $err"
+    return
+  fi
+  local bad=""
+  header=$(printf '%s\n' "$out" | head -n 1)
+  case "$header" in
+    *GROUP*) ;; *) bad="$bad header:GROUP";; esac
+    case "$header" in
+      *LIMIT*) ;; *) bad="$bad header:LIMIT";; esac
     case "$header" in
       *REMAINING*) ;; *) bad="$bad header:REMAINING";; esac
     case "$header" in
