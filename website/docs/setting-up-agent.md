@@ -137,7 +137,7 @@ The default image is set for the whole cluster in the Helm chart (`agent.image` 
 
 ### Deprecated Fields
 
-`agentImage` and `attachImage` are deprecated and **ignored**: the operator submits a Job directly to the Agent's kubeadp-agent worker over its HTTP API. The fields are still accepted for compatibility.
+The operator submits a Job directly to the Agent's `kubeadp-agent` worker over its HTTP API.
 
 ### System Containers and Extra Environment Variables
 

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import api from '../api/client';
 import { useToast } from '../contexts/ToastContext';
@@ -20,6 +20,8 @@ export default function SessionShareDialog({
 }: SessionShareDialogProps) {
   const { addToast } = useToast();
   const queryClient = useQueryClient();
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const openerRef = useRef<Element | null>(null);
 
   const { data: shareToken, refetch } = useQuery({
     queryKey: ['sessionShare', namespace, sessionName],
@@ -32,15 +34,39 @@ export default function SessionShareDialog({
   const [allowedIPs, setAllowedIPs] = useState<string[]>([]);
   const [readOnly, setReadOnly] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [disableConfirmOpen, setDisableConfirmOpen] = useState(false);
   const [writableConfirmOpen, setWritableConfirmOpen] = useState(false);
 
   useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    if (open) {
+      openerRef.current = document.activeElement;
+      setError(null);
+      if (typeof dialog.showModal === 'function' && !dialog.open) {
+        dialog.showModal();
+      } else {
+        dialog.setAttribute('open', '');
+      }
+    } else {
+      if (typeof dialog.close === 'function' && dialog.open) {
+        dialog.close();
+      } else {
+        dialog.removeAttribute('open');
+      }
+      if (openerRef.current instanceof HTMLElement) {
+        openerRef.current.focus();
+      }
+      openerRef.current = null;
+    }
+  }, [open]);
+
+  useEffect(() => {
     if (!shareToken) return;
     setAllowedIPs(shareToken.allowedIPs ?? []);
     setReadOnly(shareToken.readOnly ?? true);
-    // An enabled link keeps its expiry unless a new one is entered.
     setExpiresIn(shareToken.enabled ? '' : '24h');
   }, [shareToken?.allowedIPs, shareToken?.readOnly, shareToken?.enabled]);
 
@@ -54,8 +80,12 @@ export default function SessionShareDialog({
     queryClient.invalidateQueries({ queryKey: ['agentSessions', namespace] });
   };
 
-  const applyShare = async (next: { enabled: boolean; readOnly: boolean; expiresIn?: string; allowedIPs: string[] }, successMessage: string) => {
+  const applyShare = async (
+    next: { enabled: boolean; readOnly: boolean; expiresIn?: string; allowedIPs: string[] },
+    successMessage: string,
+  ) => {
     setSaving(true);
+    setError(null);
     try {
       await api.updateSessionShare(namespace, sessionName, {
         enabled: next.enabled,
@@ -67,7 +97,9 @@ export default function SessionShareDialog({
       invalidate();
       await refetch();
     } catch (err) {
-      addToast(err instanceof Error ? err.message : 'Failed to update share link', 'error');
+      const msg = err instanceof Error ? err.message : 'Failed to update share link';
+      setError(msg);
+      addToast(msg, 'error');
     } finally {
       setSaving(false);
     }
@@ -75,6 +107,7 @@ export default function SessionShareDialog({
 
   const handleDisable = async () => {
     setSaving(true);
+    setError(null);
     try {
       await api.deleteSessionShare(namespace, sessionName);
       addToast('Share link disabled', 'success');
@@ -82,7 +115,9 @@ export default function SessionShareDialog({
       invalidate();
       await refetch();
     } catch (err) {
-      addToast(err instanceof Error ? err.message : 'Failed to disable share link', 'error');
+      const msg = err instanceof Error ? err.message : 'Failed to disable share link';
+      setError(msg);
+      addToast(msg, 'error');
     } finally {
       setSaving(false);
     }
@@ -105,20 +140,21 @@ export default function SessionShareDialog({
 
   return (
     <>
-      <div
-        className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
-        role="dialog"
-        aria-modal="true"
+      <dialog
+        ref={dialogRef}
         aria-label="Share Link"
+        onCancel={(e) => {
+          e.preventDefault();
+          if (saving || disableConfirmOpen || writableConfirmOpen) return;
+          onClose();
+        }}
+        className="fixed inset-0 z-50 m-auto p-0 bg-transparent backdrop:bg-black/40 w-full max-w-lg"
       >
-        <div className="bg-white rounded-xl border border-stone-200 shadow-xl w-full max-w-lg p-5 space-y-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <h3 className="text-base font-semibold text-stone-900">Share Link</h3>
-              <p className="text-xs text-stone-500 mt-0.5">
-                Share the terminal of session <span className="font-mono">{sessionName}</span> without Kubernetes credentials.
-              </p>
-            </div>
+        <div className="bg-white rounded-xl border border-stone-200 shadow-xl p-5 space-y-4">
+          <div className="flex items-center justify-between gap-3">
+            <h3 className="text-base font-semibold text-stone-900">
+              Share Link — <span className="font-mono text-sm">{sessionName}</span>
+            </h3>
             <button
               type="button"
               onClick={onClose}
@@ -132,7 +168,7 @@ export default function SessionShareDialog({
           <div className="flex items-center justify-between rounded-lg bg-stone-50 border border-stone-200 px-3 py-2 text-xs">
             <span className="flex items-center gap-2 font-medium text-stone-700">
               <span className={`w-2 h-2 rounded-full ${!enabled ? 'bg-stone-300' : shareToken?.active ? 'bg-emerald-500' : 'bg-amber-500'}`} />
-              {!enabled ? 'Disabled' : shareToken?.active ? 'Active' : 'Provisioning link…'}
+              {!enabled ? 'Disabled' : shareToken?.active ? 'Active' : 'Provisioning'}
             </span>
             {enabled && shareToken?.readOnly !== false && (
               <span className="px-2 py-0.5 rounded bg-stone-200 text-stone-700 font-medium">Read-Only</span>
@@ -141,6 +177,12 @@ export default function SessionShareDialog({
               <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-800 font-medium">Read-Write</span>
             )}
           </div>
+
+          {error && (
+            <div role="alert" className="rounded-lg bg-rose-50 border border-rose-200 px-3 py-2 text-xs text-rose-700">
+              {error}
+            </div>
+          )}
 
           {enabled && shareUrl && (
             <div className="space-y-1">
@@ -179,7 +221,7 @@ export default function SessionShareDialog({
                 type="text"
                 value={expiresIn}
                 onChange={(e) => setExpiresIn(e.target.value)}
-                placeholder={enabled ? 'Unchanged; 24h, or 0 for no expiry' : '24h; empty for no expiry'}
+                placeholder={enabled ? 'Unchanged (0 to remove)' : 'e.g. 1h, 24h'}
                 className="w-full text-xs font-mono px-2.5 py-1.5 border border-stone-200 rounded-lg"
               />
             </div>
@@ -196,17 +238,13 @@ export default function SessionShareDialog({
               />
             </div>
 
-            <label className="flex items-start gap-2 text-xs text-stone-700 cursor-pointer">
+            <label className="flex items-center gap-2 text-xs text-stone-700 cursor-pointer">
               <input
                 type="checkbox"
                 checked={readOnly}
                 onChange={(e) => handleReadOnlyToggle(e.target.checked)}
-                className="mt-0.5"
               />
-              <span>
-                <span className="font-medium block">Read-Only</span>
-                <span className="text-stone-500">Viewers can watch the terminal but cannot type.</span>
-              </span>
+              <span className="font-medium">Read-Only</span>
             </label>
           </div>
 
@@ -247,7 +285,7 @@ export default function SessionShareDialog({
             </div>
           </div>
         </div>
-      </div>
+      </dialog>
 
       <ConfirmDialog
         open={writableConfirmOpen}
@@ -265,7 +303,7 @@ export default function SessionShareDialog({
       <ConfirmDialog
         open={disableConfirmOpen}
         title="Disable Share Link"
-        message={`Disable the share link for session "${sessionName}"? Anyone currently using it will be disconnected.`}
+        message={`Disable the share link for "${sessionName}"?`}
         confirmLabel="Disable Share Link"
         variant="danger"
         busy={saving}

@@ -99,7 +99,7 @@ The `kubeadp-cli` talks to the operator server REST API (with a bearer token) in
 | `kubeadp-cli agent attach` | `kubeadp.io` agents/terminal | create | Opens a shell in the agent's server pod via the server's terminal route (SAR-checked) |
 | `kubeadp-cli agent suspend/resume` | `kubeadp.io` agents | get, update | |
 | `kubeadp-cli agent quota` | `kubeadp.io` agents/quota | get | |
-| `kubeadp-cli agent share/unshare` | `kubeadp.io` agents/share | get, update | |
+| `kubeadp-cli session share/unshare` | `kubeadp.io` agentsessions/share | get, update | Read-only by default (`--allow-typing` prompts for confirmation). |
 | `kubeadp-cli job stop` | `kubeadp.io` jobs/stop | update | |
 | `kubeadp-cli job logs` | `kubeadp.io` jobs/logs | get | |
 | `kubeadp-cli session attach` | `kubeadp.io` agentsessions/terminal | get (read-only), update (write) | Attaches through the server's terminal route (SAR-checked) |

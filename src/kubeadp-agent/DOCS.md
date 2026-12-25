@@ -479,7 +479,7 @@ All `/api/v1` endpoints require a bearer token matching `KUBEADP_API_TOKEN_FILE`
 
 Job statuses: `running`, `done`, `failed`, `self-terminated`, `killed`, `incomplete`, `quota-exhausted`. `done`, `failed`, `self-terminated`, `killed`, `incomplete`, and `quota-exhausted` are terminal.
 
-**CLI deletion confirmation.** The `kubeadp-cli` deletion verbs (`clean`, `discard`, `gc` without `--dry-run`, `session delete`, `agent unshare`) confirm before acting. The confirmation only appears when **both** stdin and stderr are terminals: the CLI prints `{question} [y/N]` to **stderr** and defaults to **no** — a blank or non-`y` answer changes nothing and exits non-zero. When either stream is not a terminal (scripts, agents, CI), no question is asked and the command proceeds exactly as before. The global `--yes`/`-y` flag skips the question regardless of terminal state.
+**CLI deletion confirmation.** The `kubeadp-cli` deletion verbs (`clean`, `discard`, `gc` without `--dry-run`, `session delete`, `session unshare`) and `session share --allow-typing` confirm before acting. The confirmation only appears when **both** stdin and stderr are terminals: the CLI prints `{question} [y/N]` to **stderr** and defaults to **no** — a blank or non-`y` answer changes nothing and exits non-zero. When either stream is not a terminal (scripts, agents, CI), no question is asked and the command proceeds exactly as before. The global `--yes`/`-y` flag skips the question regardless of terminal state.
 
 | Job status | A2A `TaskState` |
 |---|---|
@@ -538,7 +538,6 @@ Global options:
 | `heartbeat_interval_secs` | `2.0` | Heartbeat write interval. |
 | `stale_heartbeat_secs` | `15.0` | Age after which the heartbeat is considered stale by the `status` probe. |
 | `shutdown_grace_secs` | `5.0` | Grace period before SIGKILL on supervisor shutdown. |
-| `claude_config_dir` | `$HOME/.claude` | Base Claude configuration directory. |
 | `default_sandbox` | unset (`true`) | The `sandbox` setting for GENERATED sessions (the legacy default session and the `CLAUDE_WORKSPACES` workspace sessions). The `CLAUDE_SANDBOX` environment variable wins over this key; file-defined sessions always use their own `sandbox` key. |
 
 Per-session backoff, retry, and supervision options:
@@ -577,7 +576,6 @@ Beyond the file-defined sessions, the supervisor generates sessions from the env
 
 A generated session runs the engine binary found on the supervisor's `PATH` in the workspace directory with the generated UUIDv5 session id (`kubeadp-<name>` namespace) and the built-in generated defaults (`readiness_poll_secs` 30.0, `max_crashes` 0 = unlimited, base backoff 2.0). Its `sandbox` setting comes from the supervisor config's `default_sandbox` (default `true`), which the `CLAUDE_SANDBOX` environment variable overrides; file-defined sessions always use their own `sandbox` key. A generated sandboxed session only gets its workspace directory granted read-write, so a binary outside the granted paths (a repo checkout or `/tmp`) cannot be executed by it — set `default_sandbox: false` in the supervisor config or `CLAUDE_SANDBOX=0` in the environment for test harnesses and trusted hosts.
 
-`CLAUDE_LEGACY_SESSION_PREFIX` (config key `[orchestrator] legacy_session_prefix`, Agent CRD `spec.orchestrator.supervisor.legacySessionPrefix`) names the session prefix generated workspaces used before the current derivation. When unset, every workspace derives its session id from `kubeadp-<name>` and its remote name from `remote_prefix`. When set, a workspace that has stored transcripts (`$HOME/.claude/projects/<workdir-slug>/<legacy-id>.jsonl`) or state (a `<legacy-id>.json` marker next to the state file) under the legacy prefix keeps its old session id and its legacy remote prefix, so its sessions resume where they left off; workspaces without stored state use the current derivation. **Upgrade step:** deployments with workspace sessions created before this change must set `legacy_session_prefix` once (e.g. `spec.orchestrator.supervisor.legacySessionPrefix` in the Agent) so the pre-existing sessions keep their session ids and remote names.
 
 ### 5.5.2 Instruction-file hierarchy
 

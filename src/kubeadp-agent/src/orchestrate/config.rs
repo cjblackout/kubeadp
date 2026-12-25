@@ -599,9 +599,6 @@ pub struct SupervisorConfig {
     #[serde(default = "default_shutdown_grace")]
     pub shutdown_grace_secs: f64,
 
-    #[serde(default)]
-    pub claude_config_dir: Option<PathBuf>,
-
     /// The antigravity binary used for every antigravity session (E5 cross-use),
     /// falling back to each session's `antigravity_binary` then the `PATH` default
     /// `"antigravity"`. Loaded from the config and the
@@ -627,7 +624,6 @@ impl Default for SupervisorConfig {
             heartbeat_interval_secs: default_heartbeat_interval(),
             stale_heartbeat_secs: default_stale_heartbeat(),
             shutdown_grace_secs: default_shutdown_grace(),
-            claude_config_dir: None,
             antigravity_path: None,
             default_sandbox: None,
             sessions: Vec::new(),
@@ -749,10 +745,7 @@ impl SupervisorConfig {
             Ok(h) if !h.trim().is_empty() => PathBuf::from(h.trim()),
             _ => PathBuf::from("/home/coder"),
         };
-        let claude_dir = self
-            .claude_config_dir
-            .clone()
-            .unwrap_or_else(|| home.join(".claude"));
+        let claude_dir = home.join(".claude");
         let slug = derive_project_slug(&session.workdir);
         claude_dir
             .join("projects")

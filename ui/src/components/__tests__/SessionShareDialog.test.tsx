@@ -1,0 +1,116 @@
+import React from 'react';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { renderWithProviders } from '../../test/utils';
+import api from '../../api/client';
+import SessionShareDialog from '../SessionShareDialog';
+
+describe('SessionShareDialog', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('enables a read-only share link', async () => {
+    vi.spyOn(api, 'getSessionShare').mockResolvedValue({ enabled: false, active: false, readOnly: true });
+    const updateSpy = vi.spyOn(api, 'updateSessionShare').mockResolvedValue({} as any);
+    renderWithProviders(<SessionShareDialog namespace="default" sessionName="sess-1" open onClose={() => {}} />);
+
+    const user = userEvent.setup();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Enable Share Link' })).toBeInTheDocument());
+    await user.click(screen.getByRole('button', { name: 'Enable Share Link' }));
+
+    await waitFor(() =>
+      expect(updateSpy).toHaveBeenCalledWith('default', 'sess-1', {
+        enabled: true,
+        readOnly: true,
+        expiresIn: '24h',
+      }),
+    );
+  });
+
+  it('saves settings without moving expiry when expiresIn is left empty', async () => {
+    vi.spyOn(api, 'getSessionShare').mockResolvedValue({
+      enabled: true,
+      active: true,
+      readOnly: true,
+      path: '/s/tok-1',
+      expiresAt: '2027-01-01T00:00:00Z',
+    });
+    const updateSpy = vi.spyOn(api, 'updateSessionShare').mockResolvedValue({} as any);
+    renderWithProviders(<SessionShareDialog namespace="default" sessionName="sess-1" open onClose={() => {}} />);
+
+    const user = userEvent.setup();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save Settings' })).toBeInTheDocument());
+    await user.click(screen.getByRole('button', { name: 'Save Settings' }));
+
+    await waitFor(() =>
+      expect(updateSpy).toHaveBeenCalledWith('default', 'sess-1', {
+        enabled: true,
+        readOnly: true,
+      }),
+    );
+  });
+
+  it('copies the share link URL', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+    vi.spyOn(api, 'getSessionShare').mockResolvedValue({
+      enabled: true,
+      active: true,
+      readOnly: true,
+      path: '/s/tok-copy',
+    });
+    renderWithProviders(<SessionShareDialog namespace="default" sessionName="sess-1" open onClose={() => {}} />);
+
+    const user = userEvent.setup();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Copy Link' })).toBeInTheDocument());
+    await user.click(screen.getByRole('button', { name: 'Copy Link' }));
+
+    expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/s/tok-copy`);
+    expect(screen.getByRole('button', { name: 'Copied' })).toBeInTheDocument();
+  });
+
+  it('asks for confirmation before allowing typing', async () => {
+    vi.spyOn(api, 'getSessionShare').mockResolvedValue({ enabled: true, active: true, readOnly: true, path: '/s/tok-1' });
+    renderWithProviders(<SessionShareDialog namespace="default" sessionName="sess-1" open onClose={() => {}} />);
+
+    const user = userEvent.setup();
+    const checkbox = await screen.findByLabelText('Read-Only');
+    expect(checkbox).toBeChecked();
+
+    await user.click(checkbox);
+    expect(screen.getByText('Everybody with the link can then type into this session terminal.')).toBeInTheDocument();
+    const confirmBtn = screen.getByRole('button', { name: 'Allow Typing' });
+    await user.click(confirmBtn);
+    expect(checkbox).not.toBeChecked();
+  });
+
+  it('confirms before disabling the share link', async () => {
+    vi.spyOn(api, 'getSessionShare').mockResolvedValue({ enabled: true, active: true, readOnly: true, path: '/s/tok-1' });
+    const deleteSpy = vi.spyOn(api, 'deleteSessionShare').mockResolvedValue({} as any);
+    renderWithProviders(<SessionShareDialog namespace="default" sessionName="sess-1" open onClose={() => {}} />);
+
+    const user = userEvent.setup();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Disable Share Link' })).toBeInTheDocument());
+    await user.click(screen.getByRole('button', { name: 'Disable Share Link' }));
+    expect(deleteSpy).not.toHaveBeenCalled();
+
+    const dialogs = screen.getAllByRole('dialog');
+    const confirmDialog = dialogs[dialogs.length - 1];
+    await user.click(within(confirmDialog).getByRole('button', { name: 'Disable Share Link' }));
+    await waitFor(() => expect(deleteSpy).toHaveBeenCalledWith('default', 'sess-1'));
+  });
+
+  it('shows an error alert when saving fails', async () => {
+    vi.spyOn(api, 'getSessionShare').mockResolvedValue({ enabled: false, active: false, readOnly: true });
+    vi.spyOn(api, 'updateSessionShare').mockRejectedValue(new Error('forbidden'));
+    renderWithProviders(<SessionShareDialog namespace="default" sessionName="sess-1" open onClose={() => {}} />);
+
+    const user = userEvent.setup();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Enable Share Link' })).toBeInTheDocument());
+    await user.click(screen.getByRole('button', { name: 'Enable Share Link' }));
+
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('forbidden'));
+  });
+});

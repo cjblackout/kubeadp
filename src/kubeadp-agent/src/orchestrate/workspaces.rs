@@ -14,7 +14,6 @@ pub struct EnvConfig {
     pub workspaces: Option<String>,
     pub workspace_root: Option<PathBuf>,
     pub remote_prefix: Option<String>,
-    pub legacy_session_prefix: Option<String>,
     pub default_session: Option<String>,
     pub default_session_id: Option<String>,
     pub session_args: Option<String>,
@@ -40,7 +39,6 @@ impl EnvConfig {
             workspaces: get_non_empty_env("CLAUDE_WORKSPACES"),
             workspace_root: get_non_empty_env("CLAUDE_WORKSPACE_ROOT").map(PathBuf::from),
             remote_prefix: get_non_empty_env("CLAUDE_REMOTE_PREFIX"),
-            legacy_session_prefix: get_non_empty_env("CLAUDE_LEGACY_SESSION_PREFIX"),
             default_session: get_non_empty_env("CLAUDE_DEFAULT_SESSION"),
             default_session_id: get_non_empty_env("CLAUDE_DEFAULT_SESSION_ID"),
             session_args: get_non_empty_env("CLAUDE_SESSION_ARGS"),
@@ -52,28 +50,6 @@ impl EnvConfig {
             sandbox: get_non_empty_env("CLAUDE_SANDBOX"),
         }
     }
-}
-
-/// Returns true if a legacy transcript or state file exists for `legacy_id`.
-fn legacy_session_exists(
-    state_root: &Path,
-    workdir: &Path,
-    legacy_id: &str,
-    home: Option<&Path>,
-) -> bool {
-    if let Some(home) = home {
-        let encoded = workdir.to_string_lossy().replace('/', "-");
-        let transcript = home
-            .join(".claude")
-            .join("projects")
-            .join(encoded)
-            .join(format!("{legacy_id}.jsonl"));
-        if transcript.exists() {
-            return true;
-        }
-    }
-    let marker = state_root.join(format!("{legacy_id}.json"));
-    marker.exists()
 }
 
 /// Generates a stable UUIDv5 for a workspace session based on `kubeadp-<name>`.
@@ -344,38 +320,8 @@ pub fn resolve_supervisor_config_with_env(
             };
 
             for (ws_name, ws_path) in discovered {
-                let state_root = base
-                    .state_file
-                    .parent()
-                    .unwrap_or_else(|| Path::new("/tmp"));
-                let legacy_prefix = env
-                    .legacy_session_prefix
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty());
-                let (session_id, effective_prefix) = match legacy_prefix {
-                    Some(prefix) => {
-                        let legacy_id = generate_workspace_session_id_with_prefix(&ws_name, prefix);
-                        if legacy_session_exists(
-                            state_root,
-                            &ws_path,
-                            &legacy_id,
-                            env.home.as_deref(),
-                        ) {
-                            (legacy_id, prefix.to_string())
-                        } else {
-                            (
-                                generate_workspace_session_id(&ws_name),
-                                remote_prefix.clone(),
-                            )
-                        }
-                    }
-                    None => (
-                        generate_workspace_session_id(&ws_name),
-                        remote_prefix.clone(),
-                    ),
-                };
-                let remote_name = format!("{}-{}", effective_prefix, ws_name);
+                let session_id = generate_workspace_session_id(&ws_name);
+                let remote_name = format!("{}-{}", remote_prefix, ws_name);
                 let mut args = vec![
                     "--dangerously-skip-permissions".to_string(),
                     "--remote-control".to_string(),
@@ -652,98 +598,6 @@ mod tests {
         assert_eq!(sess.name, "proj-x");
         assert_eq!(sess.session_id, generate_workspace_session_id("proj-x"));
         assert!(sess.claude_args.contains(&"kubeadp-proj-x".to_string()));
-
-        let _ = fs::remove_dir_all(&temp_dir);
-    }
-
-    #[test]
-    fn test_legacy_prefix_keeps_stored_state() {
-        let temp_dir =
-            std::env::temp_dir().join(format!("test_ws_legacy_kept_{}", std::process::id()));
-        let _ = fs::remove_dir_all(&temp_dir);
-        let state_dir = temp_dir.join("state");
-        let home = temp_dir.join("home");
-        fs::create_dir_all(&state_dir).unwrap();
-        fs::create_dir_all(&home).unwrap();
-
-        let ws_b = temp_dir.join("ws-b");
-        let ws_c = temp_dir.join("ws-c");
-        let ws_d = temp_dir.join("ws-d");
-        fs::create_dir_all(&ws_b).unwrap();
-        fs::create_dir_all(&ws_c).unwrap();
-        fs::create_dir_all(&ws_d).unwrap();
-
-        let base = SupervisorConfig {
-            state_file: state_dir.join("state.json"),
-            ..Default::default()
-        };
-
-        let legacy_b = generate_workspace_session_id_with_prefix("ws-b", "old-prefix");
-        let legacy_c = generate_workspace_session_id_with_prefix("ws-c", "old-prefix");
-        // ws-b has a legacy state marker, ws-c a legacy transcript under HOME, ws-d nothing.
-        fs::write(state_dir.join(format!("{legacy_b}.json")), "{}").unwrap();
-        let slug_c = ws_c.to_string_lossy().replace('/', "-");
-        let projects_c = home.join(".claude").join("projects").join(&slug_c);
-        fs::create_dir_all(&projects_c).unwrap();
-        fs::write(projects_c.join(format!("{legacy_c}.jsonl")), "{}").unwrap();
-
-        let env = EnvConfig {
-            default_session: Some("off".to_string()),
-            workspaces: Some(format!(
-                "{},{},{}",
-                ws_b.display(),
-                ws_c.display(),
-                ws_d.display()
-            )),
-            legacy_session_prefix: Some("old-prefix".to_string()),
-            home: Some(home.clone()),
-            ..Default::default()
-        };
-
-        let cfg = resolve_supervisor_config_with_env(base, &env).unwrap();
-        assert_eq!(cfg.sessions.len(), 3);
-
-        let sess_b = cfg.sessions.iter().find(|s| s.name == "ws-b").unwrap();
-        assert_eq!(sess_b.session_id, legacy_b);
-        assert!(sess_b.claude_args.contains(&"old-prefix-ws-b".to_string()));
-
-        let sess_c = cfg.sessions.iter().find(|s| s.name == "ws-c").unwrap();
-        assert_eq!(sess_c.session_id, legacy_c);
-        assert!(sess_c.claude_args.contains(&"old-prefix-ws-c".to_string()));
-
-        let sess_d = cfg.sessions.iter().find(|s| s.name == "ws-d").unwrap();
-        assert_eq!(sess_d.session_id, generate_workspace_session_id("ws-d"));
-        assert!(sess_d.claude_args.contains(&"kubeadp-ws-d".to_string()));
-
-        let _ = fs::remove_dir_all(&temp_dir);
-    }
-
-    #[test]
-    fn test_legacy_prefix_without_stored_state_uses_current_derivation() {
-        let temp_dir =
-            std::env::temp_dir().join(format!("test_ws_legacy_none_{}", std::process::id()));
-        let _ = fs::remove_dir_all(&temp_dir);
-        let ws_dir = temp_dir.join("proj-y");
-        fs::create_dir_all(&ws_dir).unwrap();
-
-        let base = SupervisorConfig {
-            state_file: temp_dir.join("state").join("state.json"),
-            ..Default::default()
-        };
-
-        let env = EnvConfig {
-            default_session: Some("off".to_string()),
-            workspaces: Some(ws_dir.display().to_string()),
-            legacy_session_prefix: Some("old-prefix".to_string()),
-            ..Default::default()
-        };
-
-        let cfg = resolve_supervisor_config_with_env(base, &env).unwrap();
-        assert_eq!(cfg.sessions.len(), 1);
-        let sess = &cfg.sessions[0];
-        assert_eq!(sess.name, "proj-y");
-        assert_eq!(sess.session_id, generate_workspace_session_id("proj-y"));
-        assert!(sess.claude_args.contains(&"kubeadp-proj-y".to_string()));
 
         let _ = fs::remove_dir_all(&temp_dir);
     }

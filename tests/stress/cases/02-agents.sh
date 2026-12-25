@@ -313,6 +313,22 @@ PY
       fail_case "share paused session" "HTTP $code" "expected 409"
       return 1
     }
+
+    # Verify the real kubeadp-cli session share/unshare commands (and old command hint)
+    if command -v kubeadp-cli >/dev/null 2>&1; then
+      local old_out cli_out
+      old_out="$(kubeadp-cli --namespace "$STRESS_NS" agent share stress-worker 2>&1 || true)"
+      echo "$old_out" | grep -q "session share" || {
+        fail_case "old agent share hint" "$old_out" "expected hint naming session share"
+        return 1
+      }
+      cli_out="$(kubeadp-cli --namespace "$STRESS_NS" session share stress-share-a --expires-in 1h --allowed-ip 10.0.0.0/8 -o json)"
+      echo "$cli_out" | jq -e '.enabled == true and .readOnly == true' >/dev/null || {
+        fail_case "kubeadp-cli session share" "$cli_out" "expected enabled=true readOnly=true"
+        return 1
+      }
+      kubeadp-cli --namespace "$STRESS_NS" session unshare stress-share-b --yes >/dev/null || return 1
+    fi
   fi
 
   kctl -n "$STRESS_NS" patch agentsessions.kubeadp.io stress-share-a --type=merge -p '{"spec":{"share":{"enabled":false}}}' >/dev/null

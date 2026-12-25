@@ -70,6 +70,15 @@ spec:
                   AgentDefaults are the settings of every Agent of the cluster that neither the Agent nor
                   its template sets, so that a template does not have to repeat them.
                 properties:
+                  engine:
+                    description: |-
+                      Engine is the cluster-wide default execution engine for Agents that set neither
+                      spec.engine nor a template engine (built-in default: opencode).
+                    enum:
+                    - opencode
+                    - antigravity
+                    - claude-code
+                    type: string
                   caBundle:
                     description: CABundle configures custom CA certificates for TLS
                       verification.

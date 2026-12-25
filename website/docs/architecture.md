@@ -87,8 +87,6 @@ Every Agent runs one image, `spec.kubeadpImage`. Its server container runs `kube
 | Field | Container | Default |
 |-------|-----------|---------|
 | `kubeadpImage` | Server container of the Agent | `agent.image` of the Helm chart |
-| `agentImage` | Deprecated, ignored | — |
-| `attachImage` | Deprecated, ignored | — |
 
 ### Job Execution Flow
 

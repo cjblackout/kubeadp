@@ -44,7 +44,8 @@ pub struct GlobalOpts {
     pub json: bool,
 
     /// Skip the interactive "Delete ...? [y/N]" confirmation on deletion
-    /// commands (clean, discard, gc, session delete, agent unshare). The
+    /// commands (clean, discard, gc, session delete, session unshare,
+    /// session share --allow-typing). The
     /// confirmation only appears on a terminal anyway, so this flag is a
     /// no-op for scripts and agents, which have no terminal.
     #[arg(global = true, long, short = 'y')]
