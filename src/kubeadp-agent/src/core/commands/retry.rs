@@ -3076,6 +3076,53 @@ mod tests {
 
     #[test]
     #[cfg(feature = "engine")]
+    fn two_retries_of_one_job_at_the_same_time_start_exactly_one_compaction() {
+        let temp = tempdir().unwrap();
+        let (config, marker) = slow_compaction_job(temp.path(), "jslowt", 4);
+
+        let first = config.clone();
+        let second = config.clone();
+        let h1 = std::thread::spawn(move || run(&first, &retry_args("jslowt", None)));
+        let h2 = std::thread::spawn(move || run(&second, &retry_args("jslowt", None)));
+        let results: Vec<_> = [h1, h2].into_iter().map(|h| h.join().unwrap()).collect();
+
+        let oks = results.iter().filter(|r| r.is_ok()).count();
+        assert_eq!(oks, 1, "exactly one concurrent retry may claim the attempt");
+        assert_eq!(results.iter().filter(|r| r.is_err()).count(), 1);
+        let won = results.iter().find_map(|r| r.as_ref().ok()).unwrap();
+        assert_eq!(won.data["compacting"], true);
+        for lost in results.iter().filter_map(|r| r.as_ref().err()) {
+            let msg = lost.to_string();
+            assert!(
+                msg.contains("currently running")
+                    || msg.contains("already being written by a compaction")
+                    || msg.contains("claimed a newer attempt"),
+                "{msg}"
+            );
+        }
+
+        // The claimed attempt started exactly one compaction program; the
+        // refused retry started nothing.
+        assert_eq!(read_marker_until(&marker, "compact"), ["compact"]);
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert_eq!(read_marker_once(&marker), ["compact"]);
+        let meta = JobMetadata::load(&config.state_root, "jslowt").unwrap();
+        assert_eq!(meta.retry_count, 1);
+        let status = compute_status(&meta, &config.state_root);
+        assert_eq!(status, JobStatus::Running);
+        assert!(crate::core::compacting::is_compacting("jslowt"));
+
+        let killed = crate::core::commands::kill::run_exact(&config, "jslowt").unwrap();
+        assert_eq!(killed.data["terminated"], true);
+        assert!(!crate::core::job::is_conversation_written("jslowt"));
+        let meta = JobMetadata::load(&config.state_root, "jslowt").unwrap();
+        assert_eq!(meta.status, Some(JobStatus::Killed));
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert_eq!(read_marker_once(&marker), ["compact"]);
+    }
+
+    #[test]
+    #[cfg(feature = "engine")]
     fn a_retry_that_finds_no_free_place_does_not_compact() {
         let temp = tempdir().unwrap();
         let (config, marker) = slow_compaction_job(temp.path(), "jslowf", 0);
