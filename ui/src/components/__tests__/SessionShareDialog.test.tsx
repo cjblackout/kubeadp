@@ -57,7 +57,6 @@ describe('SessionShareDialog', () => {
 
   it('copies the share link URL', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
-    Object.assign(navigator, { clipboard: { writeText } });
     vi.spyOn(api, 'getSessionShare').mockResolvedValue({
       enabled: true,
       active: true,
@@ -67,6 +66,8 @@ describe('SessionShareDialog', () => {
     renderWithProviders(<SessionShareDialog namespace="default" sessionName="sess-1" open onClose={() => {}} />);
 
     const user = userEvent.setup();
+    // After setup(): user-event installs its own clipboard.
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
     await waitFor(() => expect(screen.getByRole('button', { name: 'Copy Link' })).toBeInTheDocument());
     await user.click(screen.getByRole('button', { name: 'Copy Link' }));
 
