@@ -50,6 +50,7 @@ pub mod redact;
 pub mod repos;
 pub mod reposync;
 pub mod run_creds;
+pub mod run_home;
 pub mod run_settings;
 pub mod runner;
 pub mod spawn;

@@ -986,6 +986,18 @@ impl SessionMemorySink {
     }
 }
 
+/// Hands a sign-in the engine renewed in the session over to the agent.
+fn take_back_sign_in(session: &SessionConfig, agent_home: &Path, home: &Path) {
+    if let Err(e) = crate::core::run_home::take_back_sign_in(agent_home, home) {
+        log_error(
+            &session.name,
+            "ignored",
+            &format!("{e:#}"),
+            "the renewed sign-in of the session is not used by the agent",
+        );
+    }
+}
+
 /// The home directory the session's engine would use without one of its own.
 fn session_base_home(session: &SessionConfig) -> PathBuf {
     let own = session
@@ -1590,6 +1602,30 @@ fn run_session_iteration(
         }
     }
 
+    // A sandboxed session works in a home of its own; see `run_home` for what
+    // it shares. An explicit HOME of the session is the choice of its owner.
+    let agent_home = session_home;
+    let own_home = if wrap_in_sandbox && !session.env.contains_key("HOME") {
+        match crate::core::run_home::prepare(
+            &agent_home,
+            &crate::core::run_home::session_home(state_root, &session.name),
+            eng.id() == "opencode",
+        ) {
+            Ok(own) => Some(own),
+            Err(e) => {
+                let msg = format!("failed to prepare the home of the session: {e:#}");
+                log_error(&session.name, "retry", &msg, "the session cannot start");
+                handle_spawn_error(&ctx, swb, crash_tracker, restart_count, msg);
+                return true;
+            }
+        }
+    } else {
+        None
+    };
+    let session_home = own_home
+        .as_ref()
+        .map_or_else(|| agent_home.clone(), |own| own.home.clone());
+
     // Materialize per-run settings ONCE into the in-memory `creds_dir/settings/`.
     // If materialization fails, record the error in session status and refuse
     // to start the session without its settings.
@@ -1736,7 +1772,10 @@ fn run_session_iteration(
         let base_policy = if let Ok(cfg) = crate::core::config::Config::load() {
             base_policy
                 .with_workspace_root(&cfg.workspace_root, Some(&cfg.jobs_dir_name))
-                .with_shared_rw(vec![cfg.sandbox_home.clone()])
+                .with_shared_rw(match &own_home {
+                    Some(own) => own.shared.clone(),
+                    None => vec![agent_home.clone()],
+                })
                 .with_extra_ro_paths(&cfg.sandbox_ro_paths)
                 .with_extra_env_allow(&cfg.sandbox_env_allow)
         } else {
@@ -1764,6 +1803,13 @@ fn run_session_iteration(
         // command below).
         let base_policy = {
             let mut bp = base_policy;
+            if let Some(own) = &own_home {
+                bp.rw.push(own.home.clone());
+                bp.ro.extend(own.linked.iter().cloned());
+                // A folder the owner of the session chose for Claude Code.
+                bp.rw
+                    .extend(session.env.get("CLAUDE_CONFIG_DIR").map(PathBuf::from));
+            }
             if session.access {
                 match crate::core::access_token::ensure_session_dir(&session.name) {
                     Ok(dir) => {
@@ -1789,10 +1835,7 @@ fn run_session_iteration(
                 }
             }
             for (source, dest) in crate::core::run_creds::session_ro_binds(&session.name) {
-                let home = std::env::var_os("HOME")
-                    .map(PathBuf::from)
-                    .unwrap_or_else(|| PathBuf::from("/home/agent"));
-                let expanded = crate::core::run_creds::expand_cred_mount_dest(&dest, &home);
+                let expanded = crate::core::run_creds::expand_cred_mount_dest(&dest, &session_home);
                 bp.ro_binds.push(crate::sandbox::policy::RoBind {
                     source,
                     dest: expanded,
@@ -1846,7 +1889,9 @@ fn run_session_iteration(
             .hide_agent_credentials()
             // The access directories of all runs; the session's own one,
             // granted read-only above, stays visible.
-            .with_hidden_path(Some(&crate::core::access_token::access_root()));
+            .with_hidden_path(Some(&crate::core::access_token::access_root()))
+            .with_hidden_path(Some(&crate::core::job_data::job_data_root(state_root)))
+            .with_hidden_path(Some(&crate::core::run_home::session_data_root(state_root)));
         // phase 3 (sqlite inbox): the session's A2A inbox lives in the
         // shared per-pod `state.sqlite`, which the sandbox NEVER gets (the
         // grant was removed: the database is host-owned). The sandboxed
@@ -1956,6 +2001,9 @@ fn run_session_iteration(
                 dir.join(crate::core::access_token::KUBECONFIG_FILE),
             );
         }
+    }
+    if let Some(own) = &own_home {
+        cmd.env("HOME", &own.home);
     }
     for (k, v) in sess_cred_env_once {
         cmd.env(k, v);
@@ -2154,6 +2202,7 @@ fn run_session_iteration(
     let mut tail_buf: Vec<u8> = Vec::with_capacity(4096);
     let mut line_buf: Vec<u8> = Vec::new();
     let mut last_pty_output = Instant::now();
+    let mut sign_in_checked = Instant::now();
     // Startup screen safety net: if no ready prompt arrives within the limit,
     // transition once to StartBlocked with the last readable redacted lines.
     let mut startup_screen = crate::engine::setup::new_startup_parser();
@@ -2564,6 +2613,15 @@ fn run_session_iteration(
                                 sess_st.start_blocked_lines = lines;
                             }
                         }
+                    }
+                }
+
+                // A session lives for weeks: a sign-in it renewed reaches the
+                // agent and the next runs while it is running.
+                if let Some(own) = &own_home {
+                    if sign_in_checked.elapsed() >= Duration::from_secs(60) {
+                        sign_in_checked = Instant::now();
+                        take_back_sign_in(session, &agent_home, &own.home);
                     }
                 }
 
@@ -3007,6 +3065,10 @@ fn run_session_iteration(
             Some(child_pid),
         );
         return !shutdown.load(Ordering::SeqCst);
+    }
+
+    if let Some(own) = &own_home {
+        take_back_sign_in(session, &agent_home, &own.home);
     }
 
     // 9. Backoff & crash window accounting

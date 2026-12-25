@@ -218,16 +218,6 @@ pub fn fresh_worktree_git(dir: &Path) -> Result<Command> {
     Ok(cmd)
 }
 
-/// An UNGUARDED hardened `git` command for `dir`. Only for commands that
-/// execute no repository program (`rev-parse --git-dir`, `--git-path`). Never
-/// for a command that runs a filter, hook, fsmonitor, gpg program or ext
-/// transport: those go through [`worktree_git_command`].
-pub(crate) fn hardened_git_unguarded(dir: &Path) -> Command {
-    let mut cmd = hardened_git_inner();
-    cmd.arg("-C").arg(dir);
-    cmd
-}
-
 /// The policy file of the one-command sandbox for `dir`:
 /// `<state_root>/logs/one-command-<key>.policy.json`, with the key the
 /// canonicalised path of `dir` with every `/` replaced by `-`. One file per

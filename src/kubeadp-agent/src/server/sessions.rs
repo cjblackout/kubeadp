@@ -772,6 +772,7 @@ async fn delete_session(
     // The session is gone; its access credentials and memory status must not
     // outlive it (best-effort: nothing left to fail on).
     crate::core::access_token::remove_session(&name);
+    crate::engine::setup::remove_engine_setup(&name);
     if let Ok(core_config) = crate::core::config::Config::load() {
         crate::core::hindsight_queue::forget_memory_outcome(&core_config.state_root, &name);
         if let Err(e) =
@@ -782,7 +783,7 @@ async fn delete_session(
                 session = %name,
                 error = %format!("{e:#}"),
                 action = "ignored",
-                "the Antigravity state of the deleted session was not removed"
+                "the data of the deleted session was not removed"
             );
         }
     }

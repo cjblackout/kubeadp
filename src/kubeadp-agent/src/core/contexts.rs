@@ -11,7 +11,7 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::core::error::AgentRunError;
-use crate::core::git::{hardened_git, hardened_git_unguarded, worktree_head_sha};
+use crate::core::git::{hardened_git, worktree_head_sha};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct JobContexts {
@@ -347,32 +347,25 @@ fn write_entries(worktree: &Path, contexts: &JobContexts, scratch: &Path) -> Res
     Ok(paths)
 }
 
-/// Resolves the repository's `info/exclude` path (`rev-parse` runs no program
-/// of the repository, so it needs no sandbox), working
-/// for both regular clones (`.git` directory) and linked worktrees (`.git` file).
-fn git_info_exclude_path(worktree: &Path) -> Result<PathBuf> {
-    let out = crate::core::reaper::output_tracked(hardened_git_unguarded(worktree).args([
-        "rev-parse",
-        "--git-path",
-        "info/exclude",
-    ]))
-    .context("Failed to execute git rev-parse --git-path info/exclude")?;
-    if !out.status.success() {
-        anyhow::bail!("{}", String::from_utf8_lossy(&out.stderr).trim());
+/// The `info/exclude` file of a clone, with its folder created. `None` for a
+/// workdir whose repository lies elsewhere: a session can write the `.git`
+/// file and every link in the workdir, so none of them decides where the agent
+/// writes.
+fn git_info_exclude_path(worktree: &Path) -> Result<Option<PathBuf>> {
+    let is_link = |path: &Path| std::fs::symlink_metadata(path).is_ok_and(|m| m.is_symlink());
+    let git_dir = worktree.join(".git");
+    let info = git_dir.join("info");
+    let exclude = info.join("exclude");
+    if !git_dir.is_dir() || [&git_dir, &info, &exclude].into_iter().any(|p| is_link(p)) {
+        return Ok(None);
     }
-    let raw = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    let p = PathBuf::from(raw);
-    if p.is_absolute() {
-        Ok(p)
-    } else {
-        Ok(worktree.join(p))
-    }
+    std::fs::create_dir_all(&info)?;
+    Ok(Some(exclude))
 }
 
 /// Writes the contexts for a session WITHOUT creating a commit, appends the
-/// written paths to the repository's `info/exclude` (resolved via
-/// `git rev-parse --git-path info/exclude`), and never follows symlinks outside
-/// `worktree`. The completion marker lives in `marker_dir` (the daemon's state
+/// written paths to `.git/info/exclude` of a clone, and never follows symlinks
+/// outside `worktree`. The completion marker lives in `marker_dir` (the daemon's state
 /// directory, never inside `.git` where the session could delete it).
 pub fn write_without_commit(
     worktree: &Path,
@@ -388,25 +381,23 @@ pub fn write_without_commit(
     if paths.is_empty() {
         return Ok(paths);
     }
-    let exclude_path = git_info_exclude_path(worktree)?;
-    if let Some(parent) = exclude_path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let mut existing = std::fs::read_to_string(&exclude_path).unwrap_or_default();
-    let mut changed = false;
-    for p in &paths {
-        let line = p.to_string_lossy();
-        if !existing.lines().any(|l| l.trim() == line.as_ref()) {
-            if !existing.is_empty() && !existing.ends_with('\n') {
+    if let Some(exclude_path) = git_info_exclude_path(worktree)? {
+        let mut existing = std::fs::read_to_string(&exclude_path).unwrap_or_default();
+        let mut changed = false;
+        for p in &paths {
+            let line = p.to_string_lossy();
+            if !existing.lines().any(|l| l.trim() == line.as_ref()) {
+                if !existing.is_empty() && !existing.ends_with('\n') {
+                    existing.push('\n');
+                }
+                existing.push_str(&line);
                 existing.push('\n');
+                changed = true;
             }
-            existing.push_str(&line);
-            existing.push('\n');
-            changed = true;
         }
-    }
-    if changed {
-        std::fs::write(&exclude_path, existing)?;
+        if changed {
+            std::fs::write(&exclude_path, existing)?;
+        }
     }
     std::fs::create_dir_all(marker_dir)?;
     let _ = std::fs::write(&marker, b"");
@@ -634,9 +625,23 @@ mod tests {
         assert_eq!(wt_written, vec![PathBuf::from("notes/wt.md")]);
         assert_eq!(worktree_head_sha(&wt_path, None).unwrap(), wt_head);
         assert!(wt_path.join("notes/wt.md").exists());
-        let wt_excl = git_info_exclude_path(&wt_path).unwrap();
-        assert!(std::fs::read_to_string(&wt_excl)
-            .unwrap()
-            .contains("notes/wt.md"));
+        // Its repository lies elsewhere: the `.git` file is not followed.
+        assert!(git_info_exclude_path(&wt_path).unwrap().is_none());
+        let excl = std::fs::read_to_string(base.path().join(".git/info/exclude")).unwrap();
+        assert!(!excl.contains("notes/wt.md"));
+    }
+
+    #[test]
+    fn a_planted_link_does_not_lead_the_exclude_file_elsewhere() {
+        let foreign = tempfile::tempdir().unwrap();
+        let link = |to: &Path| std::os::unix::fs::symlink(foreign.path(), to).unwrap();
+        for part in [".git", ".git/info", ".git/info/exclude"] {
+            let workdir = tempfile::tempdir().unwrap();
+            let planted = workdir.path().join(part);
+            std::fs::create_dir_all(planted.parent().unwrap()).unwrap();
+            link(&planted);
+            assert!(git_info_exclude_path(workdir.path()).unwrap().is_none());
+        }
+        assert_eq!(std::fs::read_dir(foreign.path()).unwrap().count(), 0);
     }
 }

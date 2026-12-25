@@ -197,8 +197,7 @@ fn cli_dir(home: &Path) -> PathBuf {
 /// Processes that share this state see each other: remote control lists every
 /// conversation found there. Each session therefore has its own.
 pub fn session_state_home(state_root: &Path, session: &str) -> PathBuf {
-    state_root
-        .join("session-data")
+    crate::core::run_home::session_data_root(state_root)
         .join(session)
         .join("antigravity")
 }
@@ -330,9 +329,9 @@ pub fn remove_sign_in_from_sessions(state_root: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Removes the lasting state of a deleted session.
+/// Removes the lasting data of a deleted session: its home and its state.
 pub fn remove_session_state(state_root: &Path, session: &str) -> std::io::Result<()> {
-    match fs::remove_dir_all(session_state_home(state_root, session)) {
+    match fs::remove_dir_all(crate::core::run_home::session_data_root(state_root).join(session)) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
         _ => Ok(()),
     }

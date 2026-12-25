@@ -113,8 +113,11 @@ pub fn should_use_per_job_data_dir(
     state_root: &Path,
     meta: &crate::core::job::JobMetadata,
 ) -> bool {
+    // The home of the job lies in the same directory and exists for every job.
     should_use_per_job_data_dir_for(
-        job_data_dir(state_root, &meta.job_id).exists(),
+        PerJobXdgDirs::for_job(state_root, &meta.job_id)
+            .data
+            .exists(),
         meta.retry_count,
         meta.conversation_id.is_some(),
     )

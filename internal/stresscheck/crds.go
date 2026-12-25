@@ -54,9 +54,10 @@ var CRDCounts crdCounts
 // unparseableAllow is the short list of heredocs that are intentionally not
 // static YAML, each with the reason. Keyed by "<basename>/<function>".
 var unparseableAllow = map[string]string{
-	"04-cronjobs.sh/_cj_apply":                              "description field interleaves positional parameters, which render as two adjacent YAML scalars",
-	"10-security.sh/case_security_05_run_access_vap_matrix": "access.roles list is injected from a loop-assembled shell variable, not a static manifest",
-	"40-run-creds.sh/case_run_creds_01_isolation":           "Job description embeds a shell one-liner with escaped quotes that is not valid YAML flow",
+	"04-cronjobs.sh/_cj_apply":                                            "description field interleaves positional parameters, which render as two adjacent YAML scalars",
+	"10-security.sh/case_security_05_run_access_vap_matrix":               "access.roles list is injected from a loop-assembled shell variable, not a static manifest",
+	"40-run-creds.sh/case_run_creds_01_isolation":                         "Job description embeds a shell one-liner with escaped quotes that is not valid YAML flow",
+	"39-agent-hosts.sh/case_hosts_02_three_jobs_two_sessions_all_engines": "the engine part of the Agent is inserted by a shell function",
 }
 
 // intentionalCrdFields is the short list of manifest documents that

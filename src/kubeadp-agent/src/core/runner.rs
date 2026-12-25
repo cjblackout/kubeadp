@@ -256,7 +256,7 @@ pub fn sandboxed_with_policy_tag(
         &meta.worktree_path,
         None,
         Some(&plan.program),
-        Some(vec![config.sandbox_home.clone()]),
+        None,
     )
     .with_workspace_root(&config.workspace_root, Some(&config.jobs_dir_name))
     .with_extra_ro_paths(&config.sandbox_ro_paths);
@@ -296,6 +296,18 @@ pub fn sandboxed_with_policy_tag(
         );
         None
     };
+    // The job works in a home of its own; see `run_home` for what it shares.
+    let run_home = crate::core::run_home::prepare(
+        &config.sandbox_home,
+        &crate::core::run_home::job_home(&config.state_root, &meta.job_id),
+        !use_per_job_data,
+    )?;
+    if !use_per_job_data {
+        base_policy.rw.push(run_home.home.clone());
+    }
+    base_policy.ro.extend(run_home.linked);
+    base_policy = base_policy.with_shared_rw(run_home.shared);
+    let run_home = run_home.home;
 
     #[cfg(feature = "a2a")]
     {
@@ -331,7 +343,7 @@ pub fn sandboxed_with_policy_tag(
         }
     }
     for (source, dest) in crate::core::run_creds::job_ro_binds(&meta.job_id) {
-        let expanded = crate::core::run_creds::expand_cred_mount_dest(&dest, &config.sandbox_home);
+        let expanded = crate::core::run_creds::expand_cred_mount_dest(&dest, &run_home);
         base_policy.ro_binds.push(crate::sandbox::policy::RoBind {
             source,
             dest: expanded,
@@ -363,14 +375,14 @@ pub fn sandboxed_with_policy_tag(
             let materialized = crate::core::run_settings::materialize_run_settings(
                 engine_name,
                 cdir,
-                &config.sandbox_home,
+                &run_home,
                 &settings,
                 &run_cred_env,
                 existing_oc.as_deref(),
             )?;
             if engine_name == "antigravity" {
                 crate::core::antigravity_home::link_mounted_paths(
-                    &config.sandbox_home,
+                    &run_home,
                     &materialized.settings_dir,
                     base_policy.ro_binds.iter().map(|b| b.dest.as_path()),
                 )?;
@@ -463,6 +475,9 @@ pub fn sandboxed_with_policy_tag(
         .with_hidden_path(Some(
             crate::core::job_data::job_data_root(&config.state_root).as_path(),
         ))
+        .with_hidden_path(Some(&crate::core::run_home::session_data_root(
+            &config.state_root,
+        )))
         .with_extra_env_allow(&config.sandbox_env_allow);
     if xdg_dirs.is_some() {
         policy = policy.allow_xdg_env();
@@ -498,7 +513,7 @@ pub fn sandboxed_with_policy_tag(
     let argv = launch_argv(&plan.program, &plan.args, &policy_path, passthrough);
     let mut cmd = Command::new(argv[0].clone());
     cmd.args(&argv[1..]);
-    cmd.env("HOME", &config.sandbox_home);
+    cmd.env("HOME", &run_home);
     if let Some(ref dirs) = xdg_dirs {
         cmd.env("XDG_DATA_HOME", &dirs.data);
         cmd.env("XDG_STATE_HOME", &dirs.state);
@@ -1556,6 +1571,18 @@ pub fn run_internal_runner(
     // the job row matches the crate's 137/143 taxonomy and status
     // classification; a plain -1 would land in "no exit code" status logic.
     let exit_code = exit_code_from_status(exit_status);
+    if let Err(e) = crate::core::run_home::take_back_sign_in(
+        &config.sandbox_home,
+        &crate::core::run_home::job_home(&config.state_root, &meta.job_id),
+    ) {
+        tracing::warn!(
+            component = "runner",
+            job = %meta.job_id,
+            error = %format!("{e:#}"),
+            action = "ignored",
+            "the renewed sign-in of the job is not used by the agent"
+        );
+    }
     // Best-effort reap of any OTHER processes reparented to us during the
     // run: as a child subreaper (see `mark_child_subreaper`), orphans left
     // behind by antigravity (its own background children) reparent here instead of
@@ -3922,7 +3949,7 @@ mod tests {
     }
 
     #[test]
-    fn test_sandboxed_sets_home_to_sandbox_home() {
+    fn test_sandboxed_sets_home_to_the_home_of_the_job() {
         let tmp = tempdir().unwrap();
         let state_root = tmp.path().join("state");
         let workspace_root = tmp.path().join("ws");
@@ -3947,7 +3974,9 @@ mod tests {
             .get_envs()
             .find(|(k, _)| *k == "HOME")
             .and_then(|(_, v)| v);
-        assert_eq!(home_env, Some(sbx_home.as_os_str()));
+        let own = crate::core::run_home::job_home(&config.state_root, "sbxhome01");
+        assert_eq!(home_env, Some(own.as_os_str()));
+        assert!(own.is_dir());
     }
 
     #[test]
@@ -4635,8 +4664,10 @@ mod wiped_state_and_shutdown_tests {
             .collect();
         assert_eq!(
             envs.get("HOME").map(String::as_str),
-            Some(sandbox_home.to_str().unwrap())
+            crate::core::run_home::job_home(&state_root, "job-a").to_str()
         );
+        assert!(!policy_a.shared_rw.contains(&sandbox_home));
+        assert!(!policy_a.rw.contains(&sandbox_home));
         assert_eq!(
             envs.get("XDG_DATA_HOME").map(String::as_str),
             Some(xdg_a.data.to_str().unwrap())
