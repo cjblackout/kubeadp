@@ -2545,12 +2545,12 @@ const WORKER_ROUTE_CASES: &[(&str, &str, &str, &str)] = &[
         "/api/v1/sessions/sess56/log",
         "tests/orchestrate/run-tests.sh",
     ),
-    ("POST", "/api/v1/auth", "/auth\"", "tests/cli/worker-cli.sh"),
+    ("POST", "/api/v1/auth", "/auth\"", "tests/cli/worker_cli.py"),
     (
         "POST",
         "/api/v1/auth/cancel",
         "/auth/cancel",
-        "tests/cli/worker-cli.sh",
+        "tests/cli/worker_cli.py",
     ),
     (
         "POST",
@@ -2593,7 +2593,7 @@ const WORKER_ROUTE_CASES: &[(&str, &str, &str, &str)] = &[
         "POST",
         "/api/v1/jobs/repair",
         "/jobs/repair",
-        "tests/cli/worker-cli.sh",
+        "tests/cli/worker_cli.py",
     ),
     (
         "POST",
