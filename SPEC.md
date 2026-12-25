@@ -76,6 +76,7 @@ Key spec fields (all validated by the CRD schema and the console):
 | `mcpServers` | npm MCP servers installed into the shared `/plugins` volume and wired into every engine's MCP configuration; combined with the template's entries by name. Prefer a shared HTTP MCP server when one is available. |
 | `maxConcurrentJobs` | Job start gate; unlimited when unset. |
 | `quota` | Start-rate quota and provider quota (§6). |
+| `compaction` | Conversation compaction (`auto`, `thresholdTokens`, `keepTokens`, `model`, `instructions`, `beforeRetry`) for every session and job on every engine; fields resolve per field Agent > template > `agentDefaults` > built-in; `beforeRetry` defaults to true (a job is never restarted without compaction unless asked). A job overrides one run with `spec.compaction.beforeRetry`. Engines that cannot apply a field report `CompactionPartlySupported` (`False` naming the unsupported fields). |
 | `share` | Shareable terminal link, page `/s/{token}` (§8). |
 
 Agent status carries: `deploymentName` (`{agent}-server`), `serviceName` (`{agent}`), `url`, `ready`, `suspended`, `idleSince`, `role`, the effective `engine`, `worker` (the daemon's own view: capacity, disk, toolchains, models, quota, projects, instructions), `quota`, `share`, `team` (group, secret name, members), and `hindsightMemory` ( last successful save, items waiting, last error, mirroring the worker's `hindsight_memory`).

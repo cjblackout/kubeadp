@@ -766,6 +766,11 @@ func applyJobOptions(spec *kubeadpv1alpha1.JobSpec, o types.JobStartOptions) err
 		}
 		spec.StallPolicy = sp
 	}
+	if o.Compaction != nil {
+		spec.Compaction = &kubeadpv1alpha1.JobCompaction{
+			BeforeRetry: o.Compaction.BeforeRetry,
+		}
+	}
 	if o.FromPatch != nil {
 		fp := &kubeadpv1alpha1.FromPatchSource{
 			ConfigMapKeyRef: o.FromPatch.ConfigMapKeyRef,

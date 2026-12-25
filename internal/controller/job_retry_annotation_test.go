@@ -164,3 +164,46 @@ func TestRetryAnnotation_RefusedRetryKeepsOldRunAndIsRecorded(t *testing.T) {
 		t.Errorf("a refused retry must not reset the finished run: %s %+v", f.job.Status.Phase, f.job.Status.Worker)
 	}
 }
+
+func TestRetryAnnotation_CompactTrueAndFalseFlowToWorker(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		val   string
+		want  any // *bool value as any: true, false, or nil
+		hasIt bool
+	}{
+		{name: "true", val: "true", want: true, hasIt: true},
+		{name: "false", val: "false", want: false, hasIt: true},
+		// No annotation -> no compact key in the retry body.
+		{name: "unset", val: "", want: nil, hasIt: false},
+		{name: "invalid", val: "banana", want: false, hasIt: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newRetryFixture(t)
+			annotations := map[string]string{kubeadpv1alpha1.AnnotationRetryNonce: "n1"}
+			if tc.val != "" {
+				annotations[kubeadpv1alpha1.AnnotationRetryCompact] = tc.val
+			}
+			f.annotate(t, annotations)
+			if changed, err := f.r.reconcileJobActions(context.Background(), f.job); err != nil || !changed {
+				t.Fatalf("changed=%v err=%v", changed, err)
+			}
+			if len(f.bodies) == 0 {
+				t.Fatal("no worker request recorded")
+			}
+			last := f.bodies[len(f.bodies)-1]
+			bodyJSON := last[strings.Index(last, " ")+1:]
+			var body map[string]any
+			if err := json.Unmarshal([]byte(bodyJSON), &body); err != nil {
+				t.Fatalf("bad body %q: %v", bodyJSON, err)
+			}
+			v, ok := body["compact"]
+			if ok != tc.hasIt {
+				t.Fatalf("compact present=%v want %v; body=%s", ok, tc.hasIt, bodyJSON)
+			}
+			if tc.hasIt && v != tc.want {
+				t.Errorf("compact=%v want %v; body=%s", v, tc.want, bodyJSON)
+			}
+		})
+	}
+}

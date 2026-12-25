@@ -331,6 +331,15 @@ type JobStartOptions struct {
 	StallPolicy *StallPolicyInfo `json:"stallPolicy,omitempty"`
 	// FromPatch seeds the job worktree with a patch, inline or from a ConfigMap.
 	FromPatch *FromPatchSourceInfo `json:"fromPatch,omitempty"`
+	// Compaction overrides the job compaction behaviour for this run.
+	Compaction *CompactionInfo `json:"compaction,omitempty"`
+}
+
+// CompactionInfo is the per-run compaction override for a job.
+type CompactionInfo struct {
+	// BeforeRetry compacts the conversation before the job is retried. An unset
+	// value means the agent default is used.
+	BeforeRetry *bool `json:"beforeRetry,omitempty"`
 }
 
 // FromPatchSourceInfo is the seed patch source for a job; exactly one of text

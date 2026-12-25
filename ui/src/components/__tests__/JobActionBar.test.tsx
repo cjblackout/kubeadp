@@ -15,6 +15,12 @@ function renderBar(workerStatus: string) {
   );
 }
 
+function lastRequest(): string {
+  const fetchMock = window.fetch as unknown as ReturnType<typeof vi.fn>;
+  const calls = fetchMock.mock.calls;
+  return (calls[calls.length - 1][1] as RequestInit).body as string;
+}
+
 describe('JobActionBar retry', () => {
   it('requires a follow-up prompt for a job that finished successfully', () => {
     renderBar('done');
@@ -122,5 +128,41 @@ describe('JobActionBar retry', () => {
     expect(calls[0]).toContain('/export');
     expect(calls[0]).toContain('message=');
     expect(new URLSearchParams(calls[0].split('?')[1] ?? '').get('message')).toBe('export my work');
+  });
+});
+
+describe('JobActionBar retry compact', () => {
+  function renderBarCompact(compactBeforeRetry: boolean, workerStatus = 'done') {
+    window.fetch = vi.fn(async () => new Response('{}', { status: 200 })) as unknown as typeof fetch;
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <ToastProvider>
+          <JobActionBar namespace="ns" name="j" isCompleted workerStatus={workerStatus} compactBeforeRetry={compactBeforeRetry} />
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+  }
+
+  it('presets the checkbox to the effective value', async () => {
+    renderBarCompact(false);
+    fireEvent.click(screen.getByText('Retry'));
+    fireEvent.change(screen.getByPlaceholderText('Enter text...'), { target: { value: 'continue' } });
+    fireEvent.click(screen.getByText('Submit'));
+    await waitFor(() => expect((window.fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.length).toBe(1));
+    const body = JSON.parse(lastRequest());
+    // Effective value is false, the checkbox is preset to false, so compact is
+    // not sent (unchanged).
+    expect(body).not.toHaveProperty('compact');
+  });
+
+  it('sends compact when the user changes it away from the effective value', async () => {
+    renderBarCompact(true);
+    fireEvent.click(screen.getByText('Retry'));
+    fireEvent.change(screen.getByPlaceholderText('Enter text...'), { target: { value: 'continue' } });
+    fireEvent.click(screen.getByText('Compact First'));
+    fireEvent.click(screen.getByText('Submit'));
+    await waitFor(() => expect((window.fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.length).toBe(1));
+    const body = JSON.parse(lastRequest());
+    expect(body.compact).toBe(false);
   });
 });

@@ -1436,6 +1436,13 @@ Admission is evaluated by `core/quota/policy.rs::admit` before `start` and `retr
   `stale_after_secs` (`21600`), `opencode_tap` (`true`),
   `probe_opencode` (`true`), and `budgets.{five_hour_tokens, five_hour_cost_usd,
   weekly_tokens, weekly_cost_usd}`.
+- **Config keys** (`[compaction]` in `config.toml` and `KUBEADP_COMPACTION_*`, §9):
+  `auto` (`true`), `threshold_tokens`, `keep_tokens`, `model`, `instructions`,
+  `before_retry` (`true`). Resolved from the Agent/template/`agentDefaults`
+  `spec.compaction` block; exposed on `GET /api/v1/info` under `config.compaction`.
+  A job carries its own `compact_before_retry` on `JobMetadata`, and the pure
+  `decide_compact_before_retry(retry_flag, job, config)` decides whether a retry
+  compacts first (explicit retry flag > job own value > agent default).
 - **CLI (`kubeadp-cli quota show`)**: renders the `GROUP / LIMIT / REMAINING / RESETS (UTC) / IN`
   table, `pacing:` / `warning:` lines, `source:` notes, and
   `decision: mode=<mode>, can_use=<x.x>%, allowed=<bool> [(<reasons>)]`, or

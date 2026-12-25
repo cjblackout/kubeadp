@@ -73,6 +73,12 @@ type Worker struct {
 	authStart           *kubeadp.AuthStartResponse
 	jobAccessTokens     map[string]kubeadp.AccessTokenSpec
 	sessionAccessTokens map[string]kubeadp.AccessTokenSpec
+	// jobStartCompactBeforeRetry records the compact_before_retry value received
+	// in each job's start request (nil when the request did not set it).
+	jobStartCompactBeforeRetry map[string]*bool
+	// jobRetryCompact records the compact value received in each job's retry
+	// request (nil when the request did not set it).
+	jobRetryCompact map[string]*bool
 }
 
 // kubeadpQuotaState holds the quota.v2 snapshot/decision/decisions for the fake worker.
@@ -87,20 +93,22 @@ type kubeadpQuotaState struct {
 // New creates and starts a new in-memory fake Worker.
 func New(token string) *Worker {
 	w := &Worker{
-		Token:               token,
-		requests:            make([]RequestRecord, 0),
-		failures:            make(map[string]InjectedFailure),
-		jobs:                make(map[string]*kubeadp.Job),
-		jobLogs:             make(map[string][]byte),
-		jobResults:          make(map[string]*kubeadp.JobResult),
-		jobFiles:            make(map[string][]string),
-		jobTodos:            make(map[string][]kubeadp.TodoItem),
-		jobDiffs:            make(map[string]string),
-		jobCommits:          make(map[string]string),
-		sessions:            make(map[string]*kubeadp.Session),
-		sessionLogs:         make(map[string]string),
-		jobAccessTokens:     make(map[string]kubeadp.AccessTokenSpec),
-		sessionAccessTokens: make(map[string]kubeadp.AccessTokenSpec),
+		Token:                      token,
+		requests:                   make([]RequestRecord, 0),
+		failures:                   make(map[string]InjectedFailure),
+		jobs:                       make(map[string]*kubeadp.Job),
+		jobLogs:                    make(map[string][]byte),
+		jobResults:                 make(map[string]*kubeadp.JobResult),
+		jobFiles:                   make(map[string][]string),
+		jobTodos:                   make(map[string][]kubeadp.TodoItem),
+		jobDiffs:                   make(map[string]string),
+		jobCommits:                 make(map[string]string),
+		sessions:                   make(map[string]*kubeadp.Session),
+		sessionLogs:                make(map[string]string),
+		jobAccessTokens:            make(map[string]kubeadp.AccessTokenSpec),
+		sessionAccessTokens:        make(map[string]kubeadp.AccessTokenSpec),
+		jobStartCompactBeforeRetry: make(map[string]*bool),
+		jobRetryCompact:            make(map[string]*bool),
 		rcStatus: kubeadp.RemoteControlStatus{
 			Enabled: false,
 		},
@@ -143,6 +151,22 @@ func (w *Worker) SetResult(jobID string, res *kubeadp.JobResult) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.jobResults[jobID] = res
+}
+
+// StartCompactBeforeRetry returns the compact_before_retry value the fake worker
+// received in the start request of the given job (nil when it was not set).
+func (w *Worker) StartCompactBeforeRetry(jobID string) *bool {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	return w.jobStartCompactBeforeRetry[jobID]
+}
+
+// RetryCompact returns the compact value the fake worker received in the most
+// recent retry request of the given job (nil when it was not set).
+func (w *Worker) RetryCompact(jobID string) *bool {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	return w.jobRetryCompact[jobID]
 }
 
 // SetTodos sets the todo items for a job.
@@ -526,6 +550,7 @@ func (w *Worker) handleJobStart(rw http.ResponseWriter, body []byte) {
 
 	w.mu.Lock()
 	w.jobs[id] = job
+	w.jobStartCompactBeforeRetry[id] = req.CompactBeforeRetry
 	if req.Access != nil {
 		w.jobAccessTokens[id] = *req.Access
 	}
@@ -664,8 +689,13 @@ func (w *Worker) handleJobSubroute(rw http.ResponseWriter, req *http.Request, p,
 		w.mu.Unlock()
 		w.writeJSON(rw, http.StatusOK, map[string]any{"data": map[string]any{"killed": true}})
 	case m == http.MethodPost && action == "retry":
+		var retryBody struct {
+			Compact *bool `json:"compact"`
+		}
+		_ = json.Unmarshal(body, &retryBody)
 		w.mu.Lock()
 		job.Status = "running"
+		w.jobRetryCompact[jobID] = retryBody.Compact
 		w.mu.Unlock()
 		w.writeJSON(rw, http.StatusOK, map[string]any{"data": map[string]any{"retried": true}})
 	case m == http.MethodPost && action == "repair":

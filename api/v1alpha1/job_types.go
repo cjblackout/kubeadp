@@ -230,6 +230,10 @@ const (
 	AnnotationRetryNonce = "kubeadp.io/retry"
 	// AnnotationRetryPrompt is the optional follow-up prompt for a retry annotation
 	AnnotationRetryPrompt = "kubeadp.io/retry-prompt"
+	// AnnotationRetryCompact is the optional compaction flag for a retry
+	// annotation. Valid values are "true" and "false"; any other value is
+	// refused with an event. Unset means the effective default applies.
+	AnnotationRetryCompact = "kubeadp.io/retry-compact"
 
 	// ConditionTypeQuotaWarning is True while a Job is held because an enforcement
 	// of Warn would have been denied by provider quota. The Job stays in phase
@@ -499,6 +503,12 @@ type JobSpec struct {
 	// +optional
 	StallPolicy *StallPolicy `json:"stallPolicy,omitempty"`
 
+	// Compaction configures compaction for this Job only. It only carries beforeRetry
+	// and overrides the value of the Agent for this Job; a field that is not set
+	// follows the Agent. A CronJob reaches it through spec.jobTemplate.spec.compaction.
+	// +optional
+	Compaction *JobCompaction `json:"compaction,omitempty"`
+
 	// Access declares the Kubernetes access granted to this Job's own
 	// ServiceAccount. The accessed role bindings must exist before the Job
 	// starts. The referenced Agent's access is not inherited.
@@ -658,6 +668,12 @@ type JobActionRequest struct {
 	// +kubebuilder:validation:Enum=on;off
 	// +optional
 	Hindsight string `json:"hindsight,omitempty"`
+
+	// Compact controls whether a retry compacts the conversation before it starts.
+	// Only used by the retry action: unset follows the rule (the effective
+	// compaction.beforeRetry), false starts the retry without a compaction.
+	// +optional
+	Compact *bool `json:"compact,omitempty"`
 
 	// HindsightQuery is a hindsight search query for a retry.
 	// +kubebuilder:validation:MaxLength=2000

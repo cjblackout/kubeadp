@@ -2974,6 +2974,7 @@ mod tests {
             started_at: None,
             hindsight_query: None,
             hindsight_turn_sync: None,
+            compact_before_retry: None,
             sandbox_info: None,
             engine: Some("opencode".to_string()),
             finished_at: None,

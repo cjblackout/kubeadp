@@ -41,6 +41,11 @@ const (
 	// AgentConditionServerReady indicates whether the OpenCode server is ready.
 	AgentConditionServerReady = "ServerReady"
 
+	// AgentConditionCompactionPartlySupported is True (reason naming the
+	// fields) while the Agent's engine does not support every compaction field
+	// the Agent sets; it is removed once the engine supports them all.
+	AgentConditionCompactionPartlySupported = "CompactionPartlySupported"
+
 	// AgentConditionEngineValid is False (reason EngineChanged) while an Agent
 	// without spec.engine would change to another engine; its pod stays as it is.
 	AgentConditionEngineValid = "EngineValid"
@@ -267,6 +272,16 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 		return ctrl.Result{}, err
 	}
 
+	// Reconcile the hot-reloaded compaction ConfigMap (<agent>-compaction).
+	// Deliberately not hashed into the Pod template (compaction never lands in
+	// config.toml either) so a compaction change does not restart the Pod: the
+	// agent program reads compaction.toml fresh at each use. Applies to both a
+	// worker and an orchestrator Agent.
+	if err := r.reconcileCompactionConfigMap(ctx, &agent, renderedWorker.CompactionTOML); err != nil {
+		logReconcileFailure(logger, err, "Failed to reconcile compaction ConfigMap", &agent)
+		return ctrl.Result{}, err
+	}
+
 	// Reconcile hot-reloaded project-to-bank ConfigMap (<agent>-project-banks).
 	// Deliberately not hashed into the Pod template so bank changes do not restart the Pod.
 	if err := r.reconcileProjectBanksConfigMap(ctx, &agent, agentCfg.projectBanks); err != nil {
@@ -448,8 +463,10 @@ func (r *AgentReconciler) reconcileAgent(ctx context.Context, req ctrl.Request) 
 	}
 
 	annotations := map[string]string{}
-	workerConfigHash := sha256.Sum256(renderedWorker.ConfigTOML)
-	annotations[WorkerConfigHashAnnotationKey] = fmt.Sprintf("%x", workerConfigHash)
+	// The compaction values are excluded from the hash on purpose: the agent
+	// program re-reads config.toml on every request, so compaction changes are
+	// taken over live and must not roll the Pod (see workerConfigHashForPod).
+	annotations[WorkerConfigHashAnnotationKey] = workerConfigHashForPod(renderedWorker.ConfigTOML)
 
 	// The kubeadp Secret (api-token, jobset root key) is mounted into the pod, but a
 	// Deployment does not roll on Secret content alone. Carrying its content hash in the
@@ -967,6 +984,30 @@ func (r *AgentReconciler) updateAgentStatus(ctx context.Context, agent *kubeadpv
 	}
 	agent.Status.Engine = ResolveEffectiveEngine(agent, tmpl, sysCfg.clusterConfig)
 
+	// Report compaction fields the Agent's engine does not support. The merged
+	// compaction mirrors the engine's actual surface; when every set field is
+	// supported the condition is removed, so a stale warning never lingers.
+	{
+		merged := mergeCompaction(agent.Spec.Compaction, func() *kubeadpv1alpha1.CompactionConfig {
+			if tmpl != nil {
+				return tmpl.Spec.Compaction
+			}
+			return nil
+		}(), func() *kubeadpv1alpha1.CompactionConfig {
+			if sysCfg.clusterConfig != nil && sysCfg.clusterConfig.Spec.AgentDefaults != nil {
+				return sysCfg.clusterConfig.Spec.AgentDefaults.Compaction
+			}
+			return nil
+		}())
+		if unsupported := compactionUnsupportedFields(string(agent.Status.Engine), merged); len(unsupported) > 0 {
+			setAgentCondition(agent, AgentConditionCompactionPartlySupported, metav1.ConditionTrue,
+				"CompactionPartlySupported",
+				fmt.Sprintf("The %s engine does not support the compaction fields: %s", agent.Status.Engine, strings.Join(unsupported, ", ")))
+		} else {
+			meta.RemoveStatusCondition(&agent.Status.Conditions, AgentConditionCompactionPartlySupported)
+		}
+	}
+
 	// Refresh the peer-group team status (informational only, never blocks).
 	if _, err := r.reconcileTeamStatus(ctx, agent); err != nil {
 		logReconcileFailure(log.FromContext(ctx), err, "Failed to reconcile team status", agent)
@@ -1242,6 +1283,42 @@ func (r *AgentReconciler) reconcileProjectBanksConfigMap(ctx context.Context, ag
 	existing.Labels = desired.Labels
 	if err := r.Update(ctx, &existing); err != nil {
 		return fmt.Errorf("failed to update project banks ConfigMap: %w", err)
+	}
+	return nil
+}
+
+// reconcileCompactionConfigMap ensures the hot-reloaded compaction ConfigMap
+// (<agent>-compaction) exists and matches the Agent, its template and
+// cluster-agent-defaults. Updating this ConfigMap does not trigger a Pod
+// restart: the agent program reads compaction.toml fresh at each use.
+func (r *AgentReconciler) reconcileCompactionConfigMap(ctx context.Context, agent *kubeadpv1alpha1.Agent, compactionTOML []byte) error {
+	logger := log.FromContext(ctx)
+	desired := BuildServerCompactionConfigMap(agent, compactionTOML)
+
+	if err := controllerutil.SetControllerReference(agent, desired, r.Scheme); err != nil {
+		return fmt.Errorf("failed to set owner reference on compaction ConfigMap: %w", err)
+	}
+
+	var existing corev1.ConfigMap
+	err := r.Get(ctx, client.ObjectKey{Namespace: desired.Namespace, Name: desired.Name}, &existing)
+	if err != nil {
+		if apierrors.IsNotFound(err) {
+			logger.Info("Creating compaction ConfigMap for Agent", "configmap", desired.Name)
+			if err := r.Create(ctx, desired); err != nil {
+				return fmt.Errorf("failed to create compaction ConfigMap: %w", err)
+			}
+			return nil
+		}
+		return fmt.Errorf("failed to get compaction ConfigMap: %w", err)
+	}
+
+	if existing.Data[CompactionFileName] == desired.Data[CompactionFileName] {
+		return nil
+	}
+	existing.Data = desired.Data
+	existing.Labels = desired.Labels
+	if err := r.Update(ctx, &existing); err != nil {
+		return fmt.Errorf("failed to update compaction ConfigMap: %w", err)
 	}
 	return nil
 }

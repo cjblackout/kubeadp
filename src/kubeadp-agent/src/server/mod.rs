@@ -464,6 +464,10 @@ struct StartRequest {
     pub from_patch_content: Option<String>,
     #[serde(default)]
     pub hindsight_turn_sync: Option<bool>,
+    /// Whether the agent should compact the conversation before a retry of
+    /// this job (from the Job compaction.beforeRetry; unset = agent default).
+    #[serde(default)]
+    pub compact_before_retry: Option<bool>,
     /// Files and repositories written into the worktree before the launch.
     #[serde(default)]
     pub contexts: crate::core::contexts::JobContexts,
@@ -908,6 +912,7 @@ async fn start_job(
         hindsight_bank: req.hindsight_bank,
         hindsight_query: req.hindsight_query,
         hindsight_turn_sync: req.hindsight_turn_sync,
+        compact_before_retry: req.compact_before_retry,
         proxy: req.proxy,
         from_worktree: req.from_worktree.map(PathBuf::from),
         from_patch: temp_patch.clone(),
@@ -3441,6 +3446,7 @@ mod tests {
             started_at: None,
             hindsight_query: None,
             hindsight_turn_sync: None,
+            compact_before_retry: None,
             sandbox_info: None,
             engine: None,
             finished_at: None,

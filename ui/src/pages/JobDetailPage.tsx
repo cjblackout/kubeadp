@@ -395,6 +395,7 @@ function JobDetailPage() {
               workerStatus={job.worker?.status}
               isCompleted={job.phase === 'Completed' || job.phase === 'Failed'}
               hasUncommitted={(job.worker?.diff?.files ?? 0) > 0}
+              compactBeforeRetry={job.spec.compaction?.beforeRetry ?? true}
             />
             {/* Labels */}
             {job.labels && Object.keys(job.labels).length > 0 && (

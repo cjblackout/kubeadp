@@ -67,6 +67,20 @@ export interface JobActionRequest {
   exclude?: string[];
   files?: string[];
   model?: string;
+  compact?: boolean;
+}
+
+export interface CompactionInput {
+  auto?: boolean;
+  thresholdTokens?: number;
+  keepTokens?: number;
+  model?: string;
+  instructions?: string;
+  beforeRetry?: boolean;
+}
+
+export interface JobCompactionInput {
+  beforeRetry?: boolean;
 }
 
 export interface WorkerJobStatus {
@@ -201,6 +215,7 @@ export interface CreateJobRequest {
   fromWorktree?: string;
   maxRuntime?: string;
   stallPolicy?: WorkerStallPolicyInput;
+  compaction?: JobCompactionInput;
   contexts?: ContextItem[];
   access?: AccessSpec;
 }
@@ -443,6 +458,7 @@ export interface AgentSpecInput {
   updatePolicy?: UpdatePolicyInfo;
   persistence?: CreatePersistenceConfig;
   quota?: QuotaInfo & { provider?: Record<string, unknown> };
+  compaction?: CompactionInput;
   worker?: WorkerConfigInput;
   sessions?: OrchestratorConfig;
   orchestrator?: OrchestratorConfig;
@@ -1077,6 +1093,7 @@ export interface Agent {
   sessionsCount?: number;
   quota?: QuotaInfo;
   quotaStatus?: AgentQuotaSummary;
+  compaction?: CompactionInput;
   credentials?: CredentialInfo[];
   contexts?: ContextInfo[];
   skills?: SkillInfo[];
@@ -1431,6 +1448,7 @@ export interface CreateCronJobRequest {
   fromWorktree?: string;
   maxRuntime?: string;
   stallPolicy?: WorkerStallPolicyInput;
+  compaction?: JobCompactionInput;
   contexts?: ContextItem[];
   access?: AccessSpec;
 }
@@ -1661,10 +1679,10 @@ export const api = {
     }),
 
   // Job Actions
-  retryJob: (namespace: string, name: string, prompt?: string) =>
+  retryJob: (namespace: string, name: string, prompt?: string, compact?: boolean) =>
     request<{ status: string }>(`/namespaces/${namespace}/jobs/${name}/retry`, {
       method: 'POST',
-      body: JSON.stringify({ prompt }),
+      body: JSON.stringify({ prompt, compact }),
     }),
 
   killJob: (namespace: string, name: string) =>

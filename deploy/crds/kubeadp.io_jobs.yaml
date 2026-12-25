@@ -171,6 +171,11 @@ spec:
                         checkpoint and is the same as the unrevert action.
                       maxLength: 2000
                       type: string
+                    compact:
+                      description: |-
+                        Compact compacts the conversation before a retry is started. A false value starts the
+                        retry without compaction. An unset value uses the compaction rules of the Job and Agent.
+                      type: boolean
                     exclude:
                       description: Exclude excludes these file paths from commit.
                       items:
@@ -583,6 +588,18 @@ spec:
                   - message: mountPath is required for Git context type
                     rule: self.type != 'Git' || has(self.mountPath)
                 type: array
+              compaction:
+                description: |-
+                  Compaction overrides the compaction of the Job for this Job alone. Only BeforeRetry is
+                  available on a Job: it compacts the conversation before the Job is continued with a retry.
+                  An unset value is inherited from the Agent.
+                properties:
+                  beforeRetry:
+                    description: |-
+                      BeforeRetry compacts the conversation before the Job is continued with a retry. An
+                      unset value is inherited from the Agent.
+                    type: boolean
+                type: object
               description:
                 description: |-
                   Description is the job instruction/prompt.

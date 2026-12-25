@@ -568,6 +568,7 @@ export const mockAgents: Agent[] = [
     pluginsCount: 0,
     maxConcurrentJobs: 1,
     quota: { maxJobStarts: 10, windowSeconds: 3600 },
+    compaction: { auto: true, beforeRetry: true, thresholdTokens: 100000, keepTokens: 20000 },
     quotaStatus: { enforcement: 'Strict', canUsePercent: 0, violation: true },
     createdAt: '2026-02-15T00:00:00Z',
     serverStatus: {

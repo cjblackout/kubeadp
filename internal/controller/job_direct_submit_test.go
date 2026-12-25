@@ -604,6 +604,9 @@ func TestBuildStartRequest_IncludesIdempotencyKeyAndOptions(t *testing.T) {
 				Enabled: &hsEnabled,
 				Query:   "recent",
 			},
+			Compaction: &kubeadpv1alpha1.JobCompaction{
+				BeforeRetry: boolPtr(false),
+			},
 		},
 		Status: kubeadpv1alpha1.JobExecutionStatus{
 			HindsightBank: "kubeadp",
@@ -629,6 +632,9 @@ func TestBuildStartRequest_IncludesIdempotencyKeyAndOptions(t *testing.T) {
 	}
 	if req.Hindsight != "on" || req.HindsightBank != "kubeadp" || req.HindsightQuery != "recent" {
 		t.Fatalf("unexpected hindsight: %+v", req)
+	}
+	if req.CompactBeforeRetry == nil || *req.CompactBeforeRetry != false {
+		t.Fatalf("expected CompactBeforeRetry false, got %+v", req.CompactBeforeRetry)
 	}
 }
 

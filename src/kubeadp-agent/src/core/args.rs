@@ -114,6 +114,11 @@ pub struct StartArgs {
     #[arg(long)]
     pub hindsight_turn_sync: Option<bool>,
 
+    /// Whether the agent should compact the conversation before a retry of
+    /// this job (from the Job compaction.beforeRetry; unset = agent default).
+    #[arg(long)]
+    pub compact_before_retry: Option<bool>,
+
     /// Override proxy settings for this run (<url> or "none" to disable proxy)
     #[arg(long)]
     pub proxy: Option<String>,
@@ -189,6 +194,8 @@ struct StartArgsDeserialize {
     #[serde(default)]
     pub hindsight_turn_sync: Option<bool>,
     #[serde(default)]
+    pub compact_before_retry: Option<bool>,
+    #[serde(default)]
     pub proxy: Option<String>,
     #[serde(default)]
     pub from_worktree: Option<PathBuf>,
@@ -221,6 +228,7 @@ impl<'de> serde::Deserialize<'de> for StartArgs {
             hindsight_bank: raw.hindsight_bank,
             hindsight_query: raw.hindsight_query,
             hindsight_turn_sync: raw.hindsight_turn_sync,
+            compact_before_retry: raw.compact_before_retry,
             proxy: raw.proxy,
             from_worktree: raw.from_worktree,
             from_patch: raw.from_patch,
@@ -252,6 +260,11 @@ pub struct RetryArgs {
     #[arg(long)]
     pub hindsight_turn_sync: Option<bool>,
 
+    /// Whether the agent should compact the conversation before this retry
+    /// (unset = the job's compaction.beforeRetry / agent default).
+    #[arg(long)]
+    pub compact_before_retry: Option<bool>,
+
     /// Follow-up prompt for the new turn: continue the job's existing
     /// conversation with this prompt instead of re-running the stored one.
     /// The CLI shim resolves `@<file>` prompts locally (against the caller's
@@ -272,6 +285,8 @@ struct RetryArgsDeserialize {
     #[serde(default)]
     pub hindsight_turn_sync: Option<bool>,
     #[serde(default)]
+    pub compact_before_retry: Option<bool>,
+    #[serde(default)]
     pub prompt: Option<String>,
 }
 
@@ -286,6 +301,7 @@ impl<'de> serde::Deserialize<'de> for RetryArgs {
             hindsight: raw.hindsight,
             hindsight_query: raw.hindsight_query,
             hindsight_turn_sync: raw.hindsight_turn_sync,
+            compact_before_retry: raw.compact_before_retry,
             prompt: raw.prompt,
         })
     }

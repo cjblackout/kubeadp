@@ -41,12 +41,32 @@ func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeadpv1a
 	if nonce := strings.TrimSpace(job.Annotations[kubeadpv1alpha1.AnnotationRetryNonce]); nonce != "" {
 		id := "annotation-retry-" + nonce
 		if _, ok := executed[id]; !ok {
-			pending = append(pending, kubeadpv1alpha1.JobActionRequest{
+			req := kubeadpv1alpha1.JobActionRequest{
 				ID:     id,
 				Type:   "retry",
 				Prompt: job.Annotations[kubeadpv1alpha1.AnnotationRetryPrompt],
 				By:     "annotation",
-			})
+			}
+			if raw := strings.TrimSpace(job.Annotations[kubeadpv1alpha1.AnnotationRetryCompact]); raw != "" {
+				switch raw {
+				case "true":
+					v := true
+					req.Compact = &v
+				case "false":
+					v := false
+					req.Compact = &v
+				default:
+					if r.Recorder != nil {
+						r.Recorder.Eventf(job, nil, corev1.EventTypeWarning, "InvalidRetryCompact", "InvalidRetryCompact",
+							"annotation %s has invalid value %q (want \"true\" or \"false\"); the retry will not compact", kubeadpv1alpha1.AnnotationRetryCompact, raw)
+					}
+					// Treat the invalid value as a refusal to compact so the
+					// retry is not started with compaction the user did not ask for.
+					v := false
+					req.Compact = &v
+				}
+			}
+			pending = append(pending, req)
 		}
 	}
 	for _, req := range job.Spec.ActionRequests {
@@ -430,6 +450,7 @@ func executeWorkerAction(ctx context.Context, wc *kubeadp.Client, jobID string, 
 		return "retried", wc.RetryWithOptions(ctx, jobID, req.Prompt, kubeadp.RetryOptions{
 			Hindsight:      req.Hindsight,
 			HindsightQuery: req.HindsightQuery,
+			Compact:        req.Compact,
 		})
 	case "kill":
 		return "killed", wc.Kill(ctx, jobID)

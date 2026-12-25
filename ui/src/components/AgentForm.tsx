@@ -11,6 +11,7 @@ import api, {
   CredentialSpec,
   DeletionPolicy,
   engineDisplayName,
+  type CompactionInput,
   type ContextItem,
 } from '../api/client';
 import { useToast } from '../contexts/ToastContext';
@@ -19,6 +20,7 @@ import FormShell, { FormSectionConfig } from './FormShell';
 import Checkbox from './Checkbox';
 import Select from './Select';
 import { StorageSection } from './StorageSection';
+import { CompactionSection } from './CompactionSection';
 import MultiSelect from './MultiSelect';
 import ReferencePicker from './ReferencePicker';
 import ListEditor from './ListEditor';
@@ -228,6 +230,9 @@ export default function AgentForm({
   const [quotaProvider, setQuotaProvider] = useState<QuotaProviderValue>(() =>
     quotaProviderFromSpec((stored.quota?.provider ?? undefined) as Record<string, unknown> | undefined),
   );
+
+  // Compaction (undefined field = inherit from template / platform defaults)
+  const [compaction, setCompaction] = useState<CompactionInput>(stored.compaction ?? {});
 
   // Projects and Team
   const [projects, setProjects] = useState<string[]>(() => {
@@ -710,6 +715,10 @@ export default function AgentForm({
         maxJobStarts: number(maxJobStarts),
         windowSeconds: number(windowSeconds),
         provider: quotaProviderToSpec(quotaProvider),
+      }),
+      compaction: filled({
+        ...stored.compaction,
+        ...compaction,
       }),
       port: number(port),
       extraPorts: list(
@@ -2088,6 +2097,22 @@ export default function AgentForm({
             <QuotaProviderEditor value={quotaProvider} onChange={setQuotaProvider} />
           </div>
         </div>
+      ),
+    },
+    {
+      id: 'section-compaction',
+      title: 'Compaction',
+      description: 'Conversation compaction for sessions and jobs, on every engine.',
+      render: () => (
+        <CompactionSection
+          value={compaction}
+          inherited={selectedTemplate?.spec?.compaction ?? {}}
+          showInherited={!!templateName}
+          onChange={(c) => {
+            setCompaction(c);
+            markDirty();
+          }}
+        />
       ),
     },
     {
