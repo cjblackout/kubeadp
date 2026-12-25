@@ -403,11 +403,8 @@ EOF
   wait_job_phase "$job" "Completed" 150 || return 1
 }
 
-# A worker at its own max_parallel keeps a second Job Pending (with a busy
-# condition) instead of failing it; when the first Job frees the slot the second
-# starts. maxConcurrentJobs=2 lets the operator admit both, while
-# spec.worker.maxParallel=1 makes the worker refuse the second with a
-# parallel-limit answer.
+# With maxConcurrentJobs=1 the second Job waits in the queue; when the first one
+# frees the slot, the second one starts.
 case_jobs_16_worker_parallel_limit_keeps_job_pending() {
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then
     return 0
