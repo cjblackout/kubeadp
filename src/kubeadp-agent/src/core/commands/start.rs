@@ -1049,9 +1049,30 @@ pub fn run(config: &Config, args: &StartArgs) -> Result<CommandOutput> {
     // parallel slot. Once it returns the launch is confirmed (the row now has
     // a pid): disarm the guard so the row is a normal running job that must
     // not be removed.
-    let pid = launch_background_job(config, &mut meta)?;
+    // Hold the per-job conversation-writer marker for the launching window so a
+    // compaction of this same job cannot rewrite the conversation while this
+    // start's program writes it (and vice versa). Released once the launch is
+    // confirmed (the job is Running) or on error.
+    let _writer_guard = match crate::core::job::ConversationWriterGuard::begin(
+        &job_id,
+        crate::core::job::ConversationWriter::Start,
+    ) {
+        Ok(guard) => guard,
+        Err(existing) => {
+            return Err(crate::core::error::AgentRunError::conflict(
+                "conversation_writer_busy",
+                format!(
+                    "job '{}' is already being written by {}; wait for it to finish before starting",
+                    job_id,
+                    existing.label()
+                ),
+            )
+            .into());
+        }
+    };
+    let launch = launch_background_job(config, &mut meta);
+    let pid = launch?;
     guard.disarm();
-
     output.push_out(format!(
         "Memory: {}",
         if hindsight_enabled {

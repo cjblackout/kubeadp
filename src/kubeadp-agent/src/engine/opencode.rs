@@ -100,9 +100,6 @@ pub struct OpenCodeEngine {
     /// unlike antigravity's PTY flow the opencode CLI has no code-submission
     /// subcommand, so the child is parked until authorized or cancelled.
     auth_slot: std::sync::Mutex<Option<OpencodeAuthFlow>>,
-    /// Job ids with a compaction in progress, so two compactions of the same
-    /// job at once answer a conflict instead of racing two serve processes.
-    compact_jobs: std::sync::Mutex<std::collections::HashSet<String>>,
 }
 
 /// How long `auth_start` waits for `opencode auth login` to print the
@@ -298,7 +295,6 @@ impl OpenCodeEngine {
             config,
             pty: None,
             auth_slot: std::sync::Mutex::new(None),
-            compact_jobs: std::sync::Mutex::new(Default::default()),
         }
     }
 
@@ -309,7 +305,6 @@ impl OpenCodeEngine {
             config,
             pty,
             auth_slot: std::sync::Mutex::new(None),
-            compact_jobs: std::sync::Mutex::new(Default::default()),
         }
     }
 
@@ -324,24 +319,12 @@ impl OpenCodeEngine {
     /// uses, waits for readiness, compacts the conversation, and always stops
     /// the serve process again (also on error or on the time limit) so no
     /// process or port is left behind. A job still running answers a conflict;
-    /// a job that never reached a conversation compacts to nothing. A second,
-    /// concurrent compaction of the same job answers a conflict.
+    /// a job that never reached a conversation compacts to nothing. The shared
+    /// per-job conversation-writer marker (checked by the emulating surface
+    /// every engine's compact goes through) refuses a second concurrent
+    /// compaction and any concurrent start/retry of the same job.
     async fn compact_job(&self, run: &Run) -> Result<Compaction, EngineError> {
-        {
-            let mut active = self.compact_jobs.lock().unwrap_or_else(|e| e.into_inner());
-            if !active.insert(run.id.clone()) {
-                return Err(EngineError::Conflict(format!(
-                    "a compaction of opencode job '{}' is already in progress",
-                    run.id
-                )));
-            }
-        }
-        let outcome = self.compact_job_inner(run).await;
-        self.compact_jobs
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&run.id);
-        outcome
+        self.compact_job_inner(run).await
     }
 
     async fn compact_job_inner(&self, run: &Run) -> Result<Compaction, EngineError> {
@@ -2124,30 +2107,35 @@ mod tests {
             state_root: dir.path().to_path_buf(),
             ..Config::default()
         };
-        let engine = OpenCodeEngine::new(Arc::new(config));
+        // The conversation-writer marker that guards "exactly one program
+        // writes a conversation" lives in the emulating surface every engine's
+        // `compact` goes through, so exercise it there, wrapped over opencode.
+        let engine = crate::engine::emulate::EmulatingEngine::new_over_with(
+            Arc::new(OpenCodeEngine::new(Arc::new(config))),
+            Arc::new(crate::engine::emulate::EngineRunRegistry::default()),
+        );
         let run = Run::new("job-1", RunKind::Job, dir.path().join("w"));
 
         // Order A: a compaction of this job is already in progress (its id is
-        // in the per-job set, which a live compaction holds for its whole
-        // lifetime) -- a second one must be refused with a conflict that names
-        // the job and the reason, so exactly one serve process writes the
-        // conversation.
-        engine
-            .compact_jobs
-            .lock()
-            .unwrap()
-            .insert("job-1".to_string());
-        let err = engine.compact_job(&run).await.unwrap_err();
+        // held in the shared per-job set, which a live compaction holds for its
+        // whole lifetime) -- a second one must be refused with a conflict that
+        // names the job and the holder.
+        crate::core::job::begin_conversation_write(
+            "job-1",
+            crate::core::job::ConversationWriter::Compact,
+        )
+        .unwrap();
+        let err = engine.compact(&run, None).await.unwrap_err();
         assert!(
-            matches!(&err, EngineError::Conflict(msg) if msg.contains("job-1") && msg.contains("already in progress")),
+            matches!(&err, EngineError::Conflict(msg) if msg.contains("job-1") && msg.contains("a compaction")),
             "a second compaction while one runs must be a conflict, got {err:?}"
         );
 
         // Order B: once the first compaction has finished (its id was removed
         // from the set), a new compaction proceeds past the lock and reaches
         // the job row -- here an absent row, so NotFound, not a conflict.
-        engine.compact_jobs.lock().unwrap().remove("job-1");
-        let err = engine.compact_job(&run).await.unwrap_err();
+        crate::core::job::end_conversation_write("job-1");
+        let err = engine.compact(&run, None).await.unwrap_err();
         assert!(
             matches!(err, EngineError::NotFound { .. }),
             "after release a compaction must proceed past the lock, got {err:?}"

@@ -597,6 +597,30 @@ fn run_inner(config: &Config, args: &RetryArgs, allow_paused: bool) -> Result<Co
         )),
     }
 
+    // Hold the per-job conversation-writer marker for the whole retry, so a
+    // compaction of this same job cannot rewrite the conversation while this
+    // retry's program writes it (and vice versa). Acquired before the row is
+    // claimed and mutated, so a retry refused because a compaction is in
+    // progress leaves the row untouched. Released on every path (including
+    // errors) when the guard drops.
+    let _writer_guard = match crate::core::job::ConversationWriterGuard::begin(
+        &meta.job_id,
+        crate::core::job::ConversationWriter::Start,
+    ) {
+        Ok(guard) => guard,
+        Err(existing) => {
+            return Err(crate::core::error::AgentRunError::conflict(
+                "conversation_writer_busy",
+                format!(
+                    "job '{}' is already being written by {}; wait for it to finish before retrying",
+                    meta.job_id,
+                    existing.label()
+                ),
+            )
+            .into());
+        }
+    };
+
     // Enforce the same max-parallel limit `start` applies and reserve the slot
     // atomically with claiming + persisting the `Running` row (with cleared
     // pid/exit_code and fresh `started_at`) so concurrent `start`/`retry`
@@ -1364,6 +1388,59 @@ mod tests {
         )
         .unwrap();
         (config, log_path)
+    }
+
+    #[test]
+    fn test_retry_during_compaction_is_refused_with_conflict() {
+        // A compaction of an ended job rewrites the conversation via its own
+        // serve process. A retry of the same job that arrives while that
+        // compaction holds the per-job marker must be refused -- only one
+        // program may write a conversation at a time -- and the refused retry
+        // must leave the job row untouched.
+        let temp = tempdir().unwrap();
+        let worktree = temp.path().join("wt");
+        std::fs::create_dir_all(&worktree).unwrap();
+        let config = Config {
+            state_root: temp.path().join("state"),
+            repos_root: temp.path().join("ws").join(".agent-repos"),
+            workspace_root: temp.path().join("ws"),
+            antigravity_path: temp.path().join("fake-antigravity"),
+            max_parallel: 4,
+            ..Default::default()
+        };
+        // A failed (terminal) job with a conversation id: retryable.
+        save_job(
+            &config.state_root,
+            "jcomp",
+            None,
+            Some(1),
+            Some("conv-comp"),
+            &worktree,
+        );
+
+        // The compaction holds the marker for the job's whole compaction.
+        crate::core::job::begin_conversation_write(
+            "jcomp",
+            crate::core::job::ConversationWriter::Compact,
+        )
+        .unwrap();
+
+        let err = run(&config, &retry_args("jcomp", None)).unwrap_err();
+        let msg = err.to_string();
+        assert!(
+            msg.contains("already being written by a compaction"),
+            "a retry during a compaction must be refused with a conflict naming the holder, got: {msg}"
+        );
+
+        // The refused retry must not have claimed or mutated the row.
+        let after = JobMetadata::load(&config.state_root, "jcomp").unwrap();
+        assert_eq!(after.retry_count, 0, "no attempt may be claimed");
+        assert!(
+            after.pid.is_none() && after.status.is_none(),
+            "the row must stay untouched after a refused retry"
+        );
+
+        crate::core::job::end_conversation_write("jcomp");
     }
 
     #[test]

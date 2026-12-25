@@ -735,15 +735,19 @@ mock_reqs() {
   kctl -n "$STRESS_NS" exec deploy/mock-llm -- cat /tmp/reqs.jsonl 2>/dev/null || true
 }
 
-# An OpenCode job compacted through the REST action shrinks the context: the
-# next model request (the summary request the engine makes while compacting)
-# carries fewer messages and bytes than the largest request before it.
-case_jobs_36_opencode_compact_makes_the_next_request_smaller() {
+# A compaction of an ended OpenCode job followed by a retry with a prompt must
+# make the conversation smaller and must carry the summary into the retry: the
+# FIRST model request of the retry (whose opening context is the compact
+# summary) must be smaller than the LAST request before the compaction and must
+# contain that summary's text.
+case_jobs_36_opencode_compact_makes_the_retry_start_from_the_summary() {
   cleanup_init
   trap cleanup_run RETURN
   local name="stress-job-compact-small"
   cleanup_k8s jobs.kubeadp.io "$name" "$STRESS_NS"
   ensure_mock_llm && ensure_worker_agent "stress-worker" || return $?
+  # A long tool output gives the conversation enough history for the
+  # compaction to visibly shrink it.
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: Job
@@ -754,58 +758,67 @@ spec:
     name: stress-worker
   project: stress-worker
   model: mock/mock-model
-  description: 'RUN: echo one && echo two && echo three'
+  description: 'RUN: for i in $(seq 1 300); do echo "line $i padding padding padding padding"; done'
 EOF
   wait_job_phase "$name" "Completed" 180 || return 1
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then
     return 0
   fi
 
-  local before largest_bytes=0 largest_msgs=0
+  # The last (largest conversation) request of the original run: the row with
+  # the highest seq that is not a compaction-summary request.
+  local before last_seq=0 last_bytes=0
   before="$(mock_reqs)"
-  largest_bytes="$(printf '%s\n' "$before" | python3 -c '
+  read -r last_seq last_bytes < <(printf '%s\n' "$before" | python3 -c '
 import sys,json
 rows=[json.loads(l) for l in sys.stdin if l.strip()]
 r=[x for x in rows if not x.get("is_compact_summary")]
-print(max((x["bytes"] for x in r), default=0))
-')"
-  largest_msgs="$(printf '%s\n' "$before" | python3 -c '
-import sys,json
-rows=[json.loads(l) for l in sys.stdin if l.strip()]
-r=[x for x in rows if not x.get("is_compact_summary")]
-print(max((x["msgs"] for x in r), default=0))
-')"
-  assert_ne "0" "$largest_bytes" "the mock must have seen the job's model requests" || return 1
+print("%s %s" % (r[-1]["seq"], r[-1]["bytes"]) if r else "0 0")
+')
+  assert_ne "0" "$last_seq" "the mock must have seen the job's model requests" || return 1
+  assert_ne "0" "$last_bytes" "the original run must have a conversation to compact" || return 1
 
   rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/jobs/${name}/compact" ''
   assert_http_in "200 202" "POST compact on an OpenCode job" || return 1
 
-  local summary_bytes="" summary_msgs="" row found=0
+  local compact_seen=0 row
   for _ in $(seq 1 90); do
     row="$(mock_reqs)"
-    summary_bytes="$(printf '%s\n' "$row" | python3 -c '
-import sys,json
-rows=[json.loads(l) for l in sys.stdin if l.strip()]
-s=[x for x in rows if x.get("is_compact_summary")]
-print(s[-1]["bytes"] if s else "")
-')"
-    if [[ -n "$summary_bytes" ]]; then
-      summary_msgs="$(printf '%s\n' "$row" | python3 -c '
-import sys,json
-rows=[json.loads(l) for l in sys.stdin if l.strip()]
-s=[x for x in rows if x.get("is_compact_summary")]
-print(s[-1]["msgs"] if s else "")
-')"
-      found=1
+    if printf '%s\n' "$row" | grep -q '"is_compact_summary": true'; then
+      compact_seen=1
       break
     fi
     sleep 2
   done
-  assert_eq "1" "$found" "the OpenCode compaction must ask the model to write a summary" || return 1
-  if [[ "$summary_bytes" -ge "$largest_bytes" || "$summary_msgs" -ge "$largest_msgs" ]]; then
-    echo "expected the compacted request to be smaller (bytes ${summary_bytes}<${largest_bytes}, msgs ${summary_msgs}<${largest_msgs})" >&2
+  assert_eq "1" "$compact_seen" "the OpenCode compaction must ask the model to write a summary" || return 1
+
+  # Retry with a prompt: the first model request of the retry starts from the
+  # compact summary, so it must be smaller than the last pre-compaction request
+  # and must contain the summary text.
+  rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/jobs/${name}/retry" '{"prompt":"continue the work"}'
+  assert_http_in "200 202" "POST retry with a prompt after compaction" || return 1
+
+  local retry_first_bytes="" retry_first_summary="" retry_seen=0
+  for _ in $(seq 1 90); do
+    row="$(mock_reqs)"
+    read -r retry_first_bytes retry_first_summary < <(printf '%s\n' "$row" | python3 -c "
+import sys,json
+rows=[json.loads(l) for l in sys.stdin if l.strip()]
+after=[x for x in rows if x.get('seq',0)>$last_seq and not x.get('is_compact_summary')]
+print('%s %s' % (after[0]['bytes'], after[0].get('has_summary',False)) if after else '')
+")
+    if [[ -n "$retry_first_bytes" ]]; then
+      retry_seen=1
+      break
+    fi
+    sleep 2
+  done
+  assert_eq "1" "$retry_seen" "the retry must send a model request after the compaction" || return 1
+  if [[ -n "$retry_first_bytes" && "$retry_first_bytes" -ge "$last_bytes" ]]; then
+    echo "expected the first retry request to be smaller than the last pre-compaction request (${retry_first_bytes}<${last_bytes})" >&2
     return 1
   fi
+  assert_eq "1" "$retry_first_summary" "the first retry request must contain the compaction summary" || return 1
 }
 
 # A compaction is reported as failed, with the program's own text, when the

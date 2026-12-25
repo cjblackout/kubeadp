@@ -338,6 +338,30 @@ impl std::fmt::Debug for EmulatingEngine {
 /// Emulated implementations of the run-control endpoints, dispatched from the
 /// [`Engine`] impl below.
 impl EmulatingEngine {
+    /// The compaction body behind [`EmulatingEngine::compact`]: routes to the
+    /// engine's native compact surface when it has one, else falls back to the
+    /// emulated git-summary compaction.
+    async fn compact_inner(
+        &self,
+        run: &Run,
+        instructions: Option<&str>,
+    ) -> Result<Compaction, EngineError> {
+        if self.inner.capabilities().capability("compact") == Some(Capability::Native) {
+            // Native compact is the engine's own surface (e.g. OpenCode's
+            // server-backed `/compact`). We never fall back to a git summary
+            // here: when the run has no surface to compact (a headless job
+            // with no serving session) the engine answers a clear, documented
+            // error that the endpoint maps to a usable body.
+            return self.inner.compact(run, instructions).await;
+        }
+        let _ = instructions;
+        self.emulated_compact(run).await?;
+        Ok(Compaction::Done {
+            tokens_before: None,
+            tokens_after: None,
+        })
+    }
+
     /// Best-effort per-turn checkpoint taken before the emulated endpoints
     /// hand the worktree to the engine, so `revert` has something to undo.
     /// Failures degrade to `Ok` -- the checkpoint is an emulation affordance,
@@ -1011,20 +1035,27 @@ impl Engine for EmulatingEngine {
         run: &Run,
         instructions: Option<&str>,
     ) -> Result<Compaction, EngineError> {
-        if self.inner.capabilities().capability("compact") == Some(Capability::Native) {
-            // Native compact is the engine's own surface (e.g. OpenCode's
-            // server-backed `/compact`). We never fall back to a git summary
-            // here: when the run has no surface to compact (a headless job
-            // with no serving session) the engine answers a clear, documented
-            // error that the endpoint maps to a usable body.
-            return self.inner.compact(run, instructions).await;
+        // Exactly one program writes a job's conversation at a time. A
+        // compaction serve rewrites the ended conversation, so it holds the
+        // same per-job marker that `start`/`retry` hold while their program
+        // runs: a retry that starts during a compaction, or a compaction that
+        // starts while a retry is launching, is refused with a conflict that
+        // names the holder instead of letting two programs write one
+        // conversation. Kept here, in the shared emulating surface, so every
+        // engine's compaction path is covered regardless of engine.
+        if let Err(existing) = crate::core::job::begin_conversation_write(
+            run.id.as_str(),
+            crate::core::job::ConversationWriter::Compact,
+        ) {
+            return Err(EngineError::Conflict(format!(
+                "job '{}' is already being written by {}; a compaction cannot start while it is in progress",
+                run.id,
+                existing.label()
+            )));
         }
-        let _ = instructions;
-        self.emulated_compact(run).await?;
-        Ok(Compaction::Done {
-            tokens_before: None,
-            tokens_after: None,
-        })
+        let outcome = self.compact_inner(run, instructions).await;
+        crate::core::job::end_conversation_write(run.id.as_str());
+        outcome
     }
 
     async fn revert(&self, run: &Run, commit: &str) -> Result<(), EngineError> {
@@ -2597,5 +2628,49 @@ mod tests {
             &state_root,
             "kill-paused-job"
         ));
+    }
+
+    /// A compaction that arrives while a start/retry already holds the per-job
+    /// marker must be refused with a conflict: exactly one program may write a
+    /// conversation. This is the reverse ordering of the retry-during-
+    /// compaction test on the command side.
+    #[tokio::test]
+    async fn compaction_during_a_starting_retry_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let calls: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let inner = Arc::new(MockInner::new(
+            "mock",
+            &["compact"],
+            &[],
+            Arc::clone(&calls),
+        ));
+        let runs = Arc::new(EngineRunRegistry::default());
+        let engine = EmulatingEngine::new_over_with(inner, Arc::clone(&runs));
+        let mut run = Run::new("job-r", RunKind::Job, dir.path().join("w"));
+        run.context_id = Some("ctx-r".to_string());
+        run.engine = "mock".to_string();
+        runs.register(run.clone());
+
+        // A starting retry holds the marker as `Start`.
+        crate::core::job::begin_conversation_write(
+            "job-r",
+            crate::core::job::ConversationWriter::Start,
+        )
+        .unwrap();
+
+        let err = engine.compact(&run, None).await.unwrap_err();
+        assert!(
+            matches!(&err, EngineError::Conflict(msg) if msg.contains("job-r") && msg.contains("a start or retry")),
+            "a compaction during a starting retry must be a conflict naming the holder, got {err:?}"
+        );
+
+        // Nothing was served or restarted.
+        let recorded = calls.lock().unwrap().clone();
+        assert!(
+            recorded.is_empty(),
+            "a refused compaction must not drive the engine: {recorded:?}"
+        );
+
+        crate::core::job::end_conversation_write("job-r");
     }
 }
