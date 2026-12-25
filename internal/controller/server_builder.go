@@ -40,6 +40,17 @@ const (
 	// ServerStartupHealthPath is the path used for startup and liveness probes.
 	ServerStartupHealthPath = "/healthz"
 
+	// LivenessPortOffset is added to the agent API port for the dedicated
+	// liveness endpoint. That endpoint runs in its own thread and runtime
+	// inside the daemon, so the startup and liveness probes still get an
+	// answer while every worker thread of the main runtime is blocked by
+	// job work.
+	LivenessPortOffset int32 = 1000
+
+	// LivenessListenEnv is the environment variable the daemon reads for the
+	// liveness listener address.
+	LivenessListenEnv = "AGENT_RUN_LIVENESS_LISTEN"
+
 	// KubeadpSecretSuffix is appended to Agent name for the kubeadp auth secret.
 	KubeadpSecretSuffix = "-kubeadp"
 
@@ -127,20 +138,24 @@ const (
 	// DefaultStartupPeriodSeconds is the period for the startup probe.
 	DefaultStartupPeriodSeconds = 2
 
-	// DefaultLivenessPeriodSeconds is the period for the liveness probe.
-	DefaultLivenessPeriodSeconds = 30
+	// DefaultLivenessPeriodSeconds is the period for the liveness probe. The
+	// liveness route runs on a dedicated thread and answers from a heartbeat
+	// the daemon's main runtime updates, so the tolerance for a busy agent
+	// lives in that 60s heartbeat limit inside the route, not here; a short
+	// period only keeps the detection of a truly stuck daemon fast.
+	DefaultLivenessPeriodSeconds = 10
 
-	// DefaultLivenessTimeoutSeconds is the timeout for the liveness probe. It
-	// is looser than the general probe timeout so a slow (but not stuck) agent
-	// is not killed: the liveness probe must only fail when the agent is truly
-	// stuck, not when it is merely busy.
-	DefaultLivenessTimeoutSeconds = 10
+	// DefaultLivenessTimeoutSeconds is the timeout for the liveness probe.
+	// The liveness route does nothing but read an atomic value, so the
+	// default probe timeout is ample; there is nothing slow to wait for.
+	DefaultLivenessTimeoutSeconds = 5
 
 	// DefaultLivenessFailureThreshold is how many consecutive liveness failures
-	// restart the container. Paired with the 30s period and 10s timeout it
-	// tolerates a slow node (for example a CPU-saturated one) without taking
-	// down running jobs.
-	DefaultLivenessFailureThreshold = 10
+	// restart the container. With the 10s period and 5s timeout a stuck daemon
+	// is restarted about 100-110s after it stops making progress, while a
+	// busy but healthy one never fails: the 60s heartbeat limit inside the
+	// liveness route absorbs slow ticks under a saturated CPU.
+	DefaultLivenessFailureThreshold = 5
 
 	// DefaultReadinessPeriodSeconds is the period for the readiness probe.
 	DefaultReadinessPeriodSeconds = 10
@@ -472,6 +487,10 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 		// worker's state_root.
 		{Name: "KUBEADP_SANDBOX_HOME", Value: homeDir},
 		{Name: "AGENT_RUN_API_LISTEN", Value: fmt.Sprintf("0.0.0.0:%d", port)},
+		// Address of the dedicated liveness endpoint (own thread, runtime and
+		// port inside the daemon); the startup and liveness probes target it
+		// so they do not depend on the main runtime.
+		{Name: LivenessListenEnv, Value: fmt.Sprintf("0.0.0.0:%d", port+LivenessPortOffset)},
 	}
 
 	// Engine default resolution: the single engine this Agent's daemon
@@ -1049,6 +1068,14 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 	}
 
 	ports := buildContainerPorts(port, agentCfg.extraPorts)
+	// The dedicated liveness endpoint port: probed by the kubelet, never
+	// exposed through the Service.
+	livenessPort := port + LivenessPortOffset
+	ports = append(ports, corev1.ContainerPort{
+		Name:          "liveness",
+		ContainerPort: livenessPort,
+		Protocol:      corev1.ProtocolTCP,
+	})
 
 	// Build the main container
 	container := corev1.Container{
@@ -1062,12 +1089,15 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 		VolumeMounts:    volumeMounts,
 		Ports:           ports,
 		// StartupProbe gates liveness and readiness probes until the server
-		// is fully initialized.
+		// is fully initialized. It targets the dedicated liveness port: the
+		// daemon answers it from its own thread as soon as the main runtime
+		// has started (the first heartbeat tick), while the API listener may
+		// still be initializing.
 		StartupProbe: &corev1.Probe{
 			ProbeHandler: corev1.ProbeHandler{
 				HTTPGet: &corev1.HTTPGetAction{
 					Path:   ServerStartupHealthPath,
-					Port:   intstr.FromInt32(port),
+					Port:   intstr.FromInt32(livenessPort),
 					Scheme: corev1.URISchemeHTTP,
 				},
 			},
@@ -1076,11 +1106,15 @@ func BuildServerDeployment(agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, s
 			TimeoutSeconds:      DefaultProbeTimeoutSeconds,
 			FailureThreshold:    DefaultStartupFailureThreshold,
 		},
+		// LivenessProbe targets the dedicated liveness port too: it answers
+		// independently of job load and fails only when the daemon's main
+		// runtime stops making progress (stale heartbeat), never because the
+		// agent is busy.
 		LivenessProbe: &corev1.Probe{
 			ProbeHandler: corev1.ProbeHandler{
 				HTTPGet: &corev1.HTTPGetAction{
 					Path:   ServerStartupHealthPath,
-					Port:   intstr.FromInt32(port),
+					Port:   intstr.FromInt32(livenessPort),
 					Scheme: corev1.URISchemeHTTP,
 				},
 			},

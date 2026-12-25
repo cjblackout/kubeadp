@@ -577,6 +577,17 @@ func applyOrchestrator(dep *appsv1.Deployment, agent *kubeadpv1alpha1.Agent, age
 		}
 	}
 	main.Env = setEnv(main.Env, env...)
+	// The liveness thread (and with it the dedicated liveness port) only
+	// exists in the worker role. The orchestrator's HTTP server already runs
+	// on its own dedicated thread, so point the startup and liveness probes
+	// back at the main port's /healthz. Templates may legitimately carry no
+	// probes at all, so only adjust the ones that exist.
+	if main.StartupProbe != nil && main.StartupProbe.HTTPGet != nil {
+		main.StartupProbe.HTTPGet.Port = intstr.FromInt32(port)
+	}
+	if main.LivenessProbe != nil && main.LivenessProbe.HTTPGet != nil {
+		main.LivenessProbe.HTTPGet.Port = intstr.FromInt32(port)
+	}
 	main.VolumeMounts = append(main.VolumeMounts,
 		corev1.VolumeMount{Name: ServerSessionVolumeName, MountPath: OrchestratorHomeDir, SubPath: "home"},
 		corev1.VolumeMount{Name: orchestratorConfigVolume, MountPath: OrchestratorConfigMountDir, ReadOnly: true})

@@ -176,7 +176,7 @@ var _ = Describe("AgentController", func() {
 			}
 			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
 
-			By("Expecting Deployment with 3 container ports (http + webapp + vscode)")
+			By("Expecting Deployment with 4 container ports (http + webapp + vscode + liveness)")
 			deploymentName := ServerDeploymentName(agentName)
 			Eventually(func() int {
 				var deployment appsv1.Deployment
@@ -190,7 +190,7 @@ var _ = Describe("AgentController", func() {
 					return 0
 				}
 				return len(deployment.Spec.Template.Spec.Containers[0].Ports)
-			}, timeout, interval).Should(Equal(3))
+			}, timeout, interval).Should(Equal(4))
 
 			By("Expecting Service with 3 ports")
 			serviceName := ServerServiceName(agentName)
@@ -226,7 +226,7 @@ var _ = Describe("AgentController", func() {
 			}
 			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
 
-			By("Waiting for Deployment to be created with 1 port")
+			By("Waiting for Deployment to be created with 2 ports (http + liveness)")
 			deploymentName := ServerDeploymentName(agentName)
 			Eventually(func() int {
 				var deployment appsv1.Deployment
@@ -240,7 +240,7 @@ var _ = Describe("AgentController", func() {
 					return 0
 				}
 				return len(deployment.Spec.Template.Spec.Containers[0].Ports)
-			}, timeout, interval).Should(Equal(1))
+			}, timeout, interval).Should(Equal(2))
 
 			By("Updating the Agent to add ExtraPorts")
 			var updatedAgent kubeadpv1alpha1.Agent
@@ -253,7 +253,7 @@ var _ = Describe("AgentController", func() {
 			}
 			Expect(k8sClient.Update(ctx, &updatedAgent)).Should(Succeed())
 
-			By("Expecting Deployment to be updated with 2 ports")
+			By("Expecting Deployment to be updated with 3 ports (http + webapp + liveness)")
 			Eventually(func() int {
 				var deployment appsv1.Deployment
 				if err := k8sClient.Get(ctx, types.NamespacedName{
@@ -266,7 +266,7 @@ var _ = Describe("AgentController", func() {
 					return 0
 				}
 				return len(deployment.Spec.Template.Spec.Containers[0].Ports)
-			}, timeout, interval).Should(Equal(2))
+			}, timeout, interval).Should(Equal(3))
 
 			By("Expecting Service to be updated with 2 ports")
 			serviceName := ServerServiceName(agentName)
