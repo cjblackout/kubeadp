@@ -174,7 +174,14 @@ spec:
   description: "First attempt with project credentials"
 EOF
   wait_job_phase "stress-rc-retry" "Completed" 180 || return 1
-  kctl -n "$STRESS_NS" annotate jobs.kubeadp.io stress-rc-retry kubeadp.io/retry=rc1 --overwrite >/dev/null
+  # A finished job is retried with a new prompt only.
+  kctl -n "$STRESS_NS" annotate jobs.kubeadp.io stress-rc-retry --overwrite \
+    kubeadp.io/retry=rc1 "kubeadp.io/retry-prompt=Second attempt" >/dev/null
+  _retry_accepted() {
+    kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-rc-retry \
+      -o jsonpath='{range .status.actions[*]}{.id}={.error}{"\n"}{end}' 2>/dev/null | grep -qx "annotation-retry-rc1="
+  }
+  poll_until 60 2 "the worker accepts the retry" _retry_accepted || return 1
   wait_job_phase "stress-rc-retry" "Completed" 180 || return 1
   poll_until 60 2 "retry delivered credentials" _runcreds_cond_matches jobs.kubeadp.io stress-rc-retry Credentials True Delivered || return 1
 }
