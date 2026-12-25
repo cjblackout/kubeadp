@@ -86,7 +86,7 @@ func (r *AgentReconciler) reconcileOrchestrator(ctx context.Context, agent *kube
 	if err != nil {
 		return nil, err
 	}
-	config := RenderOrchestratorConfig(agent, sessions, cfg.workspaceDir)
+	config := RenderOrchestratorConfigWithTerms(agent, sessions, cfg.workspaceDir, cfg.engineTerms)
 	if err := r.upsertConfigMap(ctx, agent, BuildOrchestratorConfigMap(agent, config)); err != nil {
 		return nil, fmt.Errorf("failed to reconcile orchestrator ConfigMap: %w", err)
 	}
@@ -101,7 +101,7 @@ func (r *AgentReconciler) reconcileOrchestrator(ctx context.Context, agent *kube
 		// daemon API. Hash only the agent-level orchestrator config on the pod
 		// template so creating/updating/deleting bare sessions does not roll
 		// the orchestrator Deployment.
-		baseConfig := RenderOrchestratorConfig(agent, nil, cfg.workspaceDir)
+		baseConfig := RenderOrchestratorConfigWithTerms(agent, nil, cfg.workspaceDir, cfg.engineTerms)
 		podConfigHash = fmt.Sprintf("%x", sha256.Sum256(baseConfig))
 	}
 

@@ -62,6 +62,7 @@ Key spec fields (all validated by the CRD schema and the console):
 | Field | Rule |
 |---|---|
 | `engine` | One of `opencode`, `antigravity`, `claude-code`. Selectable only on Agent/AgentTemplate — never per Job, never per session. |
+| `engineTerms` | Optional administrator declaration of engine terms acceptance (`accepted`, default `false`) and provider data sharing (`dataSharing`, default `false`). Inherited from AgentTemplate; Agent wins. kubeadp never sets `accepted` to `true`. |
 | `role` | `worker` (default) or `orchestrator`; immutable after creation. |
 | `teamRef` | Required. Puts the Agent into a Team (§2.8). |
 | `templateRef` | The template this Agent is an instance of (§2.2). |
@@ -79,7 +80,7 @@ Key spec fields (all validated by the CRD schema and the console):
 
 Agent status carries: `deploymentName` (`{agent}-server`), `serviceName` (`{agent}`), `url`, `ready`, `suspended`, `idleSince`, `role`, the effective `engine`, `worker` (the daemon's own view: capacity, disk, toolchains, models, quota, projects, instructions), `quota`, `share`, `team` (group, secret name, members), and `hindsightMemory` ( last successful save, items waiting, last error, mirroring the worker's `hindsight_memory`).
 
-Conditions on an Agent: `Ready`, `WorkerReachable`, `WorkerSyncStale`, `InstructionsLoaded`, `MountsVisible`, `StorageBounded` (a volume holds more than it requested, measured hourly), `TemplateValid`, `SandboxReady` (while `False`, new Jobs stay `Queued`), `ShareReady`, `QuotaOK`/`QuotaWarning`/`QuotaDenied`, `A2AReady`, `UpdatePending` and `ReconcileError`. A changed pod template of a worker Agent waits while jobs run (`UpdatePending`, at most `spec.updatePolicy.maxWait`, default 60m, inherited from the template); meanwhile new Jobs stay `Queued`, and the annotation `kubeadp.io/update-now` ends the wait. `WorkerReachable` is the single reachability source for the Job and AgentSession controllers.
+Conditions on an Agent: `Ready`, `WorkerReachable`, `WorkerSyncStale`, `InstructionsLoaded`, `MountsVisible`, `StorageBounded` (a volume holds more than it requested, measured hourly), `TemplateValid`, `SandboxReady` (while `False`, new Jobs stay `Queued`), `EngineSetupRequired` (`True` with `SetupRequired`/`SetupBlocked` or `False` with `Ready` when reported by `engine_setup`), `ShareReady`, `QuotaOK`/`QuotaWarning`/`QuotaDenied`, `A2AReady`, `UpdatePending` and `ReconcileError`. A changed pod template of a worker Agent waits while jobs run (`UpdatePending`, at most `spec.updatePolicy.maxWait`, default 60m, inherited from the template); meanwhile new Jobs stay `Queued`, and the annotation `kubeadp.io/update-now` ends the wait. `WorkerReachable` is the single reachability source for the Job and AgentSession controllers.
 
 ### 2.2 AgentTemplate
 
@@ -180,6 +181,10 @@ Three engines ship: **Antigravity**, **Claude Code** and **OpenCode**. The worke
 | native engine login (§8.3) | yes | yes | no (status only) |
 
 The conformance suite (§12) runs the same cases against every engine and must pass for a new engine to be registered.
+
+### 4.1 Engine setup
+
+Agents run headlessly: no session or job may wait silently at an interactive prompt of its engine. When `spec.engineTerms` is set on the Agent or its template, the operator forwards `engine_terms.accepted` and `engine_terms.data_sharing` to the worker and orchestrator configuration. When unset, neither key is emitted. Older agent programs that omit `engine_setup` in `GET /api/v1/info` produce no `EngineSetupRequired` condition.
 
 ## 5. Workspace and Git sync
 

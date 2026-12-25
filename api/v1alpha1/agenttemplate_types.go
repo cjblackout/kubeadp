@@ -172,6 +172,12 @@ type AgentTemplateSpec struct {
 	// +kubebuilder:validation:Enum=opencode;antigravity;claude-code
 	Engine *AgentEngine `json:"engine,omitempty"`
 
+	// EngineTerms declares default engine terms acceptance and data-sharing
+	// settings for Agents of this template. The Agent's own engineTerms wins
+	// when set. kubeadp never accepts terms itself.
+	// +optional
+	EngineTerms *EngineTermsConfig `json:"engineTerms,omitempty"`
+
 	// Worker configures default worker daemon settings for Agents using this template.
 	// +optional
 	Worker *WorkerConfig `json:"worker,omitempty"`

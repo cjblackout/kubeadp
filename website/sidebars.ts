@@ -15,6 +15,7 @@ const sidebars: SidebarsConfig = {
         'features/live-agents',
         'features/context-system',
         'features/agent-configuration',
+        'features/engine-setup',
         'features/agent-templates',
         'features/skills',
         'features/plugins',

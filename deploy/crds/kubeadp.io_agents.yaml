@@ -609,6 +609,28 @@ spec:
                   Engine specifies the execution engine for the Agent.
                   Single source of truth that maps to worker.default_engine.
                 type: string
+              engineTerms:
+                description: |-
+                  EngineTerms declares that the administrator has accepted the legal terms
+                  of the engine and sets the data-sharing choice. kubeadp never accepts
+                  terms itself.
+                properties:
+                  accepted:
+                    default: false
+                    description: |-
+                      Accepted declares that the administrator has accepted the terms of service
+                      of the engine. Defaults to false; kubeadp never sets this to true.
+                    type: boolean
+                  dataSharing:
+                    default: false
+                    description: |-
+                      DataSharing controls whether the engine may share usage data or telemetry
+                      with the provider where the engine offers a supported setting.
+                      Defaults to false.
+                    type: boolean
+                required:
+                - accepted
+                type: object
               extraPorts:
                 description: |-
                   ExtraPorts defines additional ports to expose on the Agent's Service and Deployment.
