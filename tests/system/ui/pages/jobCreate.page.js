@@ -66,7 +66,7 @@ class JobCreatePage {
   }
 
   submitEnabled() {
-    const btn = this.page.getByRole('button', { name: /^Create Job$/ }).first();
+    const btn = this.page.getByRole('button', { name: /^Create$/ }).first();
     return btn.isEnabled({ timeout: 2000 }).catch(() => false);
   }
 
@@ -74,9 +74,9 @@ class JobCreatePage {
   async create({ name, description, agentLabel, namespaceLabel }) {
     const p = this.page;
     await this.fill({ name, description, agentLabel, namespaceLabel });
-    const btn = p.getByRole('button', { name: /^Create Job$/ }).first();
+    const btn = p.getByRole('button', { name: /^Create$/ }).first();
     if (!(await this.submitEnabled())) {
-      fail('Create Job submit is disabled after filling description + agent');
+      fail('Create submit is disabled after filling description + agent');
     }
     // success path navigates to /jobs/{ns}/{name}
     const navPromise = p

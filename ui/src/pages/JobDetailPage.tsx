@@ -4,6 +4,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api, { engineDisplayName } from '../api/client';
 import StatusBadge from '../components/StatusBadge';
 import { jobStateLabel } from '../utils/jobStatus';
+import { formatDateTime } from '../utils/time';
 import OriginChip from '../components/OriginChip';
 import Labels from '../components/Labels';
 import LogViewer from '../components/LogViewer';
@@ -249,7 +250,7 @@ function JobDetailPage() {
   // in Warn mode, so it is the single source of truth for whether "Start
   // anyway" applies to this hold.
   const quotaOverridePossible = quotaHoldMessage.includes('kubeadp.io/quota-override=true');
-  const quotaNextCheckText = job.quotaNextCheck ? new Date(job.quotaNextCheck).toLocaleString() : '';
+  const quotaNextCheckText = job.quotaNextCheck ? formatDateTime(job.quotaNextCheck) : '';
 
   return (
     <div className="animate-fade-in">
@@ -395,11 +396,12 @@ function JobDetailPage() {
               workerStatus={job.worker?.status}
               isCompleted={job.phase === 'Completed' || job.phase === 'Failed'}
               hasUncommitted={(job.worker?.diff?.files ?? 0) > 0}
+              compactBeforeRetry={job.spec?.compaction?.beforeRetry ?? true}
             />
             {/* Labels */}
             {job.labels && Object.keys(job.labels).length > 0 && (
               <div>
-                <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-3">Labels</h3>
+                <h3 className="text-xs font-display font-semibold text-stone-500 mb-3">Labels</h3>
                 <Labels labels={job.labels} />
               </div>
             )}
@@ -431,7 +433,7 @@ function JobDetailPage() {
             {/* Agent */}
             {job.agentRef && (
               <div>
-                <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-3">Agent</h3>
+                <h3 className="text-xs font-display font-semibold text-stone-500 mb-3">Agent</h3>
                 <Link
                   to={`/agents/${job.namespace}/${job.agentRef.name}`}
                   className="inline-flex items-center gap-2 bg-violet-50 rounded-lg px-4 py-2.5 border border-violet-200 hover:border-violet-300 transition-colors group"
@@ -457,7 +459,7 @@ function JobDetailPage() {
 
             <div className="grid grid-cols-2 gap-x-6 gap-y-4">
               <div>
-                <dt className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider">Project</dt>
+                <dt className="text-xs font-display font-semibold text-stone-500">Project</dt>
                 <dd className="mt-1.5 text-sm text-stone-800">
                   {job.project ? (
                     <Link
@@ -477,24 +479,24 @@ function JobDetailPage() {
                 </dd>
               </div>
               <div>
-                <dt className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider">Duration</dt>
+                <dt className="text-xs font-display font-semibold text-stone-500">Duration</dt>
                 <dd className="mt-1.5 text-sm text-stone-800 font-mono text-xs">{job.duration || '-'}</dd>
               </div>
               <div>
-                <dt className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider">Start Time</dt>
+                <dt className="text-xs font-display font-semibold text-stone-500">Start Time</dt>
                 <dd className="mt-1.5 text-sm text-stone-800">
                   {job.startTime ? <TimeAgo date={job.startTime} /> : '-'}
                 </dd>
               </div>
               <div>
-                <dt className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider">Completion</dt>
+                <dt className="text-xs font-display font-semibold text-stone-500">Completion</dt>
                 <dd className="mt-1.5 text-sm text-stone-800">
                   {job.completionTime ? <TimeAgo date={job.completionTime} /> : '-'}
                 </dd>
               </div>
               {job.timeout && (
                 <div>
-                  <dt className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider">Timeout</dt>
+                  <dt className="text-xs font-display font-semibold text-stone-500">Timeout</dt>
                   <dd className="mt-1.5 text-sm text-stone-800 font-mono text-xs">{job.timeout}</dd>
                 </div>
               )}
@@ -506,7 +508,7 @@ function JobDetailPage() {
 
             {job.description && (
               <div>
-                <dt className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-2">Description</dt>
+                <dt className="text-xs font-display font-semibold text-stone-500 mb-2">Description</dt>
                 <dd className="bg-stone-50 rounded-lg p-4 border border-stone-100">
                   <pre className="text-sm text-stone-700 whitespace-pre-wrap font-body leading-relaxed">{job.description}</pre>
                 </dd>
@@ -616,7 +618,7 @@ function JobDetailPage() {
         message={
           <div>
             <label
-              className="block text-[11px] font-display font-medium text-stone-500 uppercase tracking-wider mb-1.5"
+              className="block text-[11px] font-display font-medium text-stone-500 mb-1.5"
               htmlFor="job-display-name-input"
             >
               Display Name

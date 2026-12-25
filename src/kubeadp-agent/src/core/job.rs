@@ -274,6 +274,8 @@ pub struct JobMetadata {
     pub auto_retain: Option<bool>,
     #[serde(default)]
     pub hindsight_turn_sync: Option<bool>,
+    #[serde(default)]
+    pub compact_before_retry: Option<bool>,
     pub retry_prompt: Option<String>,
     /// Started with `--plan`: a read-only investigation where the agent must
     /// not modify files. Jobs are never removed by `result`; they are
@@ -481,6 +483,7 @@ pub(crate) fn row_to_job(row: &Row<'_>) -> rusqlite::Result<JobMetadata> {
         }),
         forked_from: row.get(34)?,
         continuation_count: row.get::<_, u32>(35)?,
+        compact_before_retry: row.get::<_, Option<i64>>(36)?.map(|b| b != 0),
     })
 }
 
@@ -3468,6 +3471,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
             started_at: None,
             hindsight_query: Some("remember the migration".to_string()),
             hindsight_turn_sync: None,
+            compact_before_retry: None,
             sandbox_info: Some(crate::sandbox::SandboxInfo {
                 backend: "gvisor".to_string(),
                 runtime: "gvisor".to_string(),
@@ -3821,6 +3825,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
             started_at: None,
             hindsight_query: None,
             hindsight_turn_sync: None,
+            compact_before_retry: None,
             sandbox_info: None,
             finished_at: None,
             engine: None,
@@ -4195,6 +4200,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
             finished_at: None,
             hindsight_query: None,
             hindsight_turn_sync: None,
+            compact_before_retry: None,
             sandbox_info: None,
             engine: None,
 
@@ -5912,6 +5918,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
             started_at: Some(Utc::now() - Duration::minutes(10)),
             hindsight_query: None,
             hindsight_turn_sync: None,
+            compact_before_retry: None,
             sandbox_info: None,
             engine: None,
 
@@ -6010,6 +6017,7 @@ Conversation ID: 29376801-94e5-48b6-9c02-f7a10b6d32b1
             started_at: Some(Utc::now() - Duration::minutes(10)),
             hindsight_query: None,
             hindsight_turn_sync: None,
+            compact_before_retry: None,
             sandbox_info: None,
             engine: None,
 

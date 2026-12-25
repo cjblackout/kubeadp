@@ -518,7 +518,8 @@ spec:
                 - name
                 x-kubernetes-list-type: map
               grants:
-                description: Grants re-expose selected resources to a sandboxed session.
+                description: Grants specifies default sandbox grants (env, roPaths,
+                  rwPaths) for every run of this Project.
                 properties:
                   env:
                     description: Env lists environment variable names or trailing-star
@@ -592,8 +593,8 @@ spec:
                 type: object
               instructions:
                 description: |-
-                  Instructions selects the per-session instruction file, mounted as
-                  /etc/kubeadp-agent/instructions/sessions/<name>.md.
+                  Instructions selects a ConfigMap key holding project-wide instructions,
+                  joined between the Agent's instructions and the run's instructions.
                 properties:
                   key:
                     description: The key to select.
@@ -616,22 +617,8 @@ spec:
                 type: object
                 x-kubernetes-map-type: atomic
               mcpServers:
-                description: |-
-                  MCPServers declares Model Context Protocol servers for this Agent.
-                  Each server is installed from the npm registry into the shared /plugins
-                  volume (same mechanism as plugins) and wired into every engine's MCP
-                  configuration, so one declaration serves all engines. Prefer a shared
-                  HTTP MCP server when one is available.
-
-                  When templateRef is set, Agent mcpServers combine with template
-                  mcpServers (the Agent's entry wins on the same name, same merge
-                  strategy as plugins).
-
-                  Example:
-                    mcpServers:
-                      - name: "filesystem"
-                        package: "@modelcontextprotocol/server-filesystem"
-                        args: ["/workspace"]
+                description: MCPServers configures MCP servers for every run of this
+                  Project.
                 items:
                   description: |-
                     MCPServerSpec defines a Model Context Protocol server that is installed from
@@ -692,7 +679,6 @@ spec:
                   - name
                   - package
                   type: object
-                maxItems: 16
                 type: array
                 x-kubernetes-list-map-keys:
                 - name

@@ -90,18 +90,18 @@ describe('SessionForm', () => {
     vi.clearAllMocks();
   });
 
-  it('shows Orchestrator Agent dropdown when agent prop is omitted (Sessions page)', async () => {
+  it('shows Host Agent dropdown when agent prop is omitted (Sessions page)', async () => {
     renderWithProviders(
       <SessionForm mode="create" namespace="default" onSuccess={vi.fn()} onCancel={vi.fn()} />,
     );
 
-    expect(screen.getByLabelText(/Orchestrator Agent/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/Host Agent/i)).toBeInTheDocument();
     await waitFor(() => {
       expect(api.listAgents).toHaveBeenCalledWith('default', { limit: 100, offset: 0 });
     });
   });
 
-  it('hides Orchestrator Agent dropdown when agent prop is provided (Agent detail page)', async () => {
+  it('hides Host Agent dropdown when agent prop is provided (Agent detail page)', async () => {
     renderWithProviders(
       <SessionForm
         mode="create"
@@ -112,7 +112,7 @@ describe('SessionForm', () => {
       />,
     );
 
-    expect(screen.queryByLabelText(/Orchestrator Agent/i)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/Host Agent/i)).not.toBeInTheDocument();
     await waitFor(() => {
       const engineInput = screen.getByLabelText(/Engine/i) as HTMLInputElement;
       expect(engineInput).toBeDisabled();
@@ -240,7 +240,7 @@ describe('SessionForm', () => {
 
     await waitFor(() => expect(screen.getByRole('button', { name: 'Project' })).toHaveTextContent('web-app'));
 
-    fireEvent.click(screen.getByRole('button', { name: /Create Session/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
 
     await waitFor(() => {
       expect(api.createAgentSession).toHaveBeenCalledWith(

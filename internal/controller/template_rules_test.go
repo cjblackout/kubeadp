@@ -129,6 +129,39 @@ func TestInheritedValues(t *testing.T) {
 	}
 }
 
+func TestCompactionInheritedValuesReported(t *testing.T) {
+	true_, false_ := true, false
+	tmpl := &v1.AgentTemplate{Spec: v1.AgentTemplateSpec{
+		Compaction: &v1.CompactionConfig{
+			Auto:            &true_,
+			ThresholdTokens: ptrTo(int64(5000)),
+			KeepTokens:      ptrTo(int64(1000)),
+			Model:           "claude-sonnet",
+			Instructions:    "keep decisions",
+		},
+	}}
+	agent := &v1.Agent{Spec: v1.AgentSpec{
+		TemplateRef: &v1.AgentTemplateReference{Name: "t"},
+		Compaction: &v1.CompactionConfig{
+			Auto:            &true_,
+			ThresholdTokens: ptrTo(int64(9000)),
+		},
+	}}
+	defaults := &v1.AgentDefaultsConfig{
+		Compaction: &v1.CompactionConfig{BeforeRetry: &false_, Instructions: "keep everything"},
+	}
+	got := names(inheritedValues(agent, tmpl, defaults), func(v v1.InheritedValue) string { return v.Field + "=" + v.From })
+	// The Agent sets auto and thresholdTokens itself. The template provides
+	// keepTokens, model and instructions (the Agent has no own values for
+	// them). The platform default carries beforeRetry (neither the Agent nor
+	// the template sets it). Field-by-field merge, per the effective-values
+	// requirement.
+	want := "compaction.beforeRetry=platform compaction.instructions=template compaction.keepTokens=template compaction.model=template"
+	if got != want {
+		t.Fatalf("inherited =\n%s\nwant\n%s", got, want)
+	}
+}
+
 func templateTestReconciler(t *testing.T, objects ...client.Object) (*AgentReconciler, client.Client) {
 	t.Helper()
 	scheme := kubeadpTestScheme(t)

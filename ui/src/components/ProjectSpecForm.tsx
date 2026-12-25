@@ -1474,7 +1474,7 @@ export const ProjectSpecForm: React.FC<ProjectSpecFormProps> = ({
                   })
                 }
                 options={[
-                  { value: 'inherit', label: 'Inherit Worker Default' },
+                  { value: 'inherit', label: 'Inherit Job Default' },
                   { value: 'on', label: 'Enabled' },
                   { value: 'off', label: 'Disabled' },
                 ]}

@@ -214,7 +214,7 @@ export default function TeamForm({
       sections={sections}
       onSubmit={handleSubmit}
       onCancel={onCancel}
-      submitLabel={isEdit ? 'Save Changes' : 'Create Team'}
+      submitLabel={isEdit ? 'Save Changes' : 'Create'}
       isSubmitting={mutation.isPending}
       isDirty={isDirty}
       changes={changes}

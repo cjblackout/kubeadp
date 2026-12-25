@@ -47,7 +47,7 @@ export function resolveLogViewState(
   if ((phase === 'Submitting' || phase === 'Running') && !job.jobId) {
     return {
       shouldConnect: false,
-      statusMessage: 'Submitting the job to the worker',
+      statusMessage: 'Submitting the job',
     };
   }
 

@@ -757,7 +757,7 @@ export function AccessEditor({
                     }}
                     className="w-full h-[38px] rounded-lg border border-stone-300 bg-white px-3 text-sm text-stone-900 focus:outline-none focus:ring-2 focus:ring-primary-500"
                   >
-                    <option value="">Choose a role...</option>
+                    <option value="">Select role…</option>
                     {roles.map((r) => (
                       <option key={roleKey(r)} value={roleKey(r)}>
                         {r.name} ({r.kind}

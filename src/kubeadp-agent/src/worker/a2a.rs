@@ -125,7 +125,7 @@ impl JobTaskBackend {
             return None;
         }
 
-        let diff_text = commands::diff::job_diff_text(meta)
+        let diff_text = commands::diff::job_diff_text(meta, &self.config.state_root)
             .map(|(text, _)| text)
             .unwrap_or_default();
 
@@ -1172,6 +1172,7 @@ mod tests {
             started_at: None,
             hindsight_query: None,
             hindsight_turn_sync: None,
+            compact_before_retry: None,
             sandbox_info: None,
             engine: None,
             finished_at: None,
@@ -1381,6 +1382,7 @@ mod tests {
             started_at: None,
             hindsight_query: None,
             hindsight_turn_sync: None,
+            compact_before_retry: None,
             sandbox_info: None,
             engine: None,
             finished_at: None,
@@ -1388,6 +1390,30 @@ mod tests {
             continuation_count: 0,
         };
         done.save(&config.state_root).unwrap();
+
+        // The job's sandbox policy (written at job start): the diff's git
+        // commands run in the job's sandbox, with the worktree as the job's
+        // writable path.
+        let log_dir = crate::core::job::JobMetadata::log_dir(&config.state_root);
+        std::fs::create_dir_all(&log_dir).unwrap();
+        let policy = crate::sandbox::SandboxPolicy::for_job(
+            "done-job",
+            &repo_path,
+            None,
+            None,
+            Some(vec![]),
+        );
+        crate::sandbox::SandboxPolicy::write_policy_file(
+            &policy,
+            &crate::core::git::job_policy_path(&config.state_root, "done-job"),
+        )
+        .unwrap();
+        // The diff runs through the job sandbox: the harness is not the agent
+        // binary, so point the launcher at the built one.
+        std::env::set_var(
+            "KUBEADP_SANDBOX_LAUNCHER",
+            crate::core::git::test_support::agent_binary_for_tests(),
+        );
 
         let backend = JobTaskBackend::new(config.clone());
 
@@ -1787,6 +1813,7 @@ mod tests {
             started_at: None,
             hindsight_query: None,
             hindsight_turn_sync: None,
+            compact_before_retry: None,
             finished_at: None,
             sandbox_info: None,
             engine: None,
@@ -1865,6 +1892,7 @@ mod tests {
             finished_at: None,
             hindsight_query: None,
             hindsight_turn_sync: None,
+            compact_before_retry: None,
             sandbox_info: None,
             engine: None,
 
@@ -1935,6 +1963,7 @@ mod tests {
             started_at: None,
             hindsight_query: None,
             hindsight_turn_sync: None,
+            compact_before_retry: None,
             sandbox_info: None,
             engine: None,
 
@@ -2539,6 +2568,7 @@ mod tests {
             started_at: None,
             hindsight_query: None,
             hindsight_turn_sync: None,
+            compact_before_retry: None,
             sandbox_info: None,
             engine: None,
 

@@ -8,12 +8,14 @@ import api, {
   WorkerA2AInput,
   WorkerStallPolicyInput,
   ValueOrSecretRefInput,
+  CompactionInput,
 } from '../api/client';
 import { useToast } from '../contexts/ToastContext';
 import FormShell, { FormSectionConfig } from './FormShell';
 import Select from './Select';
 import ListEditor from './ListEditor';
 import TriSelect from './TriSelect';
+import { CompactionSection } from './CompactionSection';
 import { PodSpecEditor } from './pod';
 import type { AgentPodSpec } from './pod';
 import type { InvalidYaml } from './pod/invalidYaml';
@@ -26,7 +28,7 @@ export interface ConfigFormProps {
 }
 
 const labelClass =
-  'block text-[11px] font-display font-medium text-stone-500 uppercase tracking-wider mb-1.5';
+  'block text-[11px] font-display font-medium text-stone-500 mb-1.5';
 const inputClass =
   'block w-full px-3 py-2 rounded-lg border border-stone-200 bg-white shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 placeholder:text-stone-400';
 const monoInputClass = `${inputClass} font-mono placeholder:font-body`;
@@ -140,6 +142,7 @@ export default function ConfigForm({ initial, onSuccess, onCancel }: ConfigFormP
   const [agentPullSecrets, setAgentPullSecrets] = useState<string[]>(
     ((ad.imagePullSecrets ?? []) as { name?: string }[]).map((s) => s.name ?? ''),
   );
+  const [agentCompaction, setAgentCompaction] = useState<CompactionInput>(ad.compaction ?? {});
   const [invalidYaml, setInvalidYaml] = useState<InvalidYaml>({});
 
   // Worker defaults - scalars
@@ -266,6 +269,7 @@ export default function ConfigForm({ initial, onSuccess, onCancel }: ConfigFormP
       podSpec: agentPod,
       caBundle: caBundleObj,
       imagePullSecrets: agentPullSecretsFiltered.length ? agentPullSecretsFiltered : undefined,
+      compaction: filled({ ...ad.compaction, ...agentCompaction }),
     });
     setObj(spec, 'agentDefaults', agentDefaultsObj);
 
@@ -494,6 +498,11 @@ export default function ConfigForm({ initial, onSuccess, onCancel }: ConfigFormP
           <Field label="Image Pull Secrets" help="Secrets added to every Agent for pulling images.">
             <ListEditor variant="simple" values={agentPullSecrets} onChange={setAgentPullSecrets} placeholder="secret-name" addLabel="Add Secret" emptyText="None added." />
           </Field>
+          <CompactionSection
+            value={agentCompaction}
+            showInherited={false}
+            onChange={setAgentCompaction}
+          />
           <div>
             <span className={labelClass}>Pod Configuration</span>
             <p className={helpClass}>Scheduling, resources, security and extra volumes for every Agent.</p>
@@ -506,8 +515,8 @@ export default function ConfigForm({ initial, onSuccess, onCancel }: ConfigFormP
     },
     {
       id: 'section-worker-defaults',
-      title: 'Worker Defaults',
-      description: 'Cluster-wide defaults merged under each Agent worker setting.',
+      title: 'Job Defaults',
+      description: 'Cluster-wide defaults merged under every agent\'s job settings.',
       render: () => (
         <div className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -604,8 +613,8 @@ export default function ConfigForm({ initial, onSuccess, onCancel }: ConfigFormP
           <div className="border border-stone-200 rounded-lg p-4 space-y-3">
             <h4 className="text-xs font-semibold text-stone-700">Remote Control</h4>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <TriSelect id="cfg-wd-rc-enabled" value={wdRcEnabled} onChange={setWdRcEnabled} label="Enabled" hint="Start the remote control daemon." effectiveDefault="Off" />
-              <TriSelect id="cfg-wd-rc-autostart" value={wdRcAutostart} onChange={setWdRcAutostart} label="Autostart" hint="Start the daemon when the worker starts." effectiveDefault="Off" />
+              <TriSelect id="cfg-wd-rc-enabled" value={wdRcEnabled} onChange={setWdRcEnabled} label="Enabled" hint="Start the remote control service." effectiveDefault="Off" />
+              <TriSelect id="cfg-wd-rc-autostart" value={wdRcAutostart} onChange={setWdRcAutostart} label="Autostart" hint="Start the service automatically on boot." effectiveDefault="Off" />
             </div>
             <div className="max-w-[200px]">
               <Field label="Check Seconds" help="Remote control check interval (min 10)." htmlFor="cfg-wd-rc-check">

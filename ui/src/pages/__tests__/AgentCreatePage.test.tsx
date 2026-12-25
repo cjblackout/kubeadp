@@ -31,20 +31,20 @@ describe('AgentCreatePage', () => {
   it('renders form fields', () => {
     renderWithProviders(<AgentCreatePage />, { initialEntries: ['/agents/create'] });
 
-    expect(screen.getByPlaceholderText('e.g. code-worker')).toBeInTheDocument();
+    expect(screen.getByPlaceholderText('e.g. my-agent')).toBeInTheDocument();
   });
 
   it('renders cancel and submit buttons', () => {
     renderWithProviders(<AgentCreatePage />, { initialEntries: ['/agents/create'] });
 
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Create Agent' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Create' })).toBeInTheDocument();
   });
 
   it('shows inline validation errors when submitting without required fields', async () => {
     renderWithProviders(<AgentCreatePage />, { initialEntries: ['/agents/create'] });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Create Agent' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
 
     await waitFor(() => {
       expect(screen.getAllByText('Agent name is required.').length).toBeGreaterThan(0);
@@ -65,7 +65,7 @@ describe('AgentCreatePage', () => {
 
     renderWithProviders(<AgentCreatePage />, { initialEntries: ['/agents/create'] });
 
-    fireEvent.change(screen.getByPlaceholderText('e.g. code-worker'), { target: { value: 'worker-1' } });
+    fireEvent.change(screen.getByPlaceholderText('e.g. my-agent'), { target: { value: 'worker-1' } });
     fireEvent.click(screen.getByRole('button', { name: 'Expand All' }));
     fireEvent.change(screen.getByLabelText(/Default Model/i), { target: { value: 'claude-3-5-sonnet' } });
     await waitFor(() => {
@@ -76,7 +76,7 @@ describe('AgentCreatePage', () => {
     fireEvent.click(document.getElementById('agent-projects')!);
     fireEvent.click(await screen.findByRole('button', { name: /^web$/i }));
 
-    fireEvent.click(screen.getByRole('button', { name: 'Create Agent' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
 
     await waitFor(() => {
       expect(createSpy).toHaveBeenCalledWith(
@@ -106,7 +106,7 @@ describe('AgentCreatePage', () => {
 
     renderWithProviders(<AgentCreatePage />, { initialEntries: ['/agents/create'] });
 
-    fireEvent.change(screen.getByPlaceholderText('e.g. code-worker'), { target: { value: 'orch-1' } });
+    fireEvent.change(screen.getByPlaceholderText('e.g. my-agent'), { target: { value: 'orch-1' } });
     fireEvent.click(screen.getByRole('button', { name: 'Expand All' }));
 
     // Uncheck Jobs so agent hosts sessions only
@@ -115,7 +115,7 @@ describe('AgentCreatePage', () => {
     fireEvent.click(document.getElementById('agent-projects')!);
     fireEvent.click(await screen.findByRole('button', { name: /^web$/i }));
 
-    fireEvent.click(screen.getByRole('button', { name: 'Create Agent' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
 
     await waitFor(() => {
       expect(createSpy).toHaveBeenCalled();
@@ -139,7 +139,7 @@ describe('AgentCreatePage', () => {
 
     renderWithProviders(<AgentCreatePage />, { initialEntries: ['/agents/create'] });
 
-    fireEvent.change(screen.getByPlaceholderText('e.g. code-worker'), { target: { value: 'orch-2' } });
+    fireEvent.change(screen.getByPlaceholderText('e.g. my-agent'), { target: { value: 'orch-2' } });
     fireEvent.click(screen.getByLabelText('Jobs'));
 
     fireEvent.click(screen.getByRole('button', { name: 'Expand All' }));
@@ -149,7 +149,7 @@ describe('AgentCreatePage', () => {
     fireEvent.click(document.getElementById('agent-projects')!);
     fireEvent.click(await screen.findByRole('button', { name: /^web$/i }));
 
-    fireEvent.click(screen.getByRole('button', { name: 'Create Agent' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
 
     await waitFor(() => {
       expect(createSpy).toHaveBeenCalledWith(

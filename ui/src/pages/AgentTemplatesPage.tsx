@@ -148,7 +148,7 @@ function AgentTemplatesPage() {
           <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
             <path d="M12 5v14M5 12h14" strokeLinecap="round" />
           </svg>
-          Create Template
+          New Template
         </Link>
       </div>
 
@@ -176,8 +176,8 @@ function AgentTemplatesPage() {
           <EmptyState
             icon={<TemplateIcon />}
             title="No Templates Found"
-            description="Templates are reusable blueprints for creating agents with shared images, credentials, and contexts."
-            action={{ label: 'Create Template', to: '/templates/create' }}
+            description="Reusable blueprints for creating agents."
+            action={{ label: 'New Template', to: '/templates/create' }}
           />
         }
         rowActions={(t) => (

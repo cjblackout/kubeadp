@@ -120,6 +120,11 @@ fn default_env_allow() -> Vec<String> {
         // CLI trusts the operator TLS certificate over it. The file itself is
         // readable in the sandbox because /etc is mounted read-only by default.
         "KUBEADP_SERVER_CA_FILE".to_string(),
+        // The compaction settings the engine launch sets: plain numbers and
+        // flags, which only take effect when they reach the engine.
+        "CLAUDE_CODE_AUTO_COMPACT_WINDOW".to_string(),
+        "DISABLE_AUTO_COMPACT".to_string(),
+        "AGY_CLI_AUTO_COMPACT_OVERRIDE".to_string(),
     ]
 }
 
@@ -464,8 +469,10 @@ impl SandboxPolicy {
     ///
     /// Relative writable paths are resolved against `private_tmp` (the agent's
     /// scratch), matching `plan_mounts`; if no private tmp is configured they
-    /// are used as-is. Absolute paths are used verbatim. Returns an error
-    /// naming the first path that could not be created or is not a directory.
+    /// are used as-is. Absolute paths are used verbatim. An existing path
+    /// (directory or regular file) is kept as-is; a missing path is created
+    /// as a directory, and an error names the first path that could not be
+    /// created.
     pub fn ensure_writable_dirs(&self, private_tmp: Option<&Path>) -> Result<(), String> {
         let mut paths: Vec<PathBuf> = Vec::new();
         paths.extend(self.rw.iter().cloned());
@@ -475,6 +482,14 @@ impl SandboxPolicy {
         }
         for p in paths {
             let norm = self.normalize_policy_path(&p, private_tmp);
+            // An existing writable path may be a directory or a single
+            // regular file (e.g. a repository's packed-refs): an existing
+            // file is a valid file grant and is kept as-is -- never created,
+            // replaced or rejected here. A missing path is created as a
+            // directory (the launch still fails closed when it cannot be).
+            if std::fs::metadata(&norm).is_ok() {
+                continue;
+            }
             std::fs::create_dir_all(&norm).map_err(|e| {
                 format!(
                     "sandbox policy writable path {} cannot be created: {e}",
@@ -1684,6 +1699,48 @@ mod tests {
         assert!(
             dir_grant.is_dir(),
             "missing directory grant must be created"
+        );
+    }
+
+    // An ordinary (non-grant) rw path may also be an existing regular file --
+    // the job's own repository's packed-refs is granted writable that way.
+    // `ensure_writable_dirs` must keep it as a file, create a missing rw
+    // directory, and still fail closed on an uncreatable one.
+    #[test]
+    fn test_ensure_writable_dirs_keeps_an_existing_rw_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("packed-refs");
+        std::fs::write(&file, b"ref\n").unwrap();
+        let missing = dir.path().join("created/dir");
+        let policy = SandboxPolicy {
+            rw: vec![file.clone(), missing.clone()],
+            ..Default::default()
+        };
+        policy
+            .ensure_writable_dirs(None)
+            .expect("an existing rw file and a creatable rw dir must both succeed");
+        assert!(
+            file.is_file(),
+            "the existing rw file must be kept as a file"
+        );
+        assert!(
+            std::fs::read_to_string(&file).unwrap() == "ref\n",
+            "the existing rw file must be untouched"
+        );
+        assert!(missing.is_dir(), "the missing rw directory must be created");
+        // Fail-closed is unchanged for a path that cannot be created.
+        let blocker = dir.path().join("blocker");
+        std::fs::write(&blocker, b"x").unwrap();
+        let bad = SandboxPolicy {
+            rw: vec![blocker.join("sub")],
+            ..Default::default()
+        };
+        let err = bad
+            .ensure_writable_dirs(None)
+            .expect_err("a writable path under a file must fail closed");
+        assert!(
+            err.contains("cannot be created") || err.contains("not a directory"),
+            "error must explain the writable-path problem: {err}"
         );
     }
 

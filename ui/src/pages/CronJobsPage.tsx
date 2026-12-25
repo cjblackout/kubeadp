@@ -296,8 +296,8 @@ function CronJobsPage() {
           <EmptyState
             icon={<CronIcon />}
             title="No Cron Jobs Found"
-            description="Cron jobs run AI agent jobs on a cron schedule, like daily code scans or weekly reviews."
-            action={{ label: 'Create Cron Job', to: '/cronjobs/create' }}
+            description="Jobs on a cron schedule."
+            action={{ label: 'New Cron Job', to: '/cronjobs/create' }}
           />
         }
         rowActions={(ct) => (

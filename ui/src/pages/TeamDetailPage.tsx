@@ -195,7 +195,7 @@ function TeamDetailPage() {
               {/* Health + job counts */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
                 <div className="bg-stone-50 rounded-xl p-4 border border-stone-100">
-                  <p className="text-[11px] font-display font-medium text-stone-500 uppercase tracking-wider">Health</p>
+                  <p className="text-[11px] font-display font-medium text-stone-500">Health</p>
                   {(() => {
                     const h = teamHealth(team);
                     return (
@@ -216,13 +216,13 @@ function TeamDetailPage() {
                   })()}
                 </div>
                 <div className="bg-stone-50 rounded-xl p-4 border border-stone-100">
-                  <p className="text-[11px] font-display font-medium text-stone-500 uppercase tracking-wider">Running jobs</p>
+                  <p className="text-[11px] font-display font-medium text-stone-500">Running jobs</p>
                   <p className="font-display text-lg font-semibold text-stone-900 mt-1">
                     {team.jobs.running}
                   </p>
                 </div>
                 <div className="bg-stone-50 rounded-xl p-4 border border-stone-100">
-                  <p className="text-[11px] font-display font-medium text-stone-500 uppercase tracking-wider">Queued jobs</p>
+                  <p className="text-[11px] font-display font-medium text-stone-500">Queued jobs</p>
                   <p className="font-display text-lg font-semibold text-stone-900 mt-1">
                     {team.jobs.queued}
                   </p>
@@ -269,19 +269,19 @@ function TeamDetailPage() {
                     <table className="min-w-full divide-y divide-stone-100">
                       <thead className="bg-stone-50/70">
                         <tr>
-                          <th className="px-5 py-3 text-left text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider">
+                          <th className="px-5 py-3 text-left text-[11px] font-display font-medium text-stone-400">
                             Name
                           </th>
-                          <th className="px-5 py-3 text-left text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider">
+                          <th className="px-5 py-3 text-left text-[11px] font-display font-medium text-stone-400">
                             Hosts
                           </th>
-                          <th className="px-5 py-3 text-left text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider">
+                          <th className="px-5 py-3 text-left text-[11px] font-display font-medium text-stone-400">
                             Status
                           </th>
-                          <th className="px-5 py-3 text-left text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider">
+                          <th className="px-5 py-3 text-left text-[11px] font-display font-medium text-stone-400">
                             Engine
                           </th>
-                          <th className="px-5 py-3 text-left text-[11px] font-display font-medium text-stone-400 uppercase tracking-wider">
+                          <th className="px-5 py-3 text-left text-[11px] font-display font-medium text-stone-400">
                             Active Jobs
                           </th>
                         </tr>

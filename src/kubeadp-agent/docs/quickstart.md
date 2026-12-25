@@ -4,7 +4,7 @@ This document provides a sequential walkthrough of executing an agent task from 
 
 ## Prerequisites
 - Executable `kubeadp-cli` client binary.
-- Network access to the server (`export AGENT_RUN_REMOTE="http://kubeadp-agent-worker.default.svc:8002"`).
+- Network access to the kubeadp server (`export KUBEADP_SERVER="https://kubeadp.example.org"`, or log in with `kubeadp-cli auth login`).
 - Authenticated engine credentials on the server instance (for the default job engine `antigravity`, credentials under `/home/agent/.gemini/antigravity-cli`).
 
 ## Execution Workflow

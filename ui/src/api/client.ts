@@ -67,6 +67,20 @@ export interface JobActionRequest {
   exclude?: string[];
   files?: string[];
   model?: string;
+  compact?: boolean;
+}
+
+export interface CompactionInput {
+  auto?: boolean;
+  thresholdTokens?: number;
+  keepTokens?: number;
+  model?: string;
+  instructions?: string;
+  beforeRetry?: boolean;
+}
+
+export interface JobCompactionInput {
+  beforeRetry?: boolean;
 }
 
 export interface WorkerJobStatus {
@@ -201,6 +215,7 @@ export interface CreateJobRequest {
   fromWorktree?: string;
   maxRuntime?: string;
   stallPolicy?: WorkerStallPolicyInput;
+  compaction?: JobCompactionInput;
   contexts?: ContextItem[];
   access?: AccessSpec;
 }
@@ -443,6 +458,7 @@ export interface AgentSpecInput {
   updatePolicy?: UpdatePolicyInfo;
   persistence?: CreatePersistenceConfig;
   quota?: QuotaInfo & { provider?: Record<string, unknown> };
+  compaction?: CompactionInput;
   worker?: WorkerConfigInput;
   sessions?: OrchestratorConfig;
   orchestrator?: OrchestratorConfig;
@@ -1077,6 +1093,7 @@ export interface Agent {
   sessionsCount?: number;
   quota?: QuotaInfo;
   quotaStatus?: AgentQuotaSummary;
+  compaction?: CompactionInput;
   credentials?: CredentialInfo[];
   contexts?: ContextInfo[];
   skills?: SkillInfo[];
@@ -1431,6 +1448,7 @@ export interface CreateCronJobRequest {
   fromWorktree?: string;
   maxRuntime?: string;
   stallPolicy?: WorkerStallPolicyInput;
+  compaction?: JobCompactionInput;
   contexts?: ContextItem[];
   access?: AccessSpec;
 }
@@ -1480,6 +1498,11 @@ export function isNotFoundError(error: unknown): boolean {
 export function isForbiddenError(error: unknown): boolean {
   if (error instanceof ApiError) return error.status === 403;
   return (error as { status?: number })?.status === 403;
+}
+
+export function isConflictError(error: unknown): boolean {
+  if (error instanceof ApiError) return error.status === 409;
+  return (error as { status?: number })?.status === 409;
 }
 
 /** Builds a typed ApiError from a failed response, preferring the server's message. */
@@ -1664,10 +1687,10 @@ export const api = {
     }),
 
   // Job Actions
-  retryJob: (namespace: string, name: string, prompt?: string) =>
+  retryJob: (namespace: string, name: string, prompt?: string, compact?: boolean) =>
     request<{ status: string }>(`/namespaces/${namespace}/jobs/${name}/retry`, {
       method: 'POST',
-      body: JSON.stringify({ prompt }),
+      body: JSON.stringify({ prompt, compact }),
     }),
 
   killJob: (namespace: string, name: string) =>
@@ -2344,6 +2367,32 @@ export const api = {
 
   getSchema: (kind: string) =>
     request<{ kind: string; version?: string; schema?: OpenAPISchemaNode }>(`/schemas/${kind}`),
+
+  listRoles: (namespace: string) => request<ListRolesResponse>(`/namespaces/${namespace}/roles`),
+  createRole: (namespace: string, body: RoleRequest) =>
+    request<RoleWriteResponse>(`/namespaces/${namespace}/roles`, { method: 'POST', body: JSON.stringify(body) }),
+  getRole: (namespace: string, name: string) => request<RoleItem>(`/namespaces/${namespace}/roles/${name}`),
+  updateRole: (namespace: string, name: string, body: RoleRequest) =>
+    request<RoleWriteResponse>(`/namespaces/${namespace}/roles/${name}`, { method: 'PUT', body: JSON.stringify(body) }),
+  deleteRole: (namespace: string, name: string) => request<void>(`/namespaces/${namespace}/roles/${name}`, { method: 'DELETE' }),
+  setRoleAvailable: (namespace: string, name: string, available: boolean) =>
+    request<SetRoleAvailableRequest>(`/namespaces/${namespace}/roles/${name}/available`, { method: 'POST', body: JSON.stringify({ available }) }),
+
+  listClusterRoles: (namespace?: string) => {
+    const q = namespace ? `?namespace=${encodeURIComponent(namespace)}` : '';
+    return request<ListRolesResponse>(`/clusterroles${q}`);
+  },
+  createClusterRole: (body: RoleRequest) =>
+    request<RoleWriteResponse>(`/clusterroles`, { method: 'POST', body: JSON.stringify(body) }),
+  getClusterRole: (name: string, namespace?: string) => {
+    const q = namespace ? `?namespace=${encodeURIComponent(namespace)}` : '';
+    return request<RoleItem>(`/clusterroles/${name}${q}`);
+  },
+  updateClusterRole: (name: string, body: RoleRequest) =>
+    request<RoleWriteResponse>(`/clusterroles/${name}`, { method: 'PUT', body: JSON.stringify(body) }),
+  deleteClusterRole: (name: string) => request<void>(`/clusterroles/${name}`, { method: 'DELETE' }),
+  setClusterRoleAvailable: (name: string, available: boolean) =>
+    request<SetRoleAvailableRequest>(`/clusterroles/${name}/available`, { method: 'POST', body: JSON.stringify({ available }) }),
 };
 
 export type AccessRoleKind = 'Role' | 'ClusterRole';
@@ -2417,6 +2466,62 @@ export interface AccessAPIGroup {
 
 export interface AccessDiscoveryResponse {
   groups: AccessAPIGroup[];
+}
+
+export type RoleScope = 'namespace' | 'cluster';
+
+export interface RoleUser {
+  kind: 'Job' | 'AgentSession' | 'CronJob';
+  name: string;
+  namespace: string;
+}
+
+/** A policy rule of a native Role/ClusterRole, including nonResourceURLs. */
+export interface RolePolicyRule {
+  apiGroups?: string[];
+  resources?: string[];
+  resourceNames?: string[];
+  verbs?: string[];
+  nonResourceURLs?: string[];
+}
+
+export interface RoleItem {
+  kind: AccessRoleKind;
+  name: string;
+  namespace?: string;
+  scope: RoleScope;
+  system: boolean;
+  availableForAccess: boolean | null;
+  availableError?: string;
+  releasedHere: boolean;
+  usedBy: RoleUser[];
+  usedByIncomplete?: boolean;
+  creationTimestamp: string;
+  resourceVersion: string;
+  /** Parsed policy rules, including nonResourceURLs. */
+  rules: RolePolicyRule[];
+  /** Raw full role object as served, for the Raw view. */
+  object?: unknown;
+}
+
+export interface ListRolesResponse {
+  items: RoleItem[];
+}
+
+export interface RoleRequest {
+  name: string;
+  rules: RolePolicyRule[];
+  availableForAccess?: boolean | null;
+  resourceVersion: string;
+}
+
+export interface RoleWriteResponse {
+  item: RoleItem;
+  warning?: string;
+}
+
+export interface SetRoleAvailableRequest {
+  available: boolean;
 }
 
 export interface ProjectRepo {

@@ -1316,13 +1316,13 @@ not given, the CLI prints `{question} [y/N]` to **stderr** and defaults to
 either stdin or stderr is not a terminal (scripts, agents, CI), no question is
 asked and the command proceeds exactly as before. The global `--yes`/`-y`
 flag skips the question regardless of terminal state.
-With `--remote <url>` every command goes over HTTP to the worker. Output
+All `kubeadp-cli` commands go over HTTP to the kubeadp server using object names and the caller's own rights. Output
 formats include `json` (keys incl. `elapsed_seconds`,
 `last_activity_seconds`, `possibly_stalled` for `list`) and
 `stream-json`. `GET /api/v1/quota` (`?fresh=false` default: cached snapshots only; `?fresh=true`:
 runs the same rate-limited 1/5s provider refresh as `POST /api/v1/quota/refresh`
 and returns the refreshed snapshots with `decision.refreshed: true`).
-`kubeadp-cli quota show` parses the unified `GET /api/v1/quota`
+`kubeadp-cli agent quota <agent>` reads the agent's quota from the kubeadp server (`GET /api/v1/namespaces/{ns}/agents/{agent}/quota`)
 snapshot/decision JSON (rendering the `GROUP / LIMIT / REMAINING / RESETS (UTC) / IN`
 table, `pacing:`/`warning:` lines, and `decision:` summary, or passing the raw JSON
 through with `--json`), falling back to legacy `CommandOutput` for older workers.
@@ -1436,7 +1436,33 @@ Admission is evaluated by `core/quota/policy.rs::admit` before `start` and `retr
   `stale_after_secs` (`21600`), `opencode_tap` (`true`),
   `probe_opencode` (`true`), and `budgets.{five_hour_tokens, five_hour_cost_usd,
   weekly_tokens, weekly_cost_usd}`.
-- **CLI (`kubeadp-cli quota show`)**: renders the `GROUP / LIMIT / REMAINING / RESETS (UTC) / IN`
+- **Compaction settings** (the hot-reloaded `compaction.toml` mounted in its
+  own directory -- never in the subPath-mounted `config.toml` -- and
+  `KUBEADP_COMPACTION_*`, §9): `auto` (`true`), `threshold_tokens`,
+  `keep_tokens`, `model`, `instructions`, `before_retry` (`true`). Resolved
+  from the Agent/template/`agentDefaults` `spec.compaction` block; the
+  process-wide `LiveCompaction` re-reads the file on every use (a deleted file
+  falls back to the built-in defaults plus environment overrides, an
+  unreadable or invalid file keeps the last good values and is reported as a
+  rate-limited failure episode); exposed on `GET /api/v1/info` under
+  `config.compaction`. A job carries its own `compact_before_retry` on
+  `JobMetadata`, and the pure
+  `decide_compact_before_retry(retry_flag, job, compaction)` decides whether a
+  retry compacts first (explicit retry flag > job own value > the agent's live
+  default, passed as `&config.compaction_live()`).
+  Engine support (single source of truth: the "Engine Support" table in
+  `website/docs/features/compaction.md`): OpenCode applies `auto`
+  (`compaction.auto`), `keep_tokens` (`compaction.keep.tokens`) and `model`
+  (`agents.compaction.model`), rendered into the opencode config on every
+  prepare; Claude Code applies `auto` (`DISABLE_AUTO_COMPACT=1` when off, the
+  manual `/compact` stays available) and `threshold_tokens`
+  (`CLAUDE_CODE_AUTO_COMPACT_WINDOW`); Antigravity applies `threshold_tokens`
+  (`AGY_CLI_AUTO_COMPACT_OVERRIDE`). `instructions` reach the Claude Code and
+  Antigravity compactions through the restarted-run continuation prompt.
+  `before_retry` is an operator-level behaviour on every engine. The values
+  apply from the engine's next start (a new job or session, or a restarted
+  run).
+- **CLI (`kubeadp-cli agent quota <agent>`)**: renders the agent quota from the kubeadp server
   table, `pacing:` / `warning:` lines, `source:` notes, and
   `decision: mode=<mode>, can_use=<x.x>%, allowed=<bool> [(<reasons>)]`, or
   raw JSON with `--json` (falling back to legacy `CommandOutput` for older
@@ -1703,6 +1729,46 @@ command verbatim; empty element = `.`; fallback
 - `test-hooks`: process-global `SANDBOX_PASSTHROUGH` (default on) makes the
   launcher return the plain engine command so fake-binary tests run sandboxless;
   `set_sandbox_passthrough(bool)` opts back in. Never compiled in production.
+
+### 6.10 Worker-side git in a job worktree
+Every git command the worker runs in a job's own worktree (commit, the
+selection helpers, diff, export) is built by `worktree_git_command`. When the
+policy file of the job that owns the worktree exists
+(`<state_root>/logs/<job_id>.policy.json`), the command is wrapped in that
+job's sandbox (`<kubeadp-agent> sandbox-exec --policy <file> -- git ...`);
+when it is missing the command is a hard error: a git command in a job
+worktree must never run without the job sandbox.
+
+The sandbox is required here, not only for the engine, because git executes
+programs defined in repository scope: clean/smudge filters
+(`.gitattributes` + `filter.<name>.clean`/`smudge`), the hooks in
+`core.hooksPath`, `gpg.program` for signed commits, `core.fsmonitor` and the
+`ext::` transport. A job's engine can plant such definitions in the parts of
+the repository it may write (notably its own per-worktree config, which the
+job policy makes writable). Unsandboxed, those programs would run with the
+worker's environment, which carries the git credentials; in the job sandbox
+the same program runs with the policy's filtered environment, which carries
+none. The hardening below pins only the global and system config, so it does NOT
+neutralise repository-scope definitions: the sandbox is what contains a
+planted filter.
+
+On top of the sandbox, every worker git invocation is hardened
+(`harden_git`): `-c core.fsmonitor=false -c core.hooksPath=/dev/null -c
+protocol.ext.allow=never -c core.pager=cat`; the ambient
+`GIT_DIR`/`GIT_WORK_TREE`/`GIT_INDEX_FILE`/`GIT_OBJECT_DIRECTORY`/
+`GIT_ALTERNATE_OBJECT_DIRECTORIES`/`GIT_COMMON_DIR`/`GIT_CEILING_DIRECTORIES`
+are removed, and `GIT_CONFIG_GLOBAL`/`GIT_CONFIG_SYSTEM` are pinned to
+`/dev/null` with `GIT_TERMINAL_PROMPT=0` (the job policy allows exactly these
+names, so the pinning survives the environment filter). The diff family is
+computed by git's built-in diff (`--no-ext-diff --no-textconv`), so a
+`diff.external` driver or a textconv filter is never invoked even when
+repository config defines one.
+
+Git calls on worktrees a job cannot write (fresh worker-created worktrees,
+external `--from-worktree` worktrees) and pre-launch calls (base-ref
+resolution) keep the plain hardened `git` without a sandbox; read-only status
+of a finished job whose policy file may already be gone does the same, and
+may not fail because of the missing file.
 
 ## 7. A2A Mesh Messaging
 
@@ -2710,6 +2776,12 @@ repository reaches it.
    copy of the credential is zeroized after use.
 4. Every engine process of every role is launched through `sandbox-exec`; the
    sandbox is engine-independent.
+5. Worker-side git in a job's own worktree (commit, diff, export and the
+   selection helpers) runs in that job's sandbox, never at worker privilege: a
+   filter, hook or gpg program a job plants in a job-writable part of the
+   repository can only ever run inside the job sandbox, which carries no
+   credentials (§6.10). A missing job policy file is a hard error
+   (fail-closed).
 
 ### 10.5 Outer layer
 Operator-side hardening (outside this crate): CiliumNetworkPolicies restrict

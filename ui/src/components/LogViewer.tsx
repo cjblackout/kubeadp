@@ -227,7 +227,7 @@ function LogViewer({ namespace, jobName, isRunning, job }: LogViewerProps) {
       {/* Header */}
       <div className="px-4 py-2.5 bg-stone-900 flex items-center justify-between gap-3 flex-shrink-0 border-b border-stone-800">
         <div className="flex items-center space-x-2.5">
-          <span className="text-xs font-display font-medium text-stone-400 uppercase tracking-wider">Logs</span>
+          <span className="text-xs font-display font-medium text-stone-400">Logs</span>
           <span
             className={`inline-block w-1.5 h-1.5 rounded-full ${
               isConnected ? 'bg-emerald-400' : 'bg-stone-600'

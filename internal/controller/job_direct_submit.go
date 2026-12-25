@@ -139,7 +139,7 @@ func directSubmitRefusalMessage(apiErr *kubeadp.APIError) string {
 	if apiErr.Message != "" {
 		return apiErr.Error()
 	}
-	return fmt.Sprintf("worker refused job submission (status %d)", apiErr.Status)
+	return fmt.Sprintf("The agent refused the job (status %d)", apiErr.Status)
 }
 
 // buildStartRequest constructs the worker StartRequest for an agentRef Job,
@@ -209,6 +209,11 @@ func buildStartRequest(job *kubeadpv1alpha1.Job, cfg agentConfig, repository str
 	}
 	if job.Status.HindsightBank != "" {
 		req.HindsightBank = job.Status.HindsightBank
+	}
+
+	// The Job may override the Agent's compaction.beforeRetry for this Job alone.
+	if job.Spec.Compaction != nil && job.Spec.Compaction.BeforeRetry != nil {
+		req.CompactBeforeRetry = job.Spec.Compaction.BeforeRetry
 	}
 
 	return req
@@ -399,7 +404,7 @@ func (r *JobReconciler) submitJobToWorker(
 		}
 
 		if isTransientSubmitError(err) {
-			msg := fmt.Sprintf("Waiting to submit job to worker (retrying): %s", err.Error())
+			msg := fmt.Sprintf("Waiting to submit the job to the agent (retrying): %s", err.Error())
 			logger.Info("direct worker submit hit transient error, retrying with same idempotency key", "retryAfter", directSubmitMaxBackoff, "error", err)
 			if setSubmitRetryingCondition(job, msg) {
 				if updateErr := r.Status().Update(ctx, job); updateErr != nil {
@@ -414,7 +419,7 @@ func (r *JobReconciler) submitJobToWorker(
 
 		attempts := directSubmitAttemptCount(job) + 1
 		if attempts >= directSubmitMaxAttempts {
-			msg := fmt.Sprintf("Direct worker submit failed after %d attempts: %s", attempts, err.Error())
+			msg := fmt.Sprintf("Direct agent submit failed after %d attempts: %s", attempts, err.Error())
 			logger.Info("direct worker submit reached retry limit, failing job", "attempts", attempts, "error", err)
 			job.Status.Phase = kubeadpv1alpha1.JobPhaseFailed
 			job.Status.CompletionTime = &now
@@ -439,7 +444,7 @@ func (r *JobReconciler) submitJobToWorker(
 
 		delay := directSubmitBackoff(attempts)
 		nextRetry := now.Time.Add(delay)
-		msg := fmt.Sprintf("Direct worker submit attempt %d/%d failed, retrying in %s: %s", attempts, directSubmitMaxAttempts, delay, err.Error())
+		msg := fmt.Sprintf("Direct agent submit attempt %d/%d failed, retrying in %s: %s", attempts, directSubmitMaxAttempts, delay, err.Error())
 		logger.Info("direct worker submit failed, scheduling retry", "attempt", attempts, "maxAttempts", directSubmitMaxAttempts, "retryAfter", delay, "error", err)
 
 		orig := job.DeepCopy()
@@ -511,7 +516,7 @@ func (r *JobReconciler) submitJobToWorker(
 		Type:    kubeadpv1alpha1.ConditionTypeReady,
 		Status:  metav1.ConditionTrue,
 		Reason:  reasonWorkerJobStarted,
-		Message: fmt.Sprintf("Started worker job %s", started.JobID),
+		Message: fmt.Sprintf("Job started (ID %s)", started.JobID),
 	}))
 	if err := r.Status().Update(ctx, job); err != nil {
 		if apierrors.IsConflict(err) {

@@ -27,7 +27,7 @@ export interface CronJobFormProps {
 }
 
 const labelClass =
-  'block text-[11px] font-display font-medium text-stone-500 uppercase tracking-wider mb-1.5';
+  'block text-[11px] font-display font-medium text-stone-500 mb-1.5';
 const inputClass =
   'block w-full px-3 py-2 rounded-lg border border-stone-200 bg-white shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 placeholder:text-stone-400';
 const monoInputClass = `${inputClass} font-mono placeholder:font-body`;
@@ -478,7 +478,7 @@ export default function CronJobForm({
     {
       id: 'section-template',
       title: 'Job Template',
-      description: 'Agent, prompt, and worker options for each scheduled run.',
+      description: 'Agent, prompt, and job options for each scheduled run.',
       hasError: showValidation && Boolean(errors.target || errors.project || errors.description),
       render: () => (
         <div className="space-y-4">
@@ -655,7 +655,7 @@ export default function CronJobForm({
       sections={sections}
       onSubmit={handleSubmit}
       onCancel={onCancel}
-      submitLabel={isEdit ? 'Save Changes' : 'Create CronJob'}
+      submitLabel={isEdit ? 'Save Changes' : 'Create'}
       isSubmitting={mutation.isPending}
       isDirty={isDirty}
       changes={changes}

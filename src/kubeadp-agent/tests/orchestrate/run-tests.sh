@@ -22,6 +22,10 @@ export AGENT_ORCHESTRATE_DEFAULT_SESSION_ENGINE=claude-code
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CRATE_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+# Route the suite's curl calls through the Python helper: the black-box gate
+# container has python3 but no curl.
+CURL_SHIM="${SCRIPT_DIR}/../cli/worker_cli.py"
+curl() { python3 "$CURL_SHIM" __curl "$@"; }
 if [ -n "${BIN_DIR:-}" ] && [ -x "${BIN_DIR}/kubeadp-agent" ]; then
     BIN="${BIN_DIR}/kubeadp-agent"
 elif [ -n "${CARGO_TARGET_DIR:-}" ]; then

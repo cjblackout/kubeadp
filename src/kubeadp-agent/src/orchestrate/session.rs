@@ -343,28 +343,27 @@ pub fn handle_failed_cooldown_custom<F>(
 {
     let cooldown = Duration::from_secs_f64(session.failed_cooldown_secs.max(0.01));
 
-    if let Some(pid) = stuck_pid {
-        tracing::error!(
-            component = "supervisor",
-            session = %session.name,
-            pid = pid,
-            next_retry = %format!("{}s", cooldown.as_secs()),
-            error = %format!("unkillable child pid {pid}"),
-            action = "retry",
-            "session marked failed"
-        );
+    let crash_key = format!("session:crash:{}", session.name);
+    let err_msg = if let Some(pid) = stuck_pid {
+        format!("unkillable child pid {pid}")
     } else {
-        tracing::error!(
-            component = "supervisor",
-            session = %session.name,
-            max_crashes = session.max_crashes,
-            crash_window_secs = session.crash_window_secs,
-            next_retry = %format!("{}s", cooldown.as_secs()),
-            error = %format!("exceeded {} crashes within {:.1}s", session.max_crashes, session.crash_window_secs),
-            action = "retry",
-            "session marked failed"
-        );
-    }
+        format!(
+            "exceeded {} crashes within {:.1}s",
+            session.max_crashes, session.crash_window_secs
+        )
+    };
+    crate::logging::fail_event(
+        tracing::Level::ERROR,
+        &crash_key,
+        &crate::logging::FailureContext {
+            component: "supervisor",
+            session: Some(&session.name),
+            msg: "session marked failed",
+            ..Default::default()
+        },
+        "retry",
+        &err_msg,
+    );
 
     let cooldown_start = Instant::now();
     while cooldown_start.elapsed() < cooldown {
@@ -1638,6 +1637,7 @@ fn run_session_iteration(
             sess_st.start_time = Some(start_rfc3339);
             sess_st.start_time_epoch = Some(start_epoch);
             sess_st.status = SessionStatus::Running;
+            crate::logging::succeeded(&format!("session:crash:{}", session.name));
             sess_st.restart_count = *restart_count;
         }
     }

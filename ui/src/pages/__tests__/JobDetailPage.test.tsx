@@ -348,7 +348,7 @@ describe('JobDetailPage', () => {
     expect(screen.queryByText(/Worker job record was lost/)).not.toBeInTheDocument();
     expect(screen.queryByText(/worker unreachable beyond grace period/i)).not.toBeInTheDocument();
     // Worker actions are disabled without an error banner.
-    expect(screen.getByText(/Worker actions are unavailable/i)).toBeInTheDocument();
+    expect(screen.getByText(/Run actions are unavailable/i)).toBeInTheDocument();
     // No worker endpoints are called for a lost job.
     await new Promise((r) => setTimeout(r, 100));
     expect(capsRequests).toEqual([]);

@@ -56,6 +56,7 @@ export const jobFieldRegistry = defineFormRegistry({
       'spec.fromPatch.configMapKeyRef.optional',
       'spec.fromPatch.text',
       'spec.fromWorktree',
+      'spec.compaction.beforeRetry',
       'spec.gitRef',
       'spec.hindsight.enabled',
       'spec.hindsight.query',

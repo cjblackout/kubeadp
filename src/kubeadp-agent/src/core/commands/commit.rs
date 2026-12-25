@@ -26,9 +26,11 @@ pub fn derive_commit_summary(prompt_source: &str) -> String {
 
 /// Commits uncommitted changes in a job's worktree as the INVOKING user.
 ///
-/// NOTE: committing is a trusted operator action performed as the server's
-/// own process user -- the engine has no privilege separation, so plain
-/// `git` is always the right tool here.
+/// The git commands run in the job's worktree under the job's own sandbox
+/// policy (the file written at job start; fail-closed when it is missing):
+/// a commit executes git hooks, filters and textconv drivers that the job's
+/// engine may have planted in the worktree, and those must never run at
+/// the worker's privilege.
 pub fn run(config: &Config, args: &CommitArgs) -> Result<CommandOutput> {
     let meta = JobMetadata::resolve(&config.state_root, &args.job_id)?;
     let status = compute_status(&meta, &config.state_root);
@@ -81,15 +83,14 @@ pub fn run(config: &Config, args: &CommitArgs) -> Result<CommandOutput> {
         )?;
     }
 
+    // Git in the job's worktree runs in the job's sandbox (its own policy
+    // file; fail-closed when it is missing).
+    let policy = crate::core::git::job_policy_path(&config.state_root, &meta.job_id);
+
     // Fast path: nothing to commit.
     let status_out = crate::core::reaper::output_tracked(&mut {
-        let mut c = crate::core::git::hardened_git();
-        c.args([
-            "-C",
-            &meta.worktree_path.to_string_lossy(),
-            "status",
-            "--porcelain",
-        ]);
+        let mut c = crate::core::git::worktree_git_command(Some(&policy), &meta.worktree_path)?;
+        c.args(["status", "--porcelain"]);
         c
     })
     .with_context(|| {
@@ -142,9 +143,10 @@ pub fn run(config: &Config, args: &CommitArgs) -> Result<CommandOutput> {
             &message,
             &args.only,
             &args.exclude,
+            Some(&policy),
         )?
     } else {
-        commit_uncommitted_changes(&meta.worktree_path, &meta.job_id, &message)?
+        commit_uncommitted_changes(&meta.worktree_path, &meta.job_id, &message, Some(&policy))?
     };
 
     let output = if committed {
@@ -260,6 +262,7 @@ mod tests {
             started_at: None,
             hindsight_query: None,
             hindsight_turn_sync: None,
+            compact_before_retry: None,
             sandbox_info: None,
             engine: None,
             finished_at: None,
@@ -268,6 +271,31 @@ mod tests {
             continuation_count: 0,
         };
         meta.save(&state_dir).unwrap();
+
+        // The job's sandbox policy (written at job start) must exist for the
+        // commit's git commands to run in the job's sandbox: a commit
+        // executes hooks, filters and textconv drivers the job's engine may
+        // have planted in the worktree. No shared_rw paths: the test must not
+        // depend on production directories existing. The worktree is a LINKED
+        // worktree, so the commit's git also reads and writes the repository
+        // (the per-worktree gitdir, the index, the objects) -- the policy
+        // grants it, mirroring the job's own project-repo grants.
+        let log_dir = crate::core::job::JobMetadata::log_dir(&state_dir);
+        std::fs::create_dir_all(&log_dir).unwrap();
+        let mut policy =
+            crate::sandbox::SandboxPolicy::for_job(&meta.job_id, &wt, None, None, Some(vec![]));
+        policy.rw.push(repo_dir.clone());
+        crate::sandbox::SandboxPolicy::write_policy_file(
+            &policy,
+            &crate::core::git::job_policy_path(&state_dir, &meta.job_id),
+        )
+        .unwrap();
+        // The commit's git runs through the job sandbox: the harness is not
+        // the agent binary, so point the launcher at the built one.
+        std::env::set_var(
+            "KUBEADP_SANDBOX_LAUNCHER",
+            crate::core::git::test_support::agent_binary_for_tests(),
+        );
 
         // Commit succeeds as the server's own process user.
         let args = CommitArgs {
@@ -334,6 +362,7 @@ mod tests {
             started_at: None,
             hindsight_query: None,
             hindsight_turn_sync: None,
+            compact_before_retry: None,
             sandbox_info: None,
             finished_at: None,
             engine: None,

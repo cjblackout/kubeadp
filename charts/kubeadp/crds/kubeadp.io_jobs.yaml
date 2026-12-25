@@ -171,6 +171,12 @@ spec:
                         checkpoint and is the same as the unrevert action.
                       maxLength: 2000
                       type: string
+                    compact:
+                      description: |-
+                        Compact controls whether a retry compacts the conversation before it starts.
+                        Only used by the retry action: unset follows the rule (the effective
+                        compaction.beforeRetry), false starts the retry without a compaction.
+                      type: boolean
                     exclude:
                       description: Exclude excludes these file paths from commit.
                       items:
@@ -266,6 +272,18 @@ spec:
                     type: string
                 required:
                 - name
+                type: object
+              compaction:
+                description: |-
+                  Compaction configures compaction for this Job only. It only carries beforeRetry
+                  and overrides the value of the Agent for this Job; a field that is not set
+                  follows the Agent. A CronJob reaches it through spec.jobTemplate.spec.compaction.
+                properties:
+                  beforeRetry:
+                    description: |-
+                      BeforeRetry compacts the conversation before this Job is continued with a
+                      retry. An unset value follows the Agent's compaction.beforeRetry.
+                    type: boolean
                 type: object
               contexts:
                 description: |-
@@ -733,7 +751,8 @@ spec:
                   Maps to POST /api/v1/jobs git_ref.
                 type: string
               grants:
-                description: Grants re-expose selected resources to a sandboxed session.
+                description: Grants re-expose selected resources (env, roPaths, rwPaths)
+                  to a sandboxed Job.
                 properties:
                   env:
                     description: Env lists environment variable names or trailing-star
@@ -793,8 +812,8 @@ spec:
                 type: object
               instructions:
                 description: |-
-                  Instructions selects the per-session instruction file, mounted as
-                  /etc/kubeadp-agent/instructions/sessions/<name>.md.
+                  Instructions selects a ConfigMap key holding instructions for this Job,
+                  appended after Agent and Project instructions.
                 properties:
                   key:
                     description: The key to select.
@@ -816,23 +835,14 @@ spec:
                 - key
                 type: object
                 x-kubernetes-map-type: atomic
-              mcpServers:
+              maxRuntime:
                 description: |-
-                  MCPServers declares Model Context Protocol servers for this Agent.
-                  Each server is installed from the npm registry into the shared /plugins
-                  volume (same mechanism as plugins) and wired into every engine's MCP
-                  configuration, so one declaration serves all engines. Prefer a shared
-                  HTTP MCP server when one is available.
-
-                  When templateRef is set, Agent mcpServers combine with template
-                  mcpServers (the Agent's entry wins on the same name, same merge
-                  strategy as plugins).
-
-                  Example:
-                    mcpServers:
-                      - name: "filesystem"
-                        package: "@modelcontextprotocol/server-filesystem"
-                        args: ["/workspace"]
+                  MaxRuntime specifies the maximum runtime for the worker job (maps to max_runtime).
+                  If set, takes precedence over Timeout for the worker's max_runtime parameter.
+                pattern: ^(|[0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
+                type: string
+              mcpServers:
+                description: MCPServers configures MCP servers for this Job.
                 items:
                   description: |-
                     MCPServerSpec defines a Model Context Protocol server that is installed from
@@ -893,17 +903,10 @@ spec:
                   - name
                   - package
                   type: object
-                maxItems: 16
                 type: array
                 x-kubernetes-list-map-keys:
                 - name
                 x-kubernetes-list-type: map
-              maxRuntime:
-                description: |-
-                  MaxRuntime specifies the maximum runtime for the worker job (maps to max_runtime).
-                  If set, takes precedence over Timeout for the worker's max_runtime parameter.
-                pattern: ^(|[0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
-                type: string
               model:
                 description: |-
                   Model specifies the LLM model to use for this job execution.
@@ -945,17 +948,7 @@ spec:
                   Maps to POST /api/v1/jobs sandbox.
                 type: boolean
               skills:
-                description: |-
-                  Skills defines external skill sources for the Agent.
-                  Skills are SKILL.md files organized as one-folder-per-skill in Git repositories.
-                  The controller clones skill repositories and auto-injects skills.paths into
-                  the OpenCode configuration so skills are discovered automatically.
-
-                  Skills are semantically different from Contexts:
-                    - Contexts provide knowledge ("what the agent knows")
-                    - Skills provide capabilities ("what the agent can do")
-
-                  When templateRef is set, Agent skills replace template skills (same as contexts).
+                description: Skills configures external skills for this Job.
                 items:
                   description: "SkillSource defines a source of skills for an agent.\nEach
                     SkillSource references a Git repository containing SKILL.md files\norganized
@@ -1338,49 +1331,148 @@ spec:
                 type: array
                 x-kubernetes-list-type: atomic
               effective:
-                description: RunEffectiveSettings reports the effective resolved settings and their origins.
+                description: Effective reports the resolved settings and their origins
+                  (job > project > agent > config).
                 properties:
                   contexts:
+                    description: Contexts lists effective context names and their
+                      origins.
                     items:
+                      description: RunSettingEntry records the name and winning origin
+                        of one merged list entry.
                       properties:
-                        name: {type: string}
-                        origin: {type: string}
-                      required: [name, origin]
+                        name:
+                          description: Name is the entry identifier (credential, context,
+                            skill, or MCP server name).
+                          type: string
+                        origin:
+                          description: Origin is the layer that supplied the winning
+                            entry.
+                          type: string
+                      required:
+                      - name
+                      - origin
                       type: object
                     type: array
                     x-kubernetes-list-type: atomic
                   credentials:
+                    description: Credentials lists effective credential names and
+                      their origins.
                     items:
+                      description: RunSettingEntry records the name and winning origin
+                        of one merged list entry.
                       properties:
-                        name: {type: string}
-                        origin: {type: string}
-                      required: [name, origin]
+                        name:
+                          description: Name is the entry identifier (credential, context,
+                            skill, or MCP server name).
+                          type: string
+                        origin:
+                          description: Origin is the layer that supplied the winning
+                            entry.
+                          type: string
+                      required:
+                      - name
+                      - origin
                       type: object
                     type: array
                     x-kubernetes-list-type: atomic
                   grants:
+                    description: Grants lists the effective sandbox grants (names/paths
+                      only, never values).
+                    properties:
+                      env:
+                        description: Env lists environment variable names or trailing-star
+                          globs passed into the sandbox.
+                        items:
+                          maxLength: 128
+                          pattern: ^[A-Za-z_][A-Za-z0-9_]*\*?$
+                          type: string
+                        maxItems: 128
+                        type: array
+                        x-kubernetes-list-type: atomic
+                      roPaths:
+                        description: ROPaths are absolute paths readable inside the
+                          sandbox.
+                        items:
+                          maxLength: 1024
+                          type: string
+                        maxItems: 64
+                        type: array
+                        x-kubernetes-list-type: atomic
+                        x-kubernetes-validations:
+                        - message: paths must be absolute and must not be /, /proc,
+                            /dev or contain ..
+                          rule: self.all(p, p.startsWith('/') && p != '/' && !p.contains('..')
+                            && p != '/proc' && !p.startsWith('/proc/') && p != '/dev'
+                            && !p.startsWith('/dev/'))
+                      rwPaths:
+                        description: RWPaths are absolute paths writable inside the
+                          sandbox.
+                        items:
+                          maxLength: 1024
+                          type: string
+                        maxItems: 64
+                        type: array
+                        x-kubernetes-list-type: atomic
+                        x-kubernetes-validations:
+                        - message: paths must be absolute and must not be /, /proc,
+                            /dev or contain ..
+                          rule: self.all(p, p.startsWith('/') && p != '/' && !p.contains('..')
+                            && p != '/proc' && !p.startsWith('/proc/') && p != '/dev'
+                            && !p.startsWith('/dev/'))
                     type: object
-                    x-kubernetes-preserve-unknown-fields: true
-                  grantsOrigin: {type: string}
+                  grantsOrigin:
+                    description: GrantsOrigin reports which layer supplied the effective
+                      sandbox grants, if any.
+                    type: string
                   instructionsOrigins:
-                    items: {type: string}
+                    description: InstructionsOrigins lists the instruction layers
+                      joined in order (agent, project, run).
+                    items:
+                      description: |-
+                        RunSettingOrigin identifies the layer that supplied an effective run setting.
+                        Precedence order everywhere: job/session > project > agent > config.
+                      type: string
                     type: array
                     x-kubernetes-list-type: atomic
                   mcpServers:
+                    description: MCPServers lists effective MCP server names and their
+                      origins.
                     items:
+                      description: RunSettingEntry records the name and winning origin
+                        of one merged list entry.
                       properties:
-                        name: {type: string}
-                        origin: {type: string}
-                      required: [name, origin]
+                        name:
+                          description: Name is the entry identifier (credential, context,
+                            skill, or MCP server name).
+                          type: string
+                        origin:
+                          description: Origin is the layer that supplied the winning
+                            entry.
+                          type: string
+                      required:
+                      - name
+                      - origin
                       type: object
                     type: array
                     x-kubernetes-list-type: atomic
                   skills:
+                    description: Skills lists effective skill names and their origins.
                     items:
+                      description: RunSettingEntry records the name and winning origin
+                        of one merged list entry.
                       properties:
-                        name: {type: string}
-                        origin: {type: string}
-                      required: [name, origin]
+                        name:
+                          description: Name is the entry identifier (credential, context,
+                            skill, or MCP server name).
+                          type: string
+                        origin:
+                          description: Origin is the layer that supplied the winning
+                            entry.
+                          type: string
+                      required:
+                      - name
+                      - origin
                       type: object
                     type: array
                     x-kubernetes-list-type: atomic

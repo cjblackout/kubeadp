@@ -6,6 +6,7 @@ import {
 } from '../api/client';
 import { Markdown } from './Markdown';
 import CopyButton from './CopyButton';
+import { toTitleCase } from '../lib/conditions';
 import { ResourceTable, type ResourceColumn } from './ResourceTable';
 
 /**
@@ -90,7 +91,7 @@ function isMarkdown(name?: string): boolean {
 
 function originLabel(origin?: string): string {
   if (!origin) return 'Own';
-  return origin.charAt(0).toUpperCase() + origin.slice(1);
+  return toTitleCase(origin);
 }
 
 function SyncBadge({ item }: { item: ContextInfo }) {
@@ -500,7 +501,7 @@ export default function ContextList({
   return (
     <div className={className}>
       {title ? (
-        <h3 className="text-xs font-display font-semibold text-stone-500 uppercase tracking-wider mb-3">
+        <h3 className="text-xs font-display font-semibold text-stone-500 mb-3">
           {title} ({rows.length})
         </h3>
       ) : null}

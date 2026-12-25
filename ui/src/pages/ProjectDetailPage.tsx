@@ -267,25 +267,25 @@ export const ProjectDetailPage: React.FC = () => {
               {/* Summary metrics */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
                 <div className="bg-stone-50 rounded-xl p-4 border border-stone-100">
-                  <p className="text-[11px] font-display font-medium text-stone-500 uppercase tracking-wider">Contexts</p>
+                  <p className="text-[11px] font-display font-medium text-stone-500">Contexts</p>
                   <p className="font-display text-lg font-semibold text-stone-900 mt-1">
                     {unifiedContexts.length}
                   </p>
                 </div>
                 <div className="bg-stone-50 rounded-xl p-4 border border-stone-100">
-                  <p className="text-[11px] font-display font-medium text-stone-500 uppercase tracking-wider">Agents</p>
+                  <p className="text-[11px] font-display font-medium text-stone-500">Agents</p>
                   <p className="font-display text-lg font-semibold text-stone-900 mt-1">
                     {attachedAgentNames.length}
                   </p>
                 </div>
                 <div className="bg-stone-50 rounded-xl p-4 border border-stone-100">
-                  <p className="text-[11px] font-display font-medium text-stone-500 uppercase tracking-wider">Credentials</p>
+                  <p className="text-[11px] font-display font-medium text-stone-500">Credentials</p>
                   <p className="font-display text-lg font-semibold text-stone-900 mt-1">
                     {unifiedCredentials.length}
                   </p>
                 </div>
                 <div className="bg-stone-50 rounded-xl p-4 border border-stone-100">
-                  <p className="text-[11px] font-display font-medium text-stone-500 uppercase tracking-wider">Plugins</p>
+                  <p className="text-[11px] font-display font-medium text-stone-500">Plugins</p>
                   <p className="font-display text-lg font-semibold text-stone-900 mt-1">
                     {plugins.length}
                   </p>
@@ -341,7 +341,7 @@ export const ProjectDetailPage: React.FC = () => {
                 ) : (
                   <div className="overflow-x-auto rounded-lg border border-stone-200 bg-white">
                     <table className="min-w-full divide-y divide-stone-200 text-sm">
-                      <thead className="bg-stone-50 text-left text-[11px] font-display font-medium text-stone-500 uppercase tracking-wider">
+                      <thead className="bg-stone-50 text-left text-[11px] font-display font-medium text-stone-500">
                         <tr>
                           <th className="px-4 py-2.5">Name</th>
                           <th className="px-4 py-2.5">Type</th>
@@ -485,7 +485,7 @@ export const ProjectDetailPage: React.FC = () => {
                 ) : (
                   <div className="overflow-x-auto rounded-lg border border-stone-200 bg-white">
                     <table className="min-w-full divide-y divide-stone-200 text-sm">
-                      <thead className="bg-stone-50 text-left text-[11px] font-display font-medium text-stone-500 uppercase tracking-wider">
+                      <thead className="bg-stone-50 text-left text-[11px] font-display font-medium text-stone-500">
                         <tr>
                           <th className="px-4 py-2.5">Name</th>
                           <th className="px-4 py-2.5">Role</th>
@@ -508,7 +508,7 @@ export const ProjectDetailPage: React.FC = () => {
                                   {agentName}
                                 </Link>
                               </td>
-                              <td className="px-4 py-2.5 text-stone-600 capitalize">
+                              <td className="px-4 py-2.5 text-stone-600">
                                 {formatHosts(agent?.hosts)}
                               </td>
                               <td className="px-4 py-2.5 font-mono text-xs text-stone-600">

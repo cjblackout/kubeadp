@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import api from '../api/client';
 import { useToast } from '../contexts/ToastContext';
+import { formatDateTime } from '../utils/time';
 import ConfirmDialog from './ConfirmDialog';
 import ListEditor from './ListEditor';
 
@@ -205,7 +206,7 @@ export default function SessionShareDialog({
               </div>
               {shareToken?.expiresAt && (
                 <p className="text-[11px] text-stone-500">
-                  Expires: {new Date(shareToken.expiresAt).toLocaleString()}
+                  Expires: <span title={new Date(shareToken.expiresAt).toISOString()}>{formatDateTime(shareToken.expiresAt)}</span>
                 </p>
               )}
             </div>

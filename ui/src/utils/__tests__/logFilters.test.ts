@@ -11,6 +11,7 @@ import {
   filterChips,
   removeChip,
   lineToText,
+  formatLineTime,
   isValidRegex,
   TIME_RANGE_SECONDS,
 } from '../logFilters';
@@ -155,5 +156,20 @@ describe('helpers', () => {
   it('time ranges map to sinceSeconds', () => {
     expect(TIME_RANGE_SECONDS['5m']).toBe(300);
     expect(TIME_RANGE_SECONDS['24h']).toBe(86400);
+  });
+});
+
+describe('formatLineTime', () => {
+  it('shows date and time for a line that is not from today', () => {
+    expect(formatLineTime('2020-01-02T03:04:05.678Z')).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}$/);
+  });
+
+  it('shows only the time for a line from today', () => {
+    const t = formatLineTime(new Date().toISOString());
+    expect(t).toMatch(/^\d{2}:\d{2}:\d{2}\.\d{3}$/);
+  });
+
+  it('returns the raw value when the timestamp cannot be parsed', () => {
+    expect(formatLineTime('nope')).toBe('nope');
   });
 });

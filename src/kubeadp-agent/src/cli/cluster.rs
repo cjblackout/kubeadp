@@ -11,6 +11,53 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
+/// Typed HTTP error carrying the status code so callers (such as `job wait`)
+/// can distinguish transient errors (429/502/503/504) from permanent ones
+/// (401/403/404).
+#[derive(Debug)]
+pub struct HttpStatusError {
+    pub status: u16,
+    pub path: String,
+    pub body: String,
+    pub request_id: Option<String>,
+}
+
+impl std::fmt::Display for HttpStatusError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "HTTP {} from {}: {}",
+            self.status,
+            self.path,
+            self.body.trim()
+        )?;
+        match &self.request_id {
+            Some(id) => write!(f, " (requestId: {id})"),
+            None => Ok(()),
+        }
+    }
+}
+
+impl std::error::Error for HttpStatusError {}
+
+impl HttpStatusError {
+    /// Returns true when the error is transient and safe to retry (429, 502,
+    /// 503, 504).
+    pub fn is_retryable(&self) -> bool {
+        matches!(self.status, 429 | 502 | 503 | 504)
+    }
+}
+
+/// Returns true when an error returned by `ClusterClient` is transient
+/// (network/transport error, timeout, or HTTP 429/502/503/504).
+pub fn is_retryable_error(err: &anyhow::Error) -> bool {
+    if let Some(http_err) = err.downcast_ref::<HttpStatusError>() {
+        return http_err.is_retryable();
+    }
+    // Any non-HTTP-status error from ClusterClient is a transport/IO error.
+    true
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum OutputFormat {
     Table,
@@ -71,6 +118,7 @@ const TOTAL_TIMEOUT: Duration = Duration::from_secs(120);
 pub struct ClusterClient {
     base_url: String,
     token: Option<String>,
+    ca_bundle: Option<String>,
     agent: ureq::Agent,
     stream_agent: ureq::Agent,
 }
@@ -95,6 +143,7 @@ impl ClusterClient {
         Ok(Self {
             base_url,
             token,
+            ca_bundle: ca_bundle.map(ToString::to_string),
             agent,
             stream_agent,
         })
@@ -229,19 +278,38 @@ impl ClusterClient {
     /// buffered reader over the response body so SSE callers can consume lines
     /// incrementally.
     pub fn stream_get(&self, path: &str) -> Result<Box<dyn Read + Send + Sync + 'static>> {
+        self.stream_get_with_read_timeout(path, None)
+    }
+
+    /// Perform a streaming GET request with an optional per-read timeout so
+    /// callers enforcing a `--timeout` deadline wake up even when the server
+    /// sends no data.
+    pub fn stream_get_with_read_timeout(
+        &self,
+        path: &str,
+        read_timeout: Option<Duration>,
+    ) -> Result<Box<dyn Read + Send + Sync + 'static>> {
         let url = format!("{}{}", self.base_url, path);
-        let mut req = self
-            .stream_agent
-            .get(&url)
-            .set("Accept", "text/event-stream");
+        let req = match read_timeout {
+            Some(rt) => {
+                let mut builder = ureq::AgentBuilder::new()
+                    .timeout_connect(CONNECT_TIMEOUT)
+                    .timeout_read(rt);
+                if self.base_url.starts_with("https://") {
+                    if let Some(ca) = self.ca_bundle.as_deref() {
+                        builder = builder.tls_config(Self::build_tls_config(ca)?);
+                    }
+                }
+                builder.build().get(&url)
+            }
+            None => self.stream_agent.get(&url),
+        };
+        let mut req = req.set("Accept", "text/event-stream");
         if let Some(tok) = &self.token {
             req = req.set("Authorization", &format!("Bearer {}", tok));
         }
         let resp = req.call().map_err(|e| match e {
-            ureq::Error::Status(code, r) => {
-                let body = r.into_string().unwrap_or_default();
-                anyhow!("HTTP {} from {}: {}", code, path, body.trim())
-            }
+            ureq::Error::Status(code, r) => format_status_error(code, path, r),
             ureq::Error::Transport(t) => anyhow!("request to {} failed: {}", url, t),
         })?;
         Ok(resp.into_reader())
@@ -315,17 +383,12 @@ fn format_status_error(code: u16, path: &str, r: ureq::Response) -> anyhow::Erro
         .filter(|s| !s.is_empty())
         .map(str::to_string);
     let body = r.into_string().unwrap_or_default();
-    let trimmed = body.trim();
-    match request_id {
-        Some(id) => anyhow!(
-            "HTTP {} from {}: {} (requestId: {})",
-            code,
-            path,
-            trimmed,
-            id
-        ),
-        None => anyhow!("HTTP {} from {}: {}", code, path, trimmed),
-    }
+    anyhow::Error::new(HttpStatusError {
+        status: code,
+        path: path.to_string(),
+        body,
+        request_id,
+    })
 }
 
 pub fn run_get(
@@ -813,6 +876,7 @@ mod tests {
         ClusterClient {
             base_url: base_url.trim_end_matches('/').to_string(),
             token: None,
+            ca_bundle: None,
             agent,
             stream_agent,
         }

@@ -565,6 +565,10 @@ struct StartRequest {
     pub from_patch_content: Option<String>,
     #[serde(default)]
     pub hindsight_turn_sync: Option<bool>,
+    /// Whether the agent should compact the conversation before a retry of
+    /// this job (from the Job compaction.beforeRetry; unset = agent default).
+    #[serde(default)]
+    pub compact_before_retry: Option<bool>,
     /// Files and repositories written into the worktree before the launch.
     #[serde(default)]
     pub contexts: crate::core::contexts::JobContexts,
@@ -1014,6 +1018,7 @@ async fn start_job(
         hindsight_bank: req.hindsight_bank,
         hindsight_query: req.hindsight_query,
         hindsight_turn_sync: req.hindsight_turn_sync,
+        compact_before_retry: req.compact_before_retry,
         proxy: req.proxy,
         from_worktree: req.from_worktree.map(PathBuf::from),
         from_patch: temp_patch.clone(),
@@ -1412,7 +1417,14 @@ fn quota_cached_response_with_refreshed(
                 chrono::Utc::now(),
             ) {
                 let now_ts = chrono::Utc::now().timestamp();
-                let _ = crate::core::quota::ledger::upsert_snapshot(&conn, &snap, now_ts);
+                if let Err(e) = crate::core::quota::ledger::upsert_snapshot(&conn, &snap, now_ts) {
+                    tracing::warn!(
+                        component = "quota",
+                        error = %e,
+                        action = "degraded",
+                        "failed to persist quota snapshot"
+                    );
+                }
                 if let Some(pos) = snapshots
                     .iter()
                     .position(|s| s.engine == engine && &s.account_key == account_key)
@@ -1472,20 +1484,60 @@ fn quota_refresh_sync(
     let now = chrono::Utc::now();
     let now_ts = now.timestamp();
     let registry = EngineRegistry::with_builtin(config);
-    let snaps = if let Some(eng) = registry.engine(engine) {
+    let refresh_key = format!("quota:refresh:{engine}:{account_key}");
+    let snaps_res = if let Some(eng) = registry.engine(engine) {
         eng.refresh_quota(config, &conn, account_key)
-            .map_err(|e| anyhow::anyhow!(e.to_string()))?
+            .map_err(|e| anyhow::anyhow!(e.to_string()))
     } else {
-        vec![crate::core::quota::providers::ledger::snapshot_from_ledger(
+        crate::core::quota::providers::ledger::snapshot_from_ledger(
             &conn,
             engine,
             account_key,
             &config.quota.budgets,
             now,
-        )?]
+        )
+        .map(|s| vec![s])
     };
+    let snaps = match snaps_res {
+        Ok(snaps) => {
+            crate::logging::succeeded(&refresh_key);
+            snaps
+        }
+        Err(e) => {
+            crate::logging::fail_event(
+                tracing::Level::WARN,
+                &refresh_key,
+                &crate::logging::FailureContext {
+                    component: "quota",
+                    msg: "quota refresh failed",
+                    ..Default::default()
+                },
+                "retry",
+                &format!("{e:#}"),
+            );
+            return Err(e);
+        }
+    };
+    let snap_key = format!("quota:snapshot:{engine}:{account_key}");
+    let mut snap_ok = true;
     for s in &snaps {
-        let _ = crate::core::quota::ledger::upsert_snapshot(&conn, s, now_ts);
+        if let Err(e) = crate::core::quota::ledger::upsert_snapshot(&conn, s, now_ts) {
+            snap_ok = false;
+            crate::logging::fail_event(
+                tracing::Level::WARN,
+                &snap_key,
+                &crate::logging::FailureContext {
+                    component: "quota",
+                    msg: "failed to persist quota snapshot",
+                    ..Default::default()
+                },
+                "retry",
+                &format!("{e:#}"),
+            );
+        }
+    }
+    if snap_ok {
+        crate::logging::succeeded(&snap_key);
     }
     Ok(snaps)
 }
@@ -3638,6 +3690,7 @@ mod tests {
             started_at: None,
             hindsight_query: None,
             hindsight_turn_sync: None,
+            compact_before_retry: None,
             sandbox_info: None,
             engine: None,
             finished_at: None,
