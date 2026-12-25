@@ -114,31 +114,9 @@ KUBEADP_AGENT="$BIN_DIR/kubeadp-agent"
 # --- temp world ---------------------------------------------------------------
 TMPROOT=$(mktemp -d 2>/dev/null) || die "mktemp -d failed"
 if [ "$CLI_BIN" = "kubeadp-cli" ]; then
-  cat > "$TMPROOT/kubeadp-cli-wrapper" <<EOF
-#!/usr/bin/env bash
-set -euo pipefail
-BIN="$BIN_DIR/kubeadp-cli"
-PRE=()
-while [ \$# -gt 0 ]; do
-  case "\$1" in
-    --remote) PRE+=("\$1" "\$2"); shift 2 ;;
-    --remote=*|--json) PRE+=("\$1"); shift ;;
-    --version|-V|--help|-h) exec "\$BIN" "\${PRE[@]}" "\$@" ;;
-    *) break ;;
-  esac
-done
-[ \$# -gt 0 ] || exec "\$BIN" "\${PRE[@]}"
-VERB="\$1"; shift
-case "\$VERB" in
-  quota) exec "\$BIN" "\${PRE[@]}" quota show "\$@" ;;
-  init|projects|info|models|repair|gc|auth|remote-control|jobset)
-    exec "\$BIN" "\${PRE[@]}" worker "\$VERB" "\$@" ;;
-  *)
-    exec "\$BIN" "\${PRE[@]}" job "\$VERB" "\$@" ;;
-esac
-EOF
-  chmod +x "$TMPROOT/kubeadp-cli-wrapper"
-  AGENT_RUN="$TMPROOT/kubeadp-cli-wrapper"
+  # kubeadp-cli now talks to the kubeadp server only; the black-box suite tests
+  # the worker daemon API directly via the curl+jq helper script.
+  AGENT_RUN="$SCRIPT_DIR/worker-cli.sh"
 fi
 STATE_ROOT="$TMPROOT/state"
 WORKSPACE="$TMPROOT/workspace"
