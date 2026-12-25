@@ -94,6 +94,12 @@ crash or an orchestrator restart until it is started again.
 
 A workspace that stored its transcripts and state under a pre-scheme prefix can keep its old session id and remote prefix after an upgrade: set `sessions.supervisor.legacySessionPrefix` on the Agent to the prefix the workspace used. New workspaces always use the current derivation, so only set this on Agents whose sessions were created before the current scheme. The field is unset by default and has no effect on new sessions.
 
+### Remote control
+
+Claude Code and Antigravity sessions support the engine's own remote control: one setting per session, `spec.remoteControl` on the `AgentSession`, on by default. OpenCode sessions have no remote control.
+
+The state is reported in `status.remoteControl`: `Off` while the setting is off, `Pending` until the engine connects, `On` with the name and URL the engine reports, or `Unavailable` when the engine reports no connection. The console shows the state on every session and opens the URL in a new tab while it is `On`.
+
 ## Sharing a team: `teamRef`
 
 By default every Agent has its own API token (Secret `<agent>-kubeadp`), so no other Agent can call it. Agent-to-agent messaging is separate: who may message whom is decided by the kubeadp server, not by shared credentials ([A2A messaging](#a2a-messaging)).

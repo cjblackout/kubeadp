@@ -187,6 +187,27 @@ Agents and AgentTemplates without an explicit `spec.kubeadpImage` get the new de
 
 Apply the CRDs per [Step 4](#step-4-apply-crd-updates-required) before creating resources that use the new fields.
 
+## Upgrading to 2026.12.2 from 2026.12.1
+
+This release moves remote control to one setting per session (Claude Code and Antigravity) and removes the worker-level settings.
+
+### Remote control per session
+
+Remote control is now a per-session setting: `spec.remoteControl` on the `AgentSession`, on by default. OpenCode sessions do not support remote control. The state is reported in `status.remoteControl` (`state`, `name`, `url`, `message`), and the worker's old remote-control endpoints answer `404`.
+
+The worker-level settings are gone — remove them from your manifests:
+
+- `spec.worker.remoteControl` on `Agent` and `AgentTemplate`
+- `spec.workerDefaults.remoteControl` on the `KubeadpConfig`
+
+### CRD changes in this release
+
+| Area | Change |
+|------|--------|
+| `agentsessions.kubeadp.io` | New `spec.remoteControl`; new `status.remoteControl` |
+| `agents.kubeadp.io`, `agenttemplates.kubeadp.io` | `spec.worker.remoteControl` removed |
+| `kubeadpconfigs.kubeadp.io` | `spec.workerDefaults.remoteControl` removed |
+
 ## Upgrading to 2026.12.1 from v0.2.0-fork.24
 
 This release resolves the Hindsight memory bank per Job, session and Agent, adds a logs endpoint on the Agent, and ships a newer OpenCode in the agent image. CRD updates are required (see the table below).

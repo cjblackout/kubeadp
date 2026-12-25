@@ -345,9 +345,18 @@ function createFixtures() {
       paused: false,
       controlled: true,
       engineReady: true,
+      remoteControl: {
+        state: 'On',
+        name: 'rc-name',
+        url: 'https://remote-control.example/sessions/session-orch-01/rc',
+      },
       createdAt: now,
       project: 'web-app',
-      spec: { agentRef: 'orch-antigravity', repoURL: 'https://github.com/example/workspace.git' },
+      spec: {
+        agentRef: 'orch-antigravity',
+        repoURL: 'https://github.com/example/workspace.git',
+        remoteControl: true,
+      },
     },
   ];
 

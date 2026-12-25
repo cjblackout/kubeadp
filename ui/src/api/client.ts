@@ -325,11 +325,6 @@ export interface WorkerProjectStatus {
   jobs?: number;
 }
 
-export interface WorkerRemoteControlStatus {
-  enabled?: boolean;
-  state?: string;
-}
-
 export interface WorkerStatus {
   version?: string;
   ready?: boolean;
@@ -344,7 +339,6 @@ export interface WorkerStatus {
   models?: string[];
   quota?: WorkerQuotaStatus[];
   projects?: WorkerProjectStatus[];
-  remoteControl?: WorkerRemoteControlStatus;
 }
 
 export interface WorkerConfigInput {
@@ -358,7 +352,6 @@ export interface WorkerConfigInput {
   stallPolicy?: WorkerStallPolicyInput;
   proxy?: WorkerProxyConfigInput;
   hindsight?: WorkerHindsightConfigInput;
-  remoteControl?: WorkerRemoteControlInput;
   a2a?: WorkerA2AInput;
   sandbox?: {
     roPaths?: string[];
@@ -396,12 +389,6 @@ export interface WorkerHindsightConfigInput {
   autoRetain?: boolean;
   turnSync?: boolean;
   apiKeySecretRef?: { name?: string; key?: string; optional?: boolean };
-}
-
-export interface WorkerRemoteControlInput {
-  enabled?: boolean;
-  autostart?: boolean;
-  checkSecs?: number;
 }
 
 export interface WorkerA2AInput {
@@ -998,10 +985,6 @@ export function normalizeAuthStart(res: AuthStartResponse): AuthStartResponse {
   return res;
 }
 
-export interface RemoteControlStatusResponse {
-  enabled: boolean;
-}
-
 export interface GCRequest {
   dry_run?: boolean;
 }
@@ -1190,6 +1173,16 @@ export interface AgentSessionSpec {
   suspended?: boolean;
 }
 
+// The state of the session's remote control as reported in its status.
+// state is one of NotSupported (the engine cannot do it), Off, Pending,
+// On (name and url are filled) or Unavailable (message carries the reason).
+export interface AgentSessionRemoteControlStatus {
+  state: string;
+  name?: string;
+  url?: string;
+  message?: string;
+}
+
 /** The stored AgentSession spec (nested shape of the CRD). */
 export interface AgentSessionRawSpec {
   agentRef?: { name: string };
@@ -1201,6 +1194,7 @@ export interface AgentSessionRawSpec {
   claudeArgs?: string[];
   instructions?: { name?: string; key?: string; optional?: boolean };
   sandbox?: boolean;
+  remoteControl?: boolean;
   grants?: {
     roPaths?: string[];
     rwPaths?: string[];
@@ -1246,6 +1240,9 @@ export interface AgentSession {
   lastHealthResult?: string;
   paused: boolean;
   controlled: boolean;
+  // Status of the session's remote control (absent for engines that
+  // cannot do it, e.g. OpenCode).
+  remoteControl?: AgentSessionRemoteControlStatus;
   engineReady?: boolean;
   createdAt: string;
   conditions?: Condition[];
@@ -2210,15 +2207,6 @@ export const api = {
 
   cancelAgentWorkerAuth: (namespace: string, name: string) =>
     request<{ status: string }>(`/namespaces/${namespace}/agents/${name}/worker/auth/cancel`, { method: 'POST' }),
-
-  getAgentWorkerRemoteControlStatus: (namespace: string, name: string) =>
-    request<RemoteControlStatusResponse>(`/namespaces/${namespace}/agents/${name}/worker/remote-control/status`),
-
-  enableAgentWorkerRemoteControl: (namespace: string, name: string) =>
-    request<{ status: string }>(`/namespaces/${namespace}/agents/${name}/worker/remote-control/enable`, { method: 'POST' }),
-
-  disableAgentWorkerRemoteControl: (namespace: string, name: string) =>
-    request<{ status: string }>(`/namespaces/${namespace}/agents/${name}/worker/remote-control/disable`, { method: 'POST' }),
 
   runAgentWorkerGC: (namespace: string, name: string, req?: GCRequest) =>
     request<GCResult>(`/namespaces/${namespace}/agents/${name}/worker/gc`, {

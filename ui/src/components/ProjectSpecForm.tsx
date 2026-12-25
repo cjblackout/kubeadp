@@ -1453,7 +1453,8 @@ export const ProjectSpecForm: React.FC<ProjectSpecFormProps> = ({
 
       {/* MCP Servers */}
       <CollapsibleSection
-        title={`MCP Servers (${(value.mcpServers || []).length})`}
+        title="MCP Servers"
+        badge={value.mcpServers?.length ? <SectionBadge>{value.mcpServers.length}</SectionBadge> : undefined}
         description="Model Context Protocol servers added to every run of this Project."
       >
         <MCPServersEditor

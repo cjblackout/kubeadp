@@ -44,6 +44,22 @@ async function runSection(page, h, ctx) {
     await clickTabAndWait(page, sessionsTab);
     const body = await page.locator('body').innerText();
     h.assert(body.length > 20, 'Agent page Sessions tab rendered');
+
+    // The fixture session reports a live remote control: the state chip,
+    // the name the engine reports, and the link (https, new tab) in the row.
+    const rcChip = page.locator('span.bg-emerald-100', { hasText: /^On$/ });
+    await rcChip.first().waitFor({ state: 'visible', timeout: 10000 });
+    await waitForText(page, /rc-name/, { timeout: 10000 });
+    const rcLink = page.getByRole('link', { name: /Open remote control/i });
+    await rcLink.first().waitFor({ state: 'visible', timeout: 10000 });
+    h.assert(
+      (await rcLink.first().getAttribute('href')) === 'https://remote-control.example/sessions/session-orch-01/rc',
+      'remote control link must point at the reported https address',
+    );
+    h.assert(
+      (await rcLink.first().getAttribute('target')) === '_blank',
+      'remote control link must open a new tab',
+    );
   });
 
   // The global Sessions URL now renders the Sessions page directly.

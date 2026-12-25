@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { screen, fireEvent, waitFor } from '@testing-library/react';
 import { renderWithProviders } from '../../test/utils';
 import SessionDrawer from '../SessionDrawer';
-import api from '../../api/client';
+import api, { Agent, AgentSessionRemoteControlStatus } from '../../api/client';
 
 vi.mock('../SessionTerminal', () => ({
   default: () => <div data-testid="session-terminal" />,
@@ -137,5 +137,81 @@ describe('SessionDrawer', () => {
     expect(screen.getAllByRole('row')).toHaveLength(3);
     expect(screen.getByText('Agent')).toBeInTheDocument();
     expect(screen.getByText('Project')).toBeInTheDocument();
+  });
+
+  const orchestrator: Agent = {
+    name: 'orch-1',
+    namespace: 'default',
+    hosts: ['sessions'],
+    engine: 'claude-code',
+    workspaceDir: '/workspace',
+    credentialsCount: 0,
+    pluginsCount: 0,
+    createdAt: '2026-01-01T00:00:00Z',
+  };
+
+  const sessionRow = (remoteControl: AgentSessionRemoteControlStatus | undefined) => ({
+    name: 'rc-session',
+    namespace: 'default',
+    agentName: 'orch-1',
+    project: 'web',
+    phase: 'Running',
+    paused: false,
+    controlled: true,
+    createdAt: '2026-01-01T00:00:00Z',
+    remoteControl,
+  });
+
+  it('shows the remote control state, name and link in the session row', async () => {
+    vi.spyOn(api, 'getAgent').mockResolvedValue(orchestrator);
+    vi.spyOn(api, 'listAgentSessions').mockResolvedValue({
+      sessions: [sessionRow({ state: 'On', name: 'rc-name', url: 'https://rc.example/sessions/rc', message: 'connected' })],
+      total: 1,
+    });
+
+    renderWithProviders(<SessionDrawer namespace="default" agentName="orch-1" />);
+
+    await waitFor(() => {
+      expect(screen.getByText('rc-name')).toBeInTheDocument();
+    });
+
+    // The state chip carries the reason as its tooltip.
+    expect(screen.getByTitle('connected')).toHaveTextContent('On');
+
+    // The link opens the reported https address in a new tab.
+    const link = screen.getByRole('link', { name: /Open remote control/i });
+    expect(link).toHaveAttribute('href', 'https://rc.example/sessions/rc');
+    expect(link).toHaveAttribute('target', '_blank');
+  });
+
+  it('does not link a remote control address that is not https', async () => {
+    vi.spyOn(api, 'getAgent').mockResolvedValue(orchestrator);
+    vi.spyOn(api, 'listAgentSessions').mockResolvedValue({
+      sessions: [sessionRow({ state: 'On', url: 'http://rc.example/sessions/rc' })],
+      total: 1,
+    });
+
+    renderWithProviders(<SessionDrawer namespace="default" agentName="orch-1" />);
+
+    await waitFor(() => {
+      expect(screen.getByText('On')).toBeInTheDocument();
+    });
+    expect(screen.queryByRole('link', { name: /Open remote control/i })).not.toBeInTheDocument();
+  });
+
+  it('shows nothing for the remote control of an engine that does not support it', async () => {
+    vi.spyOn(api, 'getAgent').mockResolvedValue(orchestrator);
+    vi.spyOn(api, 'listAgentSessions').mockResolvedValue({
+      sessions: [sessionRow({ state: 'NotSupported' })],
+      total: 1,
+    });
+
+    renderWithProviders(<SessionDrawer namespace="default" agentName="orch-1" />);
+
+    await waitFor(() => {
+      expect(screen.getByText('rc-session')).toBeInTheDocument();
+    });
+    expect(screen.queryByText('NotSupported')).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Open remote control/i })).not.toBeInTheDocument();
   });
 });

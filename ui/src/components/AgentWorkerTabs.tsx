@@ -4,7 +4,7 @@ import Select from './Select';
 import { EngineLabel, EngineLogo } from './EngineLabel';
 import AgentJobsTable from './AgentJobsTable';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import api, { Agent, Job, WorkerJob, QuotaResponse, AuthStatusResponse, AuthStartResponse, RemoteControlStatusResponse, engineDisplayName } from '../api/client';
+import api, { Agent, Job, WorkerJob, QuotaResponse, AuthStatusResponse, AuthStartResponse, engineDisplayName } from '../api/client';
 import { useToast } from '../contexts/ToastContext';
 import { useListAll, LIST_PAGE_SIZE } from '../hooks/useListAll';
 import { AgentQuotaPanel } from './QuotaPanel';
@@ -253,25 +253,6 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
       refetchAuthMethods();
     },
     onError: (err: Error) => addToast(`Failed to cancel auth: ${err.message}`, 'error'),
-  });
-
-  // Remote Control Query & Mutations
-  const { data: rcStatus, isLoading: loadingRC, error: rcError, refetch: refetchRC } = useQuery({
-    queryKey: ['agent-rc', agent.namespace, agent.name],
-    queryFn: () => api.getAgentWorkerRemoteControlStatus(agent.namespace, agent.name),
-    enabled: workerReady && tab === 'maintenance',
-  });
-
-  const enableRCMutation = useMutation({
-    mutationFn: () => api.enableAgentWorkerRemoteControl(agent.namespace, agent.name),
-    onSuccess: () => { addToast('Remote control enabled', 'success'); refetchRC(); },
-    onError: (err: Error) => addToast(`Failed to enable remote control: ${err.message}`, 'error'),
-  });
-
-  const disableRCMutation = useMutation({
-    mutationFn: () => api.disableAgentWorkerRemoteControl(agent.namespace, agent.name),
-    onSuccess: () => { addToast('Remote control disabled', 'info'); refetchRC(); },
-    onError: (err: Error) => addToast(`Failed to disable remote control: ${err.message}`, 'error'),
   });
 
   // Maintenance Actions
@@ -707,47 +688,6 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
   if (tab === 'maintenance') {
     return (
       <div className="px-6 py-5 space-y-6">
-        <div>
-          <h3 className="text-xs font-display font-semibold text-stone-500 mb-3">
-            Remote Control
-          </h3>
-          {(rcError as { status?: number } | null)?.status === 501 ? (
-            <p className="text-xs text-stone-400 font-mono">Not available for this engine</p>
-          ) : rcError ? (
-            <WorkerErrorBanner error={rcError} agent={agent} onRetry={() => refetchRC()} />
-          ) : loadingRC ? (
-            <p className="text-xs text-stone-400">Loading remote control status...</p>
-          ) : (
-          <div className="bg-stone-50 border border-stone-200 rounded-lg p-4 flex items-center justify-between gap-3">
-            <div>
-              <p className="text-xs font-medium text-stone-800">
-                Status: <span className="font-mono font-semibold">{rcStatus?.enabled ? 'Active / Enabled' : 'Disabled'}</span>
-              </p>
-              <p className="text-[11px] text-stone-400 mt-0.5">Control autonomous job dispatch and telemetry</p>
-            </div>
-            <div>
-              {rcStatus?.enabled ? (
-                <button
-                  onClick={() => disableRCMutation.mutate()}
-                  disabled={disableRCMutation.isPending}
-                  className="px-3 py-1.5 text-xs font-medium text-amber-700 bg-amber-50 border border-amber-200 rounded-lg hover:bg-amber-100 disabled:opacity-50"
-                >
-                  Disable
-                </button>
-              ) : (
-                <button
-                  onClick={() => enableRCMutation.mutate()}
-                  disabled={enableRCMutation.isPending}
-                  className="px-3 py-1.5 text-xs font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 disabled:opacity-50"
-                >
-                  Enable
-                </button>
-              )}
-            </div>
-          </div>
-          )}
-        </div>
-
         <div>
           <h3 className="text-xs font-display font-semibold text-stone-500 mb-3">
             Maintenance & Cleanup

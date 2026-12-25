@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import api, { AgentSession, AgentSessionSpec, RunEffectiveSettings, RunSettingEntry } from '../api/client';
+import api, { AgentSession, AgentSessionRemoteControlStatus, AgentSessionSpec, RunEffectiveSettings, RunSettingEntry } from '../api/client';
 import { EngineLabel } from './EngineLabel';
 import { useToast } from '../contexts/ToastContext';
 import { useListAll, LIST_PAGE_SIZE } from '../hooks/useListAll';
@@ -12,6 +12,7 @@ import SessionForm from './SessionForm';
 import RawButton from './RawButton';
 import AccessTab from './AccessTab';
 import HindsightMemoryRows, { HindsightMemoryInfo } from './HindsightMemoryRows';
+import { RemoteControlBadge, RemoteControlLink, sessionRemoteControlVisible } from './SessionPanel';
 import { DisplayName } from './DisplayName';
 import { resourceToYaml } from '../lib/yaml';
 import { formatConditionType, formatReason, formatStatus, formatConditionMessage } from '../lib/conditions';
@@ -77,13 +78,14 @@ function effectiveRows(effective?: RunEffectiveSettings): Array<{ name: string; 
   return rows;
 }
 
-function SessionConfigView({ spec, configHash, conditions, hindsightBank, hindsightMemory, effective }: {
+function SessionConfigView({ spec, configHash, conditions, hindsightBank, hindsightMemory, effective, remoteControl }: {
   spec?: AgentSessionSpec;
   configHash?: string;
   conditions?: Array<{ type: string; status: string; reason?: string; message?: string }>;
   hindsightBank?: string;
   hindsightMemory?: HindsightMemoryInfo;
   effective?: RunEffectiveSettings;
+  remoteControl?: AgentSessionRemoteControlStatus;
 }) {
   const effectiveEntries = effectiveRows(effective);
   const hasMemory = Boolean(
@@ -112,6 +114,7 @@ function SessionConfigView({ spec, configHash, conditions, hindsightBank, hindsi
           <SpecRow label="Engine Arguments" value={claudeArgs || undefined} />
           <SpecRow label="Instructions" value={spec?.instructionsName ? `${spec.instructionsName}${spec.instructionsKey ? `:${spec.instructionsKey}` : ''}` : undefined} />
           <SpecRow label="Sandbox" value={spec?.sandbox !== undefined ? (spec.sandbox ? 'enabled' : 'disabled') : undefined} />
+          <SpecRow label="Remote Control" value={sessionRemoteControlVisible(remoteControl) && remoteControl ? <RemoteControlBadge rc={remoteControl} /> : undefined} />
           <SpecRow label="Read-Only Paths" value={spec?.grantsROPaths?.length ? spec.grantsROPaths.join(', ') : undefined} />
           <SpecRow label="Read-Write Paths" value={spec?.grantsRWPaths?.length ? spec.grantsRWPaths.join(', ') : undefined} />
           <SpecRow label="Environment" value={grantsEnv.length ? grantsEnv.join(', ') : undefined} />
@@ -408,6 +411,11 @@ export default function SessionDrawer({
                     <span className={`shrink-0 whitespace-nowrap text-xs px-2 py-0.5 rounded font-medium ${sessionPhaseBadgeClasses(s.phase)}`}>
                       {phaseLabel(s.phase)}
                     </span>
+                    {sessionRemoteControlVisible(s.remoteControl) && s.remoteControl && (
+                      <span className="hidden sm:inline-flex shrink-0">
+                        <RemoteControlBadge rc={s.remoteControl} />
+                      </span>
+                    )}
                     <span className="min-w-0 text-sm text-stone-800 font-mono break-all sm:truncate">
                       <DisplayName name={s.name} displayName={s.displayName} className="inline" />
                     </span>
@@ -468,6 +476,9 @@ export default function SessionDrawer({
                       >
                         Start
                       </button>
+                    )}
+                    {sessionRemoteControlVisible(s.remoteControl) && s.remoteControl && (
+                      <RemoteControlLink rc={s.remoteControl} label={s.displayName || s.name} />
                     )}
                     <button
                       type="button"
@@ -616,6 +627,7 @@ export default function SessionDrawer({
                         hindsightBank={s.hindsightBank}
                         hindsightMemory={s.hindsightMemory}
                         effective={s.effective}
+                        remoteControl={s.remoteControl}
                       />
                     )}
 
