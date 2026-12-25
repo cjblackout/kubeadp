@@ -398,7 +398,7 @@ impl OpenCodeEngine {
                     }
                 }
             } else {
-                tracing::warn!(component = "engine", engine = "opencode", provider = %provider, action = "failed", "the login ended without a credential");
+                tracing::warn!(component = "engine", engine = "opencode", provider = %provider, error = "the opencode login did not succeed", action = "failed", "the login ended without a credential");
             }
             let mut slot = slot.lock().unwrap_or_else(|e| e.into_inner());
             if slot.as_ref().is_some_and(|flow| flow.pid == pid) {
