@@ -193,22 +193,22 @@ kubeadp-agent
 
 Start a background job via the remote CLI:
 ```bash
-kubeadp-cli job --remote http://<worker-api>:8002 start project-a "Update documentation"
+kubeadp-cli --agent <agent> job start project-a "Update documentation"
 ```
 
 Select an explicit execution engine:
 ```bash
-kubeadp-cli job --remote http://<worker-api>:8002 start --engine antigravity project-a "Run test suite"
+kubeadp-cli --agent <agent> job start project-a "Run test suite"
 ```
 
 Monitor job status:
 ```bash
-kubeadp-cli job --remote http://<worker-api>:8002 status <job-id>
+kubeadp-cli job get <job-name>
 ```
 
 Tail job execution logs:
 ```bash
-kubeadp-cli job --remote http://<worker-api>:8002 tail <job-id>
+kubeadp-cli job logs <job-name> --follow
 ```
 
 Inspect sandbox status on a host:
