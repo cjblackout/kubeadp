@@ -17,30 +17,32 @@ import (
 
 // AgentSessionResponse represents an AgentSession in the API.
 type AgentSessionResponse struct {
-	Name             string                        `json:"name"`
-	DisplayName      string                        `json:"displayName"`
-	Namespace        string                        `json:"namespace"`
-	AgentName        string                        `json:"agentName"`
-	Engine           string                        `json:"engine,omitempty"`
-	Phase            string                        `json:"phase"`
-	PID              *int                          `json:"pid,omitempty"`
-	StartTime        *time.Time                    `json:"startTime,omitempty"`
-	UptimeSecs       int64                         `json:"uptimeSecs,omitempty"`
-	RestartCount     int                           `json:"restartCount,omitempty"`
-	LastExitReason   string                        `json:"lastExitReason,omitempty"`
-	LastHealthResult string                        `json:"lastHealthResult,omitempty"`
-	Paused           bool                          `json:"paused"`
-	Controlled       bool                          `json:"controlled"`
-	EngineReady      *bool                         `json:"engineReady,omitempty"`
-	CreatedAt        time.Time                     `json:"createdAt"`
-	Conditions       []Condition                   `json:"conditions,omitempty"`
-	ConfigHash       string                        `json:"configHash,omitempty"`
-	ResourceVersion  string                        `json:"resourceVersion,omitempty"`
-	Generation       int64                         `json:"generation,omitempty"`
-	Access           *kubeadpv1alpha1.AccessSpec   `json:"access,omitempty"`
-	AccessStatus     *kubeadpv1alpha1.AccessStatus `json:"accessStatus,omitempty"`
-	Share            *ShareStatusInfo              `json:"share,omitempty"`
-	Spec             *AgentSessionSpecResponse     `json:"spec,omitempty"`
+	Name              string                                `json:"name"`
+	DisplayName       string                                `json:"displayName"`
+	Namespace         string                                `json:"namespace"`
+	AgentName         string                                `json:"agentName"`
+	Engine            string                                `json:"engine,omitempty"`
+	Phase             string                                `json:"phase"`
+	PID               *int                                  `json:"pid,omitempty"`
+	StartTime         *time.Time                            `json:"startTime,omitempty"`
+	UptimeSecs        int64                                 `json:"uptimeSecs,omitempty"`
+	RestartCount      int                                   `json:"restartCount,omitempty"`
+	LastExitReason    string                                `json:"lastExitReason,omitempty"`
+	LastHealthResult  string                                `json:"lastHealthResult,omitempty"`
+	Paused            bool                                  `json:"paused"`
+	Controlled        bool                                  `json:"controlled"`
+	EngineReady       *bool                                 `json:"engineReady,omitempty"`
+	CreatedAt         time.Time                             `json:"createdAt"`
+	Conditions        []Condition                           `json:"conditions,omitempty"`
+	ConfigHash        string                                `json:"configHash,omitempty"`
+	ResourceVersion   string                                `json:"resourceVersion,omitempty"`
+	Generation        int64                                 `json:"generation,omitempty"`
+	Access            *kubeadpv1alpha1.AccessSpec           `json:"access,omitempty"`
+	AccessStatus      *kubeadpv1alpha1.AccessStatus         `json:"accessStatus,omitempty"`
+	Credentials       []kubeadpv1alpha1.Credential          `json:"credentials,omitempty"`
+	CredentialsStatus []kubeadpv1alpha1.RunCredentialStatus `json:"credentialsStatus,omitempty"`
+	Share             *ShareStatusInfo                      `json:"share,omitempty"`
+	Spec              *AgentSessionSpecResponse             `json:"spec,omitempty"`
 	// RawSpec is the stored spec so a form can carry along the fields it does not show.
 	RawSpec *kubeadpv1alpha1.AgentSessionSpec `json:"rawSpec,omitempty"`
 }
@@ -300,6 +302,8 @@ type CreateJobRequest struct {
 	Contexts    []kubeadpv1alpha1.ContextItem `json:"contexts,omitempty"`
 	// Access declares the Kubernetes access granted to this Job's ServiceAccount.
 	Access *kubeadpv1alpha1.AccessSpec `json:"access,omitempty"`
+	// Credentials attach Secrets of the namespace to this Job only.
+	Credentials []kubeadpv1alpha1.Credential `json:"credentials,omitempty"`
 	// Annotations are copied to the created Job's metadata (for example the
 	// kubeadp.io/quota-override annotation of the "Start Anyway" choice).
 	Annotations map[string]string `json:"annotations,omitempty"`
@@ -394,6 +398,10 @@ type JobResponse struct {
 	Access *kubeadpv1alpha1.AccessSpec `json:"access,omitempty"`
 	// AccessStatus is the observed access state (status.access).
 	AccessStatus *kubeadpv1alpha1.AccessStatus `json:"accessStatus,omitempty"`
+	// Credentials are the declared per-run credentials (spec.credentials).
+	Credentials []kubeadpv1alpha1.Credential `json:"credentials,omitempty"`
+	// CredentialsStatus reports the effective per-run credentials and their origins.
+	CredentialsStatus []kubeadpv1alpha1.RunCredentialStatus `json:"credentialsStatus,omitempty"`
 	// TrackerTask is the external task-tracker task ID (kubeadp.io/tracker-task).
 	TrackerTask string `json:"trackerTask,omitempty"`
 	// TrackerURL is the external task-tracker task URL (kubeadp.io/tracker-url).

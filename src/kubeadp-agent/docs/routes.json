@@ -13,11 +13,19 @@
   },
   {
     "method": "DELETE",
+    "path": "/api/v1/jobs/{job_id}/credentials"
+  },
+  {
+    "method": "DELETE",
     "path": "/api/v1/sessions/{name}"
   },
   {
     "method": "DELETE",
     "path": "/api/v1/sessions/{name}/access-token"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/sessions/{name}/credentials"
   },
   {
     "method": "GET",
@@ -273,10 +281,18 @@
   },
   {
     "method": "PUT",
+    "path": "/api/v1/jobs/{job_id}/credentials"
+  },
+  {
+    "method": "PUT",
     "path": "/api/v1/sessions/{name}"
   },
   {
     "method": "PUT",
     "path": "/api/v1/sessions/{name}/access-token"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/v1/sessions/{name}/credentials"
   }
 ]

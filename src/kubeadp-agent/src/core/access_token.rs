@@ -133,14 +133,14 @@ fn job_marks(state_root: &Path) -> PathBuf {
 }
 
 /// Creates `dir` with mode 0700 (also when it exists with another mode).
-fn ensure_dir(dir: &Path) -> io::Result<()> {
+pub(crate) fn ensure_dir(dir: &Path) -> io::Result<()> {
     fs::create_dir_all(dir)?;
     fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
 }
 
 /// Replaces a file inside `dir` by rename: runs see the new content through
 /// their read-only directory mount. The file has mode 0600.
-fn write_file_atomic(dir: &Path, name: &str, content: &str) -> io::Result<()> {
+pub(crate) fn write_file_atomic(dir: &Path, name: &str, content: &str) -> io::Result<()> {
     let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
     tmp.write_all(content.as_bytes())?;
     tmp.persist(dir.join(name))?;

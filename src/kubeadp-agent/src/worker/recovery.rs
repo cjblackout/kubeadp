@@ -117,6 +117,7 @@ pub fn continue_interrupted_jobs(config: &Config) -> usize {
             hindsight_query: None,
             hindsight_turn_sync: None,
             prompt: None,
+            credentials: None,
         };
         match commands::retry::run(config, &args) {
             Ok(_) => {

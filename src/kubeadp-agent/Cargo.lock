@@ -1304,6 +1304,7 @@ dependencies = [
  "a2a-lf",
  "a2a-server-lf",
  "anyhow",
+ "base64 0.22.1",
  "async-trait",
  "axum",
  "chrono",

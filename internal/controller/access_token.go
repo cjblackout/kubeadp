@@ -478,6 +478,8 @@ func (r *AgentSessionReconciler) reconcileSessionAccessToken(
 type sessionApplyRequest struct {
 	supervisorSession
 	AccessToken *kubeadp.AccessTokenSpec `json:"access_token,omitempty"`
+	Credentials *kubeadp.RunCredsPayload `json:"credentials,omitempty"`
+	credsHash   string
 }
 
 // sessionApplyBody renders the apply payload of a session. A session with
@@ -491,14 +493,39 @@ func (r *AgentSessionReconciler) sessionApplyBody(
 	turnSync bool,
 ) (sessionApplyRequest, error) {
 	body := sessionApplyRequest{supervisorSession: renderSupervisorSessionWithHindsight(agent, session, workspaceDir, hindsightBank, turnSync)}
-	if !accessEnabled(session.Spec.Access) || !accessAllGranted(session.Status.Access) || !AgentHasFeature(agent, accessTokenFeature) {
-		return body, nil
+	if accessEnabled(session.Spec.Access) && accessAllGranted(session.Status.Access) && AgentHasFeature(agent, accessTokenFeature) {
+		spec, err := issueRunAccessToken(ctx, r.Client, session.Namespace, a2a.SessionSAName(session.Name))
+		if err != nil {
+			sessionAccessTokenRun(session).setTokenRequestFailed()
+			return body, err
+		}
+		body.AccessToken = spec
 	}
-	spec, err := issueRunAccessToken(ctx, r.Client, session.Namespace, a2a.SessionSAName(session.Name))
+	projectCreds, err := loadProjectCredentials(ctx, r.Client, session.Namespace, session.Spec.Project)
 	if err != nil {
-		sessionAccessTokenRun(session).setTokenRequestFailed()
 		return body, err
 	}
-	body.AccessToken = spec
+	refs := mergeRunCredentials(projectCreds, session.Spec.Credentials, kubeadpv1alpha1.RunCredentialOriginSession)
+	if len(refs) > 0 {
+		run := sessionRunCredsRun(session)
+		if !AgentHasFeature(agent, runCredsFeature) {
+			msg := "The agent does not support per-run credentials yet; update its image"
+			run.setCondition(metav1.ConditionFalse, runCredsReasonUnsupported, msg)
+			return body, errors.New(msg)
+		}
+		if session.Spec.Sandbox != nil && !*session.Spec.Sandbox && hasMountPathCreds(refs) {
+			msg := "This sandbox mode does not support mountPath credentials"
+			run.setCondition(metav1.ConditionFalse, runCredsReasonMountUnsupp, msg)
+			return body, errors.New(msg)
+		}
+		payload, statuses, hash, reason, resolveErr := resolveRunCredentials(ctx, r.Client, session.Namespace, refs)
+		session.Status.Credentials = statuses
+		if resolveErr != nil {
+			run.setCondition(metav1.ConditionFalse, reason, resolveErr.Error())
+			return body, resolveErr
+		}
+		body.Credentials = &payload
+		body.credsHash = hash
+	}
 	return body, nil
 }

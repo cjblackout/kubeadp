@@ -73,6 +73,8 @@ libc = "0.2"
 # already resolved in Cargo.lock via the a2a rustls tree, so declaring it
 # directly adds no new package; the feature matrix (cli / server / a2a) all
 # reach it, including `--no-default-features --features cli`.
+# Already resolved in Cargo.lock (0.22.1); declaring it directly adds no new package.
+base64 = "=0.22.1"
 ring = "=0.17.14"
 axum = { version = "0.8", features = ["ws"], optional = true }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "time"], optional = true }
