@@ -190,6 +190,7 @@ function renderWithProviders(ui: React.ReactElement) {
 
 describe('PodSpecEditor', () => {
   beforeEach(() => {
+    localStorage.clear();
     vi.restoreAllMocks();
     vi.spyOn(api, 'listReferences').mockResolvedValue({ kind: 'secrets', items: ['github-token'] });
     vi.spyOn(api, 'getSchema').mockResolvedValue({ kind: 'Agent', version: 'v1alpha1' });

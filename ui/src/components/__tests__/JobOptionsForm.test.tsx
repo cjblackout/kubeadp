@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from '../../test/utils';
@@ -54,6 +54,10 @@ function StoredWrapper() {
 }
 
 describe('JobOptionsForm', () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
   it('disables the project picker until an agent is selected', async () => {
     const user = userEvent.setup();
     renderWithProviders(<Wrapper />);

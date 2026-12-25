@@ -139,7 +139,13 @@ function SessionConfigView({ spec, configHash, conditions, hindsightBank, hindsi
 
 interface SessionDrawerProps {
   namespace: string;
-  agentName: string;
+  agentName?: string;
+  /** When set, shows sessions across all named agents from a single namespace list call. */
+  agentNames?: string[];
+  /** Show an Agent link next to each session row (for team/multi-agent views). */
+  showAgentColumn?: boolean;
+  /** Optional custom empty-state message. */
+  emptyMessage?: string;
   /** Session to expand on first render (e.g. arriving from an old link). */
   initialOpenSession?: string | null;
   /** Incrementing counter: when it changes to a non-zero value the create form opens. */
@@ -150,13 +156,19 @@ interface SessionDrawerProps {
 
 export default function SessionDrawer({
   namespace,
-  agentName,
+  agentName = '',
+  agentNames,
+  showAgentColumn = false,
+  emptyMessage = 'No sessions for this agent yet.',
   initialOpenSession = null,
   createSignal = 0,
   showHeader = true,
 }: SessionDrawerProps) {
   const { addToast } = useToast();
   const queryClient = useQueryClient();
+  const isMultiAgent = agentNames !== undefined;
+  const scopeKey = isMultiAgent ? `team:${[...agentNames].sort().join(',')}` : agentName;
+  const queryKey = ['agentsessions', namespace, 'by-agent', scopeKey] as const;
 
   const [openSession, setOpenSession] = useState<string | null>(initialOpenSession);
   const [view, setView] = useState<View>('terminal');
@@ -166,19 +178,29 @@ export default function SessionDrawer({
   const [shareTarget, setShareTarget] = useState<AgentSession | null>(null);
 
   const { data: sessionsData, isLoading, error } = useListAll<AgentSession>(
-    ['agentsessions', namespace, 'by-agent', agentName],
+    queryKey,
     (offset) =>
       api.listAgentSessions(namespace, { limit: LIST_PAGE_SIZE, offset }).then((res) => ({
         items: res.sessions,
         total: res.total,
       })),
-    { enabled: !!namespace && !!agentName, refetchInterval: 3000 },
+    {
+      enabled: !!namespace && (isMultiAgent ? agentNames.length > 0 : !!agentName),
+      refetchInterval: 3000,
+    },
   );
 
-  const sessions: AgentSession[] = useMemo(
-    () => (sessionsData ?? []).filter((s) => s.agentName === agentName),
-    [sessionsData, agentName]
-  );
+  const sessions: AgentSession[] = useMemo(() => {
+    const allowed = isMultiAgent ? new Set(agentNames) : null;
+    const filtered = (sessionsData ?? []).filter((s) =>
+      allowed ? allowed.has(s.agentName) : s.agentName === agentName,
+    );
+    return filtered.sort((a, b) => {
+      const ta = a.createdAt ? new Date(a.createdAt).getTime() : 0;
+      const tb = b.createdAt ? new Date(b.createdAt).getTime() : 0;
+      return tb - ta || a.name.localeCompare(b.name);
+    });
+  }, [sessionsData, agentName, agentNames, isMultiAgent]);
 
   const open = openSession ? sessions.find((s) => s.name === openSession) ?? null : null;
 
@@ -227,7 +249,7 @@ export default function SessionDrawer({
       addToast(`Session "${name}" deleted`, 'success');
       setOpenSession((cur) => (cur === name ? null : cur));
       setDeleteTarget(null);
-      queryClient.invalidateQueries({ queryKey: ['agentsessions', namespace, 'by-agent', agentName] });
+      queryClient.invalidateQueries({ queryKey });
     },
     onError: (err: Error) => {
       addToast(`Failed: ${err.message}`, 'error');
@@ -291,7 +313,7 @@ export default function SessionDrawer({
         </div>
       ) : sessions.length === 0 ? (
         <div className="border border-dashed border-stone-200 rounded-lg p-6 text-center">
-          <p className="text-sm text-stone-500">No sessions for this agent yet.</p>
+          <p className="text-sm text-stone-500">{emptyMessage}</p>
           <p className="text-xs text-stone-400 mt-1">Start a session to get a live terminal.</p>
         </div>
       ) : (
@@ -331,6 +353,15 @@ export default function SessionDrawer({
                     <span className="min-w-0 text-sm text-stone-800 font-mono break-all sm:truncate">
                       <DisplayName name={s.name} displayName={s.displayName} className="inline" />
                     </span>
+                    {showAgentColumn && s.agentName && (
+                      <Link
+                        to={`/agents/${namespace}/${s.agentName}`}
+                        onClick={(e) => e.stopPropagation()}
+                        className="text-xs font-medium text-primary-600 hover:text-primary-700 hover:underline shrink-0"
+                      >
+                        {s.agentName}
+                      </Link>
+                    )}
                     <span className="hidden sm:inline text-xs text-stone-500 font-mono">
                       {s.engine ? engineDisplayName(s.engine) : 'default engine'}
                     </span>

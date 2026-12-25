@@ -1,8 +1,13 @@
 import React, { useEffect, useId, useState } from 'react';
 
+export type CollapsibleLevel = 'section' | 'subsection';
+
 export interface CollapsibleSectionProps {
   title: string;
+  /** Shown below the title on top-level sections only (never on sub-sections). */
   description?: string;
+  /** Visual level: 'section' (default card) or 'subsection' (lighter nested row). */
+  level?: CollapsibleLevel;
   defaultOpen?: boolean;
   /** Controlled open state. When provided, onOpenChange is called on toggle. */
   open?: boolean;
@@ -12,11 +17,47 @@ export interface CollapsibleSectionProps {
   children: React.ReactNode;
   className?: string;
   id?: string;
+  /** Optional explicit key used to remember sub-section open/closed state in localStorage. */
+  persistKey?: string;
+}
+
+export function SectionBadge({ children }: { children: React.ReactNode }) {
+  return (
+    <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[11px] font-medium bg-stone-100 text-stone-600 tabular-nums shrink-0">
+      {children}
+    </span>
+  );
+}
+
+function subsectionStorageKey(key: string): string {
+  return `kubeadp:form-subsections:${key}`;
+}
+
+function loadSubsectionOpen(key: string | null): boolean | null {
+  if (!key) return null;
+  try {
+    const raw = localStorage.getItem(subsectionStorageKey(key));
+    if (raw === 'true') return true;
+    if (raw === 'false') return false;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function saveSubsectionOpen(key: string | null, open: boolean): void {
+  if (!key) return;
+  try {
+    localStorage.setItem(subsectionStorageKey(key), open ? 'true' : 'false');
+  } catch {
+    // ignore storage errors
+  }
 }
 
 export default function CollapsibleSection({
   title,
   description,
+  level = 'section',
   defaultOpen = false,
   open,
   onOpenChange,
@@ -25,9 +66,21 @@ export default function CollapsibleSection({
   children,
   className = '',
   id,
+  persistKey,
 }: CollapsibleSectionProps) {
+  const isSubsection = level === 'subsection';
   const isControlled = open !== undefined;
-  const [internalOpen, setInternalOpen] = useState(defaultOpen || hasError);
+  const effectivePersistKey = isSubsection ? (persistKey ?? id ?? null) : null;
+
+  const [internalOpen, setInternalOpen] = useState(() => {
+    if (hasError) return true;
+    if (isSubsection) {
+      const remembered = loadSubsectionOpen(effectivePersistKey);
+      if (remembered !== null) return remembered;
+      return false;
+    }
+    return defaultOpen;
+  });
   const isOpen = isControlled ? open : internalOpen;
   // Once shown, the content stays mounted, so that closing a section does not
   // throw away what was typed into an unfinished entry.
@@ -53,26 +106,40 @@ export default function CollapsibleSection({
       onOpenChange?.(next);
     } else {
       setInternalOpen(next);
+      if (isSubsection) {
+        saveSubsectionOpen(effectivePersistKey, next);
+      }
     }
   };
 
+  const containerClass = isSubsection
+    ? `rounded-lg border border-stone-200/80 bg-stone-50/40 overflow-hidden scroll-mt-20 ${className}`
+    : `rounded-xl border border-stone-200 bg-white overflow-hidden scroll-mt-20 ${className}`;
+
+  const buttonClass = isSubsection
+    ? 'w-full flex items-center justify-between px-3 py-2 text-left hover:bg-stone-100/70 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500'
+    : 'w-full flex items-center justify-between px-4 py-3 text-left hover:bg-stone-50 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500';
+
+  const titleClass = isSubsection
+    ? 'text-xs font-display font-semibold text-stone-700'
+    : 'text-sm font-display font-semibold text-stone-800';
+
+  const bodyClass = isSubsection
+    ? 'px-3 py-3 border-t border-stone-200/60 bg-white/60 space-y-4'
+    : 'px-4 py-4 border-t border-stone-100 space-y-4';
+
   return (
-    <section
-      id={id}
-      className={`rounded-xl border border-stone-200 bg-white overflow-hidden scroll-mt-20 ${className}`}
-    >
+    <section id={id} data-collapsible-level={level} className={containerClass}>
       <button
         type="button"
         aria-expanded={isOpen}
         aria-controls={contentId}
         onClick={handleToggle}
-        className="w-full flex items-center justify-between px-4 py-3 text-left hover:bg-stone-50 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
+        className={buttonClass}
       >
         <div className="min-w-0">
           <div className="flex items-center gap-2">
-            <span className="text-sm font-display font-semibold text-stone-800">
-              {title}
-            </span>
+            <span className={titleClass}>{title}</span>
             {badge}
             {hasError && (
               <span
@@ -81,7 +148,7 @@ export default function CollapsibleSection({
               />
             )}
           </div>
-          {description && (
+          {!isSubsection && description && (
             <p className="text-xs text-stone-400 mt-0.5">{description}</p>
           )}
         </div>
@@ -101,11 +168,7 @@ export default function CollapsibleSection({
         </svg>
       </button>
       {shown && (
-        <div
-          hidden={!isOpen}
-          id={contentId}
-          className="px-4 py-4 border-t border-stone-100 space-y-4"
-        >
+        <div hidden={!isOpen} id={contentId} className={bodyClass}>
           {children}
         </div>
       )}
