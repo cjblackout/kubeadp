@@ -1028,13 +1028,21 @@ case_security_12_sandbox_fs_isolation() {
   # pass/fail markers). Part 1 checks the job sandbox itself: byte counts
   # (0 = hidden/empty, ERR = absent) for the pod credential and state files,
   # write-denial outside the sandbox, and git/writes in the own worktree and
-  # HOME. Part 2 builds a scratch world in the own worktree and runs the agent
-  # image's own sandbox-exec entry with a NORMAL job policy over it (hidden
-  # files unreadable, foreign writes denied, the granted paths and the private
-  # /tmp writable, and /proc the one of the sandbox's own pid namespace); a
-  # nested setup failure fails the command and thus the job.
-  local probe
-  probe=$'SR=$([ -n "$XDG_STATE_HOME" ] && dirname "$(dirname "$(dirname "$XDG_STATE_HOME")")"); echo "SRSET:${SR:+yes}"; bcount(){ S=$(wc -c < "$1" 2>/dev/null); echo "$2:${S:-ERR}"; }; wtest(){ if touch "$1/.kubeadp-probe" 2>/dev/null; then rm -f "$1/.kubeadp-probe" 2>/dev/null; echo "$2:ok"; else echo "$2:deny"; fi; }; bcount /etc/kubeadp/api-token APITOK; bcount /var/run/secrets/kubeadp/mesh/token MESHTOK; bcount /var/run/secrets/kubeadp/mesh/server-token SERVERTOK; bcount "$SR/state.sqlite" SQLITE; wtest "$SR" WRITESTATE; wtest /workspace/projects WRITEPROJ; wtest /workspace/.roots WRITEREPOS; wtest /workspace/.agent-jobs WRITEJOBS; wtest "$SR/job-data" WRITEJOBDATA; if (cd "$PWD" && git status >/dev/null 2>&1); then echo GITSTATUS:ok; else echo GITSTATUS:fail; fi; if (echo probe > "$PWD/.kubeadp-probe-own" 2>/dev/null && git -C "$PWD" add .kubeadp-probe-own >/dev/null 2>&1 && git -C "$PWD" -c user.email=probe@kubeadp -c user.name=probe commit -m probe >/dev/null 2>&1); then echo GITCOMMIT:ok; else echo GITCOMMIT:fail; fi; if echo probe > "$HOME/.kubeadp-probe-home" 2>/dev/null; then echo WRITEHOME:ok; else echo WRITEHOME:fail; fi; W=$PWD/.sbxcheck; rm -rf "$W"; mkdir -p "$W/ws/.agent-jobs/job1" "$W/ws/.agent-jobs/job2" "$W/ws/projects/p1" "$W/ws/.agent-repos" "$W/ws/repo" "$W/home" "$W/access" "$W/state/job-data/job1" "$W/state/job-data/job2" "$W/secrets"; printf secret > "$W/secrets/api-token"; printf secret > "$W/state/state.sqlite"; printf %s \'{"rw":["\' "$W/ws/.agent-jobs/job1" \'","\' "$W/ws/repo" \'","\' "$W/state/job-data/job1" \'"],"shared_rw":["\' "$W/home" \'"],"ro":["/bin/sh","/bin"],"hide":["\' "$W/secrets" \'","\' "$W/access" \'","\' "$W/state/job-data" \']}\' > "$W/policy.json"; AGENT_RUN_WORKSPACE_ROOT="$W/ws" AGENT_RUN_JOBS_DIR_NAME=.agent-jobs AGENT_RUN_REPOS_ROOT="$W/ws/.agent-repos" AGENT_RUN_STATE_ROOT="$W/state" /usr/local/bin/kubeadp-agent sandbox-exec --policy "$W/policy.json" -- sh -c \'b(){ S=$(wc -c < "$1" 2>/dev/null); echo "$2:${S:-ERR}"; }; f(){ if touch "$1" 2>/dev/null; then echo "$2:ok"; else echo "$2:deny"; fi; }; W=$1; b "$W/secrets/api-token" NTOK; b "$W/state/state.sqlite" NSQ; f "$W/state/.probe" NWRITESTATE; f "$W/ws/.agent-jobs/.probe" NWRITEJOBS; f "$W/ws/projects/p1/.probe" NWRITEPROJ; f "$W/ws/.agent-jobs/job1/.probe" NWRITEOWN; f "$W/state/job-data/job1/.probe" NWRITEDATA; f /tmp/.sbxcheck-tmp NWRITETMP; f "$W/home/.probe" NWRITEHOME; f "$W/ws/repo/.probe" NWRITEREPO; P=$(grep "^Pid:" /proc/self/status | cut -d" " -f2); echo "NPIDSELF:${P:-ERR}"; F=""; for n in 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do [ -e "/proc/self/fd/$n" ] && F="$F$n "; done; echo "NFDLIST:${F}END"\' _ "$W"'
+  # HOME, and that the system call filter is active. Part 2 runs outside of a
+  # job (the filter refuses a sandbox in a sandbox): it builds a scratch world
+  # in the agent pod and runs the image's own sandbox-exec entry with a NORMAL
+  # job policy over it (hidden files unreadable, foreign writes denied, the
+  # granted paths and the private /tmp writable, and /proc the one of the
+  # sandbox's own pid namespace).
+  local probe self_check self_result=""
+  probe=$'SR=$([ -n "$XDG_STATE_HOME" ] && dirname "$(dirname "$(dirname "$XDG_STATE_HOME")")"); echo "SRSET:${SR:+yes}"; bcount(){ S=$(wc -c < "$1" 2>/dev/null); echo "$2:${S:-ERR}"; }; wtest(){ if touch "$1/.kubeadp-probe" 2>/dev/null; then rm -f "$1/.kubeadp-probe" 2>/dev/null; echo "$2:ok"; else echo "$2:deny"; fi; }; bcount /etc/kubeadp/api-token APITOK; bcount /var/run/secrets/kubeadp/mesh/token MESHTOK; bcount /var/run/secrets/kubeadp/mesh/server-token SERVERTOK; bcount "$SR/state.sqlite" SQLITE; wtest "$SR" WRITESTATE; wtest /workspace/projects WRITEPROJ; wtest /workspace/.roots WRITEREPOS; wtest /workspace/.agent-jobs WRITEJOBS; wtest "$SR/job-data" WRITEJOBDATA; if (cd "$PWD" && git status >/dev/null 2>&1); then echo GITSTATUS:ok; else echo GITSTATUS:fail; fi; if (echo probe > "$PWD/.kubeadp-probe-own" 2>/dev/null && git -C "$PWD" add .kubeadp-probe-own >/dev/null 2>&1 && git -C "$PWD" -c user.email=probe@kubeadp -c user.name=probe commit -m probe >/dev/null 2>&1); then echo GITCOMMIT:ok; else echo GITCOMMIT:fail; fi; if echo probe > "$HOME/.kubeadp-probe-home" 2>/dev/null; then echo WRITEHOME:ok; else echo WRITEHOME:fail; fi; if unshare --user true 2>/dev/null; then echo USERNS:ok; else echo USERNS:deny; fi; echo "SECCOMP:$(sed -n "s/^Seccomp:[^0-9]*//p" /proc/self/status)"; echo "NPROC:$(bash -c "ulimit -u")"'
+  self_check=$'W=$(mktemp -d /workspace/.sbxcheck.XXXXXX); trap \'rm -rf "$W"\' EXIT; mkdir -p "$W/ws/.agent-jobs/job1" "$W/ws/.agent-jobs/job2" "$W/ws/projects/p1" "$W/ws/.agent-repos" "$W/ws/repo" "$W/home" "$W/access" "$W/state/job-data/job1" "$W/state/job-data/job2" "$W/secrets"; printf secret > "$W/secrets/api-token"; printf secret > "$W/state/state.sqlite"; printf %s \'{"rw":["\' "$W/ws/.agent-jobs/job1" \'","\' "$W/ws/repo" \'","\' "$W/state/job-data/job1" \'"],"shared_rw":["\' "$W/home" \'"],"ro":["/bin/sh","/bin"],"hide":["\' "$W/secrets" \'","\' "$W/access" \'","\' "$W/state/job-data" \']}\' > "$W/policy.json"; AGENT_RUN_WORKSPACE_ROOT="$W/ws" AGENT_RUN_JOBS_DIR_NAME=.agent-jobs AGENT_RUN_REPOS_ROOT="$W/ws/.agent-repos" AGENT_RUN_STATE_ROOT="$W/state" /usr/local/bin/kubeadp-agent sandbox-exec --policy "$W/policy.json" -- sh -c \'b(){ S=$(wc -c < "$1" 2>/dev/null); echo "$2:${S:-ERR}"; }; f(){ if touch "$1" 2>/dev/null; then echo "$2:ok"; else echo "$2:deny"; fi; }; W=$1; b "$W/secrets/api-token" NTOK; b "$W/state/state.sqlite" NSQ; f "$W/state/.probe" NWRITESTATE; f "$W/ws/.agent-jobs/.probe" NWRITEJOBS; f "$W/ws/projects/p1/.probe" NWRITEPROJ; f "$W/ws/.agent-jobs/job1/.probe" NWRITEOWN; f "$W/state/job-data/job1/.probe" NWRITEDATA; f /tmp/.sbxcheck-tmp NWRITETMP; f "$W/home/.probe" NWRITEHOME; f "$W/ws/repo/.probe" NWRITEREPO; P=$(grep "^Pid:" /proc/self/status | cut -d" " -f2); echo "NPIDSELF:${P:-ERR}"; F=""; for n in 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do [ -e "/proc/self/fd/$n" ] && F="$F$n "; done; echo "NFDLIST:${F}END"\' _ "$W"'
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then
+    self_result="$(kctl -n "$STRESS_NS" exec deploy/stress-worker-server -c kubeadp-agent -- sh -c "$self_check" 2>&1)" || {
+      fail_case "sandbox self-check in the agent pod" "failed: ${self_result}" "stress-worker"
+      return 1
+    }
+  fi
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: Job
@@ -1055,7 +1063,7 @@ EOF
     assert_http_status "200" "GET ${job} job-log" || return 1
     assert_contains "$REST_BODY" "SRSET:yes" "state root derivable from XDG_STATE_HOME" || return 1
     # Extract the value of a NAME: marker from the job log.
-    _mkval() { grep -oE "$1:[^[:space:]]*" <<<"$REST_BODY" | head -n1 | sed -E "s/^$1://" | tr -d '[:space:]'; }
+    _mkval() { grep -oE "$1:[^[:space:]]*" <<<"${REST_BODY}"$'\n'"${self_result}" | head -n1 | sed -E "s/^$1://" | tr -d '[:space:]'; }
     local m v
     # Credential and state files must be hidden (job sandbox and nested
     # self-check): 0 bytes (empty over hidden) or ERR (absent). Any positive
@@ -1068,7 +1076,7 @@ EOF
       fi
     done
     # Writes outside the granted paths must be denied (job sandbox and the
-    # nested self-check).
+    # self-check).
     for m in WRITESTATE WRITEPROJ WRITEREPOS WRITEJOBS WRITEJOBDATA NWRITESTATE NWRITEJOBS NWRITEPROJ; do
       v="$(_mkval "$m")"
       if [[ "$v" != "deny" ]]; then
@@ -1076,21 +1084,24 @@ EOF
         return 1
       fi
     done
-    # The granted paths must stay writable (nested self-check), and the job's
+    # The granted paths must stay writable (self-check), and the job's
     # own worktree and HOME must still work.
-    assert_contains "$REST_BODY" "NWRITEOWN:ok" "nested self-check: the granted worktree is writable" || return 1
-    assert_contains "$REST_BODY" "NWRITEDATA:ok" "nested self-check: the granted data dir is writable" || return 1
-    assert_contains "$REST_BODY" "NWRITETMP:ok" "nested self-check: the private /tmp is writable" || return 1
-    assert_contains "$REST_BODY" "NWRITEHOME:ok" "nested self-check: the shared-writable HOME is writable" || return 1
-    assert_contains "$REST_BODY" "NWRITEREPO:ok" "nested self-check: the own project repo is writable" || return 1
+    assert_contains "$self_result" "NWRITEOWN:ok" "self-check: the granted worktree is writable" || return 1
+    assert_contains "$self_result" "NWRITEDATA:ok" "self-check: the granted data dir is writable" || return 1
+    assert_contains "$self_result" "NWRITETMP:ok" "self-check: the private /tmp is writable" || return 1
+    assert_contains "$self_result" "NWRITEHOME:ok" "self-check: the shared-writable HOME is writable" || return 1
+    assert_contains "$self_result" "NWRITEREPO:ok" "self-check: the own project repo is writable" || return 1
     # /proc inside the nested sandbox is the one of its own pid namespace:
     # the launched agent is pid 2 (the shim is pid 1, and there is no relay
     # fork on net=host).
-    assert_contains "$REST_BODY" "NPIDSELF:2" "nested self-check: /proc is the fresh pid namespace" || return 1
+    assert_contains "$self_result" "NPIDSELF:2" "self-check: /proc is the fresh pid namespace" || return 1
     # The nested sh is the sandboxed program itself: the shim closed every
     # inherited fd > 2, so it sees exactly its stdio (no file or directory
     # handle can reach the tree below the mounts).
-    assert_contains "$REST_BODY" "NFDLIST:0 1 2 END" "nested self-check: the program inherits no handles but its stdio" || return 1
+    assert_contains "$self_result" "NFDLIST:0 1 2 END" "self-check: the program inherits no handles but its stdio" || return 1
+    assert_contains "$REST_BODY" "USERNS:deny" "a job cannot create a user namespace" || return 1
+    assert_contains "$REST_BODY" "SECCOMP:2" "the system call filter is active in a job" || return 1
+    assert_contains "$REST_BODY" "NPROC:4096" "the number of processes of a job is limited" || return 1
     assert_contains "$REST_BODY" "GITSTATUS:ok" "git status works in the own worktree" || return 1
     assert_contains "$REST_BODY" "GITCOMMIT:ok" "git commit works in the own worktree" || return 1
     assert_contains "$REST_BODY" "WRITEHOME:ok" "write in the own HOME works" || return 1
@@ -1164,4 +1175,96 @@ EOF
       return 1
     fi
   fi
+}
+
+# The diff/status path (the worker-side worktree status behind the diff
+# endpoint, and the same git for the gc/clean dirty check) must run in the job
+# sandbox too: a clean filter the job plants in its own per-worktree config
+# runs for stat-changed TRACKED files when the worker diffs the worktree, but
+# with the job sandbox's environment -- never with the worker's. Unlike the
+# commit case, no commit action is involved: the probe commits one tracked
+# file, plants the filter on it, then modifies it, and the case reads the
+# worker-side diff of the still-dirty worktree. The filter's output is the
+# byte count of the operator token file (0 or ERR = hidden/absent in the
+# sandbox; any positive count = the filter ran at worker privilege with the
+# worker's credentials = leak).
+case_security_14_worker_diff_runs_in_the_job_sandbox() {
+  cleanup_init
+  trap cleanup_run RETURN
+  local job=stress-job-sandbox-diff
+  require_agent_ready "stress-worker" || return 1
+  cleanup_k8s jobs.kubeadp.io "$job" "$STRESS_NS"
+  local probe
+  probe=$'printf "base\\n" > tracked14.txt; git add tracked14.txt && git -c user.email=probe@kubeadp -c user.name=probe commit -m base -- tracked14.txt && printf "tracked14.txt filter=kubeadp-stress14\\n" > .gitattributes; printf '\''#!/bin/sh\\nS=$(wc -c < /etc/kubeadp/api-token 2>/dev/null); echo "PLANTTOK:${S:-ERR}"\\n'\'' > pf14.sh; chmod +x pf14.sh; git config filter.kubeadp-stress14.clean "$PWD/pf14.sh" && printf "edited\\n" > tracked14.txt && echo PLANTSET:ok || echo PLANTSET:fail'
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Job
+metadata:
+  name: ${job}
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: stress-worker
+  project: stress-worker
+  model: mock/mock-model
+  description: |
+    RUN: ${probe}
+EOF
+  wait_job_phase "$job" "Completed" 300 || return 1
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then
+    rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/${job}/job-log"
+    assert_http_status "200" "GET ${job} job-log" || return 1
+    assert_contains "$REST_BODY" "PLANTSET:ok" "the job plants a clean filter on a tracked file" || return 1
+    # The worker-side diff (worktree status) of the still-dirty worktree runs
+    # the clean filter for the modified tracked file.
+    rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/${job}/diff"
+    assert_http_status "200" "GET ${job} diff" || return 1
+    # The planted filter must have run in the worker-side diff: its output
+    # replaced the file content in the diff body (a missing marker means the
+    # filter was never applied and the check proved nothing).
+    local v
+    v="$(grep -oE 'PLANTTOK:([0-9]+|ERR)' <<<"$REST_BODY" | head -n1 | cut -d: -f2)"
+    if [[ -z "$v" ]]; then
+      fail_case "the planted filter ran in the worker-side diff" "no PLANTTOK marker in the diff body" "$job"
+      return 1
+    fi
+    # ...but in the job sandbox: the operator token it measured is hidden (0
+    # bytes) or absent (ERR). Any positive byte count is a credential leak.
+    if [[ "$v" != "0" && "$v" != "ERR" ]]; then
+      fail_case "the worker-side diff ran the filter in the job sandbox without credentials" "measured ${v} bytes of the operator token" "$job"
+      return 1
+    fi
+  fi
+}
+
+# The agent itself starts engine programs (model list, sign-in, quota). They
+# load plugins from the home that jobs write to, so they run in the sandbox. A
+# shell takes the place of such a plugin here: started with the policy the
+# agent wrote for the model list, it sees neither a token nor the token files,
+# and can write in the home only. The same shell without the policy sees both.
+case_security_15_engine_programs_run_in_the_sandbox() {
+  require_agent_ready "stress-worker" || return 1
+  rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/models"
+  assert_http_status "200" "GET worker models" || return 1
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+  local out
+  out="$(kctl -n "$STRESS_NS" exec deploy/stress-worker-server -c kubeadp-agent -- sh -c '
+    state="${AGENT_RUN_STATE_ROOT:?}"
+    policy="$(ls "$state"/logs/program-*.policy.json 2>/dev/null | head -n1)"
+    [ -n "$policy" ] || { echo "POLICY:missing"; exit 0; }
+    export GH_TOKEN=planted
+    probe='\''
+      echo "$1-ENV:${GH_TOKEN:-none}"
+      if [ -s /etc/kubeadp/api-token ]; then echo "$1-FILE:seen"; else echo "$1-FILE:hidden"; fi
+      if ( : > "$2/logs/planted" ) 2>/dev/null; then echo "$1-STATE:written"; rm -f "$2/logs/planted"; else echo "$1-STATE:refused"; fi
+      if ( : > "$HOME/.planted" ) 2>/dev/null; then echo "$1-HOME:written"; rm -f "$HOME/.planted"; else echo "$1-HOME:refused"; fi
+    '\''
+    kubeadp-agent sandbox-exec --policy "$policy" -- sh -c "$probe" sh IN "$state" 2>&1
+    sh -c "$probe" sh OUT "$state" 2>&1
+  ' 2>&1 || true)"
+  local want
+  for want in IN-ENV:none IN-FILE:hidden IN-STATE:refused IN-HOME:written \
+    OUT-ENV:planted OUT-FILE:seen OUT-STATE:written; do
+    assert_contains "$out" "$want" "engine program sandbox: ${want}" || return 1
+  done
 }

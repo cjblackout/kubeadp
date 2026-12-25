@@ -47,8 +47,24 @@ const SHALLOW_NOTE: &str =
 /// failure, timeout, or non-zero exit -- the caller reports `unknown` for
 /// the affected field and never fails the whole command.
 fn git_stdout(dir: &Path, args: &[&str]) -> Option<String> {
-    let mut child = crate::core::git::hardened_git()
-        .current_dir(dir)
+    // A project checkout is session-writable: a session whose workdir is the
+    // checkout can point its `.git` file at a repository of its own config,
+    // so while a session owns the checkout the call runs in that session's
+    // sandbox (session_owned_git); with no owning session no run can write
+    // it and the guarded plain command applies.
+    let mut cmd = match crate::core::git::session_owned_git(dir) {
+        Ok(c) => c,
+        Err(e) => {
+            tracing::warn!(
+                component = "projects",
+                dir = %dir.display(),
+                error = %e,
+                "cannot run git in the project checkout; reporting unknown"
+            );
+            return None;
+        }
+    };
+    let mut child = cmd
         .args(args)
         .stdout(Stdio::piped())
         .stderr(Stdio::null())

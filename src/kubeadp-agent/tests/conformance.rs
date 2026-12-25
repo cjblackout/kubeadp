@@ -1566,7 +1566,7 @@ async fn job_control_surface_answers_usable_bodies() {
 fn teardown_job(cfg: &HermeticConfig, job_id: &str) {
     if let Ok(meta) = JobMetadata::load(&cfg.state_root, job_id) {
         let repo = kubeadp_agent::core::repos::project_git_repo(&cfg.config, &meta.project);
-        let _ = kubeadp_agent::core::git::remove_worktree(&repo, &meta.worktree_path, true);
+        let _ = kubeadp_agent::core::git::remove_worktree(&repo, &meta.worktree_path, true, None);
         let _ = kubeadp_agent::core::git::delete_branch(&repo, &meta.branch);
     }
     let _ = JobMetadata::delete(&cfg.state_root, job_id);

@@ -2,7 +2,7 @@
 
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
@@ -309,7 +309,8 @@ pub fn refresh_claude(config: &Config, account_key: &str) -> Result<QuotaSnapsho
         }
     }
 
-    let mut cmd = Command::new(&config.claude_code_path);
+    let mut cmd =
+        crate::core::program::engine_program(&config.claude_code_path, &config.home, &[])?;
     cmd.args([
         "-p",
         "ok",
@@ -320,7 +321,6 @@ pub fn refresh_claude(config: &Config, account_key: &str) -> Result<QuotaSnapsho
         "--verbose",
         "--dangerously-skip-permissions",
     ])
-    .current_dir(&config.workspace_root)
     .stdin(Stdio::null())
     .stdout(Stdio::piped())
     .stderr(Stdio::null());

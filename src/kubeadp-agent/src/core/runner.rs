@@ -444,11 +444,15 @@ pub fn sandboxed(
     // worktree (`git_hardening_env`) only reach the in-sandbox git when the
     // policy allows them: GIT_CONFIG_GLOBAL/SYSTEM pin git's config to
     // /dev/null (a planted global/system config or hook path is ignored),
-    // GIT_TERMINAL_PROMPT forbids interactive credential prompts.
+    // GIT_TERMINAL_PROMPT forbids interactive credential prompts, and
+    // GIT_INDEX_FILE is how the worker's own checkpoint/revert git calls name
+    // their temporary index (always under the worktree's gitdir, never a
+    // credential).
     for v in [
         "GIT_CONFIG_GLOBAL",
         "GIT_CONFIG_SYSTEM",
         "GIT_TERMINAL_PROMPT",
+        "GIT_INDEX_FILE",
     ] {
         if !base_policy.env_allow.iter().any(|e| e == v) {
             base_policy.env_allow.push(v.to_string());
@@ -1777,11 +1781,20 @@ fn retain_job_memory(
         .unwrap_or_default();
     let agent = std::env::var("KUBEADP_AGENT_NAME").unwrap_or_default();
     let engine = meta.engine.clone().unwrap_or_default();
-    // Read-only status after the job: the job's policy file may already be
-    // gone (retention), and `git status` executes no worktree programs.
-    let changed = crate::core::git::worktree_status(&meta.worktree_path, &[], &[], None)
-        .map(|v| v.into_iter().map(|f| f.path).collect::<Vec<_>>())
-        .unwrap_or_default();
+    // The post-job status runs in the job's sandbox: `git status` executes
+    // the clean filter for every file whose stat data changed, and a finished
+    // job may have planted one in its worktree's gitdir (a writable part of
+    // the project repo). If the job's policy file is already gone (retention)
+    // the list of changed files is left out instead of running git at worker
+    // privilege.
+    let policy_path = crate::core::git::job_policy_path(&config.state_root, &meta.job_id);
+    let changed = if policy_path.is_file() {
+        crate::core::git::worktree_status(&meta.worktree_path, &[], &[], Some(&policy_path))
+            .map(|v| v.into_iter().map(|f| f.path).collect::<Vec<_>>())
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
     let (content, context, tags) = crate::core::hindsight::build_job_retain_document(
         &meta.job_id,
         &meta.project,

@@ -65,7 +65,7 @@ use std::io::{BufRead, BufReader, Error as IoError, Read};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -354,7 +354,8 @@ impl AuthManager {
         // stderr stay plain pipes so the transcripts have no terminal
         // rendering (the line reader still strips stray escapes).
         let (pty_master, pty_slave) = open_auth_pty()?;
-        let mut cmd = Command::new(config.antigravity_path.clone());
+        let mut cmd =
+            crate::core::program::engine_program(&config.antigravity_path, &home_path, &[])?;
         cmd.args(["--print", "agent-run auth"])
             .env_clear()
             .envs(auth_env(&home_path, config))

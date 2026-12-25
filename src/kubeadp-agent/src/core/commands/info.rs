@@ -10,7 +10,7 @@ use std::ffi::CString;
 use std::io::Read;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -769,12 +769,16 @@ fn toolchains_section() -> (Value, Vec<String>) {
 /// "not installed", no output -> "not installed", exceeded bound -> "timed
 /// out".
 fn probe_tool_with_timeout(program: &str, version_arg: &str, timeout: Duration) -> String {
-    let mut child = match Command::new(program)
-        .arg(version_arg)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-    {
+    // PATH may lead into the home, which jobs can write to.
+    let home = crate::core::program::process_home();
+    let started =
+        crate::core::program::engine_program(Path::new(program), &home, &[]).and_then(|mut cmd| {
+            cmd.arg(version_arg)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+        });
+    let mut child = match started {
         Ok(child) => child,
         Err(_) => return "not installed".to_string(),
     };
@@ -838,7 +842,10 @@ mod tests {
 
     #[test]
     fn test_probe_installed_tool_or_skip() {
-        let installed = Command::new("git").arg("--version").output().is_ok();
+        let installed = std::process::Command::new("git")
+            .arg("--version")
+            .output()
+            .is_ok();
         let got = probe_tool_with_timeout("git", "--version", TOOL_PROBE_TIMEOUT);
         if installed {
             assert!(got.starts_with("git version"), "unexpected: {got}");

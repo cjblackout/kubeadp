@@ -73,8 +73,7 @@ pub fn execute_gvisor(
     env: &[(String, String)],
 ) -> Result<i32, String> {
     // Session grants are applied as mounts (matching the Kata backend): ro_paths
-    // stay readable (the tree is read-only), rw_paths are re-opened writable, and
-    // the serviceaccount grant lifts the pod's ServiceAccount directory read-only.
+    // stay readable (the tree is read-only) and rw_paths are re-opened writable.
     let policy_owned = apply_grants(policy.clone())?;
     let policy = &policy_owned;
     // The staging tmpfs is mounted over /var/tmp before the default-deny

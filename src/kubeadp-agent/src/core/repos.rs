@@ -110,9 +110,8 @@ fn git_run_with_config(
     args: &[&str],
     quiet: bool,
 ) -> Result<()> {
-    let mut cmd = crate::core::git::hardened_git();
+    let mut cmd = crate::core::git::hardened_git(repo_dir)?;
     cmd.args(config_args);
-    cmd.args(["-C", &repo_dir.to_string_lossy()]);
     for a in args {
         cmd.arg(a);
     }
@@ -141,8 +140,11 @@ fn git_run_with_config(
 /// Captures the trimmed stdout of a git call; `None` on failure or empty
 /// output.
 fn git_stdout(repo_dir: &Path, args: &[&str]) -> Option<String> {
-    let mut cmd = crate::core::git::hardened_git();
-    cmd.args(["-C", &repo_dir.to_string_lossy()]).args(args);
+    let mut cmd = match crate::core::git::hardened_git(repo_dir) {
+        Ok(c) => c,
+        Err(_) => return None,
+    };
+    cmd.args(args);
     let out = crate::core::reaper::output_tracked(&mut cmd).ok()?;
     if !out.status.success() {
         return None;
@@ -514,14 +516,12 @@ pub fn worktree_gitdir_dangling(worktree_path: &Path) -> bool {
     if !Path::new(&target).exists() {
         return true;
     }
-    // The gitdir exists but the pair may be inconsistent: probe it.
-    let mut cmd = crate::core::git::hardened_git();
-    cmd.args([
-        "-C",
-        &worktree_path.to_string_lossy(),
-        "rev-parse",
-        "--git-dir",
-    ]);
+    // The gitdir exists but the pair may be inconsistent: probe it. The probe
+    // is inert (`rev-parse` executes no repository program) and the repair
+    // path runs it for live and finished job worktrees alike, so it uses the
+    // unguarded builder (see `hardened_git_unguarded`).
+    let mut cmd = crate::core::git::hardened_git_unguarded(worktree_path);
+    cmd.args(["rev-parse", "--git-dir"]);
     let out = crate::core::reaper::output_tracked(&mut cmd);
     !matches!(out, Ok(o) if o.status.success())
 }

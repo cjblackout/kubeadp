@@ -4,7 +4,6 @@
 //! The child inherits the server environment (including `HOME`) with the
 //! job-runner proxy settings applied (`apply_proxy`), same as a job's antigravity.
 
-use std::process::Command;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
@@ -277,7 +276,8 @@ fn run_antigravity_models_with_stamp(
 
 fn run_antigravity_models_uncached(config: &Config) -> Result<(String, String)> {
     let antigravity = config.antigravity_path.to_string_lossy().to_string();
-    let mut cmd = Command::new(&config.antigravity_path);
+    let mut cmd =
+        crate::core::program::engine_program(&config.antigravity_path, &config.home, &[])?;
     cmd.arg("models").stdin(std::process::Stdio::null());
     crate::core::proxy::apply_proxy(&mut cmd, Some(config), None);
     let out = crate::core::reaper::output_tracked_timeout(

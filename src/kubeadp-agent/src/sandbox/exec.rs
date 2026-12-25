@@ -170,6 +170,10 @@ pub fn exec_target(cmd: &str, args: &[String], env: &[(String, String)]) -> ! {
         }
     };
     let prog_c = make_cstring("executable path", prog_str);
+    if let Err(e) = super::seccomp::restrict_process() {
+        eprintln!("kubeadp-agent: could not restrict the process: {e}");
+        unsafe { libc::_exit(125) };
+    }
     unsafe {
         libc::execve(prog_c.as_ptr(), c_arg_ptrs.as_ptr(), c_env_ptrs.as_ptr());
     }

@@ -2,8 +2,7 @@ use std::collections::HashMap;
 use std::env;
 use std::ffi::CString;
 use std::os::unix::ffi::OsStrExt;
-use std::path::Path;
-use std::process::Command;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -86,7 +85,14 @@ pub fn claude_readiness(
         None => return (false, "binary-missing".to_string()),
     };
 
-    let mut cmd = Command::new(&resolved_binary);
+    let home = env_vars
+        .get("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(crate::core::program::process_home);
+    let mut cmd = match crate::core::program::engine_program(&resolved_binary, &home, &[]) {
+        Ok(cmd) => cmd,
+        Err(e) => return (false, format!("sandbox-failed ({e})")),
+    };
     cmd.args(["auth", "status", "--json"]);
     cmd.envs(env_vars);
     cmd.stdout(std::process::Stdio::piped());

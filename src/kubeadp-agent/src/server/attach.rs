@@ -157,7 +157,10 @@ pub fn probe_antigravity_interactive(antigravity_binary: &Path) -> bool {
             return cached;
         }
     }
-    let mut cmd = std::process::Command::new(antigravity_binary);
+    let home = crate::core::program::process_home();
+    let Ok(mut cmd) = crate::core::program::engine_program(antigravity_binary, &home, &[]) else {
+        return false;
+    };
     cmd.arg("--help");
     // A failed start may be temporary and is not cached.
     let output = match crate::core::reaper::output_tracked(&mut cmd) {

@@ -372,6 +372,10 @@ For production deployments, consider additional isolation measures:
 - Applying NetworkPolicies to restrict Agent Pod network access
 - Setting resource limits via LimitRange or ResourceQuota
 
+### System calls and limits of a run
+
+The programs of a job or session cannot mount, create namespaces, trace other processes or use `bpf`, `io_uring`, kernel keys and kernel modules. They have no capabilities, at most 4096 processes and threads per user and 65536 open files per process. Debuggers, `strace` and programs that build their own sandbox (`unshare`, `bwrap`, rootless containers) therefore do not work inside a run.
+
 ### gVisor and seccomp
 
 Every job and session runs in a sandbox inside the Agent pod, and on gVisor that sandbox needs user namespaces. When gVisor applies the seccomp profile of the container itself (runsc with OCI seccomp enabled), `RuntimeDefault` blocks them and no job can start: the Agent reports `SandboxReady=False` and its jobs wait. Turn the profile off for Agents on such nodes; gVisor already keeps the system calls of the container away from the host kernel:

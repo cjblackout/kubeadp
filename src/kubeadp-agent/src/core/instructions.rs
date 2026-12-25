@@ -728,8 +728,13 @@ fn inject_entry(
 /// `Ok(None)` when git reports it is not inside a work tree, and `Err` on any
 /// other failure.
 fn git_in_workdir(workdir: &Path, args: &[&str]) -> Result<Option<String>, String> {
-    let mut cmd = crate::core::git::hardened_git();
-    cmd.arg("-C").arg(workdir);
+    // Instruction materialisation prepares the run's workdir before the run
+    // starts (worktree-creation phase): the engine is launched afterwards,
+    // so nothing it could plant exists yet and the creation exception
+    // applies. Once the run is live, git in the workdir runs in the run's
+    // sandbox (worktree_git_command with the run's policy).
+    let mut cmd = crate::core::git::fresh_worktree_git(workdir)
+        .map_err(|e| format!("failed to build git in '{}': {}", workdir.display(), e))?;
     cmd.args(args);
     cmd.stdout(std::process::Stdio::piped());
     cmd.stderr(std::process::Stdio::null());

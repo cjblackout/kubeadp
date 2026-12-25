@@ -65,7 +65,7 @@ pub fn validate_discard_path(raw: &str) -> Result<String> {
 /// the path resolves, and NOT be tracked by git. Returns the NAMED path that
 /// is safe to delete: `discard` deletes exactly the path the user named and
 /// never a resolved (symlink) target.
-pub fn check_discardable(worktree: &Path, path: &str) -> Result<PathBuf> {
+pub fn check_discardable(worktree: &Path, path: &str, policy: Option<&Path>) -> Result<PathBuf> {
     let candidate = worktree.join(path);
 
     if !candidate.exists() {
@@ -156,19 +156,24 @@ pub fn check_discardable(worktree: &Path, path: &str) -> Result<PathBuf> {
                 canonical_wt.display()
             )
         })?;
-    let tracked_out = crate::core::reaper::output_tracked(&mut {
-        let mut c = crate::core::git::hardened_git();
-        c.args([
-            "-C",
-            &worktree.to_string_lossy(),
-            "ls-files",
-            "--error-unmatch",
-            "--",
-            &tracked_path.to_string_lossy(),
-        ]);
-        c
-    })
-    .with_context(|| {
+    // `git ls-files` executes no worktree program, but it follows the
+    // worktree's (job-tamperable) gitdir: a job worktree passes the job's
+    // policy so the call runs in the job's sandbox while the policy file is
+    // still available.
+    let mut tracked_cmd =
+        crate::core::git::worktree_git_command(policy, worktree).with_context(|| {
+            format!(
+                "Failed to execute 'git ls-files' in {} (ensure git is installed and in PATH)",
+                worktree.display()
+            )
+        })?;
+    tracked_cmd.args([
+        "ls-files",
+        "--error-unmatch",
+        "--",
+        &tracked_path.to_string_lossy(),
+    ]);
+    let tracked_out = crate::core::reaper::output_tracked(&mut tracked_cmd).with_context(|| {
         format!(
             "Failed to execute 'git ls-files' in {} (ensure git is installed and in PATH)",
             worktree.display()
@@ -262,12 +267,28 @@ pub fn run(config: &Config, args: &DiscardArgs) -> Result<CommandOutput> {
 
     // Validate everything first: a guard failure must not leave a partial
     // deletion behind.
+    // The tracked-check follows the job-tamperable gitdir, so it runs in the
+    // job's sandbox; a gone policy file refuses the discard (never plain git
+    // in a run-writable tree).
+    let discard_policy_path = crate::core::git::job_policy_path(&config.state_root, &meta.job_id);
+    if !discard_policy_path.is_file() {
+        return Err(crate::core::error::AgentRunError::invalid(
+            "worktree_policy_gone",
+            format!(
+                "cannot discard in the worktree of job '{}': its sandbox policy file {} is gone, so the tracked check would run without the job sandbox",
+                args.job_id,
+                discard_policy_path.display()
+            ),
+        )
+        .into());
+    }
+    let discard_policy = Some(discard_policy_path.as_path());
     let plan: Vec<(String, PathBuf)> = args
         .paths
         .iter()
         .map(|raw| {
             let cleaned = validate_discard_path(raw)?;
-            let target = check_discardable(&meta.worktree_path, &cleaned)?;
+            let target = check_discardable(&meta.worktree_path, &cleaned, discard_policy)?;
             Ok((cleaned, target))
         })
         .collect::<Result<Vec<_>>>()?;
@@ -447,22 +468,22 @@ mod tests {
         std::os::unix::fs::symlink("tracked.txt", wt.join("link.txt")).unwrap();
 
         // Valid: the untracked file resolves and is kept.
-        assert!(check_discardable(&wt, "untracked.txt").is_ok());
+        assert!(check_discardable(&wt, "untracked.txt", None).is_ok());
 
         // Tracked file: refused, and the message points at git.
-        let err = check_discardable(&wt, "tracked.txt").unwrap_err();
+        let err = check_discardable(&wt, "tracked.txt", None).unwrap_err();
         assert!(err.to_string().contains("tracked"), "got: {}", err);
 
         // Directory: refused.
-        let err = check_discardable(&wt, "subdir").unwrap_err();
+        let err = check_discardable(&wt, "subdir", None).unwrap_err();
         assert!(err.to_string().contains("is a directory"), "got: {}", err);
 
         // Missing file: refused.
-        let err = check_discardable(&wt, "nope.txt").unwrap_err();
+        let err = check_discardable(&wt, "nope.txt", None).unwrap_err();
         assert!(err.to_string().contains("does not exist"), "got: {}", err);
 
         // Symlink escaping the worktree: refused, target untouched.
-        let err = check_discardable(&wt, "escape.txt").unwrap_err();
+        let err = check_discardable(&wt, "escape.txt", None).unwrap_err();
         assert!(
             err.to_string()
                 .contains("refusing to discard through a symlink"),
@@ -473,7 +494,7 @@ mod tests {
 
         // Symlink to a tracked file: refused (the symlink name is untracked,
         // but tracking must not matter to discard), tracked target survives.
-        let err = check_discardable(&wt, "link.txt").unwrap_err();
+        let err = check_discardable(&wt, "link.txt", None).unwrap_err();
         assert!(
             err.to_string()
                 .contains("refusing to discard through a symlink"),
@@ -547,7 +568,7 @@ mod tests {
         std::fs::create_dir_all(wt.join("a/b")).unwrap();
         std::os::unix::fs::symlink(&realdir, wt.join("a/b/link")).unwrap();
 
-        let err = check_discardable(&wt, "a/b/link/c.txt").unwrap_err();
+        let err = check_discardable(&wt, "a/b/link/c.txt", None).unwrap_err();
         assert!(
             err.to_string()
                 .contains("refusing to discard through a symlink"),
@@ -571,7 +592,7 @@ mod tests {
         std::os::unix::fs::symlink(&outside_dir, wt.join("linkout")).unwrap();
         let _ = state_dir;
 
-        let err = check_discardable(&wt, "linkout/victim.txt").unwrap_err();
+        let err = check_discardable(&wt, "linkout/victim.txt", None).unwrap_err();
         assert!(
             err.to_string()
                 .contains("refusing to discard through a symlink"),

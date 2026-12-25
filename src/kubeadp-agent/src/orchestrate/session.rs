@@ -1769,6 +1769,24 @@ fn run_session_iteration(
                     bp.env_allow.push(k.clone());
                 }
             }
+            // The git hardening variables the worker sets for its own
+            // checkpoint/revert/compact git calls in the session worktree
+            // (`git_hardening_env`) only reach the in-sandbox git when the
+            // policy allows them: GIT_CONFIG_GLOBAL/SYSTEM pin git's config to
+            // /dev/null (a planted global/system config or hook path is
+            // ignored), GIT_TERMINAL_PROMPT forbids interactive prompts, and
+            // GIT_INDEX_FILE names the checkpoint's temporary index (always
+            // under the worktree's gitdir, never a credential).
+            for v in [
+                "GIT_CONFIG_GLOBAL",
+                "GIT_CONFIG_SYSTEM",
+                "GIT_TERMINAL_PROMPT",
+                "GIT_INDEX_FILE",
+            ] {
+                if !bp.env_allow.iter().any(|e| e == v) {
+                    bp.env_allow.push(v.to_string());
+                }
+            }
             bp
         };
         // Every pod credential (operator token, jobset root key, the mesh
@@ -1807,6 +1825,26 @@ fn run_session_iteration(
                 format!("sandbox-policy-error: {}", e),
             );
             return true;
+        }
+        // Also record the same policy at a path the engine layer can derive
+        // from the state root and the session workdir (it knows the workdir,
+        // not the session id): the worker-side checkpoint/revert/compact git
+        // calls run in this session's sandbox, keyed by it. Best-effort: a
+        // failure here only means those worker-side git calls refuse to run
+        // (fail closed); the session launch itself uses the file above.
+        let engine_policy_path =
+            crate::core::git::session_policy_path(state_root, &session.workdir);
+        if let Err(e) =
+            crate::sandbox::SandboxPolicy::write_policy_file(&policy, &engine_policy_path)
+        {
+            log_event(
+                &session.name,
+                &format!(
+                    "failed to write session sandbox policy for the engine layer '{}': {}",
+                    engine_policy_path.display(),
+                    e
+                ),
+            );
         }
         let launcher = crate::sandbox::find_launcher_exe();
         let mut sandboxed_cmd = Command::new(launcher);
