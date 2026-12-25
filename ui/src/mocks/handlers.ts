@@ -20,6 +20,7 @@ import {
   mockA2ADirectory,
   mockA2APolicies,
   mockA2AAuditRows,
+  mockRoleItems,
   paginateList,
 } from './data';
 import type { Job, Agent, AgentTemplate, CronJob, Team, AgentSession } from '../api/client';
@@ -1280,5 +1281,123 @@ export const handlers = [
         },
       },
     });
+  }),
+
+  // Roles (namespaced)
+  http.get('/api/v1/namespaces/:namespace/roles', ({ params }) => {
+    const ns = String(params.namespace ?? 'default');
+    return HttpResponse.json({
+      items: mockRoleItems.filter((r) => r.scope === 'namespace' && r.namespace === ns),
+    });
+  }),
+  http.post('/api/v1/namespaces/:namespace/roles', async ({ params, request }) => {
+    const ns = String(params.namespace ?? 'default');
+    const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+    return HttpResponse.json(
+      {
+        item: {
+          kind: 'Role',
+          name: body.name,
+          namespace: ns,
+          scope: 'namespace',
+          system: false,
+          availableForAccess: Boolean(body.availableForAccess),
+          releasedHere: true,
+          usedBy: [],
+          usedByIncomplete: false,
+          creationTimestamp: '2026-12-25T00:00:00Z',
+          resourceVersion: '999',
+          rules: (body.rules as unknown[]) ?? [],
+        },
+      },
+      { status: 201 },
+    );
+  }),
+  http.get('/api/v1/namespaces/:namespace/roles/:name', ({ params }) => {
+    const ns = String(params.namespace ?? 'default');
+    const name = String(params.name ?? '');
+    const item = mockRoleItems.find((r) => r.scope === 'namespace' && r.namespace === ns && r.name === name);
+    return item ? HttpResponse.json(item) : HttpResponse.json({ error: 'not found' }, { status: 404 });
+  }),
+  http.put('/api/v1/namespaces/:namespace/roles/:name', async ({ params, request }) => {
+    const ns = String(params.namespace ?? 'default');
+    const name = String(params.name ?? '');
+    const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+    return HttpResponse.json({
+      item: {
+        kind: 'Role',
+        name,
+        namespace: ns,
+        scope: 'namespace',
+        system: false,
+        availableForAccess: Boolean(body.availableForAccess),
+        releasedHere: true,
+        usedBy: [],
+        usedByIncomplete: false,
+        creationTimestamp: '2026-12-01T10:00:00Z',
+        resourceVersion: '998',
+        rules: (body.rules as unknown[]) ?? [],
+      },
+    });
+  }),
+  http.delete('/api/v1/namespaces/:namespace/roles/:name', () => HttpResponse.json(null, { status: 204 })),
+  http.post('/api/v1/namespaces/:namespace/roles/:name/available', async ({ request }) => {
+    const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+    return HttpResponse.json({ available: Boolean(body.available) });
+  }),
+
+  // Cluster roles
+  http.get('/api/v1/clusterroles', () =>
+    HttpResponse.json({ items: mockRoleItems.filter((r) => r.scope === 'cluster') }),
+  ),
+  http.post('/api/v1/clusterroles', async ({ request }) => {
+    const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+    return HttpResponse.json(
+      {
+        item: {
+          kind: 'ClusterRole',
+          name: body.name,
+          scope: 'cluster',
+          system: false,
+          availableForAccess: Boolean(body.availableForAccess),
+          releasedHere: true,
+          usedBy: [],
+          usedByIncomplete: false,
+          creationTimestamp: '2026-12-25T00:00:00Z',
+          resourceVersion: '997',
+          rules: (body.rules as unknown[]) ?? [],
+        },
+      },
+      { status: 201 },
+    );
+  }),
+  http.get('/api/v1/clusterroles/:name', ({ params }) => {
+    const name = String(params.name ?? '');
+    const item = mockRoleItems.find((r) => r.scope === 'cluster' && r.name === name);
+    return item ? HttpResponse.json(item) : HttpResponse.json({ error: 'not found' }, { status: 404 });
+  }),
+  http.put('/api/v1/clusterroles/:name', async ({ params, request }) => {
+    const name = String(params.name ?? '');
+    const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+    return HttpResponse.json({
+      item: {
+        kind: 'ClusterRole',
+        name,
+        scope: 'cluster',
+        system: false,
+        availableForAccess: Boolean(body.availableForAccess),
+        releasedHere: true,
+        usedBy: [],
+        usedByIncomplete: false,
+        creationTimestamp: '2026-11-20T08:00:00Z',
+        resourceVersion: '996',
+        rules: (body.rules as unknown[]) ?? [],
+      },
+    });
+  }),
+  http.delete('/api/v1/clusterroles/:name', () => HttpResponse.json(null, { status: 204 })),
+  http.post('/api/v1/clusterroles/:name/available', async ({ request }) => {
+    const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+    return HttpResponse.json({ available: Boolean(body.available) });
   }),
 ];

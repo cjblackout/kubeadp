@@ -32,6 +32,10 @@ import CronJobEditPage from './pages/CronJobEditPage';
 import CronJobDetailPage from './pages/CronJobDetailPage';
 import ConfigPage from './pages/ConfigPage';
 import LogsPage from './pages/LogsPage';
+import RolesPage from './pages/RolesPage';
+import RoleCreatePage from './pages/RoleCreatePage';
+import RoleDetailPage from './pages/RoleDetailPage';
+import RoleEditPage from './pages/RoleEditPage';
 import NotFoundPage from './pages/NotFoundPage';
 import ShareTerminalPage from './pages/ShareTerminalPage';
 
@@ -86,6 +90,12 @@ function App() {
           <Route path="sessions/:namespace/:name" element={<SessionsRedirectPage />} />
           <Route path="config" element={<ConfigPage />} />
           <Route path="logs" element={<LogsPage />} />
+          <Route path="roles" element={<RolesPage />} />
+          <Route path="roles/create" element={<RoleCreatePage />} />
+          <Route path="roles/cluster/:name" element={<RoleDetailPage />} />
+          <Route path="roles/cluster/:name/edit" element={<RoleEditPage />} />
+          <Route path="roles/:namespace/:name" element={<RoleDetailPage />} />
+          <Route path="roles/:namespace/:name/edit" element={<RoleEditPage />} />
           <Route path="*" element={<NotFoundPage />} />
         </Route>
       </Routes>
