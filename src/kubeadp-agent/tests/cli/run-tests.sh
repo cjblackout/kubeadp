@@ -6246,7 +6246,7 @@ JSON
 JSON
   local out1 rc1 out2 rc2
   # Run 1 reads v1, waits for host renewal (in-place for single file, rename for dir), reads v2.
-  out1=$("$KAGENT" sandbox-exec --policy "$sbx/policy-with-bind.json" -- sh -c "
+  out1=$("$KUBEADP_AGENT" sandbox-exec --policy "$sbx/policy-with-bind.json" -- sh -c "
     printf 'S1:%s\n' \"\$(cat '$etc_dest')\"
     printf 'D1:%s\n' \"\$(cat '$home_dest/key1')\"
     sleep 1
@@ -6260,7 +6260,7 @@ JSON
     wait "$pid"
   )
   rc1=$?
-  out2=$("$KAGENT" sandbox-exec --policy "$sbx/policy-no-bind.json" -- sh -c "test ! -e '$etc_dest' && test ! -e '$home_dest' && echo ABSENT || echo FOUND" 2>&1)
+  out2=$("$KUBEADP_AGENT" sandbox-exec --policy "$sbx/policy-no-bind.json" -- sh -c "test ! -e '$etc_dest' && test ! -e '$home_dest' && echo ABSENT || echo FOUND" 2>&1)
   rc2=$?
   rm -rf "$sbx"
   if [ "$rc1" -ne 0 ] || ! echo "$out1" | grep -q 'S1:single-v1' || ! echo "$out1" | grep -q 'D1:dir-v1' || ! echo "$out1" | grep -q 'S2:single-v2' || ! echo "$out1" | grep -q 'D2:dir-v2'; then
