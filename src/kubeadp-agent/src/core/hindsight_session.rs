@@ -85,6 +85,12 @@ pub struct HindsightSessionState {
     /// Identifier of the last user turn whose final assistant answer was saved.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_saved_turn_key: Option<String>,
+    /// Whether the open segment currently ends with a user turn that has not
+    /// yet been completed with an assistant answer (i.e. the turn was
+    /// interrupted, so no end hook will come). Drives the interrupted-turn
+    /// save at the start of the next turn, at suspension and at session end.
+    #[serde(default)]
+    pub unsaved_open_turn: bool,
 }
 
 impl HindsightSessionState {
@@ -117,6 +123,7 @@ impl HindsightSessionState {
                 last_retain_at: None,
                 last_user_turn_key: None,
                 last_saved_turn_key: None,
+                unsaved_open_turn: false,
             });
         }
         let raw = match fs::read_to_string(&path) {
@@ -143,6 +150,7 @@ impl HindsightSessionState {
                     last_retain_at: None,
                     last_user_turn_key: None,
                     last_saved_turn_key: None,
+                    unsaved_open_turn: false,
                 });
             }
         };
@@ -170,6 +178,7 @@ impl HindsightSessionState {
                     last_retain_at: None,
                     last_user_turn_key: None,
                     last_saved_turn_key: None,
+                    unsaved_open_turn: false,
                 })
             }
         }
@@ -260,11 +269,6 @@ impl HindsightSessionState {
         }
     }
 
-    pub fn format_new_recall_block(&mut self, items: &[RecallItem]) -> Option<String> {
-        self.format_new_recall_text(items)
-            .map(|body| format!("<recalled-context>\n{}\n</recalled-context>", body))
-    }
-
     /// Clears the injected memory IDs on compaction so relevant memories can be re-injected.
     pub fn on_compaction(&mut self, state_root: &Path) -> Result<()> {
         self.injected_memory_ids.clear();
@@ -305,6 +309,11 @@ impl HindsightSessionState {
             self.roll_segment(state_root)?;
         }
         self.segment_content.push_str(&addition);
+        // Track whether the open segment now ends with an uncompleted user
+        // turn (interrupted before an answer). A user-only recording sets it;
+        // a completed assistant turn clears it, so a turn that is stopped
+        // before its answer can be saved at a later trigger.
+        self.unsaved_open_turn = !user.is_empty() && assistant.is_empty();
         Ok(())
     }
 
@@ -371,7 +380,23 @@ impl HindsightSessionState {
     pub fn close_segment(&mut self, state_root: &Path) -> Result<()> {
         self.segment += 1;
         self.segment_content.clear();
+        self.unsaved_open_turn = false;
         self.save(state_root)
+    }
+
+    /// Saves any still-open, uncompleted user turn as a turn of its own (exactly
+    /// once) and opens a fresh segment. Used at the start of the next turn and
+    /// at session suspension/end, so text spoken before an interrupt is never
+    /// lost. Returns true when something was saved; no-op otherwise.
+    pub fn flush_unsaved_open_turn(&mut self, state_root: &Path) -> Result<bool> {
+        if !self.unsaved_open_turn {
+            return Ok(false);
+        }
+        let mut queue = HindsightRetainQueue::load(state_root)?;
+        let bank = self.bank.clone();
+        let saved = self.enqueue_current_segment(state_root, &mut queue, &bank)?;
+        self.close_segment(state_root)?;
+        Ok(saved)
     }
 
     /// Reverts the session to `target_turn`, deleting documents for `target_turn..=current_turn`
@@ -415,6 +440,7 @@ impl HindsightSessionState {
             last_retain_at: self.last_retain_at,
             last_user_turn_key: self.last_user_turn_key.clone(),
             last_saved_turn_key: self.last_saved_turn_key.clone(),
+            unsaved_open_turn: false,
         };
         child.save(state_root)?;
         Ok(child)
@@ -487,16 +513,16 @@ mod tests {
             },
         ];
 
-        let block1 = sess.format_new_recall_block(&items).unwrap();
+        let block1 = sess.format_new_recall_text(&items).unwrap();
         assert!(block1.contains("First memory"));
         assert!(block1.contains("Second memory"));
 
         // Second turn with same memories yields None.
-        assert!(sess.format_new_recall_block(&items).is_none());
+        assert!(sess.format_new_recall_text(&items).is_none());
 
         // Compaction clears injected IDs so they can be injected again.
         sess.on_compaction(&state_root).unwrap();
-        let block2 = sess.format_new_recall_block(&items).unwrap();
+        let block2 = sess.format_new_recall_text(&items).unwrap();
         assert!(block2.contains("First memory"));
     }
 

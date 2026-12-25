@@ -127,15 +127,13 @@ type SessionHindsight struct {
 	// +kubebuilder:validation:MaxLength=64
 	Tag string `json:"tag,omitempty"`
 
-	// AutoRecall specifies whether Hindsight context should automatically be recalled at session start.
-	// +optional
-	AutoRecall *bool `json:"autoRecall,omitempty"`
-
 	// AutoRetain specifies whether Hindsight memory should automatically retain learnings at session end.
 	// +optional
 	AutoRetain *bool `json:"autoRetain,omitempty"`
 
-	// TurnSync specifies whether per-turn Hindsight recall/retain is enabled (off by default).
+	// TurnSync specifies whether per-turn Hindsight retain is enabled.
+	// It defaults on once memory (Enabled) is switched on; an explicit false
+	// turns it off. Sessions never recall Hindsight context by themselves.
 	// +optional
 	TurnSync *bool `json:"turnSync,omitempty"`
 }

@@ -254,10 +254,6 @@ spec:
               hindsight:
                 description: Hindsight configures Hindsight memory for this session.
                 properties:
-                  autoRecall:
-                    description: AutoRecall specifies whether Hindsight context should
-                      automatically be recalled at session start.
-                    type: boolean
                   autoRetain:
                     description: AutoRetain specifies whether Hindsight memory should
                       automatically retain learnings at session end.
@@ -272,8 +268,10 @@ spec:
                     maxLength: 64
                     type: string
                   turnSync:
-                    description: TurnSync specifies whether per-turn Hindsight recall/retain
-                      is enabled (off by default).
+                    description: TurnSync specifies whether per-turn Hindsight retain
+                      is enabled. It defaults on once memory (Enabled) is switched on;
+                      an explicit false turns it off. Sessions never recall Hindsight
+                      context by themselves.
                     type: boolean
                 type: object
               instructions:

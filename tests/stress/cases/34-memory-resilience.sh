@@ -134,6 +134,22 @@ EOF
   local count
   count="$(_memres_doc_count_for_marker "$proj" "$marker")"
   assert_eq "1" "$count" "session turn saved exactly once after memory service returns" || return 1
+
+  # Sessions never recall Hindsight memory for themselves, and the memory
+  # service must have seen exactly one retain for the turn. The request log was
+  # reset at the start of this case, so the requests observed are only those of
+  # this case. Failing to read the log is a hard failure, never a silent
+  # "[]" that would prove nothing.
+  local reqs
+  if ! reqs="$(memory_mock_requests)"; then
+    fail_case "sessions never recall" "(mock request log unreadable)" "memory_mock_requests"
+    return 1
+  fi
+  local recall_count save_count
+  recall_count="$(printf '%s' "$reqs" | jq '[.[] | select(.path | endswith("/memories/recall"))] | length' 2>/dev/null || echo 'NaN')"
+  save_count="$(printf '%s' "$reqs" | jq '[.[] | select(.path | endswith("/memories"))] | length' 2>/dev/null || echo 'NaN')"
+  assert_eq "0" "$recall_count" "sessions never send a memory recall request" || return 1
+  assert_eq "1" "$save_count" "exactly one save (retain) request for the session turn" || return 1
 }
 
 # Both Job and Session use the Project's configured bank, and changing the

@@ -116,6 +116,7 @@ An AgentSession is a supervised interactive session on an **orchestrator** Agent
 - `start`, `stop`, `restart`, log, message and the terminal subresource follow the daemon's session API (see [src/kubeadp-agent/SPEC.md](src/kubeadp-agent/SPEC.md) §4, §5.4).
 - A session always runs the engine of its Agent.
 - The memory bank of a job or session is always the bank of its Project (`Project.spec.hindsight.bank`, or the Project name when empty). There are no default banks and no overrides. A running job or session keeps its bank until it ends or is retried. Status reports `hindsightBank` and the session's own observed `hindsightMemory` (bank, last successful save, waiting items, last error) mirrored from the sessions API.
+- Sessions never recall Hindsight memory for themselves: a turn's start only records the real user text, and the end of the turn saves that text with the final assistant answer. Saving is on by default once the Project has memory enabled (`turnSync` can switch it off). Jobs, by contrast, still recall at the start (and on retry) and save at the end; see [src/kubeadp-agent/SPEC.md](src/kubeadp-agent/SPEC.md) §13.
 
 ### 2.6 A2APolicy
 

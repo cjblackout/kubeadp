@@ -634,18 +634,14 @@ impl SessionMemorySink {
 
 #[cfg(feature = "a2a")]
 impl crate::core::a2a::local_api::LocalMemorySink for SessionMemorySink {
-    fn turn_start(
-        &self,
-        turn_key: Option<&str>,
-        user_text: &str,
-    ) -> Result<Option<String>, String> {
+    fn turn_start(&self, turn_key: Option<&str>, user_text: &str) -> Result<(), String> {
         if !self.turn_sync_enabled {
-            return Ok(None);
+            return Ok(());
         }
         let Some(bank) = self.bank.as_deref() else {
-            return Ok(None);
+            return Ok(());
         };
-        match crate::orchestrate::hindsight::on_session_turn_once(
+        match crate::orchestrate::hindsight::on_session_turn_start(
             &self.state_root,
             &self.session_id,
             bank,
@@ -654,20 +650,17 @@ impl crate::core::a2a::local_api::LocalMemorySink for SessionMemorySink {
             Some(true),
             turn_key,
             user_text,
-            None,
-            self.url.as_deref(),
-            self.api_key.as_deref(),
         ) {
-            Ok(recalled) => Ok(recalled),
+            Ok(()) => Ok(()),
             Err(err) => {
                 tracing::warn!(
                     component = "hindsight",
                     session = %self.session_id,
                     bank = %bank,
                     error = %err,
-                    "failed to recall session memory (continuing)"
+                    "failed to record session turn (continuing)"
                 );
-                Ok(None)
+                Ok(())
             }
         }
     }

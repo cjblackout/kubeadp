@@ -109,9 +109,10 @@ export default function SessionForm({
   // Hindsight
   const [hindsightEnabled, setHindsightEnabled] = useState<TriValue>(boolToTri(storedHindsight.enabled));
   const [hindsightTag, setHindsightTag] = useState(storedHindsight.tag ?? '');
-  const [hindsightAutoRecall, setHindsightAutoRecall] = useState<TriValue>(boolToTri(storedHindsight.autoRecall));
   const [hindsightAutoRetain, setHindsightAutoRetain] = useState<TriValue>(boolToTri(storedHindsight.autoRetain));
-  const [hindsightTurnSync, setHindsightTurnSync] = useState<TriValue>(boolToTri(storedHindsight.turnSync));
+  const [hindsightTurnSync, setHindsightTurnSync] = useState<TriValue>(
+    storedHindsight.turnSync != null ? boolToTri(storedHindsight.turnSync) : '',
+  );
 
   // Lifecycle & Health
   const [readinessPollSecs, setReadinessPollSecs] = useState(
@@ -256,7 +257,6 @@ export default function SessionForm({
     const hasHindsight =
       triToBool(hindsightEnabled) !== undefined ||
       hindsightTag.trim() ||
-      triToBool(hindsightAutoRecall) !== undefined ||
       triToBool(hindsightAutoRetain) !== undefined ||
       triToBool(hindsightTurnSync) !== undefined;
     return {
@@ -293,7 +293,6 @@ export default function SessionForm({
             ...storedHindsight,
             enabled: triToBool(hindsightEnabled),
             tag: text(hindsightTag),
-            autoRecall: triToBool(hindsightAutoRecall),
             autoRetain: triToBool(hindsightAutoRetain),
             turnSync: triToBool(hindsightTurnSync),
           }
@@ -785,16 +784,6 @@ export default function SessionForm({
               hint="Overrides the inherited hindsight setting for this session."
             />
             <TriSelect
-              id="session-hindsight-autorecall"
-              value={hindsightAutoRecall}
-              onChange={(v) => {
-                setHindsightAutoRecall(v);
-                markDirty();
-              }}
-              label="Auto Recall"
-              hint="Recall related memories into the prompt automatically."
-            />
-            <TriSelect
               id="session-hindsight-autoretain"
               value={hindsightAutoRetain}
               onChange={(v) => {
@@ -811,8 +800,9 @@ export default function SessionForm({
                 setHindsightTurnSync(v);
                 markDirty();
               }}
-              label="Sync Each Turn"
-              hint="Flush the memory bank after every conversation turn."
+              label="Save After Every Turn"
+              hint="On by default when the project has memory."
+              effectiveDefault="On"
             />
           </div>
         </div>

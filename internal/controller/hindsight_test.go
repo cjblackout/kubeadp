@@ -223,6 +223,26 @@ func TestResolveSessionHindsightTurnSyncPrecedenceAndHash(t *testing.T) {
 			session: &kubeadpv1alpha1.SessionHindsight{TurnSync: boolPtr(true)},
 			want:    false,
 		},
+		{
+			name:    "memory enabled defaults turn sync on when turnSync unset",
+			session: &kubeadpv1alpha1.SessionHindsight{Enabled: boolPtr(true)},
+			want:    true,
+		},
+		{
+			name:    "project memory enabled defaults session turn sync on",
+			project: &kubeadpv1alpha1.ProjectHindsight{Enabled: boolPtr(true)},
+			want:    true,
+		},
+		{
+			name:   "worker memory enabled defaults session turn sync on",
+			worker: &kubeadpv1alpha1.WorkerHindsightConfig{Enabled: boolPtr(true)},
+			want:   true,
+		},
+		{
+			name:    "memory enabled but explicit turnSync false stays off",
+			session: &kubeadpv1alpha1.SessionHindsight{Enabled: boolPtr(true), TurnSync: boolPtr(false)},
+			want:    false,
+		},
 	}
 
 	for _, tc := range tests {

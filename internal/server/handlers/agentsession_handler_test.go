@@ -138,7 +138,7 @@ func TestAgentSessionCreateFullSpec(t *testing.T) {
 	    "sessionId": "11111111-2222-3333-4444-555555555555",
 	    "claudeArgs": ["--flag", "value"],
 	    "grants": {"roPaths": ["/ro"], "rwPaths": ["/rw"], "env": ["FOO"]},
-	    "hindsight": {"enabled": true, "tag": "tag1", "autoRecall": true, "autoRetain": true, "turnSync": false},
+	    "hindsight": {"enabled": true, "tag": "tag1", "autoRetain": true, "turnSync": false},
 	    "readinessPollSecs": 5,
 	    "hangTimeoutSecs": 100,
 	    "killGraceSecs": 10,
@@ -170,7 +170,7 @@ func TestAgentSessionCreateFullSpec(t *testing.T) {
 	if s.Grants == nil || len(s.Grants.ROPaths) != 1 || len(s.Grants.RWPaths) != 1 || len(s.Grants.Env) != 1 {
 		t.Errorf("grants = %+v", s.Grants)
 	}
-	if s.Hindsight == nil || s.Hindsight.Enabled == nil || !*s.Hindsight.Enabled || s.Hindsight.Tag != "tag1" || s.Hindsight.AutoRecall == nil || !*s.Hindsight.AutoRecall || s.Hindsight.AutoRetain == nil || !*s.Hindsight.AutoRetain || s.Hindsight.TurnSync == nil || *s.Hindsight.TurnSync {
+	if s.Hindsight == nil || s.Hindsight.Enabled == nil || !*s.Hindsight.Enabled || s.Hindsight.Tag != "tag1" || s.Hindsight.AutoRetain == nil || !*s.Hindsight.AutoRetain || s.Hindsight.TurnSync == nil || *s.Hindsight.TurnSync {
 		t.Errorf("hindsight = %+v", s.Hindsight)
 	}
 	if s.ReadinessPollSecs == nil || *s.ReadinessPollSecs != 5 {

@@ -42,7 +42,7 @@
 //! {"ok":true,"delivered":<bool>,"delivery":"<s>"} // send / reply
 //! {"ok":true,"entries":[...]}                     // list
 //! {"ok":true,"content":{...}}                     // files / cat / fetch
-//! {"ok":true,"recalled":"<block>"}                // memory_turn_start / memory_turn_end
+//! {"ok":true}                                     // memory_turn_start / memory_turn_end
 //! {"ok":false,"error":"<reason>"}                 // unknown method / bad args
 //! ```
 //!
@@ -118,9 +118,9 @@ pub const METH_CAT: &str = "cat";
 /// route) and the tool writes it out; the host never writes into a run's
 /// directory. The daemon forwards the read to the server.
 pub const METH_FETCH: &str = "fetch";
-/// `memory_turn_start` -- recall session memory for a user turn and record the
-/// user text in the host's open segment. The host supplies run identity, bank,
-/// URL and API key; the request may never choose a bank.
+/// `memory_turn_start` -- record the user text of a session turn in the host's
+/// open segment. Sessions never recall memory for themselves; the host supplies
+/// run identity, bank, URL and API key, and the request may never choose a bank.
 pub const METH_MEMORY_TURN_START: &str = "memory_turn_start";
 /// `memory_turn_end` -- record the final assistant answer for a session turn in
 /// the host's open segment and flush when due.
@@ -219,9 +219,6 @@ pub struct LocalResponse {
     /// the HTTP routes.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub content: Option<serde_json::Value>,
-    /// `memory_turn_start`: recalled `<recalled-context>` block, when any.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub recalled: Option<String>,
 }
 
 impl LocalResponse {
@@ -237,7 +234,6 @@ impl LocalResponse {
             delivery: None,
             entries: None,
             content: None,
-            recalled: None,
         }
     }
 
@@ -252,7 +248,6 @@ impl LocalResponse {
             delivery: None,
             entries: None,
             content: None,
-            recalled: None,
         }
     }
 
@@ -267,7 +262,6 @@ impl LocalResponse {
             delivery: Some(delivery),
             entries: None,
             content: None,
-            recalled: None,
         }
     }
 
@@ -282,7 +276,6 @@ impl LocalResponse {
             delivery: None,
             entries: Some(entries),
             content: None,
-            recalled: None,
         }
     }
 
@@ -297,11 +290,10 @@ impl LocalResponse {
             delivery: None,
             entries: None,
             content: Some(content),
-            recalled: None,
         }
     }
 
-    fn ok_recalled(recalled: Option<String>) -> Self {
+    fn ok() -> Self {
         Self {
             ok: true,
             error: None,
@@ -312,7 +304,6 @@ impl LocalResponse {
             delivery: None,
             entries: None,
             content: None,
-            recalled,
         }
     }
 
@@ -329,7 +320,6 @@ impl LocalResponse {
             delivery: None,
             entries: None,
             content: None,
-            recalled: None,
         }
     }
 }
@@ -457,10 +447,9 @@ fn peek_budgeted(inbox: &Inbox, max_bytes: usize) -> Vec<ClaimedMessage> {
 /// root; the sandboxed request only carries an optional `turn_key` and bounded
 /// turn text.
 pub trait LocalMemorySink: Send + Sync {
-    /// Recalls memory for the start of a user turn and records `user_text` in
-    /// the host's open segment.
-    fn turn_start(&self, turn_key: Option<&str>, user_text: &str)
-        -> Result<Option<String>, String>;
+    /// Records `user_text` for the start of a user turn in the host's open
+    /// segment. Sessions never recall memory for themselves.
+    fn turn_start(&self, turn_key: Option<&str>, user_text: &str) -> Result<(), String>;
 
     /// Records the final `assistant_text` for a turn in the host's open segment
     /// and flushes when due.
@@ -560,7 +549,7 @@ fn dispatch_memory_turn_start(
     let bounded = bound_memory_text(raw_text);
     let key = normalized_turn_key(req.turn_key.as_deref());
     match memory.turn_start(key, &bounded) {
-        Ok(recalled) => LocalResponse::ok_recalled(recalled),
+        Ok(()) => LocalResponse::ok(),
         Err(e) => LocalResponse::error(e),
     }
 }
@@ -578,7 +567,7 @@ fn dispatch_memory_turn_end(
     let bounded = bound_memory_text(raw_text);
     let key = normalized_turn_key(req.turn_key.as_deref());
     match memory.turn_end(key, &bounded) {
-        Ok(()) => LocalResponse::ok_recalled(None),
+        Ok(()) => LocalResponse::ok(),
         Err(e) => LocalResponse::error(e),
     }
 }

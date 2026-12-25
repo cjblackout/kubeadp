@@ -48,7 +48,7 @@ const STORED_RAW_SPEC: AgentSessionRawSpec = {
   repo: { url: 'https://git.example.com/repo.git', ref: 'main', secretRef: { name: 'git-cred' } },
   instructions: { name: 'instructions-cm', key: 'prompt', optional: true },
   grants: { roPaths: ['/ro'], rwPaths: ['/rw'], env: ['FOO=bar'] },
-  hindsight: { enabled: true, tag: 'v1', autoRecall: true, autoRetain: true, turnSync: true },
+  hindsight: { enabled: true, tag: 'v1', autoRetain: true, turnSync: true },
   readinessPollSecs: 2,
   hangTimeoutSecs: 60,
   killGraceSecs: 5,
@@ -147,6 +147,46 @@ describe('SessionForm', () => {
       );
     });
     expect(api.createAgentSession).not.toHaveBeenCalled();
+  });
+
+  it('does not write turnSync when a session leaves it unset', async () => {
+    // A stored session that never set turnSync (Inherited) must stay unset:
+    // opening and saving without a change must not emit turnSync:true and must
+    // not add a hindsight block.
+    const storedInherited: AgentSessionRawSpec = {
+      ...STORED_RAW_SPEC,
+      hindsight: { enabled: true, tag: 'v1', autoRetain: true },
+    };
+    const sessionInherited: AgentSession = { ...SAMPLE_SESSION, rawSpec: storedInherited };
+    vi.mocked(api.patchAgentSession).mockResolvedValue(sessionInherited);
+    renderWithProviders(
+      <SessionForm
+        mode="edit"
+        agent="orch-1"
+        namespace="default"
+        initial={sessionInherited}
+        onSuccess={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(api.getAgent).toHaveBeenCalled();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Save Changes/i }));
+
+    await waitFor(() => {
+      expect(api.patchAgentSession).toHaveBeenCalledWith(
+        'default',
+        'my-session',
+        expect.objectContaining({ generation: 4, spec: {} }),
+      );
+    });
+    const patch = vi.mocked(api.patchAgentSession).mock.calls[0][2] as {
+      spec: Record<string, unknown>;
+    };
+    expect(patch.spec).not.toHaveProperty('hindsight');
   });
 
   it('patches only the changed field when the remote name changes', async () => {
@@ -260,7 +300,6 @@ describe('SessionForm', () => {
         enabled: false,
         bank: 'team-a',
         tag: 'v1',
-        autoRecall: false,
         autoRetain: false,
         turnSync: false,
       },
