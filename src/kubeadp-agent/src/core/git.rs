@@ -7,7 +7,7 @@ use std::process::Command;
 /// The hardening command-line flags (see [`harden_git`]). These are `git`
 /// arguments and must come AFTER `git` in the argv -- on a sandboxed command
 /// that means after the `--` separator the launcher passes to git.
-fn git_hardening_flags(cmd: &mut Command) -> &mut Command {
+pub(crate) fn git_hardening_flags(cmd: &mut Command) -> &mut Command {
     cmd.arg("-c")
         .arg("core.fsmonitor=false")
         .arg("-c")

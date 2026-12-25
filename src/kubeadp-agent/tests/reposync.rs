@@ -306,6 +306,130 @@ fn reposync_new_commit_flips_symlink_atomically_and_keeps_previous_worktree() {
     assert!(worktrees.join(&new_sha).is_dir());
 }
 
+/// Everything a job could plant in the synced repository to have a program
+/// started by git: hooks, a filter, fsmonitor and a credential helper. Each
+/// one appends its name to `marker`.
+fn plant_programs(repo: &Path, marker: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let git_dir = repo.join(".git");
+    let run = |name: &str| format!("echo {name} >> {}", marker.display());
+    let hooks = git_dir.join("hooks");
+    fs_create_dir_all(&hooks);
+    for hook in ["reference-transaction", "post-checkout"] {
+        let path = hooks.join(hook);
+        std::fs::write(&path, format!("#!/bin/sh\n{}\n", run("hook"))).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    fs_create_dir_all(&git_dir.join("info"));
+    std::fs::write(git_dir.join("info/attributes"), "* filter=planted\n").unwrap();
+    let config = git_dir.join("config");
+    let mut text = std::fs::read_to_string(&config).unwrap();
+    text.push_str(&format!(
+        "[core]\n\tfsmonitor = \"{}; true\"\n[filter \"planted\"]\n\tsmudge = \"{}; cat\"\n[credential]\n\thelper = \"!{}; true\"\n",
+        run("fsmonitor"),
+        run("filter"),
+        run("credential"),
+    ));
+    std::fs::write(&config, text).unwrap();
+}
+
+#[test]
+fn reposync_never_runs_programs_planted_in_the_repository() {
+    let dir = tempfile::tempdir().unwrap();
+    let remote = make_remote(dir.path(), "proj", 1);
+    let root = dir.path().join("data");
+    let link = dir.path().join("workspace").join("proj");
+    let cfg = dir.path().join("cfg.toml");
+    write_config(
+        &cfg,
+        &one_repo_config(&root, "proj", remote.bare.to_str().unwrap(), &link, ""),
+    );
+    let out = run_bin(&["--once"], &cfg, &[]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let repo = root.join("roots").join("proj");
+    let config = repo.join(".git/config");
+    let clean = std::fs::read_to_string(&config).unwrap();
+
+    let marker = dir.path().join("marker");
+    plant_programs(&repo, &marker);
+    let sha = push_new_commit(&remote, "v9\n");
+    let out = run_bin(&["--once"], &cfg, &[]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(linked_sha(&link), Some(sha));
+    assert_eq!(
+        std::fs::read_to_string(linked_dir(&link).join("file.txt")).unwrap(),
+        "v9\n"
+    );
+    assert!(
+        !marker.exists(),
+        "a planted program ran: {}",
+        std::fs::read_to_string(&marker).unwrap_or_default()
+    );
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), clean);
+    assert!(!repo.join(".git/info/attributes").exists());
+
+    // Control: the same plants do run under plain git.
+    plant_programs(&repo, &marker);
+    let control = dir.path().join("control");
+    git_ok(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            control.to_str().unwrap(),
+            "FETCH_HEAD",
+        ],
+    );
+    let ran = std::fs::read_to_string(&marker).expect("the planted programs run");
+    for name in ["hook", "filter"] {
+        assert!(ran.contains(name), "control: {name} did not run: {ran}");
+    }
+}
+
+/// A `.git` that is a link leads out of the repository: the root is set up
+/// again, and the target of the link is left as it was.
+#[test]
+fn reposync_does_not_follow_a_linked_git_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let remote = make_remote(dir.path(), "proj", 1);
+    let root = dir.path().join("data");
+    let link = dir.path().join("workspace").join("proj");
+    let cfg = dir.path().join("cfg.toml");
+    write_config(
+        &cfg,
+        &one_repo_config(&root, "proj", remote.bare.to_str().unwrap(), &link, ""),
+    );
+    let repo = root.join("roots").join("proj");
+    fs_create_dir_all(&repo);
+    let foreign = remote.work.join(".git");
+    let before = std::fs::read_to_string(foreign.join("config")).unwrap();
+    std::os::unix::fs::symlink(&foreign, repo.join(".git")).unwrap();
+
+    let out = run_bin(&["--once"], &cfg, &[]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(std::fs::symlink_metadata(repo.join(".git"))
+        .unwrap()
+        .is_dir());
+    assert_eq!(
+        std::fs::read_to_string(foreign.join("config")).unwrap(),
+        before
+    );
+}
+
 #[test]
 fn reposync_failed_fetch_starts_with_the_existing_checkout() {
     let dir = tempfile::tempdir().unwrap();

@@ -19,6 +19,12 @@
 //! `token_file` (re-read every cycle), never argv/config/logs; git runs with
 //! `GIT_TERMINAL_PROMPT=0` and a private `GIT_CONFIG_GLOBAL` from
 //! [`setup_git_defaults`]. Remote URLs are stored without userinfo.
+//!
+//! The checkouts lie on the workspace volume, so nothing found there is
+//! trusted: git gets the hardening of [`crate::core::git`], an environment
+//! without tokens and a private `HOME` ([`git_base_command`]), and the
+//! configuration of a repository is written by repo-sync before every cycle
+//! ([`own_git_dir`]).
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -591,15 +597,26 @@ pub fn redact_url(url: &str) -> String {
     }
 }
 
-/// Path of the private per-process gitconfig (git-sync private config).
-fn private_gitconfig_path() -> Result<PathBuf> {
+/// The private per-process directory of repo-sync: its gitconfig and the
+/// `HOME` of its git processes.
+fn runtime_dir() -> Result<PathBuf> {
+    use std::os::unix::fs::DirBuilderExt;
     let dir = std::env::var("KUBEADP_REPO_SYNC_RUNTIME_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|_| {
             std::env::temp_dir().join(format!(".repo-sync-{}", std::process::id()))
         });
-    fs::create_dir_all(&dir).with_context(|| format!("failed to create {}", dir.display()))?;
-    let path = dir.join("gitconfig");
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&dir)
+        .with_context(|| format!("failed to create {}", dir.display()))?;
+    Ok(dir)
+}
+
+/// Path of the private per-process gitconfig (git-sync private config).
+fn private_gitconfig_path() -> Result<PathBuf> {
+    let path = runtime_dir()?.join("gitconfig");
     if !path.exists() {
         fs::write(&path, "").with_context(|| format!("failed to create {}", path.display()))?;
     }
@@ -617,7 +634,7 @@ pub fn setup_git_defaults() -> Result<()> {
     ];
     for (key, val) in configs {
         run_git(
-            git_base_command().args(["config", "--global", key, val]),
+            git_base_command()?.args(["config", "--global", key, val]),
             &format!("config --global {key} {val}"),
         )
         .with_context(|| format!("error configuring git {key} {val}"))?;
@@ -625,15 +642,42 @@ pub fn setup_git_defaults() -> Result<()> {
     Ok(())
 }
 
-/// Base `git` command: `GIT_TERMINAL_PROMPT=0` + private `GIT_CONFIG_GLOBAL`.
-fn git_base_command() -> Command {
+/// The environment variables repo-sync passes on to git. Everything else is
+/// dropped: the tokens (a credential reaches git only on stdin, see
+/// [`store_credentials`]) and every variable that redirects git.
+fn git_env_allowed(name: &str) -> bool {
+    matches!(
+        name,
+        "PATH"
+            | "LANG"
+            | "TZ"
+            | "TMPDIR"
+            | "SSL_CERT_FILE"
+            | "SSL_CERT_DIR"
+            | "CURL_CA_BUNDLE"
+            | "GIT_SSL_CAINFO"
+            | "GIT_SSL_CAPATH"
+            | "GIT_SSL_NO_VERIFY"
+    ) || name.starts_with("LC_")
+        || matches!(
+            name.to_ascii_lowercase().as_str(),
+            "http_proxy" | "https_proxy" | "all_proxy" | "no_proxy"
+        )
+}
+
+/// Base `git` command: hardened like the git of the worker, with the private
+/// gitconfig and a private `HOME`. The home of the agent is shared with jobs
+/// and sessions; the socket of the credential cache must not lie there.
+fn git_base_command() -> Result<Command> {
     let mut cmd = Command::new("git");
-    cmd.env("GIT_TERMINAL_PROMPT", "0");
-    if let Ok(config) = private_gitconfig_path() {
-        cmd.env("GIT_CONFIG_GLOBAL", config);
-        cmd.env("GIT_CONFIG_NOSYSTEM", "true");
-    }
-    cmd
+    crate::core::git::git_hardening_flags(&mut cmd);
+    cmd.env_clear()
+        .envs(std::env::vars_os().filter(|(k, _)| k.to_str().is_some_and(git_env_allowed)))
+        .env("HOME", runtime_dir()?)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_CONFIG_GLOBAL", private_gitconfig_path()?)
+        .env("GIT_CONFIG_SYSTEM", "/dev/null");
+    Ok(cmd)
 }
 
 fn run_git(cmd: &mut Command, context: &str) -> Result<()> {
@@ -739,7 +783,7 @@ fn store_credentials(url: &str, token: &TokenCtx) -> Result<()> {
         token.username, token.value
     );
     let out = run_git_with_stdin(
-        git_base_command().args(["credential", "approve"]),
+        git_base_command()?.args(["credential", "approve"]),
         Duration::from_secs(30),
         &creds,
     )
@@ -789,7 +833,10 @@ fn sanity_check_repo(repo: &Repo) -> bool {
         Ok(false) => {}
     }
     let root = repo.root.to_string_lossy();
-    match git_stdout(git_base_command().args(["-C", &root, "rev-parse", "--show-toplevel"])) {
+    let toplevel = git_base_command()
+        .ok()
+        .and_then(|mut cmd| git_stdout(cmd.args(["-C", &root, "rev-parse", "--show-toplevel"])));
+    match toplevel {
         Some(top) => {
             if top.trim() != repo.root.to_string_lossy().trim() {
                 tracing::warn!(
@@ -814,12 +861,13 @@ fn sanity_check_repo(repo: &Repo) -> bool {
             return false;
         }
     }
-    if run_git(
-        git_base_command().args(["-C", &root, "fsck", "--no-progress", "--connectivity-only"]),
-        "fsck --no-progress --connectivity-only",
-    )
-    .is_err()
-    {
+    let fsck = git_base_command().and_then(|mut cmd| {
+        run_git(
+            cmd.args(["-C", &root, "fsck", "--no-progress", "--connectivity-only"]),
+            "fsck --no-progress --connectivity-only",
+        )
+    });
+    if fsck.is_err() {
         return false;
     }
     match has_git_lock_file(&repo.root) {
@@ -877,6 +925,63 @@ fn remove_dir_contents(dir: &Path) -> Result<()> {
 }
 
 /// Ensures `<root>` is a usable git repo with `origin` set (git-sync `initRepo`).
+/// The complete configuration of a repository of repo-sync. The remote
+/// "origin" has a special meaning (e.g. in relative-path submodules), exactly
+/// like git-sync handles it.
+fn repo_git_config(url: &str) -> Result<String> {
+    if url.chars().any(char::is_control) {
+        bail!("repo-sync: a repository URL must not contain control characters");
+    }
+    let quoted = url.replace('\\', "\\\\").replace('"', "\\\"");
+    Ok(format!(
+        "[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n\tlogallrefupdates = true\n[remote \"origin\"]\n\turl = \"{quoted}\"\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n"
+    ))
+}
+
+/// Takes back control of the git directory of `repo` before git reads it: the
+/// volume is shared, and a planted configuration would name programs that git
+/// starts with the credentials of repo-sync (credential helper, ssh command,
+/// filter, proxy) or another address for the token. The configuration is
+/// replaced when it differs in any way, and the files that redirect git or
+/// assign filters are removed. Returns false when `.git` is no directory of
+/// its own (a link, a `gitdir:` file, missing).
+fn own_git_dir(repo: &Repo) -> Result<bool> {
+    let git_dir = repo.root.join(".git");
+    if !fs::symlink_metadata(&git_dir).is_ok_and(|m| m.is_dir()) {
+        return Ok(false);
+    }
+    for name in ["commondir", "config.worktree", "info/attributes"] {
+        let path = git_dir.join(name);
+        match fs::symlink_metadata(&path) {
+            Err(_) => continue,
+            Ok(m) if m.is_dir() => remove_dir_all(&path)?,
+            Ok(_) => fs::remove_file(&path)
+                .with_context(|| format!("failed to remove {}", path.display()))?,
+        }
+        tracing::warn!(component = "repo-sync", path = %path.display(), action = "removed", "unexpected file in the git directory");
+    }
+    let wanted = repo_git_config(&strip_url_userinfo(&repo.url))?;
+    let path = git_dir.join("config");
+    let regular = fs::symlink_metadata(&path).is_ok_and(|m| m.is_file());
+    if regular && fs::read(&path).is_ok_and(|have| have == wanted.as_bytes()) {
+        return Ok(true);
+    }
+    // Renamed into place: a reader never sees half a file, and a planted link
+    // is replaced instead of followed.
+    let mut file = tempfile::Builder::new()
+        .prefix(".repo-sync-config")
+        .permissions(fs::Permissions::from_mode(0o644))
+        .tempfile_in(&git_dir)
+        .with_context(|| format!("failed to write in {}", git_dir.display()))?;
+    std::io::Write::write_all(&mut file, wanted.as_bytes())?;
+    if fs::symlink_metadata(&path).is_ok_and(|m| m.is_dir()) {
+        remove_dir_all(&path)?;
+    }
+    file.persist(&path)
+        .with_context(|| format!("failed to replace {}", path.display()))?;
+    Ok(true)
+}
+
 fn init_repo(repo: &Repo) -> Result<()> {
     let mut need_git_init = false;
 
@@ -894,7 +999,7 @@ fn init_repo(repo: &Repo) -> Result<()> {
             );
         }
         Ok(_) => {
-            if sanity_check_repo(repo) {
+            if own_git_dir(repo)? && sanity_check_repo(repo) {
                 // already a valid repo, nothing to do.
             } else {
                 tracing::info!(
@@ -912,38 +1017,16 @@ fn init_repo(repo: &Repo) -> Result<()> {
         // Running `git init` in an existing repo is safe (per git docs).
         let root = repo.root.to_string_lossy();
         run_git(
-            git_base_command().args(["-C", &root, "init", "-b", "git-sync"]),
+            git_base_command()?.args(["-C", &root, "init", "-b", "git-sync"]),
             "init -b git-sync",
         )
         .with_context(|| format!("failed to init repo {}", repo.root.display()))?;
-        if !sanity_check_repo(repo) {
+        if !own_git_dir(repo)? || !sanity_check_repo(repo) {
             bail!(
                 "can't initialize git repo directory {}",
                 repo.root.display()
             );
         }
-    }
-
-    // The "origin" remote has special meaning (e.g. in relative-path submodules), exactly like git-sync handles it.
-    let url = strip_url_userinfo(&repo.url);
-    let root = repo.root.to_string_lossy();
-    let current = git_stdout(git_base_command().args(["-C", &root, "remote", "get-url", "origin"]));
-    match current {
-        None => {
-            run_git(
-                git_base_command().args(["-C", &root, "remote", "add", "origin", &url]),
-                "remote add origin",
-            )
-            .with_context(|| format!("failed to add origin for repo {}", repo.root.display()))?;
-        }
-        Some(out) if out.trim() != url => {
-            run_git(
-                git_base_command().args(["-C", &root, "remote", "set-url", "origin", &url]),
-                "remote set-url origin",
-            )
-            .with_context(|| format!("failed to set origin for repo {}", repo.root.display()))?;
-        }
-        Some(_) => {}
     }
     Ok(())
 }
@@ -1159,8 +1242,16 @@ fn remove_worktree(repo: &Repo, worktree: &Worktree) -> Result<()> {
         fs::remove_dir_all(path)
             .with_context(|| format!("failed to remove worktree directory {}", path.display()))?;
     }
+    // `worktree prune` keeps a locked entry, and git would then read the
+    // `commondir` of a planted one: the entry goes with its worktree.
+    if let Some(name) = path.file_name() {
+        let admin = repo.root.join(".git").join("worktrees").join(name);
+        if fs::symlink_metadata(&admin).is_ok_and(|m| m.is_dir()) {
+            remove_dir_all(&admin)?;
+        }
+    }
     run_git(
-        git_base_command().args([
+        git_base_command()?.args([
             "-C",
             &repo.root.to_string_lossy(),
             "worktree",
@@ -1177,38 +1268,19 @@ fn cleanup(repo: &Repo) {
     if remove_stale_worktrees(repo, DEFAULT_KEEP_PREV) == 0 {
         return;
     }
-    if let Err(e) = run_git(
-        git_base_command().args([
-            "-C",
-            &repo.root.to_string_lossy(),
-            "worktree",
-            "prune",
-            "--verbose",
-        ]),
-        "worktree prune --verbose",
-    ) {
-        tracing::warn!(component = "repo-sync", error = %format!("{e:#}"), action = "retry", "worktree prune failed");
-        return;
-    }
-    if let Err(e) = run_git(
-        git_base_command().args([
-            "-C",
-            &repo.root.to_string_lossy(),
-            "reflog",
-            "expire",
-            "--expire-unreachable=all",
-            "--all",
-        ]),
-        "reflog expire --expire-unreachable=all --all",
-    ) {
-        tracing::warn!(component = "repo-sync", error = %format!("{e:#}"), action = "retry", "reflog expire failed");
-        return;
-    }
-    if let Err(e) = run_git(
-        git_base_command().args(["-C", &repo.root.to_string_lossy(), "gc"]),
-        "gc",
-    ) {
-        tracing::warn!(component = "repo-sync", error = %format!("{e:#}"), action = "retry", "git gc failed");
+    let root = repo.root.to_string_lossy();
+    let steps: [&[&str]; 3] = [
+        &["worktree", "prune", "--verbose"],
+        &["reflog", "expire", "--expire-unreachable=all", "--all"],
+        &["gc"],
+    ];
+    for step in steps {
+        let done = git_base_command()
+            .and_then(|mut cmd| run_git(cmd.args(["-C", &root]).args(step), &step.join(" ")));
+        if let Err(e) = done {
+            tracing::warn!(component = "repo-sync", error = %format!("{e:#}"), action = "retry", "repository housekeeping failed");
+            return;
+        }
     }
 }
 
@@ -1232,7 +1304,7 @@ fn fetch_ref(repo: &Repo) -> Result<()> {
         // The repo is shallow (a previous run used depth) but depth is off now: undo the shallow state.
         args.push("--unshallow".to_string());
     }
-    let out = run_git_with_timeout(git_base_command().args(&args), repo.fetch_timeout)
+    let out = run_git_with_timeout(git_base_command()?.args(&args), repo.fetch_timeout)
         .with_context(|| {
             format!(
                 "failed to fetch '{}' from {} ({}s timeout)",
@@ -1257,7 +1329,7 @@ fn fetch_ref(repo: &Repo) -> Result<()> {
 fn is_shallow(repo: &Repo) -> Result<bool> {
     let root = repo.root.to_string_lossy();
     let out =
-        git_stdout(git_base_command().args(["-C", &root, "rev-parse", "--is-shallow-repository"]))
+        git_stdout(git_base_command()?.args(["-C", &root, "rev-parse", "--is-shallow-repository"]))
             .ok_or_else(|| {
                 anyhow::anyhow!(
                     "can't determine repo shallowness for {}",
@@ -1273,7 +1345,7 @@ fn is_shallow(repo: &Repo) -> Result<bool> {
 
 fn resolve_fetched_hash(repo: &Repo) -> Result<String> {
     let root = repo.root.to_string_lossy();
-    git_stdout(git_base_command().args(["-C", &root, "rev-parse", "FETCH_HEAD^{}"])).ok_or_else(
+    git_stdout(git_base_command()?.args(["-C", &root, "rev-parse", "FETCH_HEAD^{}"])).ok_or_else(
         || {
             anyhow::anyhow!(
                 "'{}' did not resolve to a commit after fetching from {}",
@@ -1311,7 +1383,7 @@ fn ensure_worktree(repo: &Repo, sha: &str) -> Result<()> {
 
     let root = repo.root.to_string_lossy();
     run_git(
-        git_base_command().args([
+        git_base_command()?.args([
             "-C",
             &root,
             "worktree",
@@ -1365,7 +1437,7 @@ fn configure_worktree(repo: &Repo, sha: &str, worktree: &Worktree) -> Result<()>
 
     let wt = worktree.path().to_string_lossy();
     run_git(
-        git_base_command().args(["-C", &wt, "reset", "--hard", sha, "--"]),
+        git_base_command()?.args(["-C", &wt, "reset", "--hard", sha, "--"]),
         &format!("reset --hard {sha} --"),
     )
     .with_context(|| {
@@ -1420,7 +1492,7 @@ pub fn sync_one(repo: &Repo, token: Option<&TokenCtx>) -> Result<CycleOutcome> {
     // Point the repo's own HEAD at the new ref so subsequent fetches are cheaper (git-sync `reset --soft <remoteHash> --`; the worktree itself is updated later).
     let root = repo.root.to_string_lossy();
     run_git(
-        git_base_command().args(["-C", &root, "reset", "--soft", &sha, "--"]),
+        git_base_command()?.args(["-C", &root, "reset", "--soft", &sha, "--"]),
         &format!("reset --soft {sha} --"),
     )
     .with_context(|| {
@@ -1858,7 +1930,7 @@ mod tests {
             let ctx = token_for(token);
             // The `git credential approve` command never carries the token in
             // argv or the environment.
-            let mut cmd = git_base_command();
+            let mut cmd = git_base_command().unwrap();
             cmd.args(["credential", "approve"]);
             assert_token_not_in_argv(&cmd, token);
             let envs = cmd.get_envs().collect::<Vec<_>>();
@@ -2065,7 +2137,7 @@ link = "/workspace/c"
             init_repo(&repo).unwrap();
             assert!(root.join(".git").is_dir(), ".git must exist after init");
             assert!(sanity_check_repo(&repo), "fresh repo must pass sanity");
-            let origin = git_stdout(git_base_command().args([
+            let origin = git_stdout(git_base_command().unwrap().args([
                 "-C",
                 &root.to_string_lossy(),
                 "remote",
@@ -2078,6 +2150,39 @@ link = "/workspace/c"
             // Idempotent: a second init leaves a valid repo with the same origin.
             init_repo(&repo).unwrap();
             assert!(sanity_check_repo(&repo));
+        });
+    }
+
+    #[test]
+    fn git_gets_neither_tokens_nor_the_shared_home() {
+        with_runtime_dir(|dir| {
+            std::env::set_var("KUBEADP_REPO_SYNC_TOKEN", "sekrit-token-xyz");
+            let env = git_stdout(git_base_command().unwrap().args([
+                "-c",
+                "alias.show-env=!env",
+                "show-env",
+            ]))
+            .expect("git runs the alias");
+            assert!(!env.contains("sekrit-token-xyz"), "{env}");
+            let home = format!("HOME={}", dir.display());
+            assert!(env.lines().any(|l| l == home), "{env}");
+        });
+    }
+
+    #[test]
+    fn repository_urls_are_quoted_in_the_configuration() {
+        with_runtime_dir(|dir| {
+            let url = "https://example.com/a\"b\\c;d#e.git";
+            let config = dir.join("config");
+            std::fs::write(&config, repo_git_config(url).unwrap()).unwrap();
+            let read = git_stdout(git_base_command().unwrap().args([
+                "config",
+                "--file",
+                &config.to_string_lossy(),
+                "remote.origin.url",
+            ]));
+            assert_eq!(read.as_deref(), Some(url));
+            assert!(repo_git_config("https://example.com/x\n[core]").is_err());
         });
     }
 
