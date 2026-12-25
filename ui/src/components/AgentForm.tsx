@@ -1076,7 +1076,7 @@ export default function AgentForm({
     {
       id: 'section-engine',
       title: 'Engine and Model',
-      description: 'Execution engine, workspace directory, and runtime settings.',
+      description: 'Execution engine, workspace directory, and agent settings.',
       hasError: showValidation && !!fieldErrors.workspaceDir,
       render: () => (
         <div className="space-y-4">

@@ -210,7 +210,7 @@ function AgentTemplateDetailPage() {
                 )}
                 {tmpl.worker && Object.keys(tmpl.worker).length > 0 && (
                   <div className="col-span-2">
-                    <dt className="text-xs text-stone-400">Runtime Settings</dt>
+                    <dt className="text-xs text-stone-400">Agent Settings</dt>
                     <dd className="mt-1 text-xs text-stone-700 font-mono bg-stone-50 px-3 py-2 rounded-lg border border-stone-100 whitespace-pre-wrap">
                       {JSON.stringify(tmpl.worker, null, 2)}
                     </dd>

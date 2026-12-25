@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { getOidcInfo, refreshOidcInfo, setToken, startLogin, type OidcInfo } from '../auth';
+import { formatTimeOfDay } from '../utils/time';
 import logoImg from '../assets/logo.png';
 
 interface LoginPageProps {
@@ -23,7 +24,7 @@ const LOGIN_ERRORS: Record<string, string> = {
 function formatCheckedAt(unixSeconds?: number): string {
   if (!unixSeconds) return '';
   try {
-    return new Date(unixSeconds * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    return formatTimeOfDay(new Date(unixSeconds * 1000));
   } catch {
     return '';
   }

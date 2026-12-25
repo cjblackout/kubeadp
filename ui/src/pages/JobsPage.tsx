@@ -490,7 +490,7 @@ function JobsPage() {
           <EmptyState
             icon={<JobIcon />}
             title="No Jobs Found"
-            description="Jobs are units of work sent to AI agents. Create a job to get started."
+            description="Units of work sent to an AI agent."
             action={{ label: 'New Job', to: '/jobs/create' }}
             secondaryAction={{ label: 'View Agents', to: '/agents' }}
           />

@@ -176,7 +176,7 @@ function AgentTemplatesPage() {
           <EmptyState
             icon={<TemplateIcon />}
             title="No Templates Found"
-            description="Templates are reusable blueprints for creating agents with shared images, credentials, and contexts."
+            description="Reusable blueprints for creating agents."
             action={{ label: 'New Template', to: '/templates/create' }}
           />
         }

@@ -62,5 +62,11 @@ describe('console wording guard', () => {
       const hit = visibleSource(content).match(VISIBLE_TEXT);
       expect(hit, `internal role term in visible text of ${rel}: ${hit?.[0] ?? ''}`).toBeNull();
     });
+
+    it(`${rel} keeps all date formatting in the shared time utilities`, () => {
+      if (rel.endsWith('/utils/time.ts')) return;
+      const hit = content.match(/\btoLocale(Date|Time)?String\b/);
+      expect(hit, `date formatting with toLocale in ${rel}: use utils/time.ts instead`).toBeNull();
+    });
   }
 });

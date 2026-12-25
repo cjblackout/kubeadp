@@ -237,7 +237,7 @@ func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeadpv1a
 		if slot && actionErr != nil && isWorkerAtParallelLimit(actionErr) {
 			// The worker's own max_parallel is reached: a wait, not a failure.
 			blocked = &admission{reason: kubeadpv1alpha1.ReasonActionWaitingForWorker,
-				message: "the runtime runs its max_parallel jobs", requeue: DefaultQueuedRequeueDelay}
+				message: "the agent runs its max_parallel jobs", requeue: DefaultQueuedRequeueDelay}
 			waiting = append(waiting, req)
 			continue
 		}

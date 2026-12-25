@@ -507,7 +507,7 @@ export default function ConfigForm({ initial, onSuccess, onCancel }: ConfigFormP
     {
       id: 'section-worker-defaults',
       title: 'Job Defaults',
-      description: 'Cluster-wide defaults merged under every agent job settings.',
+      description: 'Cluster-wide defaults merged under every agent\'s job settings.',
       render: () => (
         <div className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">

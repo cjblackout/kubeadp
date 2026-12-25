@@ -1049,7 +1049,7 @@ const SPA_HTML = `<!doctype html>
 
   function authPane(ns, name) {
     var p = el('div', { class: 'px-6 py-5 space-y-5' });
-    p.appendChild(el('h3', { class: 'text-xs font-display font-semibold text-stone-500 uppercase tracking-wider', text: 'Runtime Authentication & OAuth' }));
+    p.appendChild(el('h3', { class: 'text-xs font-display font-semibold text-stone-500 uppercase tracking-wider', text: 'Authentication & OAuth' }));
     var statusWrap = el('div');
     p.appendChild(statusWrap);
     api('/api/v1/namespaces/' + enc(ns) + '/agents/' + enc(name) + '/worker/auth/status')

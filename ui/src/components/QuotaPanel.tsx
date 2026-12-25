@@ -9,6 +9,7 @@ import api, {
   QuotaEnforcement,
 } from '../api/client';
 import { toTitleCase } from '../lib/conditions';
+import { formatDateTime } from '../utils/time';
 
 const STALE_MS = 6 * 60 * 60 * 1000;
 
@@ -169,13 +170,7 @@ function formatTimestamp(iso: string | undefined): string {
   if (!iso) return 'Never';
   const d = new Date(iso);
   if (!Number.isFinite(d.getTime())) return iso;
-  return d.toLocaleString(undefined, {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-  });
+  return formatDateTime(d);
 }
 
 type LimitStatus = {
@@ -610,7 +605,7 @@ export const AgentQuotaPanel: React.FC<AgentQuotaPanelProps> = ({
       {quota && (!quota.snapshots || quota.snapshots.length === 0) && (
         <div className="px-4 pb-5 space-y-2">
           <div className="text-xs font-semibold text-stone-500">
-            Runtime Quota &amp; Rate Limits
+            Quota &amp; Rate Limits
           </div>
           {legacyLoading ? (
             <p className="text-xs text-stone-400">Loading quota...</p>

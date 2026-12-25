@@ -104,7 +104,7 @@ func (r *AgentReconciler) syncAgentWorker(ctx context.Context, agent *kubeadpv1a
 				Type:    kubeadpv1alpha1.ConditionTypeWorkerSyncStale,
 				Status:  metav1.ConditionTrue,
 				Reason:  kubeadpv1alpha1.ReasonWorkerSyncStale,
-				Message: "Runtime sync is stale while the runtime is unreachable",
+				Message: "Status is stale while the agent is unreachable",
 			})
 		}
 		if agent.Status.Worker == nil {
@@ -118,13 +118,13 @@ func (r *AgentReconciler) syncAgentWorker(ctx context.Context, agent *kubeadpv1a
 		Type:    kubeadpv1alpha1.ConditionTypeWorkerReachable,
 		Status:  metav1.ConditionTrue,
 		Reason:  "WorkerReachable",
-		Message: "The runtime responded to /api/v1/info",
+		Message: "The agent responded to /api/v1/info",
 	})
 	meta.SetStatusCondition(&agent.Status.Conditions, metav1.Condition{
 		Type:    kubeadpv1alpha1.ConditionTypeWorkerSyncStale,
 		Status:  metav1.ConditionFalse,
 		Reason:  kubeadpv1alpha1.ReasonWorkerSyncFresh,
-		Message: "Runtime sync is fresh",
+		Message: "Status is fresh",
 	})
 
 	if agent.Status.Worker == nil {
@@ -207,14 +207,14 @@ func (r *AgentReconciler) syncAgentWorker(ctx context.Context, agent *kubeadpv1a
 			Type:    "A2AReady",
 			Status:  metav1.ConditionTrue,
 			Reason:  "MeshReady",
-			Message: "The runtime advertises a2a.mesh",
+			Message: "The agent advertises a2a.mesh",
 		})
 	} else {
 		meta.SetStatusCondition(&agent.Status.Conditions, metav1.Condition{
 			Type:    "A2AReady",
 			Status:  metav1.ConditionFalse,
 			Reason:  "DaemonTooOld",
-			Message: "The runtime does not advertise a2a.mesh; upgrade the runtime image",
+			Message: "The agent does not advertise a2a.mesh; upgrade the agent image",
 		})
 	}
 
@@ -494,7 +494,7 @@ func (r *AgentReconciler) syncStorageCondition(agent *kubeadpv1alpha1.Agent, sto
 			Type:    kubeadpv1alpha1.ConditionTypeStorageBounded,
 			Status:  metav1.ConditionUnknown,
 			Reason:  "NotReported",
-			Message: "The runtime does not report volume storage usage",
+			Message: "The agent does not report volume storage usage",
 		})
 		return
 	}
@@ -665,7 +665,7 @@ func syncInstructionsCondition(r *AgentReconciler, agent *kubeadpv1alpha1.Agent,
 		}
 		cond.Status = metav1.ConditionTrue
 		cond.Reason = kubeadpv1alpha1.ReasonInstructionsLoaded
-		cond.Message = fmt.Sprintf("The runtime loaded global instructions from %s (%d bytes)", path, size)
+		cond.Message = fmt.Sprintf("The agent loaded global instructions from %s (%d bytes)", path, size)
 	case "", "not_configured":
 		cond.Status = metav1.ConditionFalse
 		cond.Reason = kubeadpv1alpha1.ReasonInstructionsNotConfigured

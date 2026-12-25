@@ -289,7 +289,7 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeadpv1alpha1.
 				Type:               kubeadpv1alpha1.ConditionTypeWorkerReachable,
 				Status:             metav1.ConditionTrue,
 				Reason:             "WorkerReachable",
-				Message:            "The runtime API responded successfully",
+				Message:            "The agent API responded successfully",
 				ObservedGeneration: job.Generation,
 			})
 		} else {
@@ -328,7 +328,7 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeadpv1alpha1.
 			Type:               kubeadpv1alpha1.ConditionTypeWorkerSyncStale,
 			Status:             metav1.ConditionFalse,
 			Reason:             kubeadpv1alpha1.ReasonWorkerSyncFresh,
-			Message:            "The runtime state is fresh",
+			Message:            "The agent state is fresh",
 			ObservedGeneration: job.Generation,
 		})
 	}
@@ -443,7 +443,7 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeadpv1alpha1.
 				Type:               kubeadpv1alpha1.ConditionTypeJobLost,
 				Status:             metav1.ConditionTrue,
 				Reason:             "StatusFallback",
-				Message:            workerOutcomeMessage("Job lost on the runtime", dec.Message),
+				Message:            workerOutcomeMessage("Job lost", dec.Message),
 				ObservedGeneration: fj.Generation,
 			})
 		}); err != nil {
@@ -540,7 +540,7 @@ func (r *JobReconciler) syncWorkerJob(ctx context.Context, job *kubeadpv1alpha1.
 				Type:               kubeadpv1alpha1.ConditionTypeSucceeded,
 				Status:             metav1.ConditionFalse,
 				Reason:             "StatusFallback",
-				Message:            "The runtime job reached terminal status",
+				Message:            "The job reached terminal status",
 				ObservedGeneration: fj.Generation,
 			})
 		}); err != nil {
@@ -1075,7 +1075,7 @@ func mapWorkerStatusToJobOutcome(job *kubeadpv1alpha1.Job, status string) {
 			Type:    kubeadpv1alpha1.ConditionTypeJobLost,
 			Status:  metav1.ConditionTrue,
 			Reason:  workerStatusReason(status),
-			Message: fmt.Sprintf("Job lost on the runtime with status %s", status),
+			Message: fmt.Sprintf("Job lost with status %s", status),
 		})
 	}
 }

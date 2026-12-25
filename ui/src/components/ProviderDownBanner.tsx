@@ -5,10 +5,11 @@ import {
   providerDown,
   retryProviderNow,
 } from '../auth';
+import { formatTimeOfDay } from '../utils/time';
 
 function formatAttempt(at: number): string {
   try {
-    return new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    return formatTimeOfDay(new Date(at));
   } catch {
     return '';
   }

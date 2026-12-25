@@ -85,10 +85,15 @@ function renderDaySeparator(day: string): string {
   return `${DIM}${'─'.repeat(8)} ${day} ${'─'.repeat(8)}${RESET}`;
 }
 
-// Render lines into terminal text, inserting a separator before the first line
-// of each new calendar day. `prevDay` is the local day of the last previously
-// written line, or null at the start of the stream.
 function renderWithDayBreaks(prevDay: string | null, lines: LogLine[]): string[] {
+  return buildDayBreakLines(prevDay, lines, renderLine, renderDaySeparator);
+}
+function buildDayBreakLines(
+  prevDay: string | null,
+  lines: LogLine[],
+  lineRenderer: (line: LogLine) => string,
+  separator: (day: string) => string,
+): string[] {
   const out: string[] = [];
   let day = prevDay;
   for (const line of lines) {
@@ -97,14 +102,15 @@ function renderWithDayBreaks(prevDay: string | null, lines: LogLine[]): string[]
       const d = new Date(line.time);
       if (!Number.isNaN(d.getTime())) nextDay = localDayKey(d);
     }
-    if (nextDay !== null && nextDay !== day) out.push(renderDaySeparator(nextDay));
+    if (nextDay !== null && nextDay !== day) out.push(separator(nextDay));
     if (nextDay !== null) day = nextDay;
-    out.push(renderLine(line));
+    out.push(lineRenderer(line));
   }
   return out;
 }
 
-// A link provider that turns job and session names into in-app links. The// object is rendered on the first physical line of each entry, so the range is
+// A link provider that turns job and session names into in-app links. The
+// object is rendered on the first physical line of each entry, so the range is
 // computed on that line (x and y are 1-based buffer positions).
 class JobSessionLinkProvider implements ILinkProvider {
   private tokens = new Map<string, LinkTarget>();
@@ -364,19 +370,7 @@ export const LogScreen: React.FC<LogScreenProps> = ({
 
   const plainText = useMemo(() => {
     const pad = '─'.repeat(8);
-    let prevDay: string | null = null;
-    const out: string[] = [];
-    for (const line of lines) {
-      let nextDay: string | null = null;
-      if (line.time) {
-        const d = new Date(line.time);
-        if (!Number.isNaN(d.getTime())) nextDay = localDayKey(d);
-      }
-      if (nextDay !== null && nextDay !== prevDay) out.push(`${pad} ${nextDay} ${pad}`);
-      if (nextDay !== null) prevDay = nextDay;
-      out.push(lineToText(line));
-    }
-    return out.join('\n');
+    return buildDayBreakLines(null, lines, lineToText, (day) => `${pad} ${day} ${pad}`).join('\n');
   }, [lines]);
 
   const copy = useCallback(() => {

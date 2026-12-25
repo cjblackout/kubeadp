@@ -119,3 +119,29 @@ export function formatISODate(date: string | Date): string {
   const d = typeof date === 'string' ? new Date(date) : date;
   return Number.isNaN(d.getTime()) ? '' : d.toISOString();
 }
+
+/**
+ * Calendar date text (e.g. "Mon, 5 Jan") in a given time zone, for schedule
+ * previews. Keeps the zone-aware formatting in the shared date utilities.
+ */
+export function formatDateInTimeZone(date: Date, timeZone?: string): string {
+  return date.toLocaleDateString('en-GB', {
+    timeZone: timeZone || 'UTC',
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+  });
+}
+
+/**
+ * Clock time text (24 hour, e.g. "09:05") in a given time zone, for schedule
+ * previews. Keeps the zone-aware formatting in the shared date utilities.
+ */
+export function formatTimeInTimeZone(date: Date, timeZone?: string): string {
+  return date.toLocaleTimeString('en-GB', {
+    timeZone: timeZone || 'UTC',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
+}

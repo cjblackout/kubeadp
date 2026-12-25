@@ -1558,7 +1558,7 @@ export default function AgentTemplateForm({
     {
       id: 'section-worker',
       title: 'Job & Concurrency',
-      description: 'Default model and concurrency limits for job Agents.',
+      description: 'Default model and concurrency limits for agents that host jobs.',
       hidden: !hostsJobs,
       render: () => (
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">

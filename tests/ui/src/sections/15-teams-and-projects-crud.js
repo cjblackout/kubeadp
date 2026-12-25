@@ -132,10 +132,10 @@ async function runSection(page, h, ctx) {
     h.assert((await nameInput.count()) > 0, 'Expected the project name field');
     h.assert((await displayInput.count()) > 0, 'Expected the display name field');
     h.assert((await page.getByRole('button', { name: 'Cancel' }).count()) > 0 || (await page.getByRole('link', { name: 'Cancel' }).count()) > 0, 'Expected a Cancel action');
-    h.assert((await page.getByRole('button', { name: 'New Project', exact: true }).count()) > 0, 'Expected a New Project button');
+    h.assert((await page.getByRole('button', { name: 'Create', exact: true }).count()) > 0, 'Expected a Create button');
     await nameInput.fill('ui-demo');
     await displayInput.fill('UI Demo');
-    await page.getByRole('button', { name: 'New Project', exact: true }).click();
+    await page.getByRole('button', { name: 'Create', exact: true }).click();
     await page.waitForURL(`${ctx.baseUrl}/projects/${ns}/ui-demo`, { timeout: 10000 });
     await page.getByRole('heading', { name: /^UI Demo$/ }).first().waitFor({ state: 'visible', timeout: 10000 });
     await page.goto(`${ctx.baseUrl}/projects`, { waitUntil: 'domcontentloaded' });

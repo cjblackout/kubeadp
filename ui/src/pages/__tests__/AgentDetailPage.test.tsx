@@ -517,7 +517,7 @@ describe('AgentDetailPage — session sections (orchestrator)', () => {
 
     expect(await screen.findByRole('heading', { name: 'Memory' })).toBeInTheDocument();
     expect(screen.getByText(/OOM Kills/)).toBeInTheDocument();
-    expect(screen.getByText(/2/)).toBeInTheDocument();
+    expect(screen.getByText(/OOM Kills/).closest('p')).toHaveTextContent('OOM Kills 2');
   });
 
   it('shows no memory section when no out-of-memory kill was recorded', async () => {

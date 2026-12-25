@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react';
 import { describeCronExpression, nextCronRuns, validateCronExpression } from '../utils/cron';
+import { formatDateInTimeZone, formatTimeInTimeZone } from '../utils/time';
 
 interface CronPreset {
   label: string;
@@ -103,20 +104,10 @@ function CronScheduleEditor({ value, onChange, timeZone }: CronScheduleEditorPro
             {nextRuns.map((date, idx) => (
               <div key={idx} className="flex items-center justify-between gap-3 text-xs">
                 <span className="text-stone-500 font-mono text-[11px]">
-                  {date.toLocaleDateString('en-GB', {
-                    timeZone: timeZone || 'UTC',
-                    weekday: 'short',
-                    month: 'short',
-                    day: 'numeric',
-                  })}
+                  {formatDateInTimeZone(date, timeZone)}
                 </span>
                 <span className="text-stone-700 font-mono text-[11px]">
-                  {date.toLocaleTimeString('en-GB', {
-                    timeZone: timeZone || 'UTC',
-                    hour: '2-digit',
-                    minute: '2-digit',
-                    hour12: false,
-                  })}
+                  {formatTimeInTimeZone(date, timeZone)}
                 </span>
               </div>
             ))}

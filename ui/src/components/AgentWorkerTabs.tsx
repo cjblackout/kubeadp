@@ -5,6 +5,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api, { Agent, Job, WorkerJob, QuotaResponse, AuthStatusResponse, AuthStartResponse, RemoteControlStatusResponse, engineDisplayName } from '../api/client';
 import { useToast } from '../contexts/ToastContext';
 import { useListAll, LIST_PAGE_SIZE } from '../hooks/useListAll';
+import { toTitleCase } from '../lib/conditions';
 import { AgentQuotaPanel } from './QuotaPanel';
 import ConfirmDialog from './ConfirmDialog';
 import { DisplayName } from './DisplayName';
@@ -28,7 +29,7 @@ const WorkerErrorBanner: React.FC<WorkerErrorBannerProps> = ({ error, agent, onR
   return (
     <div role="alert" className="bg-red-50 border border-red-200 rounded-lg p-3 text-xs text-red-700 flex items-start justify-between gap-3">
       <div className="space-y-1">
-        <p className="font-medium">Failed to query the runtime: {message}</p>
+        <p className="font-medium">Failed to query the agent: {message}</p>
         {notReady && (
           <p className="text-red-600">
             This Agent is currently {suspended ? 'suspended' : 'not ready'}. Resume or wait for it to become ready and retry.
@@ -294,7 +295,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
 
   const initMutation = useMutation({
     mutationFn: () => api.initAgentWorker(agent.namespace, agent.name),
-    onSuccess: () => addToast('Runtime workspace re-initialized', 'success'),
+    onSuccess: () => addToast('Agent workspace re-initialized', 'success'),
     onError: (err: Error) => addToast(`Init failed: ${err.message}`, 'error'),
   });
 
@@ -308,7 +309,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
       >
         <p className="font-medium">Agent is not ready: {reason}</p>
         <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">
-          Runtime details will load automatically once the agent is ready.
+          Agent details will load automatically once the agent is ready.
         </p>
       </div>
     );
@@ -328,7 +329,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
             <div className="space-y-1">
               <p className="font-medium">Model list not ready yet</p>
               <p className="text-amber-700">
-                The runtime is still warming up its model list. Retrying automatically — no action needed.
+                The agent is still warming up its model list. Retrying automatically — no action needed.
               </p>
             </div>
             <button
@@ -420,7 +421,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
         ) : jobsError ? (
           <WorkerErrorBanner error={jobsError} agent={agent} onRetry={() => refetchJobs()} />
         ) : !jobs || jobs.length === 0 ? (
-          <p className="text-xs text-stone-400 font-mono">No jobs found on the runtime storage.</p>
+          <p className="text-xs text-stone-400 font-mono">No jobs found on the agent storage.</p>
         ) : (
           <div className="border border-stone-200 rounded-lg overflow-x-auto bg-white">
             <table className="min-w-full divide-y divide-stone-200 text-xs">
@@ -474,7 +475,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
                           job.status === 'done' ? 'bg-emerald-100 text-emerald-700' :
                           'bg-rose-100 text-rose-700'
                         }`}>
-                          {job.status}
+                          {toTitleCase(job.status)}
                         </span>
                       </td>
                       <td className="px-3 py-2.5 whitespace-nowrap font-mono text-stone-600">
@@ -507,7 +508,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
     return (
       <div className="px-6 py-5 space-y-5">
         <h3 className="text-xs font-display font-semibold text-stone-500">
-          Runtime Authentication &amp; OAuth
+          Authentication &amp; OAuth
         </h3>
 
         {loadingAuth || loadingAuthMethods ? (
@@ -652,7 +653,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
                           </button>
                         </div>
                         <p className="text-[11px] text-stone-400">
-                          Stored write-only (mode 0600) on the runtime home volume; never echoed back.
+                          Stored write-only (mode 0600) on the agent home volume; never echoed back.
                         </p>
                       </form>
                     ) : (
@@ -806,7 +807,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
 
         <div>
           <h3 className="text-xs font-display font-semibold text-stone-500 mb-3">
-            Runtime Maintenance & Cleanup
+            Maintenance & Cleanup
           </h3>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="bg-stone-50 border border-stone-200 rounded-lg p-3 space-y-2">
@@ -846,7 +847,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
 
             <div className="bg-stone-50 border border-stone-200 rounded-lg p-3 space-y-2">
               <h4 className="text-xs font-semibold text-stone-800">Workspace Init</h4>
-              <p className="text-[11px] text-stone-500 leading-tight">Verify directory structure and re-initialize the runtime storage.</p>
+              <p className="text-[11px] text-stone-500 leading-tight">Verify directory structure and re-initialize the agent storage.</p>
               <div className="pt-1">
                 <button
                   onClick={() => initMutation.mutate()}

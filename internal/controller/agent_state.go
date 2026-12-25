@@ -110,7 +110,7 @@ func decideAgentState(in AgentStateInput) AgentStateDecision {
 			ShouldRequeueJobs: podRestarted || bootChanged,
 			RequeueAfter:      AgentFastSyncInterval,
 			Reason:            "WorkerUnreachable",
-			Message:           "The runtime API is not reachable",
+			Message:           "The agent does not answer",
 		}
 	}
 
@@ -125,7 +125,7 @@ func decideAgentState(in AgentStateInput) AgentStateDecision {
 		ShouldRequeueJobs: podRestarted || bootChanged,
 		RequeueAfter:      AgentDefaultSyncInterval,
 		Reason:            "Ready",
-		Message:           "Agent deployment and runtime are ready",
+		Message:           "Agent deployment and service are ready",
 	}
 }
 

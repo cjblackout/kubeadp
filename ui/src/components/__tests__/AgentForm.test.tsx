@@ -137,7 +137,7 @@ describe('AgentForm', () => {
     const createLink = screen.getByRole('link', { name: /New Team/i });
     expect(createLink).toHaveAttribute('href', '/teams/create?namespace=fresh-ns');
 
-    fireEvent.change(screen.getByPlaceholderText('e.g. code-worker'), { target: { value: 'my-agent' } });
+    fireEvent.change(screen.getByPlaceholderText('e.g. my-agent'), { target: { value: 'my-agent' } });
     fireEvent.click(screen.getByRole('button', { name: 'Create' }));
 
     await waitFor(() => {
@@ -158,7 +158,7 @@ describe('AgentForm', () => {
       expect(screen.getByRole('button', { name: /Select team/i })).toHaveTextContent('alpha');
     });
 
-    fireEvent.change(screen.getByPlaceholderText('e.g. code-worker'), { target: { value: 'worker-alpha' } });
+    fireEvent.change(screen.getByPlaceholderText('e.g. my-agent'), { target: { value: 'worker-alpha' } });
     // A create needs at least one project (there is no default project any more).
     fireEvent.click(document.getElementById('agent-projects')!);
     fireEvent.click(screen.getByRole('button', { name: /^web$/i }));
@@ -202,7 +202,7 @@ describe('AgentForm', () => {
       expect(screen.getByRole('button', { name: /Select team/i })).toHaveTextContent('Select team...');
     });
 
-    fireEvent.change(screen.getByPlaceholderText('e.g. code-worker'), { target: { value: 'worker-multi' } });
+    fireEvent.change(screen.getByPlaceholderText('e.g. my-agent'), { target: { value: 'worker-multi' } });
     fireEvent.click(screen.getByRole('button', { name: 'Create' }));
 
     await waitFor(() => {
@@ -282,7 +282,7 @@ describe('AgentForm', () => {
     });
 
     // Submit with no project selected is refused.
-    fireEvent.change(screen.getByPlaceholderText('e.g. code-worker'), {
+    fireEvent.change(screen.getByPlaceholderText('e.g. my-agent'), {
       target: { value: 'worker-proj' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Create' }));
@@ -319,7 +319,7 @@ describe('AgentForm', () => {
     await waitFor(() => {
       expect(document.getElementById('agent-projects')!).not.toHaveTextContent('Loading');
     });
-    fireEvent.change(screen.getByPlaceholderText('e.g. code-worker'), {
+    fireEvent.change(screen.getByPlaceholderText('e.g. my-agent'), {
       target: { value: 'worker-plugin' },
     });
     fireEvent.click(document.getElementById('agent-projects')!);
@@ -378,7 +378,7 @@ describe('AgentForm', () => {
     await waitFor(() => {
       expect(document.getElementById('agent-projects')!).not.toHaveTextContent('Loading');
     });
-    fireEvent.change(screen.getByPlaceholderText('e.g. code-worker'), {
+    fireEvent.change(screen.getByPlaceholderText('e.g. my-agent'), {
       target: { value: 'worker-mcp' },
     });
     fireEvent.click(document.getElementById('agent-projects')!);

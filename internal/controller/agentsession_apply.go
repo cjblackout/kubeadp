@@ -199,7 +199,7 @@ func (r *AgentSessionReconciler) reconcileSessionLiveApply(
 			Type:               SessionConditionApplied,
 			Status:             metav1.ConditionTrue,
 			Reason:             SessionReasonApplied,
-			Message:            "Session configuration is up to date on the runtime",
+			Message:            "Session configuration is up to date on the agent",
 			ObservedGeneration: session.Generation,
 		})
 		return wSession, ctrl.Result{}, false, nil
@@ -307,7 +307,7 @@ func (r *AgentSessionReconciler) reconcileSessionLiveApply(
 		Type:               SessionConditionApplied,
 		Status:             metav1.ConditionTrue,
 		Reason:             SessionReasonApplied,
-		Message:            "Session configuration applied live to the runtime",
+		Message:            "Session configuration applied live to the agent",
 		ObservedGeneration: session.Generation,
 	})
 	return &res.Session, ctrl.Result{}, false, nil
