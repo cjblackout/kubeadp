@@ -1592,6 +1592,15 @@ fn run_session_iteration(
         sandboxed_cmd.arg(&launch_plan.program);
         sandboxed_cmd.args(&launch_plan.args);
         cmd = sandboxed_cmd;
+    } else {
+        // Rebuild the unwrapped command after `materialize_run_settings` may
+        // have merged CLI flags (e.g. Claude Code `--mcp-config`,
+        // `--append-system-prompt-file`, `--plugin-dir`) into `launch_plan.args`.
+        let mut plain_cmd = Command::new(&launch_plan.program);
+        plain_cmd.current_dir(&session.workdir);
+        plain_cmd.envs(launch_plan.env.iter().cloned());
+        plain_cmd.args(&launch_plan.args);
+        cmd = plain_cmd;
     }
 
     // : Apply A2A sender identity so messages from this session carry
