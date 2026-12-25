@@ -43,12 +43,25 @@ pub fn process_home() -> PathBuf {
 /// Fails when the sandbox policy cannot be written; there is no start without
 /// the sandbox.
 pub fn engine_program(program: &Path, home: &Path, readable: &[PathBuf]) -> Result<Command> {
+    engine_program_with_env(program, home, readable, &std::collections::HashMap::new())
+}
+
+/// [`engine_program`] with the environment of a session: the variables are set
+/// and pass the sandbox. The names that are always refused stay refused.
+pub fn engine_program_with_env(
+    program: &Path,
+    home: &Path,
+    readable: &[PathBuf],
+    env: &std::collections::HashMap<String, String>,
+) -> Result<Command> {
     #[cfg(feature = "test-hooks")]
     if crate::sandbox::testhook::sandbox_passthrough() {
-        return Ok(Command::new(program));
+        let mut cmd = Command::new(program);
+        cmd.envs(env);
+        return Ok(cmd);
     }
     let config = crate::core::git::worker_config().map_err(Error::other)?;
-    sandboxed_program(config, program, home, readable)
+    sandboxed_program(config, program, home, readable, env)
 }
 
 fn sandboxed_program(
@@ -56,16 +69,21 @@ fn sandboxed_program(
     program: &Path,
     home: &Path,
     readable: &[PathBuf],
+    env: &std::collections::HashMap<String, String>,
 ) -> Result<Command> {
-    let policy = program_policy(config, program, home, readable);
+    let mut names: Vec<String> = env.keys().cloned().collect();
+    names.sort();
+    let policy = program_policy(config, program, home, readable).with_extra_env_allow(&names);
     let policy_path = store_policy(&config.state_root, &policy)?;
     let mut cmd = Command::new(crate::sandbox::find_launcher_exe());
     cmd.arg("sandbox-exec")
         .arg("--policy")
         .arg(policy_path)
+        .arg(crate::sandbox::cli::HELPER_FLAG)
         .arg("--")
         .arg(program)
         .env("HOME", home)
+        .envs(env)
         .current_dir(home);
     Ok(cmd)
 }
@@ -143,6 +161,7 @@ mod tests {
             Path::new("/opt/engine/opencode"),
             &home,
             &[dir.path().join("plugin")],
+            &Default::default(),
         )
         .unwrap();
         let args: Vec<_> = cmd
@@ -151,7 +170,7 @@ mod tests {
             .collect();
         assert_eq!(args[0], "sandbox-exec");
         assert_eq!(args[1], "--policy");
-        assert_eq!(args[3..], ["--", "/opt/engine/opencode"]);
+        assert_eq!(args[3..], ["--helper", "--", "/opt/engine/opencode"]);
         assert_eq!(cmd.get_current_dir(), Some(home.as_path()));
 
         let policy =
@@ -185,6 +204,31 @@ mod tests {
         }
         let claude = program_policy(&config, Path::new("/usr/bin/claude"), &home, &[]);
         assert!(claude.is_env_allowed(crate::sandbox::policy::CLAUDE_OAUTH_TOKEN_ENV));
+    }
+
+    #[test]
+    fn the_environment_of_a_session_reaches_the_program() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = config(dir.path());
+        let env = std::collections::HashMap::from([
+            ("CLAUDE_CONFIG_DIR".to_string(), "/data/claude".to_string()),
+            ("KUBEADP_API_TOKEN".to_string(), "secret".to_string()),
+        ]);
+        let cmd = sandboxed_program(
+            &config,
+            Path::new("/usr/bin/claude"),
+            &dir.path().join("home"),
+            &[],
+            &env,
+        )
+        .unwrap();
+        let file = cmd.get_args().nth(2).unwrap();
+        let policy = SandboxPolicy::parse_json(&std::fs::read_to_string(file).unwrap()).unwrap();
+        assert!(policy.is_env_allowed("CLAUDE_CONFIG_DIR"));
+        assert!(!policy.is_env_allowed("KUBEADP_API_TOKEN"));
+        assert!(cmd
+            .get_envs()
+            .any(|(k, v)| k == "CLAUDE_CONFIG_DIR" && v == Some("/data/claude".as_ref())));
     }
 
     #[test]

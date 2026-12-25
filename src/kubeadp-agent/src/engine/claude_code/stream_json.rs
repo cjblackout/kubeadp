@@ -145,6 +145,8 @@ pub fn launch_argv(
         v.push("sandbox-exec".to_string());
         v.push("--policy".to_string());
         v.push(policy_path.to_string_lossy().to_string());
+        // The session itself may be running with the same policy.
+        v.push(crate::sandbox::cli::HELPER_FLAG.to_string());
         v.push("--".to_string());
         v.push(prog.to_string_lossy().to_string());
         v.extend_from_slice(args);

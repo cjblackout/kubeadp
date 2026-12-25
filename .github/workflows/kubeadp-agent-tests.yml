@@ -112,6 +112,8 @@ jobs:
             ${{ runner.os }}-cargo-blackbox-
       - name: Build debug binary
         run: cargo build --manifest-path src/kubeadp-agent/Cargo.toml
+      - name: Allow user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Run orchestrate black-box suite
         env:
           CARGO_TARGET_DIR: ${{ github.workspace }}/src/kubeadp-agent/target

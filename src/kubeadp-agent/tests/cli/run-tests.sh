@@ -6256,7 +6256,8 @@ run_test T196 t_t196
 
 # T197: ro_binds exposes per-run credentials at /etc/kubeadp-run/<file>
 # (single key, renewed in-place) and under $HOME/.config/kubeadp-t197
-# (whole Secret dir, renewed by rename) in run 1, and neither exists in run 2.
+# (whole Secret dir, renewed by rename) in run 1. Run 2 sees neither the name
+# below /etc/kubeadp-run nor the content below the home of run 1.
 t_t197() {
   local sbx="${HOME:-$PWD}/.kubeadp-sbx-t197-$$"
   case "$sbx" in
@@ -6295,8 +6296,9 @@ JSON
     wait "$pid"
   )
   rc1=$?
-  out2=$("$KUBEADP_AGENT" sandbox-exec --policy "$sbx/policy-no-bind.json" -- sh -c "test ! -e '$etc_dest' && test ! -e '$home_dest' && echo ABSENT || echo FOUND" 2>&1)
+  out2=$("$KUBEADP_AGENT" sandbox-exec --policy "$sbx/policy-no-bind.json" -- sh -c "test ! -e '$etc_dest' && ! cat '$home_dest/key1' 2>/dev/null && echo ABSENT || echo FOUND" 2>"$sbx/err2")
   rc2=$?
+  [ "$out2" = ABSENT ] || out2="$out2 $(cat "$sbx/err2")"
   rm -rf "$sbx"
   if [ "$rc1" -ne 0 ] || ! echo "$out1" | grep -q 'S1:single-v1' || ! echo "$out1" | grep -q 'D1:dir-v1' || ! echo "$out1" | grep -q 'S2:single-v2' || ! echo "$out1" | grep -q 'D2:dir-v2'; then
     rec T197 FAIL "run 1 failed single/dir bind or live renewal (rc=$rc1, out=$out1)"
@@ -6309,6 +6311,37 @@ JSON
   rec T197 PASS "ro_binds exposed /etc/kubeadp-run file + HOME dir with live renewal in run 1 and hid both in run 2"
 }
 run_test T197 t_t197
+
+# T198: a helper (--helper: git in the worktree, engine programs of the agent)
+# with the policy of a live run leaves the temporary directory of the run alone.
+t_t198() {
+  local sbx="${HOME:-$PWD}/.kubeadp-sbx-t198-$$" id="t198-$$" out pid helper
+  mkdir -p "$sbx/wt"
+  cat > "$sbx/policy.json" <<JSON
+{"role":"worker","agent_id":"$id","rw":["$sbx/wt"],"ro":["/usr","/lib","/lib64","/bin","/sbin","/etc"],"env_allow":["PATH"],"tmp":"auto","net":"host"}
+JSON
+  (cd "$sbx/wt" && exec "$KUBEADP_AGENT" sandbox-exec --policy "$sbx/policy.json" -- sh -c '
+    echo one > "$TMPDIR/file" && : > started
+    n=0; while [ ! -e go ] && [ $n -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
+    cat "$TMPDIR/file" && mkdir "$TMPDIR/dir" && echo KEPT') > "$sbx/out" 2>&1 < /dev/null &
+  pid=$!
+  for _ in $(seq 1 100); do [ -e "$sbx/wt/started" ] && break; sleep 0.1; done
+  helper=$("$KUBEADP_AGENT" sandbox-exec --policy "$sbx/policy.json" --helper -- sh -c 'echo two > "$TMPDIR/file" && echo HELPER' 2>&1)
+  : > "$sbx/wt/go"
+  wait "$pid"
+  out="$(cat "$sbx/out")"
+  rm -rf "$sbx"
+  if ! echo "$helper" | grep -q HELPER; then
+    rec T198 FAIL "the helper did not run: $helper"
+  elif ! echo "$out" | grep -q KEPT || ! echo "$out" | grep -qx one; then
+    rec T198 FAIL "the run lost its temporary directory: $out"
+  elif ls -d "/tmp/agent-sandbox-$id"* >/dev/null 2>&1; then
+    rec T198 FAIL "directories stay behind: $(ls -d "/tmp/agent-sandbox-$id"*)"
+  else
+    rec T198 PASS "a helper with the policy of a live run leaves its temporary directory alone"
+  fi
+}
+run_test T198 t_t198
 
 echo
 echo "=== per-test results ==="

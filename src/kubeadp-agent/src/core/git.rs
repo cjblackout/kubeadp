@@ -515,7 +515,7 @@ fn sandbox_exec_binary() -> Result<PathBuf> {
 /// Builds the git command for a worktree, hardened (see [`harden_git`]) and --
 /// when `policy` names the policy file of the run (job or session) that owns
 /// the worktree -- wrapped in that run's sandbox: the command becomes
-/// `<kubeadp-agent> sandbox-exec --policy <file> -- git -c ... -C <worktree>`,
+/// `<kubeadp-agent> sandbox-exec --policy <file> --helper -- git -c ... -C <worktree>`,
 /// and the caller appends the subcommand and its arguments after it.
 ///
 /// A git command that touches a directory a run can write (a job worktree, a
@@ -556,6 +556,7 @@ pub(crate) fn worktree_git_command_with_config(
             cmd.arg("sandbox-exec")
                 .arg("--policy")
                 .arg(p)
+                .arg(crate::sandbox::cli::HELPER_FLAG)
                 .arg("--")
                 .arg("git");
             git_hardening_flags(&mut cmd);
@@ -4775,8 +4776,15 @@ mod tests {
         let argv: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
         let expected_policy = policy_path.to_string_lossy().into_owned();
         assert_eq!(
-            &argv[..5],
-            &["sandbox-exec", "--policy", &expected_policy, "--", "git"],
+            &argv[..6],
+            &[
+                "sandbox-exec",
+                "--policy",
+                &expected_policy,
+                "--helper",
+                "--",
+                "git"
+            ],
             "argv shape: {args:?}"
         );
         // The hardening -c flags are git's own arguments: they must come

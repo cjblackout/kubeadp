@@ -1891,3 +1891,58 @@ case_security_21_run_home_inventory_claude_code() {
 case_security_22_run_home_inventory_antigravity() {
   _rh_inventory antigravity
 }
+
+# While a job runs, the agent runs git in its worktree (here: the diff). The job
+# keeps its temporary directory and what it has there.
+_rh_tmp_survives_git() {
+  local eng="$1"
+  local name="stress-rh-${eng}" job="stress-rh-tmp-${eng}"
+  cleanup_init
+  trap cleanup_run RETURN
+  _rh_ensure_agent "$eng" || return 1
+  require_agent_ready "$name" || return 1
+  cleanup_k8s jobs.kubeadp.io "$job" "$STRESS_NS"
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Job
+metadata:
+  name: ${job}
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: ${name}
+  project: ${name}
+  model: mock/mock-model
+  description: |
+    RUN: echo kept > "\$TMPDIR/file" && touch started; sleep 30; mkdir "\$TMPDIR/dir" && echo "TMP:\$(cat "\$TMPDIR/file")"
+EOF
+  _rh_diff_shows_start() {
+    rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/${job}/diff" &&
+      [[ "$REST_STATUS" == "200" && "$REST_BODY" == *started* ]]
+  }
+  poll_until 120 3 "${eng}: the diff of the running job" _rh_diff_shows_start || return 1
+  local phase
+  phase="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "$job" -o jsonpath='{.status.phase}')"
+  assert_eq "Running" "$phase" "the diff was read while the job runs (${eng})" || return 1
+  wait_job_phase "$job" "Completed" 180 || return 1
+  rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/${job}/job-log"
+  assert_http_status "200" "GET ${job} job-log" || return 1
+  assert_contains "$REST_BODY" "TMP:kept" "the job keeps its temporary directory (${eng})" || return 1
+  cover_surface worker_home "git of the agent leaves the temporary directory of a run alone (${eng})"
+}
+
+# The temporary directory of a running job survives a diff (opencode).
+case_security_25_tmp_survives_git_opencode() {
+  _rh_tmp_survives_git opencode
+}
+
+# As case 25, for claude-code.
+case_security_26_tmp_survives_git_claude_code() {
+  _rh_tmp_survives_git claude-code
+}
+
+# As case 25, for antigravity.
+case_security_27_tmp_survives_git_antigravity() {
+  _rh_tmp_survives_git antigravity
+}

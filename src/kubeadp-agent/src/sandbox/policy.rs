@@ -53,6 +53,11 @@ pub struct RoBind {
     pub dest: PathBuf,
 }
 
+/// The folder of the image for credentials of a run. A run with such a
+/// credential gets a private, empty one, so the mount points of its credentials
+/// never appear in the file system that the runs share.
+pub const RUN_CREDENTIALS_DIR: &str = "/etc/kubeadp-run";
+
 /// Sandbox policy matching CONTRACT v1:
 /// Unknown policy keys are an error (`deny_unknown_fields`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -506,6 +511,14 @@ impl SandboxPolicy {
         } else {
             Some(PathBuf::from(self.tmp.as_str()))
         }
+    }
+
+    /// `true` when a credential of the run is mounted below
+    /// [`RUN_CREDENTIALS_DIR`].
+    pub fn needs_run_credentials_dir(&self) -> bool {
+        self.ro_binds
+            .iter()
+            .any(|b| b.dest.starts_with(RUN_CREDENTIALS_DIR))
     }
 
     /// Normalizes a policy path: absolute paths are used as-is, relative paths

@@ -14,4 +14,4 @@
 # T197: applies a real mount plan via KAGENT sandbox-exec to verify ro_binds
 #       credential renewal (in-place and by rename), which needs a user
 #       namespace.
-BLACKBOX_SANDBOX_DEFAULT='T196 T197'
+BLACKBOX_SANDBOX_DEFAULT='T196 T197 T198'

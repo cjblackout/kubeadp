@@ -89,12 +89,13 @@ pub fn claude_readiness(
         .get("HOME")
         .map(PathBuf::from)
         .unwrap_or_else(crate::core::program::process_home);
-    let mut cmd = match crate::core::program::engine_program(&resolved_binary, &home, &[]) {
-        Ok(cmd) => cmd,
-        Err(e) => return (false, format!("sandbox-failed ({e})")),
-    };
+    let mut cmd =
+        match crate::core::program::engine_program_with_env(&resolved_binary, &home, &[], env_vars)
+        {
+            Ok(cmd) => cmd,
+            Err(e) => return (false, format!("sandbox-failed ({e})")),
+        };
     cmd.args(["auth", "status", "--json"]);
-    cmd.envs(env_vars);
     cmd.stdout(std::process::Stdio::piped());
     cmd.stderr(std::process::Stdio::piped());
 

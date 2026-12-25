@@ -734,7 +734,12 @@ pub fn execute_kata(
     }
     if !policy.ro_binds.is_empty() {
         let applied = if PRIVATE_SHM_MOUNTED.load(std::sync::atomic::Ordering::SeqCst) {
-            kata_apply_ro_binds(&policy.ro_binds)
+            let folder = if policy.needs_run_credentials_dir() {
+                kata_private_run_credentials_dir()
+            } else {
+                Ok(())
+            };
+            folder.and_then(|()| kata_apply_ro_binds(&policy.ro_binds))
         } else {
             Err("this sandbox does not support mountPath credentials (read-only binds require mount namespaces)".to_string())
         };
@@ -1019,6 +1024,30 @@ fn kata_kept_mount_flags(target: &Path) -> libc::c_ulong {
         }
     }
     best_flags
+}
+
+/// Mounts an empty tmpfs over the folder for credentials of a run. The mount
+/// namespace is the one [`kata_prepare_private_shm`] made.
+fn kata_private_run_credentials_dir() -> Result<(), String> {
+    let dir = super::policy::RUN_CREDENTIALS_DIR;
+    fs::create_dir_all(dir)
+        .map_err(|e| format!("the folder {dir} for credentials of a run is missing: {e}"))?;
+    let target = CString::new(dir).map_err(|e| e.to_string())?;
+    let flags = libc::MS_NOSUID | libc::MS_NODEV;
+    let rc = unsafe {
+        libc::mount(
+            c"tmpfs".as_ptr(),
+            target.as_ptr(),
+            c"tmpfs".as_ptr(),
+            flags,
+            c"size=64k,mode=0755".as_ptr() as *const libc::c_void,
+        )
+    };
+    if rc != 0 {
+        let err = std::io::Error::last_os_error();
+        return Err(format!("mount of a private {dir} failed: {err}"));
+    }
+    Ok(())
 }
 
 fn kata_apply_ro_binds(binds: &[super::policy::RoBind]) -> Result<(), String> {

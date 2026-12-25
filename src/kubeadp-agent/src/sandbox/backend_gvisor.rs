@@ -766,6 +766,12 @@ pub fn plan_mounts(spec: &MountSpec) -> (Vec<MountOp>, Option<PathBuf>) {
     //     Linux keeps the underlying inode bound even after step 8 hides the
     //     source directory, renewals (in-place for files, rename for dirs)
     //     remain visible at dest.
+    if spec.policy.needs_run_credentials_dir() {
+        plan.push(MountOp::Tmpfs {
+            target: PathBuf::from(super::policy::RUN_CREDENTIALS_DIR),
+            size: Some("size=64k,mode=0755".to_string()),
+        });
+    }
     for bind in &spec.policy.ro_binds {
         plan.push(MountOp::BindRec {
             src: bind.source.clone(),
@@ -3324,6 +3330,11 @@ mod tests {
             .iter()
             .position(|op| matches!(op, MountOp::TreeReadOnly { .. }))
             .expect("missing TreeReadOnly");
+        let private_idx = plan
+            .iter()
+            .position(|op| matches!(op, MountOp::Tmpfs { target, .. } if target == Path::new("/etc/kubeadp-run")))
+            .expect("the folder must be private to the run");
+        assert!(private_idx < bind_idx);
         assert!(bind_idx < ro_idx);
         assert!(ro_idx < tree_ro_idx);
     }

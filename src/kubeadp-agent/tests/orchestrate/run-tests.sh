@@ -4662,6 +4662,10 @@ test_t69() {
     # Script that inspects its environment and writes to probe.log
     cat <<'EOF' > "$probe_script"
 #!/usr/bin/env bash
+if [ "${1:-} ${2:-}" = "auth status" ]; then
+    echo '{"loggedIn": true}'
+    exit 0
+fi
 echo "PROBE_START" >> "$FAKE_CLAUDE_LOG"
 echo "EXAMPLE_URL=${EXAMPLE_URL:-unset}" >> "$FAKE_CLAUDE_LOG"
 echo "EXAMPLE_TOKEN=${EXAMPLE_API_TOKEN:-unset}" >> "$FAKE_CLAUDE_LOG"
@@ -4719,7 +4723,7 @@ EOF
     if [ "$ok" -eq 1 ]; then
         rec "T69" "PASS" "session with grants passes through env matching wildcard from supervisor environment"
     else
-        rec "T69" "FAIL" "session grants env passthrough failed (log: $(cat "$log_file" 2>/dev/null))"
+        rec "T69" "FAIL" "session grants env passthrough failed (log: $(cat "$log_file" 2>/dev/null); supervisor: $(tail -5 "$sup_log" 2>/dev/null))"
     fi
 }
 

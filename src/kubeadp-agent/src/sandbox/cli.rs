@@ -90,9 +90,13 @@ pub fn run_relay_connect(args: &[String]) {
 /// Dispatches `sandbox-exec` subcommand.
 ///
 /// Syntax:
-/// kubeadp-agent sandbox-exec --policy <file|-> -- <cmd> [args...]
+/// kubeadp-agent sandbox-exec --policy <file|-> [--helper] -- <cmd> [args...]
+///
+/// `--helper` marks a command that is not the run itself (git in a worktree, an
+/// engine program the agent asks something): see [`helper_policy`].
 pub fn run_sandbox_exec(args: &[String]) {
     let mut policy_path: Option<String> = None;
+    let mut helper = false;
     let mut cmd_and_args: Vec<String> = Vec::new();
 
     let mut i = 0;
@@ -108,6 +112,9 @@ pub fn run_sandbox_exec(args: &[String]) {
             }
             policy_path = Some(args[i + 1].clone());
             i += 2;
+        } else if arg == HELPER_FLAG {
+            helper = true;
+            i += 1;
         } else if let Some(val) = arg.strip_prefix("--policy=") {
             policy_path = Some(val.to_string());
             i += 1;
@@ -143,6 +150,12 @@ pub fn run_sandbox_exec(args: &[String]) {
         }
     };
     let policy = finish_policy(policy);
+    let policy = if helper {
+        remove_dirs_of_dead_helpers(std::path::Path::new("/tmp"));
+        helper_policy(policy, std::process::id())
+    } else {
+        policy
+    };
 
     // Runtime is ALWAYS auto-detected inside the pod (Contract v1.3)
     let effective_runtime = detect_runtime();
@@ -189,6 +202,46 @@ pub fn run_sandbox_exec(args: &[String]) {
         Err(err) => {
             eprintln!("kubeadp-agent sandbox-exec: {err}");
             exit(125);
+        }
+    }
+}
+
+/// The option of `sandbox-exec` for a command that is not the run itself.
+pub const HELPER_FLAG: &str = "--helper";
+
+/// Separates the id of the run from the process id of a helper.
+const HELPER_MARK: &str = "-helper-";
+
+/// Gives a helper directories of its own in `/tmp`. The private temporary
+/// directory and the relay directory are named after `agent_id` and are removed
+/// by the launcher that ends; a helper with the policy of a live run would
+/// remove those of the run.
+fn helper_policy(mut policy: SandboxPolicy, pid: u32) -> SandboxPolicy {
+    let owner = policy.agent_id.as_deref().unwrap_or("agent");
+    policy.agent_id = Some(format!("{owner}{HELPER_MARK}{pid}"));
+    policy
+}
+
+/// Removes what helpers left in `tmp` that were killed before their cleanup.
+fn remove_dirs_of_dead_helpers(tmp: &std::path::Path) {
+    let Ok(entries) = std::fs::read_dir(tmp) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        if !name.starts_with("agent-sandbox-") && !name.starts_with("kubeadp-relay-") {
+            continue;
+        }
+        let Some((_, pid)) = name.rsplit_once(HELPER_MARK) else {
+            continue;
+        };
+        let dead = pid
+            .parse::<u32>()
+            .is_ok_and(|pid| !std::path::Path::new(&format!("/proc/{pid}")).exists());
+        if dead {
+            // Another launcher may do the same at this moment.
+            let _ = std::fs::remove_dir_all(entry.path());
         }
     }
 }
@@ -285,6 +338,51 @@ pub fn validate_backend_probe(
 mod tests {
     use super::*;
     use crate::sandbox::detect::MechanismStatus;
+
+    #[test]
+    fn a_helper_never_shares_a_directory_with_its_run() {
+        for id in [Some("job1".to_string()), None] {
+            let run = SandboxPolicy {
+                agent_id: id,
+                ..Default::default()
+            };
+            let one = helper_policy(run.clone(), 11);
+            let two = helper_policy(run.clone(), 12);
+            let tmp = [&run, &one, &two].map(|p| p.private_tmp_path().unwrap());
+            assert!(tmp[0] != tmp[1] && tmp[0] != tmp[2] && tmp[1] != tmp[2]);
+            let relay = [&run, &one, &two]
+                .map(|p| crate::sandbox::relay::relay_dir_path(p.agent_id.as_deref()));
+            assert!(relay[0] != relay[1] && relay[0] != relay[2] && relay[1] != relay[2]);
+        }
+    }
+
+    #[test]
+    fn only_directories_of_dead_helpers_are_removed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let me = std::process::id();
+        // No process gets an id above the kernel limit of 2^22.
+        let dead = 4_194_305;
+        let gone = [
+            format!("agent-sandbox-job1-helper-{dead}"),
+            format!("kubeadp-relay-one-command-helper-{dead}"),
+        ];
+        let kept = [
+            format!("agent-sandbox-job1-helper-{me}"),
+            "agent-sandbox-job1".to_string(),
+            "agent-sandbox-my-helper-tool".to_string(),
+            format!("other-helper-{dead}"),
+        ];
+        for name in gone.iter().chain(&kept) {
+            std::fs::create_dir(tmp.path().join(name)).unwrap();
+        }
+        remove_dirs_of_dead_helpers(tmp.path());
+        for name in &gone {
+            assert!(!tmp.path().join(name).exists(), "{name}");
+        }
+        for name in &kept {
+            assert!(tmp.path().join(name).exists(), "{name}");
+        }
+    }
 
     #[test]
     fn test_validate_backend_probe_fails_on_unsupported() {

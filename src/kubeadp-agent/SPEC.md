@@ -1564,8 +1564,14 @@ Admission is evaluated by `core/quota/policy.rs::admit` before `start` and `retr
 
 ### 6.1 Purpose and invocation
 The sandbox isolates concurrent agent runs within a host/pod. Launcher:
-`kubeadp-agent sandbox-exec --policy <file|-> -- <cmd> [args...]`. The runtime is
-always auto-detected, never user-overridable.
+`kubeadp-agent sandbox-exec --policy <file|-> [--helper] -- <cmd> [args...]`. The
+runtime is always auto-detected, never user-overridable.
+
+`--helper` marks a command that is not the run itself: git of the agent in a
+worktree, an engine program the agent asks something, a stream-json attach. The
+private tmp and the relay directory are named after `agent_id` and removed by
+the launcher that ends, so a helper uses `<agent_id>-helper-<pid>` for both. The
+next helper removes the directories of helpers that were killed.
 
 ### 6.2 Detection and backends
 Detection order: (1) `/proc/version` contains `gvisor` (case-insensitive) →
@@ -1620,7 +1626,7 @@ JSON, snake_case keys, no renames; unknown keys are a hard parse error
 | `ro` | paths | `["/usr","/lib","/lib64","/bin","/sbin","/etc","/opt/tools"]` | read-only dirs |
 | `shared_rw` | paths | `["/home/agent"]` (or `KUBEADP_SANDBOX_HOME` / `Config::sandbox_home`) | shared read-write dirs |
 | `hide` | paths | `["/workspace/.agent-jobs"]` (or `<workspace_root>/<jobs_dir_name>`) | paths hidden from the agent |
-| `tmp` | string | `"auto"` | private tmp: `""` off; `"auto"` → `/tmp/agent-sandbox-<agent_id\|agent>`; else verbatim |
+| `tmp` | string | `"auto"` | private tmp: `""` off; `"auto"` → `/tmp/agent-sandbox-<agent_id\|agent>` (a helper: `…-helper-<pid>`); else verbatim |
 | `secret` | object | absent | secret channel `{fd, dest}` |
 | `env_allow` | globs | `["PATH","HOME","LANG","TERM","SSL_CERT_FILE","REQUESTS_CA_BUNDLE","NODE_USE_SYSTEM_CA","A2A_*","KUBEADP_JOBSET_ID","KUBEADP_JOBSET_CREDENTIALS_FILE","KUBEADP_JOBSET_EPOCH","KUBEADP_SANDBOX_HOME","KUBEADP_A2A_LOCAL_SOCKET","KUBEADP_A2A_INBOX_DIR","KUBEADP_A2A_INBOX_TOKEN","KUBEADP_A2A_INBOX_URL","KUBEADP_A2A_ECHO","KUBEADP_SELF_AGENT_ID"]` | env filter (only allowlist; anything else dropped); exact or trailing `*`. Hard-denies operator tokens (`KUBEADP_API_TOKEN*`, `KUBEADP_JOBSET_ROOT_KEY*`, `KUBEADP_GIT_*`, `*_TOKEN_FILE`, `*_ROOT_KEY_FILE`) and any variable whose value names the operator token or root key file path (`is_env_denied`). |
 | `net` | `host`/`shared`/`relay` | `host` | `shared` = legacy alias of `host` |
