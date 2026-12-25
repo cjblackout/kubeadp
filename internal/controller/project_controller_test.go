@@ -157,7 +157,7 @@ func TestProjectStatusListsAttachedAgents(t *testing.T) {
 	}
 }
 
-func TestProjectCredentialsAreAttachedBeforeTheAgentsOwn(t *testing.T) {
+func TestProjectCredentialsAreNotMountedIntoAgentPod(t *testing.T) {
 	scheme := kubeadpTestScheme(t)
 	env := "TOKEN"
 	p := testProject("web")
@@ -169,8 +169,8 @@ func TestProjectCredentialsAreAttachedBeforeTheAgentsOwn(t *testing.T) {
 	if err := applyProjects(context.Background(), c, agent, &cfg); err != nil {
 		t.Fatal(err)
 	}
-	if len(cfg.credentials) != 2 || cfg.credentials[0].Name != "api" || cfg.credentials[1].Name != "own" {
-		t.Fatalf("credentials = %+v", cfg.credentials)
+	if len(cfg.credentials) != 1 || cfg.credentials[0].Name != "own" {
+		t.Fatalf("project credentials must not be mounted into the agent pod, got credentials = %+v", cfg.credentials)
 	}
 }
 

@@ -265,6 +265,13 @@ func (r *AgentSessionReconciler) reconcileAgentSession(ctx context.Context, req 
 		return ctrl.Result{}, err
 	}
 
+	// Keep the session's per-run credentials delivered and renewed.
+	if err := reconcileRunCreds(ctx, r.Client, sessionRunCredsRun(&session), &agent, workerClient, func() error {
+		return r.Status().Update(ctx, &session)
+	}); err != nil {
+		return ctrl.Result{}, err
+	}
+
 	r.mirrorSessionStatus(&session, wSession)
 	if suspendErr != nil {
 		logReconcileFailure(logger, suspendErr, "apply the session suspend state", &session, logging.Str("action", suspendAction), logging.Action("retry"), logging.NextRetry(10*time.Second))

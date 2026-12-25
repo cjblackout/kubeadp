@@ -236,7 +236,6 @@ func applyProjects(ctx context.Context, c client.Reader, agent *kubeadpv1alpha1.
 	var contexts []kubeadpv1alpha1.ContextItem
 	var skills []kubeadpv1alpha1.SkillSource
 	var plugins []kubeadpv1alpha1.PluginSpec
-	var credentials []kubeadpv1alpha1.Credential
 	loaded := make(map[string]*kubeadpv1alpha1.Project, len(agentProjects(agent)))
 	for _, ref := range agentProjects(agent) {
 		var p kubeadpv1alpha1.Project
@@ -253,7 +252,6 @@ func applyProjects(ctx context.Context, c client.Reader, agent *kubeadpv1alpha1.
 		contexts = append(contexts, projectContexts(&p)...)
 		skills = append(skills, projectSkills(&p)...)
 		plugins = append(plugins, p.Spec.Plugins...)
-		credentials = append(credentials, p.Spec.Credentials...)
 		if p.Spec.Hindsight != nil {
 			if cfg.worker == nil {
 				cfg.worker = &kubeadpv1alpha1.WorkerConfig{}
@@ -291,6 +289,5 @@ func applyProjects(ctx context.Context, c client.Reader, agent *kubeadpv1alpha1.
 	cfg.contexts = append(contexts, cfg.contexts...)
 	cfg.skills = append(skills, cfg.skills...)
 	cfg.plugins = append(plugins, cfg.plugins...)
-	cfg.credentials = append(credentials, cfg.credentials...)
 	return nil
 }

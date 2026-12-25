@@ -322,7 +322,13 @@ fn authed_inbox(
     let fail = |msg: &'static str| -> Result<Inbox, StatusCode> {
         let n = AUTH_FAILURES.fetch_add(1, Ordering::Relaxed) + 1;
         if n == 1 || n.is_multiple_of(10) {
-            tracing::warn!(component = "a2a", count = n, detail = %msg, "repeated auth failures on a2a inbox");
+            tracing::warn!(
+                component = "a2a",
+                count = n,
+                error = %msg,
+                action = "ignored",
+                "repeated auth failures on a2a inbox"
+            );
         }
         Err(StatusCode::UNAUTHORIZED)
     };

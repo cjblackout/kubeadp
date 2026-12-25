@@ -48,3 +48,30 @@ Hindsight keeps a project's prior work available across runs and interactive ses
 - **What a job saves.** One document per job (document id = job id, so a retry replaces it): the task text, the final response, the result status, branch and changed files. Tags carry project, agent and `job` (plus `failed` with the reason for a failed job); killed jobs save nothing. Secrets are redacted and recalled blocks stripped before anything is sent.
 - **Interactive session memory.** Sessions never recall Hindsight memory for themselves; at the start of a turn they only record the user's text, and at the end they save it with the final assistant answer. Saving is on by default once the project has memory switched on (`turnSync: false` switches it off). At most one document is saved per session every 10 minutes; the open segment is replaced, not multiplied, and rolls over past 64 KiB. It works on all three engines; sub-agent sessions and turns made only of other agents' messages are left out.
 - **Durability.** Saves are queued durably at `<state_root>/hindsight/retain_queue.json` and drained on worker start, every minute, and when a job or session ends; 5xx, 408 and 429 are retried, other 4xx are set aside with their reason. An unreachable API leaves items waiting and they are delivered once it is reachable again. A `MemoryReady` condition on the Agent turns `False` (`SavesFailing`) when saves fail for more than 10 minutes.
+
+## Per-Run Credentials
+
+`Project`, `AgentSession`, `Job`, and `CronJob` (`spec.jobTemplate.spec`) accept `credentials`. They are never mounted into the Agent pod: the operator reads each Secret and delivers it over the daemon's private per-run tmpfs directory (`0700`/`0600`), renewing it when the Secret changes without restarting the pod.
+
+Example exposing a Secret key as an environment variable and a binary Secret key as a read-only file:
+
+```yaml
+credentials:
+  - name: api-token
+    env: MY_API_TOKEN
+    secretRef:
+      name: app-secrets
+      key: token
+  - name: client-keystore
+    mountPath: /etc/kubeadp-run/client.p12
+    fileMode: 0400
+    secretRef:
+      name: app-tls
+      key: keystore.p12
+```
+
+- Precedence: `Job` / `AgentSession` overrides `Project` for matching `name`.
+- Paths under `/home/agent/` or `~/` are rewritten to the run's own `HOME` directory (so `~/.ssh/id_rsa` and `~/.aws/credentials` are found by programs inside the run).
+- Engine sign-in and provider keys stay on `Agent.spec.credentials` (or `AgentTemplate.spec.credentials`).
+- `AWS_*` environment variables are allowed for Terraform and AWS CLI runs.
+- Non-UTF-8 or NUL-containing values are rejected for `env` and must use `mountPath`.

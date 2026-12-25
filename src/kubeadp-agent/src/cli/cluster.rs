@@ -6,10 +6,57 @@ use anyhow::{anyhow, Context, Result};
 use clap::ValueEnum;
 use rustls::pki_types::pem::PemObject;
 use serde_json::Value;
-use std::io::Write;
+use std::io::{BufRead, BufReader, IsTerminal, Read, Write};
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
+
+/// Typed HTTP error carrying the status code so callers (such as `job wait`)
+/// can distinguish transient errors (429/502/503/504) from permanent ones
+/// (401/403/404).
+#[derive(Debug)]
+pub struct HttpStatusError {
+    pub status: u16,
+    pub path: String,
+    pub body: String,
+    pub request_id: Option<String>,
+}
+
+impl std::fmt::Display for HttpStatusError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "HTTP {} from {}: {}",
+            self.status,
+            self.path,
+            self.body.trim()
+        )?;
+        match &self.request_id {
+            Some(id) => write!(f, " (requestId: {id})"),
+            None => Ok(()),
+        }
+    }
+}
+
+impl std::error::Error for HttpStatusError {}
+
+impl HttpStatusError {
+    /// Returns true when the error is transient and safe to retry (429, 502,
+    /// 503, 504).
+    pub fn is_retryable(&self) -> bool {
+        matches!(self.status, 429 | 502 | 503 | 504)
+    }
+}
+
+/// Returns true when an error returned by `ClusterClient` is transient
+/// (network/transport error, timeout, or HTTP 429/502/503/504).
+pub fn is_retryable_error(err: &anyhow::Error) -> bool {
+    if let Some(http_err) = err.downcast_ref::<HttpStatusError>() {
+        return http_err.is_retryable();
+    }
+    // Any non-HTTP-status error from ClusterClient is a transport/IO error.
+    true
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum OutputFormat {
@@ -71,7 +118,9 @@ const TOTAL_TIMEOUT: Duration = Duration::from_secs(120);
 pub struct ClusterClient {
     base_url: String,
     token: Option<String>,
+    ca_bundle: Option<String>,
     agent: ureq::Agent,
+    stream_agent: ureq::Agent,
 }
 
 impl ClusterClient {
@@ -80,17 +129,23 @@ impl ClusterClient {
     /// server verification; a missing or malformed bundle is a hard error.
     /// The agent carries a connect timeout and a total timeout on every
     /// request so a slow or unreachable operator can never hang the CLI.
+    /// `stream_agent` shares the same TLS configuration with no total read
+    /// timeout so SSE streams (`logs --follow`, `watch`) stay open until EOF,
+    /// job completion, or a caller-side `--timeout`.
     pub fn new(
         base_url: impl Into<String>,
         token: Option<String>,
         ca_bundle: Option<&str>,
     ) -> Result<Self> {
         let base_url = base_url.into().trim_end_matches('/').to_string();
-        let agent = Self::build_agent(&base_url, ca_bundle, CONNECT_TIMEOUT, TOTAL_TIMEOUT)?;
+        let agent = Self::build_agent(&base_url, ca_bundle, CONNECT_TIMEOUT, Some(TOTAL_TIMEOUT))?;
+        let stream_agent = Self::build_agent(&base_url, ca_bundle, CONNECT_TIMEOUT, None)?;
         Ok(Self {
             base_url,
             token,
+            ca_bundle: ca_bundle.map(ToString::to_string),
             agent,
+            stream_agent,
         })
     }
 
@@ -98,11 +153,12 @@ impl ClusterClient {
         base_url: &str,
         ca_bundle: Option<&str>,
         connect_timeout: Duration,
-        total_timeout: Duration,
+        total_timeout: Option<Duration>,
     ) -> Result<ureq::Agent> {
-        let mut builder = ureq::AgentBuilder::new()
-            .timeout_connect(connect_timeout)
-            .timeout(total_timeout);
+        let mut builder = ureq::AgentBuilder::new().timeout_connect(connect_timeout);
+        if let Some(t) = total_timeout {
+            builder = builder.timeout(t);
+        }
         if base_url.starts_with("https://") {
             if let Some(path) = ca_bundle {
                 builder = builder.tls_config(Self::build_tls_config(path)?);
@@ -195,10 +251,7 @@ impl ClusterClient {
             req = req.set("Authorization", &format!("Bearer {}", tok));
         }
         let resp = req.call().map_err(|e| match e {
-            ureq::Error::Status(code, r) => {
-                let body = r.into_string().unwrap_or_default();
-                anyhow!("HTTP {} from {}: {}", code, path, body.trim())
-            }
+            ureq::Error::Status(code, r) => format_status_error(code, path, r),
             ureq::Error::Transport(t) => anyhow!("request to {} failed: {}", url, t),
         })?;
         let val: Value = resp
@@ -214,14 +267,74 @@ impl ClusterClient {
             req = req.set("Authorization", &format!("Bearer {}", tok));
         }
         let resp = req.call().map_err(|e| match e {
+            ureq::Error::Status(code, r) => format_status_error(code, path, r),
+            ureq::Error::Transport(t) => anyhow!("request to {} failed: {}", url, t),
+        })?;
+        resp.into_string()
+            .with_context(|| format!("invalid text from {}", path))
+    }
+
+    /// Perform a streaming GET request with no total read timeout. Returns a
+    /// buffered reader over the response body so SSE callers can consume lines
+    /// incrementally.
+    pub fn stream_get(&self, path: &str) -> Result<Box<dyn Read + Send + Sync + 'static>> {
+        self.stream_get_with_read_timeout(path, None)
+    }
+
+    /// Perform a streaming GET request with an optional per-read timeout so
+    /// callers enforcing a `--timeout` deadline wake up even when the server
+    /// sends no data.
+    pub fn stream_get_with_read_timeout(
+        &self,
+        path: &str,
+        read_timeout: Option<Duration>,
+    ) -> Result<Box<dyn Read + Send + Sync + 'static>> {
+        let url = format!("{}{}", self.base_url, path);
+        let req = match read_timeout {
+            Some(rt) => {
+                let mut builder = ureq::AgentBuilder::new()
+                    .timeout_connect(CONNECT_TIMEOUT)
+                    .timeout_read(rt);
+                if self.base_url.starts_with("https://") {
+                    if let Some(ca) = self.ca_bundle.as_deref() {
+                        builder = builder.tls_config(Self::build_tls_config(ca)?);
+                    }
+                }
+                builder.build().get(&url)
+            }
+            None => self.stream_agent.get(&url),
+        };
+        let mut req = req.set("Accept", "text/event-stream");
+        if let Some(tok) = &self.token {
+            req = req.set("Authorization", &format!("Bearer {}", tok));
+        }
+        let resp = req.call().map_err(|e| match e {
+            ureq::Error::Status(code, r) => format_status_error(code, path, r),
+            ureq::Error::Transport(t) => anyhow!("request to {} failed: {}", url, t),
+        })?;
+        Ok(resp.into_reader())
+    }
+
+    /// Perform a GET request and return the raw response bytes (used by
+    /// `job export`).
+    pub fn get_bytes(&self, path: &str) -> Result<Vec<u8>> {
+        let url = format!("{}{}", self.base_url, path);
+        let mut req = self.agent.get(&url);
+        if let Some(tok) = &self.token {
+            req = req.set("Authorization", &format!("Bearer {}", tok));
+        }
+        let resp = req.call().map_err(|e| match e {
             ureq::Error::Status(code, r) => {
                 let body = r.into_string().unwrap_or_default();
                 anyhow!("HTTP {} from {}: {}", code, path, body.trim())
             }
             ureq::Error::Transport(t) => anyhow!("request to {} failed: {}", url, t),
         })?;
-        resp.into_string()
-            .with_context(|| format!("invalid text from {}", path))
+        let mut buf = Vec::new();
+        resp.into_reader()
+            .read_to_end(&mut buf)
+            .with_context(|| format!("failed to read response body from {}", path))?;
+        Ok(buf)
     }
 
     pub fn post_json(&self, path: &str, body: Option<&Value>) -> Result<Value> {
@@ -235,10 +348,7 @@ impl ClusterClient {
             None => req.send_json(serde_json::json!({})),
         }
         .map_err(|e| match e {
-            ureq::Error::Status(code, r) => {
-                let body = r.into_string().unwrap_or_default();
-                anyhow!("HTTP {} from {}: {}", code, path, body.trim())
-            }
+            ureq::Error::Status(code, r) => format_status_error(code, path, r),
             ureq::Error::Transport(t) => anyhow!("request to {} failed: {}", url, t),
         })?;
         let text = resp.into_string().unwrap_or_default();
@@ -255,10 +365,7 @@ impl ClusterClient {
             req = req.set("Authorization", &format!("Bearer {}", tok));
         }
         let resp = req.call().map_err(|e| match e {
-            ureq::Error::Status(code, r) => {
-                let body = r.into_string().unwrap_or_default();
-                anyhow!("HTTP {} from {}: {}", code, path, body.trim())
-            }
+            ureq::Error::Status(code, r) => format_status_error(code, path, r),
             ureq::Error::Transport(t) => anyhow!("request to {} failed: {}", url, t),
         })?;
         let text = resp.into_string().unwrap_or_default();
@@ -267,6 +374,21 @@ impl ClusterClient {
         }
         serde_json::from_str(&text).with_context(|| format!("invalid JSON from {}", path))
     }
+}
+
+fn format_status_error(code: u16, path: &str, r: ureq::Response) -> anyhow::Error {
+    let request_id = r
+        .header(crate::logging::REQUEST_ID_HEADER)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let body = r.into_string().unwrap_or_default();
+    anyhow::Error::new(HttpStatusError {
+        status: code,
+        path: path.to_string(),
+        body,
+        request_id,
+    })
 }
 
 pub fn run_get(
@@ -523,6 +645,85 @@ fn to_yaml(val: &Value, indent: usize) -> String {
     }
 }
 
+/// Ask for interactive confirmation before a destructive action. Returns `Ok`
+/// immediately when `yes` is set or when stdin/stderr is not a terminal.
+pub fn confirm_deletion(yes: bool, question: &str) -> Result<()> {
+    if yes {
+        return Ok(());
+    }
+    if !(std::io::stdin().is_terminal() && std::io::stderr().is_terminal()) {
+        return Ok(());
+    }
+    confirm_deletion_io(
+        question,
+        &mut std::io::stderr().lock(),
+        &mut std::io::stdin().lock(),
+    )
+}
+
+pub(crate) fn confirm_deletion_io(
+    question: &str,
+    out: &mut dyn Write,
+    in_: &mut dyn Read,
+) -> Result<()> {
+    writeln!(out, "{question} [y/N]")?;
+    out.flush()?;
+    let mut reader = BufReader::new(in_);
+    let mut line = String::new();
+    reader.read_line(&mut line)?;
+    let answer = line.trim().to_ascii_lowercase();
+    if answer == "y" || answer == "yes" {
+        Ok(())
+    } else {
+        Err(anyhow!("deletion cancelled"))
+    }
+}
+
+/// Percent-encode a string for use in URL path or query parameters.
+pub fn urlencode(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for byte in input.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(byte as char);
+            }
+            _ => {
+                out.push_str(&format!("%{byte:02X}"));
+            }
+        }
+    }
+    out
+}
+
+/// Parse a human-readable duration string (e.g. "30m", "2h", "90s", or bare
+/// integer seconds) into seconds.
+pub fn parse_duration_secs(s: &str) -> Option<u64> {
+    let s = s.trim();
+    if s.is_empty() {
+        return None;
+    }
+    if let Ok(n) = s.parse::<u64>() {
+        return Some(n);
+    }
+    if let Ok(dur) = crate::core::commands::gc::parse_duration_string(s) {
+        if let Ok(secs) = dur.num_seconds().try_into() {
+            return Some(secs);
+        }
+    }
+    if !s.is_char_boundary(s.len() - 1) {
+        return None;
+    }
+    let (digits, suffix) = s.split_at(s.len() - 1);
+    let n: u64 = digits.parse().ok()?;
+    match suffix {
+        "s" => Some(n),
+        "m" => n.checked_mul(60),
+        "h" => n.checked_mul(3600),
+        "d" => n.checked_mul(86400),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -670,11 +871,14 @@ mod tests {
     // wait the production 120s total timeout. Child modules can reach the
     // parent's private `build_agent` and struct fields.
     fn client_with_timeouts(base_url: &str, connect: Duration, total: Duration) -> ClusterClient {
-        let agent = ClusterClient::build_agent(base_url, None, connect, total).unwrap();
+        let agent = ClusterClient::build_agent(base_url, None, connect, Some(total)).unwrap();
+        let stream_agent = ClusterClient::build_agent(base_url, None, connect, None).unwrap();
         ClusterClient {
             base_url: base_url.trim_end_matches('/').to_string(),
             token: None,
+            ca_bundle: None,
             agent,
+            stream_agent,
         }
     }
 

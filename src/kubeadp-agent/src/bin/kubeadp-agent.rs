@@ -57,7 +57,12 @@ const WORKER_MIN_WORKER_THREADS: usize = 4;
 fn apply_config_for(role: &str) {
     if let Err(e) = config_file_map().map(|map| apply_to_env_for_role(&map, role)) {
         kubeadp_agent::logging::init("config");
-        tracing::error!(component = "config", "configuration error: {e}");
+        tracing::error!(
+            component = "config",
+            error = %e,
+            action = "gave-up",
+            "configuration error"
+        );
         exit(1);
     }
 }
@@ -103,7 +108,12 @@ fn run_worker() -> ! {
     kubeadp_agent::logging::init("worker");
     let rt = build_worker_runtime();
     if let Err(e) = rt.block_on(kubeadp_agent::worker::entry::run()) {
-        tracing::error!(component = "worker", error = %kubeadp_agent::logging::error_reason(&format!("{e:#}")), "worker exited with error");
+        tracing::error!(
+            component = "worker",
+            error = %kubeadp_agent::logging::error_value(&format!("{e:#}")),
+            action = "gave-up",
+            "worker exited with error"
+        );
         exit(1);
     }
     exit(0);
@@ -165,7 +175,12 @@ fn main() {
             match run_repo_sync() {
                 Ok(code) => exit(code),
                 Err(e) => {
-                    tracing::error!(component = "repo-sync", error = %kubeadp_agent::logging::error_reason(&format!("{e:#}")), "repo-sync exited with error");
+                    tracing::error!(
+                        component = "repo-sync",
+                        error = %kubeadp_agent::logging::error_value(&format!("{e:#}")),
+                        action = "gave-up",
+                        "repo-sync exited with error"
+                    );
                     exit(1);
                 }
             }

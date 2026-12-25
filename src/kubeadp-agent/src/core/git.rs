@@ -1127,6 +1127,8 @@ pub fn count_unmerged_unpushed_commits(repo_dir: &Path, branch: &str, base: &str
                 component = "git",
                 base = %base,
                 repo = %repo_dir.display(),
+                error = "base ref not found",
+                action = "ignored",
                 "base ref not found; skipping merged-into-base part of unpushed-commit check"
             );
         }
@@ -1249,7 +1251,7 @@ pub fn is_worktree_dirty(worktree_path: &Path) -> Result<bool> {
 /// branch deletion is left to warn on its own if it fails.
 pub fn prune_stale_worktree_registrations(repo_dir: &Path) {
     let mut emit = |line: String| {
-        tracing::warn!(component = "git", "{line}");
+        tracing::warn!(component = "git", error = %line, action = "degraded", "{line}");
     };
     prune_stale_worktree_registrations_to(repo_dir, &mut emit)
 }

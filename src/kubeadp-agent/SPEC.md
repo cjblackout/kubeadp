@@ -1316,13 +1316,13 @@ not given, the CLI prints `{question} [y/N]` to **stderr** and defaults to
 either stdin or stderr is not a terminal (scripts, agents, CI), no question is
 asked and the command proceeds exactly as before. The global `--yes`/`-y`
 flag skips the question regardless of terminal state.
-With `--remote <url>` every command goes over HTTP to the worker. Output
+All `kubeadp-cli` commands go over HTTP to the kubeadp server using object names and the caller's own rights. Output
 formats include `json` (keys incl. `elapsed_seconds`,
 `last_activity_seconds`, `possibly_stalled` for `list`) and
 `stream-json`. `GET /api/v1/quota` (`?fresh=false` default: cached snapshots only; `?fresh=true`:
 runs the same rate-limited 1/5s provider refresh as `POST /api/v1/quota/refresh`
 and returns the refreshed snapshots with `decision.refreshed: true`).
-`kubeadp-cli quota show` parses the unified `GET /api/v1/quota`
+`kubeadp-cli agent quota <agent>` reads the agent's quota from the kubeadp server (`GET /api/v1/namespaces/{ns}/agents/{agent}/quota`)
 snapshot/decision JSON (rendering the `GROUP / LIMIT / REMAINING / RESETS (UTC) / IN`
 table, `pacing:`/`warning:` lines, and `decision:` summary, or passing the raw JSON
 through with `--json`), falling back to legacy `CommandOutput` for older workers.
@@ -1436,7 +1436,7 @@ Admission is evaluated by `core/quota/policy.rs::admit` before `start` and `retr
   `stale_after_secs` (`21600`), `opencode_tap` (`true`),
   `probe_opencode` (`true`), and `budgets.{five_hour_tokens, five_hour_cost_usd,
   weekly_tokens, weekly_cost_usd}`.
-- **CLI (`kubeadp-cli quota show`)**: renders the `GROUP / LIMIT / REMAINING / RESETS (UTC) / IN`
+- **CLI (`kubeadp-cli agent quota <agent>`)**: renders the agent quota from the kubeadp server
   table, `pacing:` / `warning:` lines, `source:` notes, and
   `decision: mode=<mode>, can_use=<x.x>%, allowed=<bool> [(<reasons>)]`, or
   raw JSON with `--json` (falling back to legacy `CommandOutput` for older
@@ -2912,3 +2912,15 @@ covered without a new test.
   - **Claude Code**: `UserPromptSubmit` (`{"prompt": ...}`) records the real user prompt (sessions never recall) and `Stop` (`{"last_assistant_message": ...}`) saves.
   - **OpenCode**: the harness plugin (`worker::opencode_config::plugin_js`) ignores child sub-agent sessions (`parentID` set via `ctx.session.get`, cached per `sessionID`, lookup failures non-blocking), records the newest real user message from `ctx.session.hook("context")` (ignoring synthetic messages where `metadata.source === "a2a"` and A2A frames) once per message id to `a2a-hook turn-start`; `ctx.session.hook("experimental.idle")` reads the latest assistant answer via `ctx.session.context({ sessionID })` and sends it to `a2a-hook turn-end` only when the root session's turn had a real user message. Both `turn-start` and `turn-end` bypass `a2a_synthetic_enabled()` and do not touch the A2A inbox.
   - **Antigravity**: `a2a-hook pre-invocation` reads the newest `USER_EXPLICIT`/`USER_INPUT` step (`<USER_REQUEST>`) from `$HOME/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript.jsonl` (only when identified by `conversationId`/`conversation_id`, `transcriptPath`/`transcript_path` confined under `brain/`, or `KUBEADP_CONVERSATION_ID`; no newest-file fallback), records it once per `agy:<conv_id>:step:<step_index>` (sessions never recall); `a2a-hook stop` saves the final `MODEL`/`PLANNER_RESPONSE` text (or `last_assistant_message` if present) once per conversation step. Recalled `<recalled-context>` blocks are stripped before recording or saving on all three engines.
+
+## 14. Logging
+
+Daemon processes (`worker`, `orchestrator`, `repo-sync`) emit one JSON object per line on stderr via `src/logging.rs`, using the same field names as the Go server and controller (`internal/logging`):
+
+- **Fields**: `time` (RFC 3339 UTC millis), `level` (`trace`|`debug`|`info`|`warn`|`error`), `component`, `message` (fixed operation text), `error` (full cause chain, up to 4 KiB, masked, line breaks escaped), `action` (`retry`|`gave-up`|`degraded`|`ignored`), `attempt`, `nextRetry`, `hint`, `job`, `session`, `engine`, `project`, `objectKind`, `namespace`, `objectName`, `method`, `route`, `status`, `user`, `requestId`, `stack` (up to 8 KiB).
+- **Levels**: set explicitly by the caller, never derived from message wording. `error` = lost or needs a person; `warn` = degraded or retried; `info` = state change or 4xx (except 409/429); `debug` = detail and 409 conflicts.
+- **Masking and bounds**: performed once in `logging::JsonLines` / `logging::mask_secrets` for every line and field (`error_value`, `stack_value`). Masks JSON tokens, escaped JSON tokens, query parameters, `Basic`/`Bearer`, `ghp_`/`github_pat_`/`glpat-`/`sk-`/`AKIA`/JWT, URL credentials, `key: value`/`key=value` assignments, and non-certificate PEM blocks while keeping missing Secret names readable.
+- **Request ID**: `server::obs` accepts or generates `X-Request-Id`, echoes it on every response, and propagates it through a task-local to `error_to_response` and access logs. `kubeadp-cli` and the console display the `requestId` on failed calls (the console with a Copy button).
+- **Repetition control**: `logging::rate_check` / `logging::succeeded` log the first failure immediately, log changed normalized causes immediately, cap repeats at one per 10 minutes with `suppressed`, and emit a closing `info` line (`failureEnded: true`, `total`, `failedFor`) when the operation succeeds.
+- **Panics**: `logging::install_panic_hook` emits panics as one JSON error line with `error`, `stack`, and `action: "gave-up"`.
+- **Guard tests**: `tests/logging_guard.rs` rejects `eprintln!` in daemon runtime code, discarded `save_supervisor_state` results, wording-based level derivation in `orchestrate/logging.rs`, and `tracing::error!` calls in `src/server/` missing `error =` or `action =`.

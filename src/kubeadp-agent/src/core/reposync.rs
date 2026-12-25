@@ -777,7 +777,12 @@ fn has_git_lock_file(dir: &Path) -> Result<Option<PathBuf>> {
 fn sanity_check_repo(repo: &Repo) -> bool {
     match dir_is_empty(&repo.root) {
         Err(e) => {
-            tracing::warn!(component = "repo-sync", error = %format!("{e:#}"), "can't list repo directory");
+            tracing::warn!(
+                component = "repo-sync",
+                error = %format!("{e:#}"),
+                action = "degraded",
+                "can't list repo directory"
+            );
             return false;
         }
         Ok(true) => return false,
@@ -791,6 +796,8 @@ fn sanity_check_repo(repo: &Repo) -> bool {
                     component = "repo-sync",
                     root = %repo.root.display(),
                     toplevel = %top,
+                    error = "repo directory is under another repo",
+                    action = "degraded",
                     "repo directory is under another repo"
                 );
                 return false;
@@ -800,6 +807,8 @@ fn sanity_check_repo(repo: &Repo) -> bool {
             tracing::warn!(
                 component = "repo-sync",
                 root = %repo.root.display(),
+                error = "rev-parse --show-toplevel returned empty output",
+                action = "degraded",
                 "can't get repo toplevel"
             );
             return false;
@@ -815,7 +824,12 @@ fn sanity_check_repo(repo: &Repo) -> bool {
     }
     match has_git_lock_file(&repo.root) {
         Err(e) => {
-            tracing::warn!(component = "repo-sync", error = %format!("{e:#}"), "repo check failed");
+            tracing::warn!(
+                component = "repo-sync",
+                error = %format!("{e:#}"),
+                action = "degraded",
+                "repo check failed"
+            );
             false
         }
         Ok(Some(path)) => {
@@ -823,6 +837,8 @@ fn sanity_check_repo(repo: &Repo) -> bool {
                 component = "repo-sync",
                 root = %repo.root.display(),
                 lock_file = %path.display(),
+                error = "repo contains lock file",
+                action = "degraded",
                 "repo contains lock file"
             );
             false
@@ -846,6 +862,7 @@ fn remove_dir_contents(dir: &Path) -> Result<()> {
                 component = "repo-sync",
                 path = %path.display(),
                 error = %format!("{e:#}"),
+                action = "degraded",
                 "failed to remove file"
             );
             if first_error.is_none() {
@@ -1125,6 +1142,7 @@ fn remove_stale_worktrees(repo: &Repo, keep_prev: usize) -> usize {
                 component = "repo-sync",
                 worktree = %repo.worktrees().join(&name).display(),
                 error = %format!("{e:#}"),
+                action = "degraded",
                 "failed to prune old worktree"
             );
         } else {
@@ -1169,7 +1187,7 @@ fn cleanup(repo: &Repo) {
         ]),
         "worktree prune --verbose",
     ) {
-        tracing::warn!(component = "repo-sync", error = %format!("{e:#}"), "worktree prune failed");
+        tracing::warn!(component = "repo-sync", error = %format!("{e:#}"), action = "retry", "worktree prune failed");
         return;
     }
     if let Err(e) = run_git(
@@ -1183,14 +1201,14 @@ fn cleanup(repo: &Repo) {
         ]),
         "reflog expire --expire-unreachable=all --all",
     ) {
-        tracing::warn!(component = "repo-sync", error = %format!("{e:#}"), "reflog expire failed");
+        tracing::warn!(component = "repo-sync", error = %format!("{e:#}"), action = "retry", "reflog expire failed");
         return;
     }
     if let Err(e) = run_git(
         git_base_command().args(["-C", &repo.root.to_string_lossy(), "gc"]),
         "gc",
     ) {
-        tracing::warn!(component = "repo-sync", error = %format!("{e:#}"), "git gc failed");
+        tracing::warn!(component = "repo-sync", error = %format!("{e:#}"), action = "retry", "git gc failed");
     }
 }
 
@@ -1448,10 +1466,10 @@ pub fn run_once(cfg: &RepoSyncConfig) -> Result<()> {
             }
             // `exists` follows the link: it is true only for a real checkout.
             Err(e) if repo.link.exists() => {
-                tracing::warn!(component = "repo-sync", repo = %repo.name, error = %format!("{e:#}"), "sync failed; starting with the existing checkout");
+                tracing::warn!(component = "repo-sync", repo = %repo.name, error = %format!("{e:#}"), action = "degraded", "sync failed; starting with the existing checkout");
             }
             Err(e) => {
-                tracing::error!(component = "repo-sync", repo = %repo.name, error = %format!("{e:#}"), "sync failed");
+                tracing::error!(component = "repo-sync", repo = %repo.name, error = %format!("{e:#}"), action = "gave-up", "sync failed");
                 missing.get_or_insert(e);
             }
         }
@@ -1548,6 +1566,7 @@ pub fn run_loop(cfg: &RepoSyncConfig) -> Result<()> {
             }
             match refresh_repo_token(cfg, repo).and_then(|token| sync_one(repo, token.as_ref())) {
                 Ok(_) => {
+                    crate::logging::succeeded(&format!("repo-sync:{}", repo.name));
                     st.succeed(Instant::now());
                     cleanup(repo);
                 }
@@ -1561,13 +1580,35 @@ pub fn run_loop(cfg: &RepoSyncConfig) -> Result<()> {
                 }
                 Err(e) => {
                     st.fail(Instant::now());
-                    tracing::warn!(
-                        component = "repo-sync",
-                        repo = %repo.name,
-                        consecutive_failures = st.consecutive_failures,
-                        error = %format!("{e:#}"),
-                        "sync failed"
+                    let action = if should_abort(st.consecutive_failures, cfg.max_failures) {
+                        "gave-up"
+                    } else {
+                        "retry"
+                    };
+                    let key = format!("repo-sync:{}", repo.name);
+                    let err_msg = format!("{e:#}");
+                    let decision = crate::logging::rate_check(
+                        &key,
+                        &crate::logging::FailureContext {
+                            component: "repo-sync",
+                            msg: "sync failed",
+                            object_name: Some(&repo.name),
+                            ..Default::default()
+                        },
+                        &err_msg,
                     );
+                    if decision.should_log {
+                        let suppressed = (decision.suppressed > 0).then_some(decision.suppressed);
+                        tracing::warn!(
+                            component = "repo-sync",
+                            repo = %repo.name,
+                            consecutive_failures = st.consecutive_failures,
+                            error = %err_msg,
+                            action = %action,
+                            suppressed = suppressed,
+                            "sync failed"
+                        );
+                    }
                     if should_abort(st.consecutive_failures, cfg.max_failures) {
                         return Err(anyhow::anyhow!(
                             "too many consecutive failures for '{}' ({} >= {}), aborting",

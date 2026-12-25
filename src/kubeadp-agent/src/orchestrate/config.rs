@@ -681,13 +681,15 @@ pub fn warn_if_symlink_workdir(session_name: &str, workdir: &Path) {
             let target = std::fs::read_link(workdir)
                 .map(|p| p.to_string_lossy().to_string())
                 .unwrap_or_else(|_| "unknown".to_string());
-            crate::orchestrate::logging::log_event(
-                session_name,
-                &format!(
-                    "WARNING: workdir '{}' is a symlink (target: '{}'). Claude Code keys transcripts by canonical path; if the symlink target changes (e.g. git-sync checkouts), conversation history will be lost on retarget.",
-                    workdir.display(),
-                    target
-                ),
+            tracing::warn!(
+                component = "supervisor",
+                session = %session_name,
+                workdir = %workdir.display(),
+                target = %target,
+                error = "workdir is a symlink",
+                action = "degraded",
+                hint = "point workdir at the canonical path to keep conversation history across retargets",
+                "workdir is a symlink"
             );
         }
     }

@@ -71,6 +71,7 @@ func (r *JobReconciler) reconcileJobAccess(ctx context.Context, job *kubeadpv1al
 // the Job Failed with reason AccessRefused instead of waiting indefinitely.
 func (r *JobReconciler) failJobForRefusedAccess(ctx context.Context, job *kubeadpv1alpha1.Job, reason string) (ctrl.Result, error) {
 	clearRunAccessToken(ctx, r.Client, jobAccessTokenRun(job))
+	clearRunCreds(ctx, r.Client, jobRunCredsRun(job))
 	if err := reconcileAccessCleanup(ctx, r.Client, job, job.Spec.Access); err != nil {
 		return ctrl.Result{}, err
 	}
@@ -116,6 +117,7 @@ func (r *JobReconciler) failJobForRefusedAccess(ctx context.Context, job *kubead
 func (r *JobReconciler) cleanupFinishedJobAccess(ctx context.Context, job *kubeadpv1alpha1.Job) error {
 	// The token of a finished run is removed before the bindings are revoked.
 	clearRunAccessToken(ctx, r.Client, jobAccessTokenRun(job))
+	clearRunCreds(ctx, r.Client, jobRunCredsRun(job))
 	hasFinalizer := controllerutil.ContainsFinalizer(job, AccessFinalizer)
 	if !hasFinalizer && !accessEnabled(job.Spec.Access) && (job.Status.Access == nil || len(job.Status.Access.Bindings) == 0) {
 		return nil
@@ -175,6 +177,7 @@ func (r *JobReconciler) handleJobDeletion(ctx context.Context, job *kubeadpv1alp
 	// cross-namespace and cluster-wide ones are removed here). Only query RBAC
 	// lists when the Job holds the access finalizer or declared/had access.
 	clearRunAccessToken(ctx, r.Client, jobAccessTokenRun(job))
+	clearRunCreds(ctx, r.Client, jobRunCredsRun(job))
 	hasAccessFinalizer := controllerutil.ContainsFinalizer(job, AccessFinalizer)
 	if hasAccessFinalizer || accessEnabled(job.Spec.Access) || hasExistingAccessStatus(job.Status.Access) {
 		if err := reconcileAccessCleanup(ctx, r.Client, job, job.Spec.Access); err != nil {

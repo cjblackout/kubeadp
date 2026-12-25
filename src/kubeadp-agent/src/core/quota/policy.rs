@@ -345,7 +345,14 @@ pub fn admit(config: &Config, engine: &str, model: Option<&str>) -> QuotaDecisio
         match snapshot_from_ledger(&conn, engine, &policy.account_key, &policy.budgets, now) {
             Ok(snap) => {
                 refreshed = true;
-                let _ = upsert_snapshot(&conn, &snap, now_ts);
+                if let Err(e) = upsert_snapshot(&conn, &snap, now_ts) {
+                    tracing::warn!(
+                        component = "quota",
+                        error = %e,
+                        action = "degraded",
+                        "failed to persist quota snapshot"
+                    );
+                }
                 vec![snap]
             }
             Err(_) => cached.into_iter().map(|(s, _)| s).collect(),
@@ -356,7 +363,14 @@ pub fn admit(config: &Config, engine: &str, model: Option<&str>) -> QuotaDecisio
                 Ok(snaps) => {
                     refreshed = true;
                     for s in &snaps {
-                        let _ = upsert_snapshot(&conn, s, now_ts);
+                        if let Err(e) = upsert_snapshot(&conn, s, now_ts) {
+                            tracing::warn!(
+                                component = "quota",
+                                error = %e,
+                                action = "degraded",
+                                "failed to persist quota snapshot"
+                            );
+                        }
                     }
                     snaps
                 }
@@ -365,7 +379,14 @@ pub fn admit(config: &Config, engine: &str, model: Option<&str>) -> QuotaDecisio
             "claude-code" => match refresh_claude(config, &policy.account_key) {
                 Ok(snap) => {
                     refreshed = true;
-                    let _ = upsert_snapshot(&conn, &snap, now_ts);
+                    if let Err(e) = upsert_snapshot(&conn, &snap, now_ts) {
+                        tracing::warn!(
+                            component = "quota",
+                            error = %e,
+                            action = "degraded",
+                            "failed to persist quota snapshot"
+                        );
+                    }
                     vec![snap]
                 }
                 Err(_) => cached.into_iter().map(|(s, _)| s).collect(),
@@ -376,7 +397,14 @@ pub fn admit(config: &Config, engine: &str, model: Option<&str>) -> QuotaDecisio
                         Ok(snaps) => {
                             refreshed = true;
                             for s in &snaps {
-                                let _ = upsert_snapshot(&conn, s, now_ts);
+                                if let Err(e) = upsert_snapshot(&conn, s, now_ts) {
+                                    tracing::warn!(
+                                        component = "quota",
+                                        error = %e,
+                                        action = "degraded",
+                                        "failed to persist quota snapshot"
+                                    );
+                                }
                             }
                             snaps
                         }
@@ -390,7 +418,14 @@ pub fn admit(config: &Config, engine: &str, model: Option<&str>) -> QuotaDecisio
                 match snapshot_from_ledger(&conn, engine, &policy.account_key, &policy.budgets, now)
                 {
                     Ok(snap) => {
-                        let _ = upsert_snapshot(&conn, &snap, now_ts);
+                        if let Err(e) = upsert_snapshot(&conn, &snap, now_ts) {
+                            tracing::warn!(
+                                component = "quota",
+                                error = %e,
+                                action = "degraded",
+                                "failed to persist quota snapshot"
+                            );
+                        }
                         vec![snap]
                     }
                     Err(_) => cached.into_iter().map(|(s, _)| s).collect(),

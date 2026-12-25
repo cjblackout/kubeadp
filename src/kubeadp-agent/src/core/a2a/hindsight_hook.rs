@@ -132,6 +132,8 @@ fn memory_socket() -> Option<SocketInbox> {
             if !WARNED_MISSING_SOCKET.swap(true, std::sync::atomic::Ordering::Relaxed) {
                 tracing::warn!(
                     component = "hindsight-hook",
+                    error = "KUBEADP_A2A_LOCAL_SOCKET not set",
+                    action = "ignored",
                     "per-turn session memory is enabled but KUBEADP_A2A_LOCAL_SOCKET is not set; skipping session memory"
                 );
             }
@@ -183,6 +185,7 @@ pub fn record_turn_start_once(turn_key: Option<&str>, raw_user_text: &str) {
         tracing::warn!(
             component = "hindsight-hook",
             error = %err,
+            action = "degraded",
             "failed to record session turn start over delivery socket (continuing)"
         );
     }
@@ -206,6 +209,7 @@ pub fn save_turn_end_once(turn_key: Option<&str>, raw_assistant_text: &str) {
         tracing::warn!(
             component = "hindsight-hook",
             error = %err,
+            action = "degraded",
             "failed to save session turn memory over delivery socket (continuing)"
         );
     }
@@ -374,6 +378,8 @@ fn path_under_brain(path: &Path) -> Option<PathBuf> {
         tracing::warn!(
             component = "hindsight-hook",
             path = %path.display(),
+            error = "transcript path outside brain directory",
+            action = "ignored",
             "ignoring antigravity transcript path outside brain directory"
         );
         None
@@ -444,6 +450,8 @@ fn find_antigravity_transcript(payload: Option<&StopPayload>) -> Option<(String,
     }
     tracing::warn!(
         component = "hindsight-hook",
+        error = "no conversation id or valid transcript path",
+        action = "ignored",
         "no antigravity conversation id or valid transcript path provided; skipping session memory"
     );
     None

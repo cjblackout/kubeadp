@@ -1,5 +1,5 @@
 //! HTTP API for kubeadp-agent: every command of the `kubeadp-cli`, served over
-//! HTTP for `kubeadp-cli --remote <url>` clients.
+//! HTTP for the kubeadp server and operator control plane.
 //!
 //! Handlers deserialize requests into the core's clap arg structs and call
 //! the same `commands::<x>::run(config, args)` the local CLI uses, so the job
@@ -126,6 +126,12 @@ pub fn router_with_rc(
             "/jobs/{job_id}/access-token",
             put(job_access_token_put).delete(job_access_token_delete),
         )
+        .route(
+            "/jobs/{job_id}/credentials",
+            put(job_run_creds_put).delete(job_run_creds_delete).layer(
+                axum::extract::DefaultBodyLimit::max(crate::core::run_creds::MAX_CREDS_BODY_BYTES),
+            ),
+        )
         .route("/jobs/{job_id}/retry", post(retry_job))
         .route("/jobs/{job_id}/repair", post(repair_job))
         .route("/jobs/{job_id}/commit", post(commit_job))
@@ -244,6 +250,12 @@ pub fn router_with_engines_and_runs(
             "/jobs/{job_id}/access-token",
             put(job_access_token_put).delete(job_access_token_delete),
         )
+        .route(
+            "/jobs/{job_id}/credentials",
+            put(job_run_creds_put).delete(job_run_creds_delete).layer(
+                axum::extract::DefaultBodyLimit::max(crate::core::run_creds::MAX_CREDS_BODY_BYTES),
+            ),
+        )
         .route("/jobs/{job_id}/retry", post(retry_job))
         .route("/jobs/{job_id}/repair", post(repair_job))
         .route("/jobs/{job_id}/commit", post(commit_job))
@@ -352,12 +364,12 @@ fn typed_error(err: &anyhow::Error) -> Option<&crate::core::error::AgentRunError
 /// `code`; anything else (unexpected I/O/spawn/DB failures, server
 /// misconfiguration) is a 500 with `code: "internal"`.
 pub(crate) fn error_to_response(err: anyhow::Error) -> Response {
-    // Log the whole chain (Caused-by included) server-side. The body carries
-    // the typed error's own user-facing message when there is one (that is
-    // the text the CLI prints, e.g. "No such job found ..."), and only the
-    // top-level Display message for an untyped (internal) error, so internal
-    // causes and paths never reach a client.
-    tracing::error!(component = "server", error = %crate::logging::error_reason(&format!("{err:#}")), "request failed");
+    let req_ctx = obs::current_request();
+    let method = req_ctx.as_ref().map(|c| c.method.as_str());
+    let route = req_ctx.as_ref().map(|c| c.route.as_str());
+    let request_id = req_ctx.as_ref().map(|c| c.request_id.as_str());
+    let err_text = crate::logging::error_value(&format!("{err:#}"));
+
     let Some(typed) = typed_error(&err) else {
         // Engine-layer errors carry their own response mapping (the 501
         // `{"error", "code":"unsupported", "engine"}` contract body). Nothing
@@ -368,8 +380,46 @@ pub(crate) fn error_to_response(err: anyhow::Error) -> Response {
             .chain()
             .find_map(|e| e.downcast_ref::<crate::engine::errors::EngineError>())
         {
-            return crate::engine::errors::to_response(engine_err);
+            let resp = crate::engine::errors::to_response(engine_err);
+            let status = resp.status().as_u16();
+            if status >= 500 {
+                obs::mark_current_request_failure_logged();
+                tracing::error!(
+                    component = "server",
+                    method = method,
+                    route = route,
+                    request_id = request_id,
+                    status = status,
+                    action = "gave-up",
+                    error = %err_text,
+                    "request failed"
+                );
+            } else {
+                tracing::info!(
+                    component = "server",
+                    method = method,
+                    route = route,
+                    request_id = request_id,
+                    status = status,
+                    action = "ignored",
+                    error = %err_text,
+                    "request rejected"
+                );
+            }
+            return resp;
         }
+        obs::mark_current_request_failure_logged();
+        tracing::error!(
+            component = "server",
+            method = method,
+            route = route,
+            request_id = request_id,
+            status = 500u16,
+            code = "internal",
+            action = "gave-up",
+            error = %err_text,
+            "request failed"
+        );
         return (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({ "error": err.to_string(), "code": "internal" })),
@@ -379,6 +429,57 @@ pub(crate) fn error_to_response(err: anyhow::Error) -> Response {
     let message = strip_state_path(&typed.message);
     let status =
         StatusCode::from_u16(typed.kind.status_code()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    let code_num = status.as_u16();
+    if code_num >= 500 {
+        obs::mark_current_request_failure_logged();
+        tracing::error!(
+            component = "server",
+            method = method,
+            route = route,
+            request_id = request_id,
+            status = code_num,
+            code = %typed.code,
+            action = "gave-up",
+            error = %err_text,
+            "request failed"
+        );
+    } else if status == StatusCode::CONFLICT {
+        tracing::debug!(
+            component = "server",
+            method = method,
+            route = route,
+            request_id = request_id,
+            status = code_num,
+            code = %typed.code,
+            action = "ignored",
+            error = %err_text,
+            "request conflict"
+        );
+    } else if status == StatusCode::TOO_MANY_REQUESTS {
+        tracing::warn!(
+            component = "server",
+            method = method,
+            route = route,
+            request_id = request_id,
+            status = code_num,
+            code = %typed.code,
+            action = "retry",
+            error = %err_text,
+            "request rate limited"
+        );
+    } else {
+        tracing::info!(
+            component = "server",
+            method = method,
+            route = route,
+            request_id = request_id,
+            status = code_num,
+            code = %typed.code,
+            action = "ignored",
+            error = %err_text,
+            "request rejected"
+        );
+    }
     (
         status,
         Json(json!({ "error": message, "code": typed.code })),
@@ -483,6 +584,11 @@ struct StartRequest {
     /// serialized back by any API.
     #[serde(default)]
     pub access: Option<crate::core::access_token::AccessTokenPayload>,
+    /// Per-run credentials delivered by the operator (`Project/Job.spec.credentials`).
+    /// Written to the run's private directory before launch; renewed over
+    /// `PUT .../credentials`. Never serialized back by any API.
+    #[serde(default)]
+    pub credentials: Option<crate::core::run_creds::RunCredsPayload>,
 }
 
 /// Per-process sequence for unique temp patch file names.
@@ -916,6 +1022,7 @@ async fn start_job(
         engine: Some(resolved_engine.id()),
         contexts: req.contexts,
         access: req.access,
+        credentials: req.credentials,
     };
     let config = Arc::clone(&config);
     let output = run_blocking(move || commands::start::run(&config, &args)).await;
@@ -937,7 +1044,13 @@ async fn start_job(
                     if let Err(e) =
                         crate::core::a2a::policy::register_attested_job(job_id, &ns, &tok).await
                     {
-                        tracing::warn!(component = "server", job = %job_id, error = %e, "attested job registration failed");
+                        tracing::warn!(
+                            component = "server",
+                            job = %job_id,
+                            error = %e,
+                            action = "degraded",
+                            "attested job registration failed"
+                        );
                     }
                 }
             }
@@ -1299,7 +1412,14 @@ fn quota_cached_response_with_refreshed(
                 chrono::Utc::now(),
             ) {
                 let now_ts = chrono::Utc::now().timestamp();
-                let _ = crate::core::quota::ledger::upsert_snapshot(&conn, &snap, now_ts);
+                if let Err(e) = crate::core::quota::ledger::upsert_snapshot(&conn, &snap, now_ts) {
+                    tracing::warn!(
+                        component = "quota",
+                        error = %e,
+                        action = "degraded",
+                        "failed to persist quota snapshot"
+                    );
+                }
                 if let Some(pos) = snapshots
                     .iter()
                     .position(|s| s.engine == engine && &s.account_key == account_key)
@@ -1359,20 +1479,60 @@ fn quota_refresh_sync(
     let now = chrono::Utc::now();
     let now_ts = now.timestamp();
     let registry = EngineRegistry::with_builtin(config);
-    let snaps = if let Some(eng) = registry.engine(engine) {
+    let refresh_key = format!("quota:refresh:{engine}:{account_key}");
+    let snaps_res = if let Some(eng) = registry.engine(engine) {
         eng.refresh_quota(config, &conn, account_key)
-            .map_err(|e| anyhow::anyhow!(e.to_string()))?
+            .map_err(|e| anyhow::anyhow!(e.to_string()))
     } else {
-        vec![crate::core::quota::providers::ledger::snapshot_from_ledger(
+        crate::core::quota::providers::ledger::snapshot_from_ledger(
             &conn,
             engine,
             account_key,
             &config.quota.budgets,
             now,
-        )?]
+        )
+        .map(|s| vec![s])
     };
+    let snaps = match snaps_res {
+        Ok(snaps) => {
+            crate::logging::succeeded(&refresh_key);
+            snaps
+        }
+        Err(e) => {
+            crate::logging::fail_event(
+                tracing::Level::WARN,
+                &refresh_key,
+                &crate::logging::FailureContext {
+                    component: "quota",
+                    msg: "quota refresh failed",
+                    ..Default::default()
+                },
+                "retry",
+                &format!("{e:#}"),
+            );
+            return Err(e);
+        }
+    };
+    let snap_key = format!("quota:snapshot:{engine}:{account_key}");
+    let mut snap_ok = true;
     for s in &snaps {
-        let _ = crate::core::quota::ledger::upsert_snapshot(&conn, s, now_ts);
+        if let Err(e) = crate::core::quota::ledger::upsert_snapshot(&conn, s, now_ts) {
+            snap_ok = false;
+            crate::logging::fail_event(
+                tracing::Level::WARN,
+                &snap_key,
+                &crate::logging::FailureContext {
+                    component: "quota",
+                    msg: "failed to persist quota snapshot",
+                    ..Default::default()
+                },
+                "retry",
+                &format!("{e:#}"),
+            );
+        }
+    }
+    if snap_ok {
+        crate::logging::succeeded(&snap_key);
     }
     Ok(snaps)
 }
@@ -1589,6 +1749,79 @@ fn job_access_token_write(
     crate::core::access_token::install_job(&config.state_root, &meta.job_id, payload)
         .map_err(|e| anyhow::anyhow!("cannot write the run's access credentials: {e}"))?;
     Ok(serde_json::json!({"status": "ok"}))
+}
+
+/// `PUT /api/v1/jobs/{id}/credentials` -- the operator delivers or renews
+/// the per-run credentials of one job. Refuses finished jobs (409) and bodies
+/// larger than [`crate::core::run_creds::MAX_CREDS_BODY_BYTES`] (413).
+async fn job_run_creds_put(
+    State(config): State<AppState>,
+    ApiPath(job_id): ApiPath<String>,
+    body: axum::body::Bytes,
+) -> Response {
+    if body.len() > crate::core::run_creds::MAX_CREDS_BODY_BYTES {
+        return (
+            StatusCode::PAYLOAD_TOO_LARGE,
+            Json(serde_json::json!({
+                "error": "credentials payload exceeds maximum allowed size",
+                "code": "too_large",
+                "max_bytes": crate::core::run_creds::MAX_CREDS_BODY_BYTES,
+            })),
+        )
+            .into_response();
+    }
+    let payload: crate::core::run_creds::RunCredsPayload = match serde_json::from_slice(&body) {
+        Ok(p) => p,
+        Err(e) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({
+                    "error": format!("invalid credentials payload: {e}"),
+                    "code": "invalid_body",
+                })),
+            )
+                .into_response();
+        }
+    };
+    let config = Arc::clone(&config);
+    match run_blocking(move || {
+        let meta = JobMetadata::load(&config.state_root, &job_id)
+            .or_else(|_| JobMetadata::resolve(&config.state_root, &job_id))?;
+        let awaiting =
+            crate::core::run_creds::is_job_creds_awaiting(&config.state_root, &meta.job_id);
+        if meta.status.is_some_and(|s| s.is_terminal()) && !awaiting {
+            return Ok::<_, anyhow::Error>(Err(
+                "cannot deliver credentials to a finished job".to_string()
+            ));
+        }
+        if payload.items.is_empty() {
+            crate::core::run_creds::remove_job_creds_and_marks(&config.state_root, &meta.job_id);
+        } else {
+            crate::core::run_creds::install_job_creds(&config.state_root, &meta.job_id, &payload)
+                .map_err(|e| anyhow::anyhow!("cannot write the run's credentials: {e}"))?;
+        }
+        Ok(Ok(serde_json::json!({"status": "ok"})))
+    })
+    .await
+    {
+        Ok(Ok(body)) => Json(body).into_response(),
+        Ok(Err(msg)) => (
+            StatusCode::CONFLICT,
+            Json(serde_json::json!({
+                "error": msg,
+                "code": "job_finished",
+            })),
+        )
+            .into_response(),
+        Err(err) => error_to_response(err),
+    }
+}
+
+/// `DELETE /api/v1/jobs/{id}/credentials` -- removes per-run credential files
+/// for a job (idempotent).
+async fn job_run_creds_delete(ApiPath(job_id): ApiPath<String>) -> Response {
+    crate::core::run_creds::remove_job_creds(&job_id);
+    StatusCode::NO_CONTENT.into_response()
 }
 
 /// `POST /api/v1/jobs/{id}/retry` -- retry.

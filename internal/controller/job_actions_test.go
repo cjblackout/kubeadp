@@ -359,7 +359,7 @@ func TestExecuteWorkerActionEmitsNewFields(t *testing.T) {
 			if err != nil {
 				t.Fatalf("kubeadp.New failed: %v", err)
 			}
-			_, err = executeWorkerAction(context.Background(), client, "job-1", tc.req)
+			_, err = executeWorkerAction(context.Background(), client, "job-1", tc.req, nil)
 			if err != nil {
 				t.Fatalf("executeWorkerAction failed: %v", err)
 			}

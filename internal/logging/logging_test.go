@@ -3,9 +3,11 @@
 package logging
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -129,44 +131,20 @@ func TestObjectFieldIsFlattened(t *testing.T) {
 }
 
 func TestMaskSecrets(t *testing.T) {
-	cases := [][2]string{
-		{"bearer AbCdEf123456", "Bearer [redacted]"},
-		{"Bearer AbCdEf123456", "Bearer [redacted]"},
-		{"password=hunter2", "password=[redacted]"},
-		{"token: s3cr3t", "token: [redacted]"},
-		{"api-key = \"very secret\"", `api-key = [redacted]`},
-		{"https://deploy:ghp_t0ken@example.com/repo", "https://deploy:[redacted]@example.com/repo"},
-		{"user does not exist", "user does not exist"},
-		{"namespaces ns1 jobs j1", "namespaces ns1 jobs j1"},
-		// JSON members, proper and escaped.
-		{`{"token":"abc123","k":"v"}`, `{"token":"[redacted]","k":"v"}`},
-		{`{"password":"p@ss \"quoted\" x"}`, `{"password":"[redacted]"}`},
-		{`{\"access_token\":\"eyJhbGci.a.b\"}`, `{\"access_token\":\"[redacted]\"}`},
-		{`{"client_secret":"shh","n":1}`, `{"client_secret":"[redacted]","n":1}`},
-		// Query parameters.
-		{"https://s.example/callback?access_token=abc&x=1", "https://s.example/callback?access_token=[redacted]&x=1"},
-		{"https://s.example/cb?code=xyz&state=st&next=/a", "https://s.example/cb?code=[redacted]&state=[redacted]&next=/a"},
-		// Basic credentials.
-		{"authorization: Basic dXNlcjpwYXNzd29yZA==", "authorization: Basic [redacted]"},
-		// Provider keys and tokens.
-		{"github deploy key ghp_0123456789abcdefXYZ failed", "github deploy key [redacted] failed"},
-		{"github_pat_11AAAAAAA0123456789_bXyZ rejected", "[redacted] rejected"},
-		{"app token gho_0123456789abcdefghijklmnop expired", "app token [redacted] expired"},
-		{"server token ghs_0123456789abcdefghijklmnop ok", "server token [redacted] ok"},
-		{"openai key sk-proj-0123456789abcdefGHIJKL refused", "openai key [redacted] refused"},
-		{"jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.SflKxwRJSMeKKF2QT4 rejected", "jwt [redacted] rejected"},
-		{"-----BEGIN RSA PRIVATE KEY-----\nMIIEow\n-----END RSA PRIVATE KEY-----\ncaused it", "-----BEGIN [redacted]\ncaused it"},
-		{"-----BEGIN PRIVATE KEY-----\nMIIEv no end line", "-----BEGIN [redacted]"},
-		// Ordinary words stay readable.
-		{"the token bucket is empty", "the token bucket is empty"},
-		{`secret "x" not found`, `secret "x" not found`},
-		{`secrets "stress-app-token" not found`, `secrets "stress-app-token" not found`},
-		{"the task-skill list is short", "the task-skill list is short"},
-		{"exit code=1 marks the failure", "exit code=1 marks the failure"},
+	raw, err := os.ReadFile("../../tests/testdata/log_masking_cases.json")
+	if err != nil {
+		t.Fatalf("read shared log_masking_cases.json: %v", err)
+	}
+	var cases []struct {
+		Input string `json:"input"`
+		Want  string `json:"want"`
+	}
+	if err := json.Unmarshal(raw, &cases); err != nil {
+		t.Fatalf("parse shared log_masking_cases.json: %v", err)
 	}
 	for _, c := range cases {
-		if got := maskSecrets(c[0]); got != c[1] {
-			t.Errorf("maskSecrets(%q) = %q, want %q", c[0], got, c[1])
+		if got := maskSecrets(c.Input); got != c.Want {
+			t.Errorf("maskSecrets(%q) = %q, want %q", c.Input, got, c.Want)
 		}
 	}
 }

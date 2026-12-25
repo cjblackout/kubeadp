@@ -165,11 +165,25 @@ static SAVE_ORDER: Mutex<()> = Mutex::new(());
 /// Write the current shared state. The copy is taken after the turn to write
 /// is reached: a session thread that copied first and wrote last would put an
 /// old status of another session back into the database. The state itself is
-/// locked only for the copy, never during the write.
-pub fn save_shared_state(state_root: &Path, shared: &Mutex<SupervisorState>) -> Result<(), String> {
+/// locked only for the copy, never during the write. A failure is logged here
+/// (one line per failure period); the next change or heartbeat writes again.
+pub fn save_shared_state(state_root: &Path, shared: &Mutex<SupervisorState>) {
     let _turn = SAVE_ORDER.lock().unwrap_or_else(|e| e.into_inner());
     let current = shared.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    save_supervisor_state(state_root, &current)
+    match save_supervisor_state(state_root, &current) {
+        Ok(()) => crate::logging::succeeded("supervisor-state:save"),
+        Err(err) => crate::logging::fail_event(
+            tracing::Level::ERROR,
+            "supervisor-state:save",
+            &crate::logging::FailureContext {
+                component: "orchestrator",
+                msg: "failed to write supervisor state",
+                ..Default::default()
+            },
+            "retry",
+            &err,
+        ),
+    }
 }
 
 pub fn load_supervisor_state(state_root: &Path) -> Result<Option<SupervisorState>, String> {
@@ -715,7 +729,7 @@ mod tests {
                                 .or_insert_with(|| SessionState::new(name.clone()));
                             sess.restart_count = count;
                         }
-                        save_shared_state(&root, &shared).unwrap();
+                        save_shared_state(&root, &shared);
                         let stored = load_supervisor_state(&root).unwrap().unwrap();
                         assert_eq!(stored.sessions[&name].restart_count, count);
                     }

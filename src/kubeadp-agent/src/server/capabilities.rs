@@ -49,7 +49,13 @@ pub fn capabilities_json_with_features(registry: &EngineRegistry, features: &[&s
         })
         .collect();
     let mut all: Vec<&str> = features.to_vec();
-    for feature in ["quota.v2", "a2a.mesh", "job.contexts", "access.token"] {
+    for feature in [
+        "quota.v2",
+        "a2a.mesh",
+        "job.contexts",
+        "access.token",
+        "run.credentials",
+    ] {
         if !all.contains(&feature) {
             all.push(feature);
         }

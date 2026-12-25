@@ -7,8 +7,10 @@ pub fn rfc3339_now() -> String {
     Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true)
 }
 
-/// Logs a lifecycle event of the supervisor or of a session. The level follows
-/// from the wording of the message.
+/// Logs a lifecycle event of the supervisor or of a session at `info` level.
+/// Callers emitting warnings or errors should use `tracing::warn!` /
+/// `tracing::error!` (or [`log_error`]); the level is never derived from the
+/// wording of the message.
 pub fn log_event(session_name: &str, message: &str) {
     let supervisor = session_name.eq_ignore_ascii_case("supervisor");
     let component = if supervisor {
@@ -17,18 +19,19 @@ pub fn log_event(session_name: &str, message: &str) {
         "supervisor"
     };
     let session = (!supervisor).then_some(session_name);
-    let lower = message.to_ascii_lowercase();
-    if lower.starts_with("error")
-        || lower.starts_with("configuration error")
-        || lower.contains("failed to ")
-        || lower.contains("fatal")
-    {
-        tracing::error!(component, session, "{message}");
-    } else if lower.starts_with("warn") || lower.contains("warning:") {
-        tracing::warn!(component, session, "{message}");
+    tracing::info!(component, session, "{message}");
+}
+
+/// Logs an error event of the supervisor or of a session with an explicit cause.
+pub fn log_error(session_name: &str, action: &str, error: &str, message: &str) {
+    let supervisor = session_name.eq_ignore_ascii_case("supervisor");
+    let component = if supervisor {
+        "orchestrator"
     } else {
-        tracing::info!(component, session, "{message}");
-    }
+        "supervisor"
+    };
+    let session = (!supervisor).then_some(session_name);
+    tracing::error!(component, session, action, error = %error, "{message}");
 }
 
 #[cfg(test)]

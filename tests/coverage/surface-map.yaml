@@ -77,6 +77,8 @@ kubeadp_io_keys:
   kubeadp.io/access-token-boot-id: { cases: [case_security_07_run_access_token_renewal_on_boot_change] }
   kubeadp.io/access-token-expires-at: { cases: [case_security_07_run_access_token_renewal_on_boot_change] }
   kubeadp.io/access-token-issued-at: { cases: [case_security_07_run_access_token_renewal_on_boot_change] }
+  kubeadp.io/credentials-boot-id: { cases: [case_run_creds_05_session_rotation_no_restart] }
+  kubeadp.io/credentials-hash: { cases: [case_run_creds_05_session_rotation_no_restart] }
   kubeadp.io/worker-job: { cases: [case_surfaces_06_live_annotations_and_finalizer] }
   kubeadp.io/project: { cases: [case_surfaces_06_live_annotations_and_finalizer] }
   kubeadp.io/retain-worker-job: { cases: [case_surfaces_06_live_annotations_and_finalizer] }
@@ -121,6 +123,7 @@ kubeadp_io_keys:
   kubeadp.io/tracker-task: { not_exercisable: "tracker-bridge is not deployed in the stress environment (chart value tracker.enabled defaults to false); annotations are written only by the tracker reconciler" }
   kubeadp.io/tracker-url: { not_exercisable: "tracker-bridge is not deployed in the stress environment (chart value tracker.enabled defaults to false); annotations are written only by the tracker reconciler" }
   kubeadp.io/forked-from: { not_exercisable: "Set only when forking a live worker job with a persisted session record" }
+  kubeadp.io/reviewed-from: { not_exercisable: "Set only when reviewing a finished worker job that left a diff" }
   kubeadp.io/adopted: { not_exercisable: "Legacy label written only on Job objects created before adoption was removed; the upgrade path reads it, but a fresh cluster never produces it and no new object carries it" }
   kubeadp.io/instructions-hash: { not_exercisable: "Set only when orchestrator.instructions ConfigMap is mounted" }
   kubeadp.io/last-connection-active: { not_exercisable: "Requires an active WebSocket terminal session heartbeat (no WS client in bash stress runner)" }
@@ -131,6 +134,10 @@ worker_routes:
   "DELETE /api/v1/jobs/{job_id}/access-token": { cases: [case_security_06_run_access_kubeconfig] }
   "PUT /api/v1/sessions/{name}/access-token": { cases: [case_security_08_session_access_token] }
   "DELETE /api/v1/sessions/{name}/access-token": { cases: [case_security_08_session_access_token] }
+  "PUT /api/v1/jobs/{job_id}/credentials": { cases: [case_run_creds_03_retry_with_credentials] }
+  "DELETE /api/v1/jobs/{job_id}/credentials": { cases: [case_run_creds_07_cleanup_after_end] }
+  "PUT /api/v1/sessions/{name}/credentials": { cases: [case_run_creds_05_session_rotation_no_restart] }
+  "DELETE /api/v1/sessions/{name}/credentials": { cases: [case_run_creds_05_session_rotation_no_restart] }
   "GET /api/v1/info": { cases: [case_surfaces_04_worker_proxy_routes] }
   "GET /api/v1/capabilities": { cases: [case_surfaces_04_worker_proxy_routes] }
   "GET /api/v1/models": { cases: [case_surfaces_04_worker_proxy_routes] }

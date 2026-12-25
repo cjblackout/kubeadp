@@ -85,6 +85,7 @@ kubeadp-cli a2a policies list -n agents
 
 | Code | Meaning |
 |---|---|
-| `0` | Command succeeded |
+| `0` | Command succeeded (`job wait`, `job watch`, `job logs --follow`: Job completed) |
 | `1` | Server error, authentication refusal (`401`/`403`), untrusted TLS, or validation failure |
-| `2` | Invalid CLI usage or unknown flags |
+| `2` | Invalid CLI usage or unknown flags; for `job wait`, `job watch`, and `job logs --follow`: Job ended in a non-Completed terminal state |
+| `3` | `job wait`, `job watch`, or `job logs --follow` reached `--timeout` while the Job was still running |
