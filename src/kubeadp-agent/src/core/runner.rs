@@ -306,6 +306,25 @@ pub fn sandboxed(
             .env_allow
             .push(crate::core::access_token::KUBECONFIG_ENV.to_string());
     }
+    let creds_dir = crate::core::run_creds::job_creds_dir(&meta.job_id);
+    if let Some(ref dir) = creds_dir {
+        if !base_policy.ro.contains(dir) {
+            base_policy.ro.push(dir.clone());
+        }
+    }
+    for (source, dest) in crate::core::run_creds::job_ro_binds(&meta.job_id) {
+        let expanded = crate::core::run_creds::expand_cred_mount_dest(&dest, &config.sandbox_home);
+        base_policy.ro_binds.push(crate::sandbox::policy::RoBind {
+            source,
+            dest: expanded,
+        });
+    }
+    let run_cred_env = crate::core::run_creds::load_job_env(&meta.job_id);
+    for (k, _) in &run_cred_env {
+        if !base_policy.env_allow.contains(k) {
+            base_policy.env_allow.push(k.clone());
+        }
+    }
 
     let mut policy = base_policy
         // Every pod credential (operator token, jobset root key, the mesh
@@ -367,6 +386,9 @@ pub fn sandboxed(
             crate::core::access_token::KUBECONFIG_ENV,
             dir.join(crate::core::access_token::KUBECONFIG_FILE),
         );
+    }
+    for (k, v) in run_cred_env {
+        cmd.env(k, v);
     }
 
     apply_a2a_self_name(&mut cmd, &meta.job_id);

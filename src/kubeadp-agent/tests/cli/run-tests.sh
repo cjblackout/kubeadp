@@ -6628,6 +6628,62 @@ EOF
 }
 run_test T196 t_t196
 
+# T197: ro_binds exposes per-run credentials at /etc/kubeadp-run/<file>
+# (single key, renewed in-place) and under $HOME/.config/kubeadp-t197
+# (whole Secret dir, renewed by rename) in run 1, and neither exists in run 2.
+t_t197() {
+  local sbx="${HOME:-$PWD}/.kubeadp-sbx-t197-$$"
+  case "$sbx" in
+    /tmp/* | /var/tmp/*)
+      rec T197 FAIL "the test world would land under /tmp or /var/tmp: $sbx"
+      return
+      ;;
+  esac
+  mkdir -p "$sbx/ws/.agent-jobs/job1" "$sbx/ws/.agent-jobs/job2" "$sbx/creds/dir" "$sbx/home/.config" || {
+    rec T197 FAIL "could not create test dirs under $sbx"
+    return
+  }
+  printf 'single-v1' > "$sbx/creds/single"
+  printf 'dir-v1' > "$sbx/creds/dir/key1"
+  local etc_dest="/etc/kubeadp-run/t197-$$"
+  local home_dest="$sbx/home/.config/kubeadp-t197"
+  cat > "$sbx/policy-with-bind.json" <<JSON
+{"role":"worker","agent_id":"job1","rw":["$sbx/ws/.agent-jobs/job1"],"ro":["/usr","/lib","/lib64","/bin","/sbin","/etc","/opt/tools"],"ro_binds":[{"source":"$sbx/creds/single","dest":"$etc_dest"},{"source":"$sbx/creds/dir","dest":"$home_dest"}],"hide":["$sbx/creds"],"tmp":"auto","net":"host"}
+JSON
+  cat > "$sbx/policy-no-bind.json" <<JSON
+{"role":"worker","agent_id":"job2","rw":["$sbx/ws/.agent-jobs/job2"],"ro":["/usr","/lib","/lib64","/bin","/sbin","/etc","/opt/tools"],"hide":["$sbx/creds"],"tmp":"auto","net":"host"}
+JSON
+  local out1 rc1 out2 rc2
+  # Run 1 reads v1, waits for host renewal (in-place for single file, rename for dir), reads v2.
+  out1=$("$KAGENT" sandbox-exec --policy "$sbx/policy-with-bind.json" -- sh -c "
+    printf 'S1:%s\n' \"\$(cat '$etc_dest')\"
+    printf 'D1:%s\n' \"\$(cat '$home_dest/key1')\"
+    sleep 1
+    printf 'S2:%s\n' \"\$(cat '$etc_dest')\"
+    printf 'D2:%s\n' \"\$(cat '$home_dest/key1')\"
+  " &
+    pid=$!
+    sleep 0.4
+    printf 'single-v2' > "$sbx/creds/single"
+    printf 'dir-v2' > "$sbx/creds/dir/key1.tmp" && mv "$sbx/creds/dir/key1.tmp" "$sbx/creds/dir/key1"
+    wait "$pid"
+  )
+  rc1=$?
+  out2=$("$KAGENT" sandbox-exec --policy "$sbx/policy-no-bind.json" -- sh -c "test ! -e '$etc_dest' && test ! -e '$home_dest' && echo ABSENT || echo FOUND" 2>&1)
+  rc2=$?
+  rm -rf "$sbx"
+  if [ "$rc1" -ne 0 ] || ! echo "$out1" | grep -q 'S1:single-v1' || ! echo "$out1" | grep -q 'D1:dir-v1' || ! echo "$out1" | grep -q 'S2:single-v2' || ! echo "$out1" | grep -q 'D2:dir-v2'; then
+    rec T197 FAIL "run 1 failed single/dir bind or live renewal (rc=$rc1, out=$out1)"
+    return
+  fi
+  if [ "$rc2" -ne 0 ] || [ "$out2" != "ABSENT" ]; then
+    rec T197 FAIL "run 2 unexpectedly saw ro_bind dest (rc=$rc2, out=$out2)"
+    return
+  fi
+  rec T197 PASS "ro_binds exposed /etc/kubeadp-run file + HOME dir with live renewal in run 1 and hid both in run 2"
+}
+run_test T197 t_t197
+
 echo
 echo "=== per-test results ==="
 cat "$RESULTS"

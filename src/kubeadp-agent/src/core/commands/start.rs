@@ -1020,6 +1020,16 @@ pub fn run(config: &Config, args: &StartArgs) -> Result<CommandOutput> {
             },
         )?;
     }
+    if let Some(creds) = args.credentials.as_ref() {
+        crate::core::run_creds::install_job_creds(&config.state_root, &job_id, creds).map_err(
+            |e| {
+                crate::core::error::AgentRunError::invalid(
+                    "run_creds_install_failed",
+                    format!("cannot write the run's credentials: {e}"),
+                )
+            },
+        )?;
+    }
 
     // 6b. Now that the row is claimed, create the worktree (the slow part:
     //     `ensure_private_repo` may clone/fetch the private repository). On any

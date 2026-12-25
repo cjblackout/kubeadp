@@ -732,6 +732,15 @@ pub fn execute_kata(
     if let Err(e) = kata_prepare_private_shm(relay) {
         eprintln!("kubeadp-agent sandbox warning: private /dev/shm not available: {e}");
     }
+    if !policy.ro_binds.is_empty() {
+        if !PRIVATE_SHM_MOUNTED.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(
+                "this sandbox does not support mountPath credentials (read-only binds require mount namespaces)"
+                    .to_string(),
+            );
+        }
+        kata_apply_ro_binds(&policy.ro_binds)?;
+    }
 
     // Relay mode: start the inner relay (a subcommand of this binary) before
     // the Landlock domain is applied, so the relay stays unrestricted. It
@@ -927,6 +936,109 @@ pub fn kata_prepare_private_shm(user_ns_already_unshared: bool) -> Result<(), St
     Ok(())
 }
 
+fn kata_kept_mount_flags(target: &Path) -> libc::c_ulong {
+    let Ok(info) = fs::read_to_string("/proc/self/mountinfo") else {
+        return 0;
+    };
+    let mut best_len = 0usize;
+    let mut best_flags: libc::c_ulong = 0;
+    for line in info.lines() {
+        let mut fields = line.split_whitespace();
+        let (Some(_id), Some(_pid), Some(_dev), Some(_root), Some(mp), Some(opts)) = (
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+        ) else {
+            continue;
+        };
+        let mp_path = Path::new(mp);
+        if target.starts_with(mp_path) && mp.len() >= best_len {
+            best_len = mp.len();
+            let mut flags: libc::c_ulong = 0;
+            for opt in opts.split(',') {
+                match opt {
+                    "nosuid" => flags |= libc::MS_NOSUID,
+                    "nodev" => flags |= libc::MS_NODEV,
+                    "noexec" => flags |= libc::MS_NOEXEC,
+                    _ => {}
+                }
+            }
+            best_flags = flags;
+        }
+    }
+    best_flags
+}
+
+fn kata_apply_ro_binds(binds: &[super::policy::RoBind]) -> Result<(), String> {
+    for bind in binds {
+        let meta = fs::metadata(&bind.source)
+            .map_err(|e| format!("ro_bind source {:?}: {e}", bind.source))?;
+        if !bind.dest.exists() {
+            if let Some(parent) = bind.dest.parent() {
+                if !parent.exists() {
+                    // Create missing parent (e.g. /etc/kubeadp-run) via a private tmpfs
+                    // inside CLONE_NEWNS so the host filesystem is never modified.
+                    if let Some(grandparent) = parent.parent() {
+                        if grandparent.exists() && fs::create_dir_all(parent).is_err() {
+                            return Err(format!(
+                                "this sandbox does not support mountPath credentials: cannot prepare {:?}",
+                                bind.dest
+                            ));
+                        }
+                    }
+                }
+            }
+            if meta.is_dir() {
+                fs::create_dir_all(&bind.dest)
+                    .map_err(|e| format!("ro_bind dir {:?}: {e}", bind.dest))?;
+            } else {
+                fs::OpenOptions::new()
+                    .create(true)
+                    .write(true)
+                    .truncate(false)
+                    .open(&bind.dest)
+                    .map_err(|e| format!("ro_bind file {:?}: {e}", bind.dest))?;
+            }
+        }
+        let src_c = CString::new(bind.source.as_os_str().as_encoded_bytes())
+            .map_err(|e| format!("ro_bind source NUL: {e}"))?;
+        let dst_c = CString::new(bind.dest.as_os_str().as_encoded_bytes())
+            .map_err(|e| format!("ro_bind dest NUL: {e}"))?;
+        let kept = kata_kept_mount_flags(&bind.dest);
+        unsafe {
+            if libc::mount(
+                src_c.as_ptr(),
+                dst_c.as_ptr(),
+                std::ptr::null(),
+                libc::MS_BIND | libc::MS_REC,
+                std::ptr::null(),
+            ) != 0
+            {
+                let err = std::io::Error::last_os_error();
+                return Err(format!(
+                    "ro_bind mount {:?} -> {:?} failed: {err}",
+                    bind.source, bind.dest
+                ));
+            }
+            if libc::mount(
+                std::ptr::null(),
+                dst_c.as_ptr(),
+                std::ptr::null(),
+                libc::MS_BIND | libc::MS_REMOUNT | libc::MS_RDONLY | kept,
+                std::ptr::null(),
+            ) != 0
+            {
+                let err = std::io::Error::last_os_error();
+                return Err(format!("ro_bind remount-ro {:?} failed: {err}", bind.dest));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Creates the agent's private network namespace in the Kata backend's forked
 /// child: unshare(CLONE_NEWUSER) with the caller's own uid/gid mapped 1:1
 /// (works unprivileged, as with the gVisor backend), then
@@ -1084,6 +1196,9 @@ pub fn apply_landlock_domain(
     // 3. RO allow-list (flags chosen by path type: files get file-only flags).
     for ro_path in &policy.ro {
         add_ro(ro_path)?;
+    }
+    for bind in &policy.ro_binds {
+        add_ro(&bind.dest)?;
     }
 
     // 4. RW allow-list.

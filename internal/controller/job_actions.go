@@ -200,15 +200,40 @@ func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeadpv1a
 			}
 		}
 
+		var retryCreds *kubeadp.RunCredsPayload
+		var retryCredsHash string
+		var retryAgent *kubeadpv1alpha1.Agent
 		if req.Type == "retry" {
 			if err := r.restoreJobAccess(ctx, job); err != nil {
 				record(req, "", err)
 				r.recordActionFailure(job, req, err)
 				continue
 			}
+			agent := &kubeadpv1alpha1.Agent{}
+			if err := r.Get(ctx, types.NamespacedName{Name: jobAgentName(job), Namespace: job.Namespace}, agent); err == nil {
+				retryAgent = agent
+				var credErr error
+				retryCreds, retryCredsHash, credErr = r.resolveJobRetryCreds(ctx, job, agent)
+				if credErr != nil {
+					record(req, "", credErr)
+					r.recordActionFailure(job, req, credErr)
+					continue
+				}
+			}
 		}
 
-		resultMsg, actionErr := executeWorkerAction(ctx, wc, jobID, req)
+		resultMsg, actionErr := executeWorkerAction(ctx, wc, jobID, req, retryCreds)
+		if actionErr == nil && req.Type == "retry" && retryCreds != nil {
+			run := jobRunCredsRun(job)
+			if len(retryCreds.Items) == 0 {
+				job.Status.Credentials = nil
+				run.setCondition(metav1.ConditionFalse, runCredsReasonRevoked, "All per-run credentials were removed")
+				_ = run.record(ctx, r.Client, "", "")
+			} else {
+				run.setCondition(metav1.ConditionTrue, runCredsReasonDelivered, "Per-run credentials were delivered")
+				_ = run.record(ctx, r.Client, retryCredsHash, agentBootID(retryAgent))
+			}
+		}
 		if slot && actionErr != nil && isWorkerAtParallelLimit(actionErr) {
 			// The worker's own max_parallel is reached: a wait, not a failure.
 			blocked = &admission{reason: kubeadpv1alpha1.ReasonActionWaitingForWorker,
@@ -424,12 +449,13 @@ func (r *JobReconciler) workerClientForJob(ctx context.Context, job *kubeadpv1al
 	return kubeadp.New(agent.Status.URL, token)
 }
 
-func executeWorkerAction(ctx context.Context, wc *kubeadp.Client, jobID string, req kubeadpv1alpha1.JobActionRequest) (string, error) {
+func executeWorkerAction(ctx context.Context, wc *kubeadp.Client, jobID string, req kubeadpv1alpha1.JobActionRequest, retryCreds *kubeadp.RunCredsPayload) (string, error) {
 	switch req.Type {
 	case "retry":
 		return "retried", wc.RetryWithOptions(ctx, jobID, req.Prompt, kubeadp.RetryOptions{
 			Hindsight:      req.Hindsight,
 			HindsightQuery: req.HindsightQuery,
+			Credentials:    retryCreds,
 		})
 	case "kill":
 		return "killed", wc.Kill(ctx, jobID)
@@ -541,6 +567,13 @@ func (r *JobReconciler) createChildJob(ctx context.Context, parent *kubeadpv1alp
 			FromWorktree: sourceID,
 			Model:        model,
 		},
+	}
+	if suffix == "fork" && len(parent.Spec.Credentials) > 0 {
+		creds := make([]kubeadpv1alpha1.Credential, len(parent.Spec.Credentials))
+		for i := range parent.Spec.Credentials {
+			parent.Spec.Credentials[i].DeepCopyInto(&creds[i])
+		}
+		child.Spec.Credentials = creds
 	}
 	if plan {
 		p := true

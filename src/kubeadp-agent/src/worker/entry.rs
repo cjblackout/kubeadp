@@ -138,11 +138,13 @@ pub async fn run() -> Result<()> {
     // exist or have finished (covers what a restart left behind: the runtime
     // directory may have been wiped, the markers live in the state root).
     let swept = crate::core::access_token::sweep_jobs(&config.state_root);
-    if swept > 0 {
+    let swept_creds = crate::core::run_creds::sweep_job_creds(&config.state_root);
+    if swept > 0 || swept_creds > 0 {
         tracing::info!(
             component = "worker",
-            count = swept,
-            "dropped access tokens of finished jobs"
+            access_tokens = swept,
+            run_creds = swept_creds,
+            "dropped credentials of finished jobs"
         );
     }
 
@@ -157,7 +159,9 @@ pub async fn run() -> Result<()> {
                 ticker.tick().await;
                 let cfg = std::sync::Arc::clone(&sweep_config);
                 let _ = tokio::task::spawn_blocking(move || {
-                    crate::core::access_token::sweep_jobs(&cfg.state_root)
+                    let a = crate::core::access_token::sweep_jobs(&cfg.state_root);
+                    let c = crate::core::run_creds::sweep_job_creds(&cfg.state_root);
+                    a + c
                 })
                 .await;
             }

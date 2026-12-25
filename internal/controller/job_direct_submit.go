@@ -316,6 +316,14 @@ func (r *JobReconciler) submitJobToWorker(
 		}
 		req.Access = spec
 	}
+	runCreds, runCredsHash, credErr := r.resolveJobStartCreds(ctx, job, agent)
+	if credErr != nil {
+		if statusErr := r.Status().Update(ctx, job); statusErr != nil && !apierrors.IsConflict(statusErr) {
+			return ctrl.Result{}, statusErr
+		}
+		return ctrl.Result{RequeueAfter: runCredsRetryBackoff}, nil
+	}
+	req.Credentials = runCreds
 	submitCtx, cancel := context.WithTimeout(ctx, directSubmitTimeout)
 	defer cancel()
 
@@ -458,6 +466,14 @@ func (r *JobReconciler) submitJobToWorker(
 		if err := run.record(ctx, r.Client, req.Access, agentBootID(agent)); err != nil {
 			logging.Fail(logger, logging.LevelWarn, "job-access-token-record:"+job.Namespace+"/"+job.Name, "record the access token annotations", err,
 				logging.Object("Job", job.Namespace, job.Name), logging.Action("degraded"), logging.Hint("the token is delivered; its issuance is recorded on the next reconcile"))
+		}
+	}
+	if req.Credentials != nil {
+		run := jobRunCredsRun(job)
+		run.setCondition(metav1.ConditionTrue, runCredsReasonDelivered, "Per-run credentials were delivered")
+		if err := run.record(ctx, r.Client, runCredsHash, agentBootID(agent)); err != nil {
+			logging.Fail(logger, logging.LevelWarn, "job-run-creds-record:"+job.Namespace+"/"+job.Name, "record the per-run credential annotations", err,
+				logging.Object("Job", job.Namespace, job.Name), logging.Action("degraded"), logging.Hint("the credentials were delivered; their fingerprint is recorded on the next reconcile"))
 		}
 	}
 	job.Status.Phase = kubeadpv1alpha1.JobPhaseRunning

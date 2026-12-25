@@ -66,9 +66,9 @@ type ProjectSpec struct {
 	// +optional
 	Plugins []PluginSpec `json:"plugins,omitempty"`
 
-	// Credentials attach Secrets of the namespace (as environment variables or files) to every
-	// attached Agent, before the Agent's own credentials. A credential's env name is passed on to the
-	// job sandbox, like an Agent credential. The Secret can be one of ExternalSecrets below.
+	// Credentials attach Secrets of the namespace to every run (Job or AgentSession)
+	// of this Project over the daemon's private per-run directory. They are not
+	// mounted into attached Agent pods. The Secret can be one of ExternalSecrets below.
 	// +optional
 	Credentials []Credential `json:"credentials,omitempty"`
 

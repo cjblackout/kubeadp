@@ -379,6 +379,25 @@ func (r *JobReconciler) reconcileJob(ctx context.Context, job *kubeadpv1alpha1.J
 		return ctrl.Result{}, err
 	}
 
+	// Keep the run's per-run credentials delivered and renewed.
+	if job.Status.JobID != "" && !isJobFinished(job.Status.Phase) {
+		agent := &kubeadpv1alpha1.Agent{}
+		if err := r.Get(ctx, types.NamespacedName{Name: jobAgentName(job), Namespace: job.Namespace}, agent); err == nil {
+			worker, err := buildWorkerClientForAgent(ctx, r.Client, agent)
+			if err != nil {
+				worker = nil
+			}
+			if err := reconcileRunCreds(ctx, r.Client, jobRunCredsRun(job), agent, worker, func() error {
+				return r.Status().Update(ctx, job)
+			}); err != nil {
+				if errors.IsConflict(err) {
+					return ctrl.Result{Requeue: true}, nil
+				}
+				return ctrl.Result{}, err
+			}
+		}
+	}
+
 	if job.Status.JobID != "" {
 		if res, err := r.syncWorkerJob(ctx, job); err != nil || res.RequeueAfter > 0 || res.Requeue {
 			return res, err

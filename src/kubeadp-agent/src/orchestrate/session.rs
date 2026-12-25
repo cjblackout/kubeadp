@@ -1253,6 +1253,22 @@ fn run_session_iteration(
             true
         }
     };
+    // Never spawn a session without its expected per-run credentials
+    // (for example right after a daemon restart wiped the tmpfs).
+    if crate::core::run_creds::has_session_creds_expected(state_root, &session.name)
+        && !crate::core::run_creds::has_session_creds(&session.name)
+    {
+        log_event(&session.name, "waiting for credentials");
+        while crate::core::run_creds::has_session_creds_expected(state_root, &session.name)
+            && !crate::core::run_creds::has_session_creds(&session.name)
+        {
+            if shutdown.load(Ordering::SeqCst) || paused.load(Ordering::SeqCst) {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+    }
+
     if wrap_in_sandbox {
         let mut grants_cfg =
             session
@@ -1329,6 +1345,28 @@ fn run_session_iteration(
                             &format!("failed to prepare the session's access directory: {e}"),
                         );
                     }
+                }
+            }
+            let sess_creds_dir = crate::core::run_creds::session_creds_dir(&session.name);
+            let sess_cred_env = crate::core::run_creds::load_session_env(&session.name);
+            if let Some(dir) = sess_creds_dir {
+                if !bp.ro.contains(&dir) {
+                    bp.ro.push(dir);
+                }
+            }
+            for (source, dest) in crate::core::run_creds::session_ro_binds(&session.name) {
+                let home = std::env::var_os("HOME")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| PathBuf::from("/home/agent"));
+                let expanded = crate::core::run_creds::expand_cred_mount_dest(&dest, &home);
+                bp.ro_binds.push(crate::sandbox::policy::RoBind {
+                    source,
+                    dest: expanded,
+                });
+            }
+            for (k, _) in &sess_cred_env {
+                if !bp.env_allow.contains(k) {
+                    bp.env_allow.push(k.clone());
                 }
             }
             bp
@@ -1424,6 +1462,9 @@ fn run_session_iteration(
                 dir.join(crate::core::access_token::KUBECONFIG_FILE),
             );
         }
+    }
+    for (k, v) in crate::core::run_creds::load_session_env(&session.name) {
+        cmd.env(k, v);
     }
 
     // phase 1 (a2a builds): name the session's durable A2A inbox for

@@ -126,6 +126,12 @@ pub fn router_with_rc(
             "/jobs/{job_id}/access-token",
             put(job_access_token_put).delete(job_access_token_delete),
         )
+        .route(
+            "/jobs/{job_id}/credentials",
+            put(job_run_creds_put).delete(job_run_creds_delete).layer(
+                axum::extract::DefaultBodyLimit::max(crate::core::run_creds::MAX_CREDS_BODY_BYTES),
+            ),
+        )
         .route("/jobs/{job_id}/retry", post(retry_job))
         .route("/jobs/{job_id}/repair", post(repair_job))
         .route("/jobs/{job_id}/commit", post(commit_job))
@@ -243,6 +249,12 @@ pub fn router_with_engines_and_runs(
         .route(
             "/jobs/{job_id}/access-token",
             put(job_access_token_put).delete(job_access_token_delete),
+        )
+        .route(
+            "/jobs/{job_id}/credentials",
+            put(job_run_creds_put).delete(job_run_creds_delete).layer(
+                axum::extract::DefaultBodyLimit::max(crate::core::run_creds::MAX_CREDS_BODY_BYTES),
+            ),
         )
         .route("/jobs/{job_id}/retry", post(retry_job))
         .route("/jobs/{job_id}/repair", post(repair_job))
@@ -483,6 +495,11 @@ struct StartRequest {
     /// serialized back by any API.
     #[serde(default)]
     pub access: Option<crate::core::access_token::AccessTokenPayload>,
+    /// Per-run credentials delivered by the operator (`Project/Job.spec.credentials`).
+    /// Written to the run's private directory before launch; renewed over
+    /// `PUT .../credentials`. Never serialized back by any API.
+    #[serde(default)]
+    pub credentials: Option<crate::core::run_creds::RunCredsPayload>,
 }
 
 /// Per-process sequence for unique temp patch file names.
@@ -916,6 +933,7 @@ async fn start_job(
         engine: Some(resolved_engine.id()),
         contexts: req.contexts,
         access: req.access,
+        credentials: req.credentials,
     };
     let config = Arc::clone(&config);
     let output = run_blocking(move || commands::start::run(&config, &args)).await;
@@ -1589,6 +1607,79 @@ fn job_access_token_write(
     crate::core::access_token::install_job(&config.state_root, &meta.job_id, payload)
         .map_err(|e| anyhow::anyhow!("cannot write the run's access credentials: {e}"))?;
     Ok(serde_json::json!({"status": "ok"}))
+}
+
+/// `PUT /api/v1/jobs/{id}/credentials` -- the operator delivers or renews
+/// the per-run credentials of one job. Refuses finished jobs (409) and bodies
+/// larger than [`crate::core::run_creds::MAX_CREDS_BODY_BYTES`] (413).
+async fn job_run_creds_put(
+    State(config): State<AppState>,
+    ApiPath(job_id): ApiPath<String>,
+    body: axum::body::Bytes,
+) -> Response {
+    if body.len() > crate::core::run_creds::MAX_CREDS_BODY_BYTES {
+        return (
+            StatusCode::PAYLOAD_TOO_LARGE,
+            Json(serde_json::json!({
+                "error": "credentials payload exceeds maximum allowed size",
+                "code": "too_large",
+                "max_bytes": crate::core::run_creds::MAX_CREDS_BODY_BYTES,
+            })),
+        )
+            .into_response();
+    }
+    let payload: crate::core::run_creds::RunCredsPayload = match serde_json::from_slice(&body) {
+        Ok(p) => p,
+        Err(e) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({
+                    "error": format!("invalid credentials payload: {e}"),
+                    "code": "invalid_body",
+                })),
+            )
+                .into_response();
+        }
+    };
+    let config = Arc::clone(&config);
+    match run_blocking(move || {
+        let meta = JobMetadata::load(&config.state_root, &job_id)
+            .or_else(|_| JobMetadata::resolve(&config.state_root, &job_id))?;
+        let awaiting =
+            crate::core::run_creds::is_job_creds_awaiting(&config.state_root, &meta.job_id);
+        if meta.status.is_some_and(|s| s.is_terminal()) && !awaiting {
+            return Ok::<_, anyhow::Error>(Err(
+                "cannot deliver credentials to a finished job".to_string()
+            ));
+        }
+        if payload.items.is_empty() {
+            crate::core::run_creds::remove_job_creds_and_marks(&config.state_root, &meta.job_id);
+        } else {
+            crate::core::run_creds::install_job_creds(&config.state_root, &meta.job_id, &payload)
+                .map_err(|e| anyhow::anyhow!("cannot write the run's credentials: {e}"))?;
+        }
+        Ok(Ok(serde_json::json!({"status": "ok"})))
+    })
+    .await
+    {
+        Ok(Ok(body)) => Json(body).into_response(),
+        Ok(Err(msg)) => (
+            StatusCode::CONFLICT,
+            Json(serde_json::json!({
+                "error": msg,
+                "code": "job_finished",
+            })),
+        )
+            .into_response(),
+        Err(err) => error_to_response(err),
+    }
+}
+
+/// `DELETE /api/v1/jobs/{id}/credentials` -- removes per-run credential files
+/// for a job (idempotent).
+async fn job_run_creds_delete(ApiPath(job_id): ApiPath<String>) -> Response {
+    crate::core::run_creds::remove_job_creds(&job_id);
+    StatusCode::NO_CONTENT.into_response()
 }
 
 /// `POST /api/v1/jobs/{id}/retry` -- retry.
