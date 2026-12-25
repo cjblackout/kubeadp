@@ -18,7 +18,7 @@ RUN apt_update() { for i in 1 2 3 4 5 6; do apt-get -o Acquire::Retries=5 update
     && rm -rf /var/lib/apt/lists/* \
     && rustup component add clippy rustfmt
 
-# The crate's tests drive real git repositories (worktrees, commits) and a python3 child (pty tests): git, a commit identity and python3 are needed.
+# The crate's tests drive real git repositories (worktrees, commits) and a python3 child (pty tests): git, a commit identity and python3 are needed. The black-box suites have jobs of their own in the workflow.
 ENV GIT_AUTHOR_NAME=ci GIT_AUTHOR_EMAIL=ci@localhost GIT_COMMITTER_NAME=ci GIT_COMMITTER_EMAIL=ci@localhost
 
 WORKDIR /build/kubeadp-agent
@@ -39,7 +39,7 @@ RUN for i in 1 2 3 4 5 6; do \
     && cargo clippy --locked --all-targets --features a2a,test-hooks -- -D warnings \
     && cargo clippy --locked --all-targets --no-default-features --features cli -- -D warnings \
     && cargo clippy --locked --all-targets --no-default-features --features server -- -D warnings \
-    && cargo test --locked --features a2a,test-hooks
+    && cargo test --locked --no-fail-fast --features a2a,test-hooks -- --skip blackbox_
 
 # Stage 1: tini, the pod's PID 1. tini is invoked WITHOUT -g (as the orchestrator
 # manifest documents): the orchestrator entrypoint installs its own TERM trap and
