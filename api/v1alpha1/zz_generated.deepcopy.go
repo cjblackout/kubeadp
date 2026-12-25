@@ -596,6 +596,11 @@ func (in *AgentSessionRemoteControlStatus) DeepCopy() *AgentSessionRemoteControl
 func (in *AgentSessionSpec) DeepCopyInto(out *AgentSessionSpec) {
 	*out = *in
 	out.AgentRef = in.AgentRef
+	if in.AcceptTerms != nil {
+		in, out := &in.AcceptTerms, &out.AcceptTerms
+		*out = new(bool)
+		**out = **in
+	}
 	if in.Repo != nil {
 		in, out := &in.Repo, &out.Repo
 		*out = new(SessionRepo)

@@ -1541,8 +1541,6 @@ spec:
     name: ${RH_TEAM}
   workspaceDir: /workspace
   engine: ${eng}${img_yaml}
-  # Claude Code and Antigravity are stand-ins, so there are no terms to accept.
-  engineTerms: { accepted: true }
   config: $(mock_config)
   maxConcurrentJobs: 2
   persistence:

@@ -567,9 +567,8 @@ type AgentSpec struct {
 	// +kubebuilder:validation:Enum=opencode;antigravity;claude-code
 	Engine *AgentEngine `json:"engine,omitempty"`
 
-	// EngineTerms declares that the administrator has accepted the legal terms
-	// of the engine and sets the data-sharing choice. kubeadp never accepts
-	// terms itself.
+	// EngineTerms sets the data-sharing choice of the engine. Jobs accept the
+	// terms of service themselves, sessions with spec.acceptTerms.
 	// +optional
 	EngineTerms *EngineTermsConfig `json:"engineTerms,omitempty"`
 
@@ -794,14 +793,8 @@ type UpdatePolicy struct {
 	MaxWait *metav1.Duration `json:"maxWait,omitempty"`
 }
 
-// EngineTermsConfig declares the administrator's acceptance of the engine's
-// legal terms and data-sharing choice. kubeadp never accepts terms itself.
+// EngineTermsConfig holds the data-sharing choice of the engine.
 type EngineTermsConfig struct {
-	// Accepted declares that the administrator has accepted the terms of service
-	// of the engine. Defaults to false; kubeadp never sets this to true.
-	// +kubebuilder:default=false
-	Accepted bool `json:"accepted"`
-
 	// DataSharing controls whether the engine may share usage data or telemetry
 	// with the provider where the engine offers a supported setting.
 	// Defaults to false.

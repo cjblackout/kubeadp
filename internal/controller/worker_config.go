@@ -369,7 +369,6 @@ func RenderWorkerConfig(
 
 	if effectiveEngineTerms != nil {
 		buf.WriteString("[engine_terms]\n")
-		buf.WriteString(fmt.Sprintf("accepted = %s\n", strconv.FormatBool(effectiveEngineTerms.Accepted)))
 		buf.WriteString(fmt.Sprintf("data_sharing = %s\n", strconv.FormatBool(effectiveEngineTerms.DataSharing)))
 		buf.WriteString("\n")
 	}

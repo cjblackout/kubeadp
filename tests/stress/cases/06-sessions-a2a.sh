@@ -25,9 +25,25 @@ EOF
 
 # AgentSession targeting a worker Agent is rejected with 422
 case_sessions_02_wrong_role_rejected() {
+  cleanup_init
+  trap cleanup_run RETURN
+  cleanup_k8s agents.kubeadp.io stress-jobs-only "$STRESS_NS"
+  ensure_team "stress-team" && ensure_project "stress-jobs-only" || return 1
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF || return 1
+apiVersion: kubeadp.io/v1alpha1
+kind: Agent
+metadata:
+  name: stress-jobs-only
+spec:
+  hosts: [jobs]
+  suspend: true
+  workspaceDir: /workspace
+  teamRef: { name: stress-team }
+  projects: [{ name: stress-jobs-only }]
+EOF
   rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/agentsessions" \
-    '{"name":"stress-sess-on-worker","agentName":"stress-worker","project":"stress-worker"}'
-  assert_http_status "422" "Session on worker must be rejected with 422" || return 1
+    '{"name":"stress-sess-on-worker","agentName":"stress-jobs-only","project":"stress-jobs-only"}'
+  assert_http_status "422" "Session on an agent that hosts only jobs must be rejected with 422" || return 1
 }
 
 # Verify daemon auth rejects unauthenticated requests (401)
@@ -91,8 +107,6 @@ spec:
   - name: ${orch_name}
   hosts: [sessions]
   engine: ${eng}
-  # The program is /bin/false, so there are no terms to accept.
-  engineTerms: { accepted: true }
   workspaceDir: /workspace${img_yaml}
   config: $(mock_config)
   teamRef:
@@ -493,9 +507,9 @@ EOF
   return $rc
 }
 
-# An empty engine home needs no answer at an interactive screen. Antigravity
-# without declared terms refuses sessions and jobs and says what is missing;
-# with declared terms, and on the other engines, nothing is missing.
+# An empty engine home needs no answer at an interactive screen. A session
+# accepts the terms by default; an Antigravity session that does not is refused
+# with the reason and starts as soon as it does. Jobs always accept them.
 case_sessions_13_fresh_home_engine_setup() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   cleanup_init
@@ -504,10 +518,10 @@ case_sessions_13_fresh_home_engine_setup() {
   ensure_project "stress-setup" || return 1
   cleanup_k8s projects.kubeadp.io stress-setup "$STRESS_NS"
 
-  local entry name eng terms
+  local entry name eng accept
   for entry in stress-setup-none:antigravity:false stress-setup-terms:antigravity:true \
-    stress-setup-oc:opencode:false stress-setup-cc:claude-code:false; do
-    IFS=: read -r name eng terms <<<"$entry"
+    stress-setup-oc:opencode:true stress-setup-cc:claude-code:true; do
+    IFS=: read -r name eng accept <<<"$entry"
     cleanup_k8s agents.kubeadp.io "$name" "$STRESS_NS"
     cleanup_k8s agentsessions.kubeadp.io "$name" "$STRESS_NS"
     kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF || return 1
@@ -521,7 +535,6 @@ spec:
   workspaceDir: /workspace
   teamRef: { name: stress-team }
   projects: [{ name: stress-setup }]
-  engineTerms: { accepted: ${terms} }
 EOF
     wait_agent_ready "$name" 120 || return 1
     kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF || return 1
@@ -531,16 +544,18 @@ metadata:
   name: ${name}
 spec:
   agentRef: { name: ${name} }
-  project: stress-setup
+  project: stress-setup$([[ "$accept" == "true" ]] || printf '\n  acceptTerms: false')
 EOF
   done
+  assert_eq "true" "$(kctl -n "$STRESS_NS" get agentsessions.kubeadp.io stress-setup-terms -o jsonpath='{.spec.acceptTerms}')" \
+    "acceptTerms defaults to true" || return 1
 
   _setup_condition() {
     kctl -n "$STRESS_NS" get agents.kubeadp.io "$1" \
       -o jsonpath='{.status.conditions[?(@.type=="EngineSetupRequired")].status}' 2>/dev/null || true
   }
   _setup_required() { [[ "$(_setup_condition stress-setup-none)" == "True" ]]; }
-  wait_until 90 2 "the agent without terms reports EngineSetupRequired" _setup_required || return 1
+  wait_until 90 2 "the agent of the session without terms reports EngineSetupRequired" _setup_required || return 1
   _setup_session_refused() {
     kctl -n "$STRESS_NS" get agentsessions.kubeadp.io stress-setup-none \
       -o jsonpath='{.status.phase} {.status.lastExitReason}' 2>/dev/null | grep -q '^Failed EngineSetupRequired'
@@ -558,12 +573,18 @@ spec:
   project: stress-setup
   description: "hello"
 EOF
+  # The job fails for the missing sign-in, not for the terms.
   wait_job_phase stress-setup-none Failed 90 || return 1
+  assert_not_contains "$(kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-setup-none -o json)" "acceptTerms" \
+    "a job accepts the terms by itself" || return 1
+
+  kctl -n "$STRESS_NS" patch agentsessions.kubeadp.io stress-setup-none --type merge \
+    -p '{"spec":{"acceptTerms":true}}' >/dev/null || return 1
 
   _setup_session_runs() {
     [[ "$(kctl -n "$STRESS_NS" get agentsessions.kubeadp.io "$name" -o jsonpath='{.status.phase}' 2>/dev/null || true)" == "Running" ]]
   }
-  for name in stress-setup-terms stress-setup-oc stress-setup-cc; do
+  for name in stress-setup-none stress-setup-terms stress-setup-oc stress-setup-cc; do
     wait_until 90 2 "session ${name} runs" _setup_session_runs || return 1
     assert_ne "True" "$(_setup_condition "$name")" "${name} needs no engine setup" || return 1
   done

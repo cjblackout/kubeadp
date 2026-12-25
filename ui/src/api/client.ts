@@ -455,7 +455,6 @@ export interface CABundleSpec {
 }
 
 export interface EngineTermsSpec {
-  accepted: boolean;
   dataSharing?: boolean;
 }
 
@@ -1189,6 +1188,7 @@ export interface AgentSessionRemoteControlStatus {
 export interface AgentSessionRawSpec {
   agentRef?: { name: string };
   project?: string;
+  acceptTerms?: boolean;
   displayName?: string;
   repo?: { url?: string; ref?: string; secretRef?: { name?: string } };
   sessionId?: string;

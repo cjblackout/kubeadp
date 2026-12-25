@@ -23,7 +23,7 @@ import MultiSelect from './MultiSelect';
 import ReferencePicker from './ReferencePicker';
 import ListEditor from './ListEditor';
 import ItemEditorTable, { ItemEditorColumn } from './ItemEditorTable';
-import EngineTermsFields, { engineHasTermsScreen } from './EngineTermsFields';
+import DataSharingField, { engineHasTermsScreen } from './EngineTermsFields';
 import {
   AdvancedOrchestratorFields,
   AdvancedOrchestratorValue,
@@ -509,7 +509,6 @@ export default function AgentForm({
     if ((stored.engine ?? '') !== engine)
       list.push(`Engine: "${stored.engine ?? 'default'}" → "${engine || 'default'}"`);
     const terms: Array<[string, boolean | undefined, boolean | undefined]> = [
-      ['Terms Accepted', stored.engineTerms?.accepted, engineTerms?.accepted],
       ['Data Sharing', stored.engineTerms?.dataSharing, engineTerms?.dataSharing],
     ];
     for (const [label, before, after] of terms) {
@@ -1009,18 +1008,15 @@ export default function AgentForm({
               </div>
             )}
           </div>
-          <EngineTermsFields
+          <DataSharingField
+            id="agent-data-sharing"
             engine={engine || selectedTemplate?.engine || undefined}
-            value={{
-              accepted: shownEngineTerms?.accepted ?? false,
-              dataSharing: shownEngineTerms?.dataSharing ?? false,
-            }}
+            checked={shownEngineTerms?.dataSharing ?? false}
             inherited={!engineTerms && !!templateEngineTerms}
-            onChange={(next) => {
-              setEngineTerms(next);
+            onChange={(dataSharing) => {
+              setEngineTerms({ dataSharing });
               markDirty();
             }}
-            idPrefix="agent-engine-terms"
           />
         </div>
       ),

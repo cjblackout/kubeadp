@@ -25,6 +25,8 @@ const (
 // SessionRepo is the repository cloned as the session workdir.
 type SessionRepo struct {
 	// URL of the Git repository.
+	// Credentials belong in secretRef, an http(s) address with user information is refused.
+	// +kubebuilder:validation:Pattern=`^(https?://[^/?#@]+([/?#].*)?|(ssh|git|file)://.+|[^:/@]+@[^:/@]+:.+|/.+)$`
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=2048
 	URL string `json:"url"`
@@ -96,6 +98,13 @@ type AgentSessionSpec struct {
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="project is immutable"
 	Project string `json:"project,omitempty"`
 
+	// AcceptTerms accepts the terms of service of the engine for this session.
+	// With false, an Antigravity session does not start (condition EngineSetupRequired
+	// of the Agent). Jobs always accept the terms of their engine.
+	// +required
+	// +kubebuilder:default=true
+	AcceptTerms *bool `json:"acceptTerms,omitempty"`
+
 	// Repo is cloned (a real clone, not a repo-sync link) to /workspace/sessions/<name>
 	// by an init step of the orchestrator pod and used as the session workdir.
 	// +optional
@@ -108,6 +117,7 @@ type AgentSessionSpec struct {
 	SessionID string `json:"sessionId,omitempty"`
 
 	// RemoteName is the remote-control name (default <agent>-<name>).
+	// Antigravity chooses its own name.
 	// +optional
 	// +kubebuilder:validation:MaxLength=128
 	RemoteName string `json:"remoteName,omitempty"`

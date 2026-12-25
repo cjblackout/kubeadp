@@ -1,49 +1,38 @@
 import { render, screen, fireEvent } from '@testing-library/react';
 import { describe, it, expect, vi } from 'vitest';
-import EngineTermsFields, { engineHasTermsScreen } from '../EngineTermsFields';
+import DataSharingField, { EngineTermsLink, engineHasTermsScreen } from '../EngineTermsFields';
 
 describe('EngineTermsFields', () => {
-  it('detects which engines require a terms screen', () => {
+  it('knows which engines have terms of their own', () => {
     expect(engineHasTermsScreen('antigravity')).toBe(true);
     expect(engineHasTermsScreen('claude-code')).toBe(false);
     expect(engineHasTermsScreen('opencode')).toBe(false);
     expect(engineHasTermsScreen(undefined)).toBe(false);
   });
 
-  it('renders nothing for engines without a terms screen', () => {
+  it('renders nothing for other engines', () => {
     const { container } = render(
-      <EngineTermsFields
-        engine="opencode"
-        value={{ accepted: false, dataSharing: false }}
-        onChange={vi.fn()}
-      />,
+      <>
+        <EngineTermsLink engine="opencode" />
+        <DataSharingField id="x" engine="opencode" checked={false} onChange={vi.fn()} />
+      </>,
     );
-    expect(container.firstChild).toBeNull();
+    expect(container).toBeEmptyDOMElement();
   });
 
-  it('renders Terms Accepted and Data Sharing switches with terms link for Antigravity', () => {
+  it('renders the terms link and the Data Sharing checkbox for Antigravity', () => {
     const onChange = vi.fn();
     render(
-      <EngineTermsFields
-        engine="antigravity"
-        value={{ accepted: false, dataSharing: false }}
-        onChange={onChange}
-        idPrefix="agent-engine-terms"
-      />,
+      <>
+        <EngineTermsLink engine="antigravity" />
+        <DataSharingField id="x" engine="antigravity" checked={false} onChange={onChange} />
+      </>,
     );
-
-    const link = screen.getByRole('link', { name: /Antigravity Terms of Service/i });
-    expect(link).toHaveAttribute('href', 'https://antigravity.google/terms');
-
-    const acceptedSwitch = screen.getByRole('switch', { name: /Terms Accepted/i });
-    const dataSharingSwitch = screen.getByRole('switch', { name: /Data Sharing/i });
-    expect(acceptedSwitch).toHaveAttribute('aria-checked', 'false');
-    expect(dataSharingSwitch).toHaveAttribute('aria-checked', 'false');
-
-    fireEvent.click(acceptedSwitch);
-    expect(onChange).toHaveBeenCalledWith({ accepted: true, dataSharing: false });
-
-    fireEvent.click(dataSharingSwitch);
-    expect(onChange).toHaveBeenCalledWith({ accepted: false, dataSharing: true });
+    expect(screen.getByRole('link', { name: 'Antigravity Terms of Service' })).toHaveAttribute(
+      'href',
+      'https://antigravity.google/terms',
+    );
+    fireEvent.click(screen.getByRole('checkbox', { name: /Data Sharing/ }));
+    expect(onChange).toHaveBeenCalledWith(true);
   });
 });

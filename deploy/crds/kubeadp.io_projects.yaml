@@ -125,6 +125,9 @@ spec:
                           description: |-
                             Repository is the Git repository URL.
                             Example: "https://github.com/org/contexts"
+                            Credentials belong in secretRef, an http(s) address with user information is refused.
+                          maxLength: 2048
+                          pattern: ^(https?://[^/?#@]+([/?#].*)?|(ssh|git|file)://.+|[^:/@]+@[^:/@]+:.+|/.+)$
                           type: string
                         secretRef:
                           description: |-
@@ -247,6 +250,9 @@ spec:
                             Repository is the Git repository URL.
                             Supported protocols: https://, http://, git@ (SSH).
                             Example: "https://github.com/anthropics/skills.git"
+                            Credentials belong in secretRef, an http(s) address with user information is refused.
+                          maxLength: 2048
+                          pattern: ^(https?://[^/?#@]+([/?#].*)?|(ssh|git|file)://.+|[^:/@]+@[^:/@]+:.+|/.+)$
                           type: string
                         secretRef:
                           description: |-
@@ -321,7 +327,9 @@ spec:
                           description: |-
                             Source is the URL to fetch content from.
                             Must be a valid HTTP or HTTPS URL.
-                          pattern: ^https?://.+$
+                            Credentials belong in secretRef, an address with user information is refused.
+                          maxLength: 2048
+                          pattern: ^https?://[^/?#@]+([/?#].*)?$
                           type: string
                         timeout:
                           default: 30
@@ -791,6 +799,9 @@ spec:
                           description: |-
                             Repository is the Git repository URL.
                             Example: "https://github.com/org/contexts"
+                            Credentials belong in secretRef, an http(s) address with user information is refused.
+                          maxLength: 2048
+                          pattern: ^(https?://[^/?#@]+([/?#].*)?|(ssh|git|file)://.+|[^:/@]+@[^:/@]+:.+|/.+)$
                           type: string
                         secretRef:
                           description: |-
@@ -914,6 +925,9 @@ spec:
                             Repository is the Git repository URL.
                             Supported protocols: https://, http://, git@ (SSH).
                             Example: "https://github.com/anthropics/skills.git"
+                            Credentials belong in secretRef, an http(s) address with user information is refused.
+                          maxLength: 2048
+                          pattern: ^(https?://[^/?#@]+([/?#].*)?|(ssh|git|file)://.+|[^:/@]+@[^:/@]+:.+|/.+)$
                           type: string
                         secretRef:
                           description: |-

@@ -331,16 +331,9 @@ spec:
                 type: string
               engineTerms:
                 description: |-
-                  EngineTerms declares that the administrator has accepted the legal terms
-                  of the engine and sets the data-sharing choice. kubeadp never accepts
-                  terms itself.
+                  EngineTerms sets the data-sharing choice of the engine. Jobs accept the
+                  terms of service themselves, sessions with spec.acceptTerms.
                 properties:
-                  accepted:
-                    default: false
-                    description: |-
-                      Accepted declares that the administrator has accepted the terms of service
-                      of the engine. Defaults to false; kubeadp never sets this to true.
-                    type: boolean
                   dataSharing:
                     default: false
                     description: |-
@@ -348,8 +341,6 @@ spec:
                       with the provider where the engine offers a supported setting.
                       Defaults to false.
                     type: boolean
-                required:
-                - accepted
                 type: object
               extraPorts:
                 description: |-

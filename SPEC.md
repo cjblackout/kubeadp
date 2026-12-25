@@ -63,7 +63,7 @@ Key spec fields (all validated by the CRD schema and the console):
 | Field | Rule |
 |---|---|
 | `engine` | One of `opencode`, `antigravity`, `claude-code`. Selectable only on Agent/AgentTemplate — never per Job, never per session. |
-| `engineTerms` | Optional administrator declaration of engine terms acceptance (`accepted`, default `false`) and provider data sharing (`dataSharing`, default `false`). Inherited from AgentTemplate; Agent wins. kubeadp never sets `accepted` to `true`. |
+| `engineTerms` | Optional data-sharing choice of the engine (`dataSharing`, default `false`). Inherited from AgentTemplate; Agent wins. |
 | `role` | `worker` (default) or `orchestrator`; immutable after creation. |
 | `teamRef` | Required. Puts the Agent into a Team (§2.8). |
 | `templateRef` | The template this Agent is an instance of (§2.2). |
@@ -195,7 +195,7 @@ The conformance suite (§12) runs the same cases against every engine and must p
 
 ### 4.1 Engine setup
 
-Agents run headlessly: no session or job may wait silently at an interactive prompt of its engine. When `spec.engineTerms` is set on the Agent or its template, the operator forwards `engine_terms.accepted` and `engine_terms.data_sharing` to the worker and orchestrator configuration. When unset, neither key is emitted. Older agent programs that omit `engine_setup` in `GET /api/v1/info` produce no `EngineSetupRequired` condition.
+Agents run headlessly: no session or job may wait silently at an interactive prompt of its engine. Jobs always accept the terms of their engine. A session accepts them with `AgentSession.spec.acceptTerms` (mandatory, default `true`); only a refusal is rendered (`accept_terms: false`), and an Antigravity session with it does not start. When `spec.engineTerms` is set on the Agent or its template, the operator forwards `engine_terms.data_sharing`; when unset, the key is not emitted. Older agent programs that omit `engine_setup` in `GET /api/v1/info` produce no `EngineSetupRequired` condition.
 
 ## 5. Workspace and Git sync
 

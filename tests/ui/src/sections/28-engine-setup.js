@@ -1,5 +1,5 @@
-// Engine setup terms switches appear on the Agent create form only when the
-// selected engine has a terms screen (Antigravity).
+// Data sharing appears on the Agent form only for an engine that offers it
+// (Antigravity); a session accepts the terms by default and must accept them.
 const { gotoAndWaitReady, expandAllSections } = require('../lib');
 
 async function selectEngine(page, label) {
@@ -13,39 +13,24 @@ async function runSection(page, h, ctx) {
   await h.step('ui_agent_form_engine_terms_only_for_antigravity', async () => {
     await gotoAndWaitReady(page, `${ctx.baseUrl}/agents/create`);
     await expandAllSections(page);
-
-    await selectEngine(page, 'OpenCode');
-    h.assert(
-      (await page.getByTestId('agent-engine-terms-section').count()) === 0,
-      'Engine Terms must be hidden for OpenCode',
-    );
-
-    await selectEngine(page, 'Claude Code');
-    h.assert(
-      (await page.getByTestId('agent-engine-terms-section').count()) === 0,
-      'Engine Terms must be hidden for Claude Code',
-    );
-
+    const dataSharing = page.getByRole('checkbox', { name: /Data Sharing/ });
+    for (const engine of ['OpenCode', 'Claude Code']) {
+      await selectEngine(page, engine);
+      h.assert((await dataSharing.count()) === 0, `Data Sharing must be hidden for ${engine}`);
+    }
     await selectEngine(page, 'Antigravity');
-    const section = page.getByTestId('agent-engine-terms-section');
-    await section.waitFor({ state: 'visible' });
+    await dataSharing.waitFor({ state: 'attached' });
+    h.assert(!(await dataSharing.isChecked()), 'Data Sharing must default to off');
+  });
 
-    const accepted = section.getByRole('switch', { name: /Terms Accepted/i });
-    const dataSharing = section.getByRole('switch', { name: /Data Sharing/i });
-    h.assert(
-      (await accepted.getAttribute('aria-checked')) === 'false',
-      'Terms Accepted must default to false',
-    );
-    h.assert(
-      (await dataSharing.getAttribute('aria-checked')) === 'false',
-      'Data Sharing must default to false',
-    );
-
-    const termsLink = section.getByRole('link', { name: /Antigravity Terms of Service/i });
-    h.assert(
-      (await termsLink.getAttribute('href')) === 'https://antigravity.google/terms',
-      'Engine Terms link must point to the Antigravity terms',
-    );
+  await h.step('ui_session_form_terms_accepted_by_default_and_required', async () => {
+    await gotoAndWaitReady(page, `${ctx.baseUrl}/sessions/create`);
+    const accept = page.getByRole('checkbox', { name: /Accept Terms of Service/ });
+    await accept.waitFor({ state: 'attached' });
+    h.assert(await accept.isChecked(), 'the terms must be accepted by default');
+    await page.getByText('Accept Terms of Service').click();
+    await page.getByRole('button', { name: 'Create', exact: true }).last().click();
+    await page.getByText('A session starts only with accepted terms.').first().waitFor({ state: 'visible' });
   });
 }
 

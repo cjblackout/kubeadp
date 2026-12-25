@@ -17,6 +17,7 @@ import { useDebouncedValue } from '../hooks/useDebounce';
 import FormShell, { FormSectionConfig, countSet } from './FormShell';
 import AccessFormSection, { useAccessConfirm } from './AccessFormSection';
 import Checkbox from './Checkbox';
+import { EngineTermsLink } from './EngineTermsFields';
 import TriSelect, { boolToTri, triToBool, TriValue } from './TriSelect';
 import ReferencePicker from './ReferencePicker';
 import ListEditor from './ListEditor';
@@ -88,6 +89,7 @@ export default function SessionForm({
   const [name, setName] = useState(initial?.name ?? '');
   const [sandbox, setSandbox] = useState(stored.sandbox ?? true);
   const [project, setProject] = useState(stored.project ?? '');
+  const [acceptTerms, setAcceptTerms] = useState(stored.acceptTerms ?? true);
 
   // Remote control: tri-state, so a session that never set it stays unset
   // when the form is saved without a change.
@@ -252,8 +254,11 @@ export default function SessionForm({
     if (!project.trim()) {
       errs.project = 'Project is required.';
     }
+    if (!acceptTerms) {
+      errs.acceptTerms = 'A session starts only with accepted terms.';
+    }
     return errs;
-  }, [fixedAgent, targetAgent, isOrchestrator, isEdit, displayName, name, previewName, existingNames, project]);
+  }, [fixedAgent, targetAgent, isOrchestrator, isEdit, displayName, name, previewName, existingNames, project, acceptTerms]);
 
   const validationSummary = useMemo(
     () => (showValidation ? Object.values(fieldErrors) : []),
@@ -286,6 +291,7 @@ export default function SessionForm({
       ...stored,
       agentRef: { name: targetAgent.trim() },
       project: project.trim(),
+      acceptTerms,
       displayName: displayName.trim(),
       sandbox,
       remoteControl: agentEngine === 'opencode' ? undefined : triToBool(remoteControl),
@@ -414,7 +420,7 @@ export default function SessionForm({
       description: 'Agent, project and repository.',
       hasError:
         showValidation &&
-        (!!fieldErrors.agent || !!fieldErrors.displayName || !!fieldErrors.project || (!!fieldErrors.name && !name.trim())),
+        (!!fieldErrors.agent || !!fieldErrors.displayName || !!fieldErrors.project || !!fieldErrors.acceptTerms || (!!fieldErrors.name && !name.trim())),
       render: () => (
         <div className="space-y-4">
           {!isOrchestrator && targetAgent && (
@@ -519,6 +525,27 @@ export default function SessionForm({
                 <p className="mt-1 text-xs text-red-600 dark:text-red-400">{fieldErrors.project}</p>
               )}
             </div>
+          </div>
+          <div>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+              <Checkbox
+                id="session-accept-terms"
+                checked={acceptTerms}
+                onChange={(checked) => {
+                  setAcceptTerms(checked);
+                  markDirty();
+                }}
+                label={
+                  <>
+                    Accept Terms of Service <span className="text-red-500">*</span>
+                  </>
+                }
+              />
+              <EngineTermsLink engine={agentEngine} />
+            </div>
+            {showValidation && fieldErrors.acceptTerms && (
+              <p className="mt-1 text-xs text-red-600 dark:text-red-400">{fieldErrors.acceptTerms}</p>
+            )}
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>

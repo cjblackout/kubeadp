@@ -247,6 +247,32 @@ describe('SessionForm', () => {
     });
   });
 
+  it('accepts the terms by default and does not create a session without them', async () => {
+    vi.mocked(api.createAgentSession).mockClear();
+    vi.mocked(api.createAgentSession).mockResolvedValue({ ...SAMPLE_SESSION, name: 'new-sess' });
+    renderWithProviders(
+      <SessionForm mode="create" agent="orch-1" namespace="default" onSuccess={vi.fn()} onCancel={vi.fn()} />,
+    );
+    const accept = await screen.findByRole('checkbox', { name: /Accept Terms of Service/ });
+    expect(accept).toBeChecked();
+    fireEvent.change(screen.getByLabelText(/Display Name/), { target: { value: 'New session' } });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Project' })).toHaveTextContent('web-app'));
+
+    fireEvent.click(accept);
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+    expect(await screen.findAllByText('A session starts only with accepted terms.')).not.toHaveLength(0);
+    expect(api.createAgentSession).not.toHaveBeenCalled();
+
+    fireEvent.click(accept);
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+    await waitFor(() => {
+      expect(api.createAgentSession).toHaveBeenCalledWith(
+        'default',
+        expect.objectContaining({ spec: expect.objectContaining({ acceptTerms: true }) }),
+      );
+    });
+  });
+
   it('patches remoteControl false when Remote Control is switched off in edit mode', async () => {
     vi.mocked(api.patchAgentSession).mockResolvedValue(SAMPLE_SESSION);
     renderWithProviders(

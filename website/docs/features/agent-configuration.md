@@ -101,7 +101,7 @@ spec:
 | `workspaceDir` | string | `/workspace` | Agent working directory |
 | `port` | int32 | 4096 | Listen port of the daemon API for an Agent that hosts only `jobs`. An Agent that hosts `sessions` listens instead on `spec.sessions.a2a.port` (default 8002) |
 | `engine` | string | - | The engine: `opencode`, `claude-code` or `antigravity` |
-| `engineTerms` | object | - | Terms declaration for Antigravity (`accepted`, `dataSharing`). See [Engine setup](engine-setup.md) |
+| `engineTerms` | object | - | Data sharing with the provider of Antigravity (`dataSharing`, default `false`). See [Engine setup](engine-setup.md) |
 | `hosts` | []string | `[jobs, sessions]` | What the Agent hosts: `jobs`, `sessions`, or both. See [Agent roles](agent-roles.md) |
 | `teamRef` | object | - | Team membership (`{name}`, a `Team` in the same namespace); required on every Agent, also when created from an `AgentTemplate` (`templateRef`). Every Agent has its own API token Secret (`<name>-kubeadp`, key `api-token`) read only by the controller, the server and that Agent; an orchestrator starts jobs on its workers and A2A verifies across them over the server as the central authority. See [Teams](teams.md) |
 | `projects` | []object | - | Projects attached to the Agent (each `{name}`); required, at least one. Only the repositories and plugins of a Project go into the shared Agent pod; the other Project settings (contexts, skills, MCP servers, instructions, grants, credentials) go to each run that names the Project. See [Projects](projects.md) |

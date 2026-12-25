@@ -67,6 +67,13 @@ spec:
               rewrites the supervisor configuration, which the supervisor reads at start,
               so the orchestrator pod restarts.
             properties:
+              acceptTerms:
+                default: true
+                description: |-
+                  AcceptTerms accepts the terms of service of the engine for this session.
+                  With false, an Antigravity session does not start (condition EngineSetupRequired
+                  of the Agent). Jobs always accept the terms of their engine.
+                type: boolean
               access:
                 description: |-
                   Access declares the Kubernetes access granted to this session's own
@@ -257,6 +264,9 @@ spec:
                           description: |-
                             Repository is the Git repository URL.
                             Example: "https://github.com/org/contexts"
+                            Credentials belong in secretRef, an http(s) address with user information is refused.
+                          maxLength: 2048
+                          pattern: ^(https?://[^/?#@]+([/?#].*)?|(ssh|git|file)://.+|[^:/@]+@[^:/@]+:.+|/.+)$
                           type: string
                         secretRef:
                           description: |-
@@ -379,6 +389,9 @@ spec:
                             Repository is the Git repository URL.
                             Supported protocols: https://, http://, git@ (SSH).
                             Example: "https://github.com/anthropics/skills.git"
+                            Credentials belong in secretRef, an http(s) address with user information is refused.
+                          maxLength: 2048
+                          pattern: ^(https?://[^/?#@]+([/?#].*)?|(ssh|git|file)://.+|[^:/@]+@[^:/@]+:.+|/.+)$
                           type: string
                         secretRef:
                           description: |-
@@ -453,7 +466,9 @@ spec:
                           description: |-
                             Source is the URL to fetch content from.
                             Must be a valid HTTP or HTTPS URL.
-                          pattern: ^https?://.+$
+                            Credentials belong in secretRef, an address with user information is refused.
+                          maxLength: 2048
+                          pattern: ^https?://[^/?#@]+([/?#].*)?$
                           type: string
                         timeout:
                           default: 30
@@ -774,7 +789,9 @@ spec:
                   default; set it to false to opt a supported session out.
                 type: boolean
               remoteName:
-                description: RemoteName is the remote-control name (default <agent>-<name>).
+                description: |-
+                  RemoteName is the remote-control name (default <agent>-<name>).
+                  Antigravity chooses its own name.
                 maxLength: 128
                 type: string
               repo:
@@ -800,9 +817,12 @@ spec:
                     - name
                     type: object
                   url:
-                    description: URL of the Git repository.
+                    description: |-
+                      URL of the Git repository.
+                      Credentials belong in secretRef, an http(s) address with user information is refused.
                     maxLength: 2048
                     minLength: 1
+                    pattern: ^(https?://[^/?#@]+([/?#].*)?|(ssh|git|file)://.+|[^:/@]+@[^:/@]+:.+|/.+)$
                     type: string
                 required:
                 - url
@@ -919,6 +939,9 @@ spec:
                             Repository is the Git repository URL.
                             Supported protocols: https://, http://, git@ (SSH).
                             Example: "https://github.com/anthropics/skills.git"
+                            Credentials belong in secretRef, an http(s) address with user information is refused.
+                          maxLength: 2048
+                          pattern: ^(https?://[^/?#@]+([/?#].*)?|(ssh|git|file)://.+|[^:/@]+@[^:/@]+:.+|/.+)$
                           type: string
                         secretRef:
                           description: |-
@@ -959,6 +982,7 @@ spec:
                   API (no pod restart).
                 type: boolean
             required:
+            - acceptTerms
             - agentRef
             - project
             type: object

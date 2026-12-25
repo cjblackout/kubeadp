@@ -58,7 +58,10 @@ type ConfigMapContext struct {
 type GitContext struct {
 	// Repository is the Git repository URL.
 	// Example: "https://github.com/org/contexts"
+	// Credentials belong in secretRef, an http(s) address with user information is refused.
 	// +required
+	// +kubebuilder:validation:MaxLength=2048
+	// +kubebuilder:validation:Pattern=`^(https?://[^/?#@]+([/?#].*)?|(ssh|git|file)://.+|[^:/@]+@[^:/@]+:.+|/.+)$`
 	Repository string `json:"repository"`
 
 	// Path is the path within the repository to mount.
@@ -167,8 +170,10 @@ type RuntimeContext struct {
 type URLContext struct {
 	// Source is the URL to fetch content from.
 	// Must be a valid HTTP or HTTPS URL.
+	// Credentials belong in secretRef, an address with user information is refused.
 	// +required
-	// +kubebuilder:validation:Pattern=`^https?://.+$`
+	// +kubebuilder:validation:Pattern=`^https?://[^/?#@]+([/?#].*)?$`
+	// +kubebuilder:validation:MaxLength=2048
 	Source string `json:"source"`
 
 	// Headers specifies HTTP headers to include in the request.

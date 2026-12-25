@@ -209,11 +209,11 @@ type supervisorSession struct {
 	Access             bool              `json:"access,omitempty"`
 	RemoteControl      *bool             `json:"remote_control,omitempty"`
 	RemoteName         string            `json:"remote_name,omitempty"`
+	AcceptTerms        *bool             `json:"accept_terms,omitempty"`
 	Env                map[string]string `json:"env,omitempty"`
 }
 
 type supervisorEngineTerms struct {
-	Accepted    bool `json:"accepted"`
 	DataSharing bool `json:"data_sharing"`
 }
 
@@ -270,6 +270,11 @@ func renderSupervisorSessionWithHindsight(agent *kubeadpv1alpha1.Agent, s *kubea
 		}
 	}
 	out.ClaudeArgs = args
+	// Absent means accepted, so only a refusal is rendered and the config hash
+	// of every other session stays the same.
+	if s.Spec.AcceptTerms != nil && !*s.Spec.AcceptTerms {
+		out.AcceptTerms = s.Spec.AcceptTerms
+	}
 	// Access is only advertised when the daemon understands per-run access
 	// tokens (feature `access.token`): an older daemon would otherwise parse
 	// the field away and compute a config hash that never matches the
@@ -477,7 +482,6 @@ func RenderOrchestratorConfigWithTerms(agent *kubeadpv1alpha1.Agent, sessions []
 	}
 	if engineTerms != nil {
 		cfg.EngineTerms = &supervisorEngineTerms{
-			Accepted:    engineTerms.Accepted,
 			DataSharing: engineTerms.DataSharing,
 		}
 	}

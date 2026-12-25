@@ -202,7 +202,7 @@ Agent (running AI agent instance — always creates Deployment + Service)
     ├── teamRef: TeamReference         (Team membership; required, also with a templateRef)
     ├── profile: string                (brief human-readable summary)
     ├── engine: *AgentEngine           (opencode, antigravity, claude-code; single source of truth)
-    ├── engineTerms: *EngineTerms      (Antigravity acceptance: accepted, dataSharing)
+    ├── engineTerms: *EngineTerms      (Antigravity: dataSharing)
     ├── hosts: []AgentHost             (workloads hosted: jobs and/or sessions; default both)
     ├── projects: []ProjectReference   (Projects the Agent is attached to; required, MinItems 1, no default)
     ├── kubeadpImage: string           (image of the Agent; default from the Helm chart)
@@ -252,6 +252,7 @@ AgentSession (supervised interactive session on an Agent that hosts sessions)
     ├── agentRef: *AgentReference    (immutable)
     ├── project: string              (required, immutable)
     ├── repo, sessionId, remoteName  (session identity)
+    ├── acceptTerms: *bool           (terms of the engine, mandatory, default true)
     ├── remoteControl: *bool         (default true for claude-code and antigravity)
     ├── claudeArgs
     ├── instructions, sandbox: *bool (default true), grants, contexts, skills, mcpServers
@@ -376,7 +377,7 @@ type AgentSpec struct {
     TeamRef          TeamReference           // Team membership (required, also with a templateRef)
     Profile          string
     Engine           *AgentEngine            // Execution engine (opencode, antigravity, claude-code); single source of truth
-    EngineTerms      *EngineTerms            // Antigravity acceptance (accepted, dataSharing)
+    EngineTerms      *EngineTerms            // Antigravity: dataSharing
     Hosts            []AgentHost             // Workloads hosted: jobs and/or sessions (default: both)
     Projects         []ProjectReference      // Projects the Agent is attached to (required; no default)
     KubeadpImage     string                  // Image of the Agent; default from the Helm chart

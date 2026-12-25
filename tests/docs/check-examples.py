@@ -42,7 +42,8 @@ def problems(value, schema, path):
     if isinstance(value, dict):
         props, extra = schema.get("properties"), schema.get("additionalProperties")
         for key in schema.get("required", []):
-            if key not in value:
+            # The API server fills in a default before it checks.
+            if key not in value and "default" not in (props or {}).get(key, {}):
                 yield f"{path}.{key}: is required"
         for key, item in value.items():
             if props and key in props:

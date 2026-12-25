@@ -535,8 +535,6 @@ spec:
     name: default
   workspaceDir: /workspace
   engine: ${engine}
-  # Claude Code and Antigravity are stand-ins, so there are no terms to accept.
-  engineTerms: { accepted: true }
   config: $(mock_config)
   podSpec:
     resources:

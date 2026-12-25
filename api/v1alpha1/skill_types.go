@@ -45,7 +45,10 @@ type GitSkillSource struct {
 	// Repository is the Git repository URL.
 	// Supported protocols: https://, http://, git@ (SSH).
 	// Example: "https://github.com/anthropics/skills.git"
+	// Credentials belong in secretRef, an http(s) address with user information is refused.
 	// +required
+	// +kubebuilder:validation:MaxLength=2048
+	// +kubebuilder:validation:Pattern=`^(https?://[^/?#@]+([/?#].*)?|(ssh|git|file)://.+|[^:/@]+@[^:/@]+:.+|/.+)$`
 	Repository string `json:"repository"`
 
 	// Ref is the Git reference to checkout (branch, tag, or commit SHA).

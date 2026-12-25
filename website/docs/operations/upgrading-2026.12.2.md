@@ -3,23 +3,12 @@
 This guide covers upgrading kubeadp from `2026.12.1` to `2026.12.2`.
 
 :::warning Without a change to your manifests
-- An Antigravity Agent starts no job and no session until `spec.engineTerms.accepted` is `true`. See [Engine Terms](#breaking-change-antigravity-needs-the-engine-terms).
 - Contexts, skills and MCP servers of Agents and templates, and `worker.sandbox` allow-lists, are dropped by the API server when the object is next written. Copy them to the Project first. See [Settings Moved to Projects, Sessions and Jobs](#breaking-change-settings-moved-to-projects-sessions-and-jobs).
 :::
 
-## Breaking Change: Antigravity Needs the Engine Terms
+## Terms of Service of the Engine
 
-kubeadp no longer answers the terms screen of an engine. Declare on every Antigravity Agent, or on its template, that you accepted the terms, and choose the data sharing:
-
-```yaml
-spec:
-  engine: antigravity
-  engineTerms:
-    accepted: true
-    dataSharing: false
-```
-
-OpenCode and Claude Code need no declaration. See [Engine setup](../features/engine-setup.md).
+Jobs accept the terms of their engine. A session accepts them with `AgentSession.spec.acceptTerms`, which is mandatory and `true` by default; with `false` an Antigravity session does not start. Sharing usage data with the provider is separate and off by default (`Agent.spec.engineTerms.dataSharing`). See [Engine setup](../features/engine-setup.md).
 
 ## Breaking Change: Settings Moved to Projects, Sessions and Jobs
 
@@ -431,7 +420,7 @@ kubectl apply --server-side -f charts/kubeadp/crds/
 ### 2. Migrate any `Agent` / `AgentTemplate` / Helm values
 
 - Remove `spec.executorImage` from `Agent` and `AgentTemplate` manifests.
-- Set `spec.engineTerms` on Antigravity Agents or their templates (see above).
+- Move credentials out of `https://user:password@…` addresses of Git repositories, URL contexts and skills into `secretRef`; the API server refuses such an address.
 - Move contexts, skills, MCP servers, sandbox allow-lists and run credentials from Agents to Projects, sessions and jobs (see above).
 - Remove `spec.access` from `Agent` manifests and move those permissions to the `AgentSession`, `Job`, or `CronJob` objects that need them; remove `spec.grants.serviceAccount` from `AgentSession` manifests (see above).
 - Remove `spec.serviceAccountName` from `Agent` and `AgentTemplate` manifests, and retarget your RoleBindings to the operator-managed account `kubeadp-agent-<name>` (see above).

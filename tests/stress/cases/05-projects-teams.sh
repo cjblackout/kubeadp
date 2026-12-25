@@ -126,10 +126,12 @@ spec:
   teamRef:
     name: stress-no-orch-team
 EOF
-  rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/teams"
-  assert_http_status "200" "GET teams" || return 1
+  _team_says_suspended() {
+    rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/teams"
+    [[ "$REST_STATUS" == "200" && "$REST_BODY" == *"All team members are suspended"* ]]
+  }
   if [[ "$STRESS_DRY_RUN" != "1" ]]; then
-    assert_contains "$REST_BODY" "All team members are suspended" "Team of one suspended worker says so" || return 1
+    poll_until 60 2 "the team of one suspended worker says so" _team_says_suspended || return 1
     assert_not_contains "$REST_BODY" "NoOrchestrator" "A missing orchestrator is not a fault" || return 1
   fi
 }
@@ -168,7 +170,7 @@ spec:
   - name: ctx-url
     type: URL
     url:
-      source: "https://user:pass@example.com/doc.md"
+      source: "https://example.com/doc.md?api_key=pass-in-query"
   - name: ctx-git
     type: Git
     mountPath: ctx-repo
@@ -179,7 +181,7 @@ spec:
   skills:
   - name: ctx-skill
     git:
-      repository: "https://user:token2@example.com/org/skills.git"
+      repository: "https://example.com/org/skills.git"
 EOF
   if [[ "$STRESS_DRY_RUN" != "1" ]]; then
     local base="/api/v1/namespaces/${STRESS_NS}/projects/stress-proj-ctx"
@@ -191,22 +193,25 @@ EOF
     assert_contains "$REST_BODY" "a.md" "configmap file list" || return 1
     rest_call admin GET "${base}/contexts/ctx-url"
     assert_http_in "200" "url context source" || return 1
-    assert_not_contains "$REST_BODY" "user:pass" "url credentials redacted" || return 1
+    assert_not_contains "$REST_BODY" "pass-in-query" "query values redacted" || return 1
     assert_contains "$REST_BODY" "example.com/doc.md" "url source host kept" || return 1
     rest_call admin GET "${base}/contexts/ctx-git"
     assert_http_in "200" "git context source" || return 1
     assert_contains "$REST_BODY" "https://example.com/repo.git" "git repository returned" || return 1
     rest_call admin GET "${base}/contexts/ctx-skill"
     assert_http_in "200" "skill context source" || return 1
-    assert_contains "$REST_BODY" "https://example.com/org/skills.git" "skill repository redacted" || return 1
-    assert_not_contains "$REST_BODY" "token2" "skill credentials redacted" || return 1
+    assert_contains "$REST_BODY" "https://example.com/org/skills.git" "skill repository returned" || return 1
     rest_call admin GET "${base}/contexts/nope"
     assert_http_in "404" "unknown context" || return 1
-    # The context list of the project response is redacted.
-    rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/projects/stress-proj-ctx"
-    assert_http_in "200" "project response" || return 1
-    assert_not_contains "$REST_BODY" "user:pass" "url credentials not in the context list" || return 1
-    assert_not_contains "$REST_BODY" "token2" "skill credentials not in the context list" || return 1
+    # An address with user information is refused in every place that takes one.
+    local patch
+    for patch in \
+      '{"contexts":[{"name":"x","type":"URL","url":{"source":"https://user:pass@example.com/doc.md"}}]}' \
+      '{"contexts":[{"name":"x","type":"Git","mountPath":"x","git":{"repository":"https://user:pass@example.com/repo.git"}}]}' \
+      '{"skills":[{"name":"x","git":{"repository":"https://user:pass@example.com/skills.git"}}]}'; do
+      rest_call admin PATCH "/api/v1/namespaces/${STRESS_NS}/projects/stress-proj-ctx" "{\"spec\":${patch}}"
+      assert_http_status "422" "credentials in an address: ${patch}" || return 1
+    done
   fi
 }
 

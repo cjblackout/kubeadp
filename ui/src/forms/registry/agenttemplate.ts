@@ -27,7 +27,6 @@ const PATHS = [
   'spec.credentials[].secretRef.key',
   'spec.credentials[].secretRef.name',
   'spec.engine',
-  'spec.engineTerms.accepted',
   'spec.engineTerms.dataSharing',
   'spec.extraPorts[]',
   'spec.extraPorts[].name',

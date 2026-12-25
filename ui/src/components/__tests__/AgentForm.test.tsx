@@ -386,7 +386,7 @@ describe('AgentForm', () => {
     });
   });
 
-  it('shows the engine terms of the template and keeps them when one switch changes', async () => {
+  it('shows the data sharing of the template and sets a change on the agent', async () => {
     const template = {
       name: 'terms-tmpl',
       namespace: 'default',
@@ -395,7 +395,7 @@ describe('AgentForm', () => {
       pluginsCount: 0,
       agentCount: 1,
       createdAt: '2026-12-01T00:00:00Z',
-      spec: { engine: 'antigravity', engineTerms: { accepted: true, dataSharing: false } },
+      spec: { engine: 'antigravity', engineTerms: { dataSharing: true } },
     };
     vi.mocked(api.listAgentTemplates).mockResolvedValueOnce({ templates: [template], total: 1 } as never);
     vi.mocked(api.getAgentTemplate).mockResolvedValueOnce(template as never);
@@ -412,14 +412,13 @@ describe('AgentForm', () => {
       />,
     );
     fireEvent.click(screen.getByRole('button', { name: /Expand All/i }));
-    const accepted = screen.getByRole('switch', { name: 'Terms Accepted' });
-    await waitFor(() => expect(accepted).toBeChecked());
-    fireEvent.click(screen.getByRole('switch', { name: 'Data Sharing' }));
-    expect(accepted).toBeChecked();
+    const dataSharing = screen.getByRole('checkbox', { name: /Data Sharing/ });
+    await waitFor(() => expect(dataSharing).toBeChecked());
+    fireEvent.click(dataSharing);
     fireEvent.click(screen.getByRole('button', { name: /Save Changes/i }));
     await waitFor(() => expect(api.patchAgent).toHaveBeenCalled());
     expect(vi.mocked(api.patchAgent).mock.calls[0][2]).toMatchObject({
-      spec: { engineTerms: { accepted: true, dataSharing: true } },
+      spec: { engineTerms: { dataSharing: false } },
     });
   });
 

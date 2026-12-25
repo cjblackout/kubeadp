@@ -50,7 +50,7 @@ type agentConfig struct {
 	extraEnv             []corev1.EnvVar                           // Extra env vars injected into ALL containers
 	systemContainers     *kubeadpv1alpha1.SystemContainerOverrides // Per-container-type env/mount overrides
 	engine               *kubeadpv1alpha1.AgentEngine              // Execution engine (opencode, antigravity, claude-code)
-	engineTerms          *kubeadpv1alpha1.EngineTermsConfig        // Administrator-declared engine terms and data-sharing choice
+	engineTerms          *kubeadpv1alpha1.EngineTermsConfig        // Data-sharing choice of the engine
 	worker               *kubeadpv1alpha1.WorkerConfig             // Typed worker config
 	clusterDefaultEngine *kubeadpv1alpha1.AgentEngine              // Cluster-wide default engine from KubeadpConfig.spec.workerDefaults
 	template             *kubeadpv1alpha1.AgentTemplate            // Resolved AgentTemplate (when spec.templateRef is set)
