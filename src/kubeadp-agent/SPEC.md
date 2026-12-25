@@ -1436,6 +1436,32 @@ Admission is evaluated by `core/quota/policy.rs::admit` before `start` and `retr
   `stale_after_secs` (`21600`), `opencode_tap` (`true`),
   `probe_opencode` (`true`), and `budgets.{five_hour_tokens, five_hour_cost_usd,
   weekly_tokens, weekly_cost_usd}`.
+- **Compaction settings** (the hot-reloaded `compaction.toml` mounted in its
+  own directory -- never in the subPath-mounted `config.toml` -- and
+  `KUBEADP_COMPACTION_*`, §9): `auto` (`true`), `threshold_tokens`,
+  `keep_tokens`, `model`, `instructions`, `before_retry` (`true`). Resolved
+  from the Agent/template/`agentDefaults` `spec.compaction` block; the
+  process-wide `LiveCompaction` re-reads the file on every use (a deleted file
+  falls back to the built-in defaults plus environment overrides, an
+  unreadable or invalid file keeps the last good values and is reported as a
+  rate-limited failure episode); exposed on `GET /api/v1/info` under
+  `config.compaction`. A job carries its own `compact_before_retry` on
+  `JobMetadata`, and the pure
+  `decide_compact_before_retry(retry_flag, job, compaction)` decides whether a
+  retry compacts first (explicit retry flag > job own value > the agent's live
+  default, passed as `&config.compaction_live()`).
+  Engine support (single source of truth: the "Engine Support" table in
+  `website/docs/features/compaction.md`): OpenCode applies `auto`
+  (`compaction.auto`), `keep_tokens` (`compaction.keep.tokens`) and `model`
+  (`agents.compaction.model`), rendered into the opencode config on every
+  prepare; Claude Code applies `auto` (`DISABLE_AUTO_COMPACT=1` when off, the
+  manual `/compact` stays available) and `threshold_tokens`
+  (`CLAUDE_CODE_AUTO_COMPACT_WINDOW`); Antigravity applies `threshold_tokens`
+  (`AGY_CLI_AUTO_COMPACT_OVERRIDE`). `instructions` reach the Claude Code and
+  Antigravity compactions through the restarted-run continuation prompt.
+  `before_retry` is an operator-level behaviour on every engine. The values
+  apply from the engine's next start (a new job or session, or a restarted
+  run).
 - **CLI (`kubeadp-cli agent quota <agent>`)**: renders the agent quota from the kubeadp server
   table, `pacing:` / `warning:` lines, `source:` notes, and
   `decision: mode=<mode>, can_use=<x.x>%, allowed=<bool> [(<reasons>)]`, or

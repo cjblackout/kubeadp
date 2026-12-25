@@ -402,3 +402,17 @@ Effective precedence is: `agent.<volume>.deletionPolicy`, then `agent.deletionPo
 | `kubeadp-cli --remote http://127.0.0.1:4096 worker models` | `kubeadp-cli agent models <agent>` |
 
 Inside an Agent, session, or job pod, `kubeadp-cli` automatically reads `KUBEADP_SERVER`, `KUBEADP_SERVER_CA_FILE`, and `KUBEADP_TOKEN_FILE`; no `auth login` is needed.
+
+## Compaction Before a Retry Is On by Default
+
+A kubeadp job is now compacted before it is restarted by a retry unless you
+turn it off explicitly. This is governed by `beforeRetry` on
+`Agent.spec.compaction` (on by default, inherited from the AgentTemplate, then
+`KubeadpConfig.spec.agentDefaults`), by `Job.spec.compaction.beforeRetry`, or
+by `compact: false` on a single retry request (or the
+`kubeadp.io/retry-compact=false` annotation). A retry whose compaction fails
+does not start and shows the error; only turning compaction off on the retry or
+the job starts the job without compaction.
+
+See the [Compaction](../features/compaction.md) reference for the full field
+table and the per-engine support matrix.

@@ -106,6 +106,12 @@ type AgentDefaultsConfig struct {
 	// exist in the namespace of each Agent.
 	// +optional
 	ImagePullSecrets []corev1.LocalObjectReference `json:"imagePullSecrets,omitempty"`
+
+	// Compaction is the cluster-wide default compaction settings for every Agent that
+	// sets neither spec.compaction nor a template compaction; per-field, the Agent wins
+	// over the template over these defaults.
+	// +optional
+	Compaction *CompactionConfig `json:"compaction,omitempty"`
 }
 
 // A2AConfig defines cluster-wide A2A settings.

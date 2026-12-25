@@ -728,6 +728,51 @@ function AgentDetailPage() {
                   <HindsightMemoryRows
                     memory={agent.hindsightMemory}
                   />
+                  {agent.compaction && Object.keys(agent.compaction).length > 0 && (
+                    <div className="col-span-2">
+                      <dt className="text-xs text-stone-400">Compaction</dt>
+                      <dd className="mt-1 text-xs text-stone-700">
+                        <div className="grid grid-cols-2 gap-x-6 gap-y-1">
+                          {agent.compaction.auto !== undefined && (
+                            <div className="flex justify-between">
+                              <span className="text-stone-400">Auto Compaction</span>
+                              <span>{agent.compaction.auto ? 'On' : 'Off'}</span>
+                            </div>
+                          )}
+                          {agent.compaction.thresholdTokens !== undefined && (
+                            <div className="flex justify-between">
+                              <span className="text-stone-400">Threshold Tokens</span>
+                              <span>{agent.compaction.thresholdTokens}</span>
+                            </div>
+                          )}
+                          {agent.compaction.keepTokens !== undefined && (
+                            <div className="flex justify-between">
+                              <span className="text-stone-400">Keep Tokens</span>
+                              <span>{agent.compaction.keepTokens}</span>
+                            </div>
+                          )}
+                          {agent.compaction.model && (
+                            <div className="flex justify-between">
+                              <span className="text-stone-400">Model</span>
+                              <span>{agent.compaction.model}</span>
+                            </div>
+                          )}
+                          {agent.compaction.instructions && (
+                            <div className="col-span-2 flex justify-between">
+                              <span className="text-stone-400">Instructions</span>
+                              <span className="text-stone-700">{agent.compaction.instructions}</span>
+                            </div>
+                          )}
+                          {agent.compaction.beforeRetry !== undefined && (
+                            <div className="flex justify-between">
+                              <span className="text-stone-400">Compact Before Retry</span>
+                              <span>{agent.compaction.beforeRetry ? 'On' : 'Off'}</span>
+                            </div>
+                          )}
+                        </div>
+                      </dd>
+                    </div>
+                  )}
                 </div>
               </div>
             )}

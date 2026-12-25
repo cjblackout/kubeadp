@@ -198,6 +198,7 @@ pub fn run_with_idempotency(
         started_at: None,
         hindsight_query: None,
         hindsight_turn_sync: None,
+        compact_before_retry: None,
         sandbox_info: None,
         // The review job runs on the same engine as the target job it
         // reviews (an antigravity review of a claude job must drive claude).
@@ -314,6 +315,7 @@ mod tests {
             started_at: None,
             hindsight_query: None,
             hindsight_turn_sync: None,
+            compact_before_retry: None,
             sandbox_info: None,
             engine: None,
             finished_at: None,

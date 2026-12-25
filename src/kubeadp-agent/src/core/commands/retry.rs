@@ -38,6 +38,7 @@ pub fn resume_paused_job(config: &Config, job_id: &str) -> Result<CommandOutput>
         hindsight: None,
         hindsight_query: None,
         hindsight_turn_sync: None,
+        compact_before_retry: None,
         prompt: Some(PAUSED_RESUME_PROMPT.to_string()),
         credentials: None,
     };
@@ -887,6 +888,7 @@ mod tests {
             started_at: None,
             hindsight_query: None,
             hindsight_turn_sync: None,
+            compact_before_retry: None,
             sandbox_info: None,
             engine: None,
             finished_at: None,
@@ -941,6 +943,7 @@ mod tests {
             started_at: None,
             hindsight_query: None,
             hindsight_turn_sync: None,
+            compact_before_retry: None,
             sandbox_info: None,
             engine: None,
             finished_at: None,

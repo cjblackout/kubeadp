@@ -162,6 +162,11 @@ type AgentTemplateSpec struct {
 	// +optional
 	Worker *WorkerConfig `json:"worker,omitempty"`
 
+	// Compaction provides default compaction settings for Agents using this template.
+	// An Agent's own compaction settings win per field.
+	// +optional
+	Compaction *CompactionConfig `json:"compaction,omitempty"`
+
 	// Persistence provides default persistent storage settings for Agents using this
 	// template. An Agent's own persistence settings win when set.
 	// +optional

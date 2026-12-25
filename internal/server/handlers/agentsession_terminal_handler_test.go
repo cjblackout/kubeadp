@@ -47,6 +47,11 @@ type fakeDaemon struct {
 
 	echo bool
 
+	// wsMu serialises every write to the upgraded connection: the close
+	// goroutine and the read/echo loop both write, and the websocket
+	// connection panics on concurrent writes.
+	wsMu sync.Mutex
+
 	closeOnce  sync.Once
 	closed     chan struct{}
 	goneOnce   sync.Once
@@ -96,14 +101,18 @@ func newFakeDaemon(t *testing.T) *fakeDaemon {
 			"restart_count": 0,
 			"uptime_secs":   120,
 		})
+		d.wsMu.Lock()
 		_ = ws.WriteMessage(websocket.TextMessage, state)
 		_ = ws.WriteMessage(websocket.BinaryMessage, []byte("replay:hello\r\n"))
+		d.wsMu.Unlock()
 
 		// Daemon-initiated close (test instruction).
 		go func() {
 			<-d.closed
+			d.wsMu.Lock()
 			_ = ws.WriteMessage(websocket.CloseMessage,
 				websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""))
+			d.wsMu.Unlock()
 		}()
 
 		for {
@@ -116,7 +125,9 @@ func newFakeDaemon(t *testing.T) *fakeDaemon {
 				return
 			}
 			if d.echo {
+				d.wsMu.Lock()
 				_ = ws.WriteMessage(msgType, data)
+				d.wsMu.Unlock()
 			}
 		}
 	}))

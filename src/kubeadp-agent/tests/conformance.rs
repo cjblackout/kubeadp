@@ -1251,6 +1251,7 @@ async fn dead_pid_job_returns_computed_self_terminated_in_get_and_list() {
         started_at: Some(chrono::Utc::now() - chrono::Duration::minutes(10)),
         hindsight_query: None,
         hindsight_turn_sync: None,
+        compact_before_retry: None,
         sandbox_info: None,
         engine: None,
         finished_at: None,

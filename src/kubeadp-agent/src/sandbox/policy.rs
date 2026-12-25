@@ -120,6 +120,11 @@ fn default_env_allow() -> Vec<String> {
         // CLI trusts the operator TLS certificate over it. The file itself is
         // readable in the sandbox because /etc is mounted read-only by default.
         "KUBEADP_SERVER_CA_FILE".to_string(),
+        // The compaction settings the engine launch sets: plain numbers and
+        // flags, which only take effect when they reach the engine.
+        "CLAUDE_CODE_AUTO_COMPACT_WINDOW".to_string(),
+        "DISABLE_AUTO_COMPACT".to_string(),
+        "AGY_CLI_AUTO_COMPACT_OVERRIDE".to_string(),
     ]
 }
 

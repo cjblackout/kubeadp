@@ -622,6 +622,12 @@ type AgentSpec struct {
 	// +optional
 	Worker *WorkerConfig `json:"worker,omitempty"`
 
+	// Compaction configures conversation compaction for every session and every job of
+	// the Agent, on every engine. A field that is not set is inherited from the
+	// template, then from KubeadpConfig.spec.agentDefaults, then the built-in default.
+	// +optional
+	Compaction *CompactionConfig `json:"compaction,omitempty"`
+
 	// Hosts selects which workloads the Agent hosts: jobs, sessions, or both.
 	// Without a value on the Agent and its template, the Agent hosts both.
 	// +optional
