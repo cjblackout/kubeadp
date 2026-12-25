@@ -878,7 +878,7 @@ func (s *ShareConfig) IsReadOnly() bool {
 // ShareStatus represents the observed state of the share link feature.
 type ShareStatus struct {
 	// SecretName is the name of the Secret containing the share token.
-	// Format: "{agent-name}-share"
+	// Format: "{session-name}-share"
 	// +optional
 	SecretName string `json:"secretName,omitempty"`
 
@@ -888,7 +888,7 @@ type ShareStatus struct {
 	URL string `json:"url,omitempty"`
 
 	// Active indicates whether the share link is currently valid.
-	// False when: share is disabled, expired, or Agent is not ready.
+	// False when: share is disabled, expired, or session is not running.
 	// +optional
 	Active bool `json:"active,omitempty"`
 }
