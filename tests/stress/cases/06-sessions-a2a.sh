@@ -503,12 +503,11 @@ case_sessions_13_fresh_home_engine_setup() {
   cleanup_k8s projects.kubeadp.io stress-setup "$STRESS_NS"
 
   local entry name eng terms
-  for entry in stress-setup-none:antigravity: stress-setup-terms:antigravity:accepted \
-    stress-setup-oc:opencode: stress-setup-cc:claude-code:; do
+  for entry in stress-setup-none:antigravity:false stress-setup-terms:antigravity:true \
+    stress-setup-oc:opencode:false stress-setup-cc:claude-code:false; do
     IFS=: read -r name eng terms <<<"$entry"
     cleanup_k8s agents.kubeadp.io "$name" "$STRESS_NS"
     cleanup_k8s agentsessions.kubeadp.io "$name" "$STRESS_NS"
-    if [[ -n "$terms" ]]; then terms="engineTerms: { accepted: true }"; fi
     kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF || return 1
 apiVersion: kubeadp.io/v1alpha1
 kind: Agent
@@ -520,7 +519,7 @@ spec:
   workspaceDir: /workspace
   teamRef: { name: stress-team }
   projects: [{ name: stress-setup }]
-  ${terms}
+  engineTerms: { accepted: ${terms} }
 EOF
     wait_agent_ready "$name" 120 || return 1
     kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF || return 1

@@ -408,9 +408,9 @@ func TestCheckCRDFields_JSONPatch(t *testing.T) {
 	}
 }
 
-// TestCheckCRDFields_Repo runs the field check over the real suite; genuine
-// field violations fail, and the share of documents passed over without field
-// checking may not grow above the documented baseline (the allow-list).
+// TestCheckCRDFields_Repo runs the field check over the real suite: a wrong
+// field and a document that cannot be checked both fail, unless the document
+// is on one of the lists with its reason.
 func TestCheckCRDFields_Repo(t *testing.T) {
 	root := RepoRoot()
 	if root == "" {
@@ -420,18 +420,13 @@ func TestCheckCRDFields_Repo(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CheckCRDFields: %v", err)
 	}
-	t.Logf("crd counts: docs=%d patches=%d jsonpaths=%d passedOver=%d baseline=%d",
-		CRDCounts.docs, CRDCounts.patches, CRDCounts.jsonpaths, CRDCounts.passedOver, crdPassedOverBaseline)
-	for _, f := range rep.Items {
-		switch f.Kind {
-		case "crd-field":
-			rep.Print()
-			t.Fatalf("crd-field check found %d problems in the real suite", len(rep.Items))
-		case "yaml-parse":
-			t.Logf("yaml-parse note: %s", f.Msg)
-		}
+	t.Logf("crd counts: docs=%d patches=%d jsonpaths=%d passedOver=%d",
+		CRDCounts.docs, CRDCounts.patches, CRDCounts.jsonpaths, CRDCounts.passedOver)
+	if CRDCounts.docs == 0 || CRDCounts.patches == 0 {
+		t.Fatal("no document or patch was checked")
 	}
-	if CRDCounts.passedOver > crdPassedOverBaseline {
-		t.Fatalf("documents passed over without field checking (%d) exceed the baseline (%d); repair or add to the allow-list", CRDCounts.passedOver, crdPassedOverBaseline)
+	if len(rep.Items) > 0 {
+		rep.Print()
+		t.Fatalf("the field check found %d problems in the suite", len(rep.Items))
 	}
 }

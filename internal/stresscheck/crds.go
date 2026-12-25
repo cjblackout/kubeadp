@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -44,36 +45,29 @@ type crdCounts struct {
 	passedOver int // documents or patches that could not be parsed/checked
 }
 
+// manifestLine tells a Kubernetes manifest from any other heredoc.
+var manifestLine = regexp.MustCompile(`(?m)^\s*(-\s+)?apiVersion:`)
+
 // CRDCounts holds the counts of the last full run; it feeds the final report
 // and the passed-over bound in the test.
 var CRDCounts crdCounts
 
-// crdPassedOverBaseline is the number of documents the suite is allowed to
-// pass over: the heredocs on the unparseable allow-list plus the intentional
-// removed-field pruning documents. The test fails when the share passed over
-// grows above this.
-const crdPassedOverBaseline = 8
-
 // unparseableAllow is the short list of heredocs that are intentionally not
-// YAML, each with the reason in the code. Keyed by "<basename>:<redirection
-// line>".
+// static YAML, each with the reason. Keyed by "<basename>/<function>".
 var unparseableAllow = map[string]string{
-	"02-agents.sh:265":     "python stand-in script body fed to an agent, not a manifest",
-	"04-cronjobs.sh:26":    "description field interleaves positional parameters, which render as two adjacent YAML scalars",
-	"10-security.sh:386":   "access.roles list is injected from a loop-assembled shell variable, not a static manifest",
-	"37-server-tls.sh:146": "openssl x509 extension configuration, not a Kubernetes manifest",
-	"40-run-creds.sh:89":   "Job description embeds a shell one-liner with escaped quotes that is not valid YAML flow",
-	"40-run-creds.sh:102":  "Job description embeds a shell one-liner with escaped quotes that is not valid YAML flow",
+	"04-cronjobs.sh/_cj_apply":    "description field interleaves positional parameters, which render as two adjacent YAML scalars",
+	"10-security.sh/case_security_05_run_access_vap_matrix":   "access.roles list is injected from a loop-assembled shell variable, not a static manifest",
+	"40-run-creds.sh/case_run_creds_01_isolation":   "Job description embeds a shell one-liner with escaped quotes that is not valid YAML flow",
 }
 
 // intentionalCrdFields is the short list of manifest documents that
 // deliberately reference spec/status fields the CRD no longer has, to assert
 // the structural schema silently drops them. Such a document must not be field
 // checked; it is counted as passed over with the reason in the code. Keyed by
-// "<basename>:<redirection line>".
+// "<basename>/<function>".
 var intentionalCrdFields = map[string]string{
-	"01-crds.sh:610":           "intentional pruning test: applies a Team whose removed fields (spec.suspend, spec.defaults, spec.a2a.maxMessageBytes, spec.a2a.rateLimit) are silently dropped by the structural schema",
-	"19-hindsight-bank.sh:295": "intentional pruning test: applies a Job whose removed field (spec.hindsight.bank) is silently dropped by the structural schema and asserted absent",
+	"01-crds.sh/case_crds_11_team_defaults_pruned":           "intentional pruning test: applies a Team whose removed fields (spec.suspend, spec.defaults, spec.a2a.maxMessageBytes, spec.a2a.rateLimit) are silently dropped by the structural schema",
+	"19-hindsight-bank.sh/case_hindsight_01_bank_resolution": "intentional pruning test: applies a Job whose removed field (spec.hindsight.bank) is silently dropped by the structural schema and asserted absent",
 }
 
 func isFree(node *apiextensionsv1.JSONSchemaProps) bool {
@@ -527,13 +521,26 @@ func CheckCRDFields(root string) (*Report, error) {
 		if err != nil {
 			continue
 		}
+		// The top-level function around the current node: it names a document
+		// for the lists above and, unlike a line number, survives edits.
+		var fn string
+		var fnEnd uint
 		syntax.Walk(f, func(n syntax.Node) bool {
 			switch st := n.(type) {
+			case *syntax.FuncDecl:
+				if st.Pos().Offset() >= fnEnd {
+					fn, fnEnd = st.Name.Value, st.End().Offset()
+				}
 			case *syntax.Stmt:
 				for _, rd := range st.Redirs {
 					if rd.Op == syntax.Hdoc || rd.Op == syntax.DashHdoc {
-						key := filepath.Base(path) + ":" + strconv.Itoa(int(rd.Pos().Line()))
-						checkDocs(rep, &CRDCounts, path, key, "document", schemas, heredocText(raw, rd))
+						text := heredocText(raw, rd)
+						if !manifestLine.MatchString(text) {
+							continue // a script or a configuration file, no manifest
+						}
+						key := filepath.Base(path) + "/" + fn
+						note := "document at line " + strconv.Itoa(int(rd.Pos().Line()))
+						checkDocs(rep, &CRDCounts, path, key, note, schemas, text)
 					}
 				}
 			case *syntax.CallExpr:
