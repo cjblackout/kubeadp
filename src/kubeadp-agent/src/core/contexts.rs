@@ -11,7 +11,7 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::core::error::AgentRunError;
-use crate::core::git::{hardened_git, worktree_head_sha};
+use crate::core::git::{hardened_git, hardened_git_unguarded, worktree_head_sha};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct JobContexts {
@@ -347,10 +347,11 @@ fn write_entries(worktree: &Path, contexts: &JobContexts, scratch: &Path) -> Res
     Ok(paths)
 }
 
-/// Resolves the repository's `info/exclude` path using `hardened_git`, working
+/// Resolves the repository's `info/exclude` path (`rev-parse` runs no program
+/// of the repository, so it needs no sandbox), working
 /// for both regular clones (`.git` directory) and linked worktrees (`.git` file).
 fn git_info_exclude_path(worktree: &Path) -> Result<PathBuf> {
-    let out = crate::core::reaper::output_tracked(hardened_git().arg("-C").arg(worktree).args([
+    let out = crate::core::reaper::output_tracked(hardened_git_unguarded(worktree).args([
         "rev-parse",
         "--git-path",
         "info/exclude",
@@ -575,7 +576,7 @@ mod tests {
     #[test]
     fn write_without_commit_works_for_clone_and_linked_worktree() {
         let base = repo();
-        let before_head = worktree_head_sha(base.path()).unwrap();
+        let before_head = worktree_head_sha(base.path(), None).unwrap();
         let scratch = tempfile::tempdir().unwrap();
         let marker_clone = tempfile::tempdir().unwrap();
 
@@ -588,7 +589,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(written, vec![PathBuf::from("notes/clone.md")]);
-        assert_eq!(worktree_head_sha(base.path()).unwrap(), before_head);
+        assert_eq!(worktree_head_sha(base.path(), None).unwrap(), before_head);
         assert!(marker_clone.path().join("contexts-applied").exists());
         let excl = std::fs::read_to_string(base.path().join(".git/info/exclude")).unwrap();
         assert!(excl.contains("notes/clone.md"), "exclude={excl}");
@@ -621,7 +622,7 @@ mod tests {
         )
         .unwrap();
         assert!(wt_path.join(".git").is_file());
-        let wt_head = worktree_head_sha(&wt_path).unwrap();
+        let wt_head = worktree_head_sha(&wt_path, None).unwrap();
         let marker_wt = tempfile::tempdir().unwrap();
         let wt_written = write_without_commit(
             &wt_path,
@@ -631,7 +632,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(wt_written, vec![PathBuf::from("notes/wt.md")]);
-        assert_eq!(worktree_head_sha(&wt_path).unwrap(), wt_head);
+        assert_eq!(worktree_head_sha(&wt_path, None).unwrap(), wt_head);
         assert!(wt_path.join("notes/wt.md").exists());
         let wt_excl = git_info_exclude_path(&wt_path).unwrap();
         assert!(std::fs::read_to_string(&wt_excl)
