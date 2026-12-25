@@ -5202,7 +5202,7 @@ mod tests {
             std::fs::write(
                 &script,
                 format!(
-                    "#!/bin/sh\nenv > {marker}\ncat\n",
+                    "#!/bin/sh\nenv >> {marker}\ncat\n",
                     marker = marker.display()
                 ),
             )
@@ -5268,21 +5268,14 @@ mod tests {
         assert!(committed, "the sandboxed commit must succeed");
         assert!(marker.exists(), "the planted filter must have run");
         let env_dump = std::fs::read_to_string(&marker).unwrap();
-        assert!(
-            env_dump.contains("GIT_AUTHOR_NAME=Blackbox Tree"),
-            "the resolved author name must reach the sandboxed commit"
-        );
-        assert!(
-            env_dump.contains("GIT_AUTHOR_EMAIL=tree@example.com"),
-            "the resolved author e-mail must reach the sandboxed commit"
-        );
-        assert!(
-            env_dump.contains("GIT_COMMITTER_NAME=Blackbox Tree"),
-            "the resolved committer name must reach the sandboxed commit"
-        );
-        assert!(
-            env_dump.contains("GIT_COMMITTER_EMAIL=tree@example.com"),
-            "the resolved committer e-mail must reach the sandboxed commit"
+        let log = Command::new("git")
+            .current_dir(&wt)
+            .args(["log", "-1", "--format=%an <%ae> %cn <%ce>"])
+            .output()
+            .unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&log.stdout).trim(),
+            "Blackbox Tree <tree@example.com> Blackbox Tree <tree@example.com>"
         );
         assert!(
             !env_dump.contains(TOKEN),
