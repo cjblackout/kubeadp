@@ -4,14 +4,13 @@ import api, {
   ConfigResponse,
   WorkerConfigInput,
   WorkerHindsightConfigInput,
-  WorkerRemoteControlInput,
   WorkerA2AInput,
   WorkerStallPolicyInput,
   ValueOrSecretRefInput,
   CompactionInput,
 } from '../api/client';
 import { useToast } from '../contexts/ToastContext';
-import FormShell, { FormSectionConfig } from './FormShell';
+import FormShell, { FormSectionConfig, countSet } from './FormShell';
 import Select from './Select';
 import ListEditor from './ListEditor';
 import TriSelect from './TriSelect';
@@ -19,7 +18,7 @@ import { CompactionSection } from './CompactionSection';
 import { PodSpecEditor } from './pod';
 import type { AgentPodSpec } from './pod';
 import type { InvalidYaml } from './pod/invalidYaml';
-import { specPatch, text, number, list, filled } from '../forms/spec';
+import { specPatch, text, number, filled } from '../forms/spec';
 
 export interface ConfigFormProps {
   initial: ConfigResponse;
@@ -187,12 +186,6 @@ export default function ConfigForm({ initial, onSuccess, onCancel }: ConfigFormP
   const [wdHindApiKey, setWdHindApiKey] = useState(wh.apiKeySecretRef?.key ?? '');
   const [wdHindApiOptional, setWdHindApiOptional] = useState<boolean>(!!wh.apiKeySecretRef?.optional);
 
-  // Worker defaults - remote control
-  const wr = (w.remoteControl ?? {}) as WorkerRemoteControlInput;
-  const [wdRcEnabled, setWdRcEnabled] = useState<Tri>(boolToTri(wr.enabled));
-  const [wdRcAutostart, setWdRcAutostart] = useState<Tri>(boolToTri(wr.autostart));
-  const [wdRcCheckSecs, setWdRcCheckSecs] = useState(wr.checkSecs != null ? String(wr.checkSecs) : '');
-
   // Worker defaults - A2A
   const wa = (w.a2a ?? {}) as WorkerA2AInput;
   const [wdA2aEnabled, setWdA2aEnabled] = useState<Tri>(boolToTri(wa.enabled));
@@ -204,11 +197,6 @@ export default function ConfigForm({ initial, onSuccess, onCancel }: ConfigFormP
   const [wdA2aForce, setWdA2aForce] = useState(wa.forceSecs != null ? String(wa.forceSecs) : '');
   const [wdA2aEcho, setWdA2aEcho] = useState<Tri>(boolToTri(wa.echo));
   const [wdA2aInboxTtl, setWdA2aInboxTtl] = useState(wa.inboxTtlSecs != null ? String(wa.inboxTtlSecs) : '');
-
-  // Worker defaults - sandbox
-  const ws = (w.sandbox ?? {}) as { roPaths?: string[]; envAllow?: string[] };
-  const [wdSandboxRoPaths, setWdSandboxRoPaths] = useState<string[]>(ws.roPaths ?? []);
-  const [wdSandboxEnvAllow, setWdSandboxEnvAllow] = useState<string[]>(ws.envAllow ?? []);
 
   // Job defaults
   const jd = stored.jobDefaults ?? {};
@@ -289,9 +277,7 @@ export default function ConfigForm({ initial, onSuccess, onCancel }: ConfigFormP
     setObj(wd, 'stallPolicy', filled({ ...sp, enabled: triToBool(wdStallEnabled), threshold: text(wdStallThreshold), maxRetries: number(wdStallMaxRetries), backoff: text(wdStallBackoff), backoffMax: text(wdStallBackoffMax) }));
     setObj(wd, 'proxy', filled({ http: proxyValObj(wdProxyHttp), https: proxyValObj(wdProxyHttps), noProxy: proxyValObj(wdProxyNoProxy) }));
     setObj(wd, 'hindsight', filled({ ...wh, enabled: triToBool(wdHindEnabled), tag: text(wdHindTag), url: text(wdHindUrl), profile: text(wdHindProfile), autoRecall: triToBool(wdHindAutoRecall), autoRetain: triToBool(wdHindAutoRetain), turnSync: triToBool(wdHindTurnSync), apiKeySecretRef: wdHindApiName.trim() ? filled({ name: wdHindApiName.trim(), key: text(wdHindApiKey), optional: wdHindApiOptional ? true : undefined }) : undefined }));
-    setObj(wd, 'remoteControl', filled({ ...wr, enabled: triToBool(wdRcEnabled), autostart: triToBool(wdRcAutostart), checkSecs: number(wdRcCheckSecs) }));
     setObj(wd, 'a2a', filled({ ...wa, enabled: triToBool(wdA2aEnabled), interruptMinSecs: number(wdA2aInterrupt), liveStdin: triToBool(wdA2aLiveStdin), liveIdleSecs: number(wdA2aLiveIdle), mcpEnabled: triToBool(wdA2aMcp), ackSecs: number(wdA2aAck), forceSecs: number(wdA2aForce), echo: triToBool(wdA2aEcho), inboxTtlSecs: number(wdA2aInboxTtl) }));
-    setObj(wd, 'sandbox', filled({ roPaths: list(wdSandboxRoPaths), envAllow: list(wdSandboxEnvAllow) }));
     setObj(spec, 'workerDefaults', filled(wd));
 
     const jdObj = filled({
@@ -372,30 +358,37 @@ export default function ConfigForm({ initial, onSuccess, onCancel }: ConfigFormP
     {
       id: 'section-system',
       title: 'System',
-      description: 'Cluster domain, internal system image and automatic job cleanup.',
+      description: 'Cleanup of finished jobs, service domain and system image.',
       render: () => (
-        <div className="space-y-4">
-          <Field label="Cluster Domain" help="Suffix for in-cluster service URLs (default cluster.local)." htmlFor="cfg-cluster-domain">
-            <input id="cfg-cluster-domain" type="text" value={clusterDomain} onChange={(e) => setClusterDomain(e.target.value)} placeholder="cluster.local" className={monoInputClass} />
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <Field label="TTL Seconds After Finished" help="Delete finished Jobs after this many seconds." htmlFor="cfg-ttl">
+            <input id="cfg-ttl" type="number" min={0} value={ttl} onChange={(e) => setTtl(e.target.value)} placeholder="e.g. 3600" className={inputClass} />
           </Field>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <Field label="System Image" help="Image for the context-init and plugin-init containers." htmlFor="cfg-sys-image">
-              <input id="cfg-sys-image" type="text" value={sysImage} onChange={(e) => setSysImage(e.target.value)} placeholder="Default operator image" className={monoInputClass} />
-            </Field>
-            <Field label="System Image Pull Policy" htmlFor="cfg-sys-policy">
-              <Select id="cfg-sys-policy" value={sysPolicy} onChange={setSysPolicy} options={[{ value: '', label: 'Default' }, { value: 'Always', label: 'Always' }, { value: 'IfNotPresent', label: 'IfNotPresent' }, { value: 'Never', label: 'Never' }]} />
-            </Field>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <Field label="TTL Seconds After Finished" help="Delete finished Jobs after this many seconds." htmlFor="cfg-ttl">
-              <input id="cfg-ttl" type="number" min={0} value={ttl} onChange={(e) => setTtl(e.target.value)} placeholder="e.g. 3600" className={inputClass} />
-            </Field>
-            <Field label="Max Retained Jobs" help="Keep at most this many finished Jobs per namespace." htmlFor="cfg-max-retained">
-              <input id="cfg-max-retained" type="number" min={0} value={maxRetained} onChange={(e) => setMaxRetained(e.target.value)} placeholder="e.g. 100" className={inputClass} />
-            </Field>
-          </div>
+          <Field label="Max Retained Jobs" help="Keep at most this many finished Jobs per namespace." htmlFor="cfg-max-retained">
+            <input id="cfg-max-retained" type="number" min={0} value={maxRetained} onChange={(e) => setMaxRetained(e.target.value)} placeholder="e.g. 100" className={inputClass} />
+          </Field>
         </div>
       ),
+      advanced: {
+        setCount: countSet(
+          clusterDomain, sysImage, sysPolicy,
+        ),
+        render: () => (
+          <div className="space-y-4">
+            <Field label="Cluster Domain" help="Suffix for in-cluster service URLs (default cluster.local)." htmlFor="cfg-cluster-domain">
+              <input id="cfg-cluster-domain" type="text" value={clusterDomain} onChange={(e) => setClusterDomain(e.target.value)} placeholder="cluster.local" className={monoInputClass} />
+            </Field>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <Field label="System Image" help="Image for the context-init and plugin-init containers." htmlFor="cfg-sys-image">
+                <input id="cfg-sys-image" type="text" value={sysImage} onChange={(e) => setSysImage(e.target.value)} placeholder="Default operator image" className={monoInputClass} />
+              </Field>
+              <Field label="System Image Pull Policy" htmlFor="cfg-sys-policy">
+                <Select id="cfg-sys-policy" value={sysPolicy} onChange={setSysPolicy} options={[{ value: '', label: 'Default' }, { value: 'Always', label: 'Always' }, { value: 'IfNotPresent', label: 'IfNotPresent' }, { value: 'Never', label: 'Never' }]} />
+              </Field>
+            </div>
+          </div>
+        ),
+      },
     },
     {
       id: 'section-proxy',
@@ -421,56 +414,67 @@ export default function ConfigForm({ initial, onSuccess, onCancel }: ConfigFormP
       description: 'OpenTelemetry telemetry for OpenCode agent Pods.',
       render: () => (
         <div className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="max-w-xs">
             <TriSelect id="cfg-otel-enabled" value={otelEnabled} onChange={setOtelEnabled} label="Telemetry" hint="Injects the OTLP endpoint into agent Pods." effectiveDefault="Off" />
-            <TriSelect id="cfg-otel-llm" value={otelLlm} onChange={setOtelLlm} label="LLM Traces" hint="Record LLM call spans with GenAI conventions." effectiveDefault="Off" />
-            <TriSelect id="cfg-otel-record" value={otelRecord} onChange={setOtelRecord} label="Record Content" hint="Capture full prompt/response content (sensitive)." effectiveDefault="Off" />
           </div>
           <Field label="OTLP Endpoint" help="OTLP/HTTP collector endpoint, required when enabled." htmlFor="cfg-otel-endpoint">
             <input id="cfg-otel-endpoint" type="text" value={otelEndpoint} onChange={(e) => setOtelEndpoint(e.target.value)} placeholder="http://otel-collector.observability:4318" className={monoInputClass} />
           </Field>
-          <div>
-            <span className={labelClass}>Collector Headers</span>
-            <p className={helpClass}>Optional authentication headers; values may come from a Secret.</p>
-            <div className="mt-2 space-y-2">
-              {otelHeaders.map((r, i) => (
-                <div key={i} className="grid grid-cols-1 sm:grid-cols-2 gap-2 items-center">
-                  <input type="text" aria-label={`Header ${i + 1} name`} placeholder="header name" value={r.name} onChange={(e) => setOtelHeaders(otelHeaders.map((x, xi) => (xi === i ? { ...x, name: e.target.value } : x)))} className={monoInputClass} />
-                  <input type="text" aria-label={`Header ${i + 1} value`} placeholder="value" value={r.value} onChange={(e) => setOtelHeaders(otelHeaders.map((x, xi) => (xi === i ? { ...x, value: e.target.value } : x)))} className={monoInputClass} />
-                  <input type="text" aria-label={`Header ${i + 1} secret name`} placeholder="secret name" value={r.srcName} onChange={(e) => setOtelHeaders(otelHeaders.map((x, xi) => (xi === i ? { ...x, srcName: e.target.value } : x)))} className={monoInputClass} />
-                  <div className="flex items-center gap-2">
-                    <input type="text" aria-label={`Header ${i + 1} secret key`} placeholder="secret key" value={r.srcKey} onChange={(e) => setOtelHeaders(otelHeaders.map((x, xi) => (xi === i ? { ...x, srcKey: e.target.value } : x)))} className={monoInputClass} />
-                    <button type="button" aria-label={`Remove header ${i + 1}`} className="text-xs text-red-500 hover:text-red-600" onClick={() => setOtelHeaders(otelHeaders.filter((_, xi) => xi !== i))}>
+        </div>
+      ),
+      advanced: {
+        setCount: countSet(
+          otelLlm, otelRecord, otelHeaders, otelAttrs,
+        ),
+        render: () => (
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <TriSelect id="cfg-otel-llm" value={otelLlm} onChange={setOtelLlm} label="LLM Traces" hint="Record LLM call spans with GenAI conventions." effectiveDefault="Off" />
+              <TriSelect id="cfg-otel-record" value={otelRecord} onChange={setOtelRecord} label="Record Content" hint="Capture full prompt/response content (sensitive)." effectiveDefault="Off" />
+            </div>
+            <div>
+              <span className={labelClass}>Collector Headers</span>
+              <p className={helpClass}>Optional authentication headers; values may come from a Secret.</p>
+              <div className="mt-2 space-y-2">
+                {otelHeaders.map((r, i) => (
+                  <div key={i} className="grid grid-cols-1 sm:grid-cols-2 gap-2 items-center">
+                    <input type="text" aria-label={`Header ${i + 1} name`} placeholder="header name" value={r.name} onChange={(e) => setOtelHeaders(otelHeaders.map((x, xi) => (xi === i ? { ...x, name: e.target.value } : x)))} className={monoInputClass} />
+                    <input type="text" aria-label={`Header ${i + 1} value`} placeholder="value" value={r.value} onChange={(e) => setOtelHeaders(otelHeaders.map((x, xi) => (xi === i ? { ...x, value: e.target.value } : x)))} className={monoInputClass} />
+                    <input type="text" aria-label={`Header ${i + 1} secret name`} placeholder="secret name" value={r.srcName} onChange={(e) => setOtelHeaders(otelHeaders.map((x, xi) => (xi === i ? { ...x, srcName: e.target.value } : x)))} className={monoInputClass} />
+                    <div className="flex items-center gap-2">
+                      <input type="text" aria-label={`Header ${i + 1} secret key`} placeholder="secret key" value={r.srcKey} onChange={(e) => setOtelHeaders(otelHeaders.map((x, xi) => (xi === i ? { ...x, srcKey: e.target.value } : x)))} className={monoInputClass} />
+                      <button type="button" aria-label={`Remove header ${i + 1}`} className="text-xs text-red-500 hover:text-red-600" onClick={() => setOtelHeaders(otelHeaders.filter((_, xi) => xi !== i))}>
+                        Remove
+                      </button>
+                    </div>
+                  </div>
+                ))}
+                <button type="button" className="text-xs text-primary-600 hover:text-primary-700" onClick={() => setOtelHeaders([...otelHeaders, { name: '', value: '', srcName: '', srcKey: '', srcOptional: false }])}>
+                  Add Header
+                </button>
+              </div>
+            </div>
+            <div>
+              <span className={labelClass}>Resource Attributes</span>
+              <p className={helpClass}>Extra key/value attributes added to every span.</p>
+              <div className="mt-2 space-y-2">
+                {otelAttrs.map((r, i) => (
+                  <div key={i} className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-2 items-center">
+                    <input type="text" aria-label={`Attribute ${i + 1} key`} placeholder="key" value={r.key} onChange={(e) => setOtelAttrs(otelAttrs.map((x, xi) => (xi === i ? { ...x, key: e.target.value } : x)))} className={monoInputClass} />
+                    <input type="text" aria-label={`Attribute ${i + 1} value`} placeholder="value" value={r.value} onChange={(e) => setOtelAttrs(otelAttrs.map((x, xi) => (xi === i ? { ...x, value: e.target.value } : x)))} className={monoInputClass} />
+                    <button type="button" aria-label={`Remove attribute ${i + 1}`} className="text-xs text-red-500 hover:text-red-600" onClick={() => setOtelAttrs(otelAttrs.filter((_, xi) => xi !== i))}>
                       Remove
                     </button>
                   </div>
-                </div>
-              ))}
-              <button type="button" className="text-xs text-primary-600 hover:text-primary-700" onClick={() => setOtelHeaders([...otelHeaders, { name: '', value: '', srcName: '', srcKey: '', srcOptional: false }])}>
-                Add Header
-              </button>
+                ))}
+                <button type="button" className="text-xs text-primary-600 hover:text-primary-700" onClick={() => setOtelAttrs([...otelAttrs, { key: '', value: '' }])}>
+                  Add Attribute
+                </button>
+              </div>
             </div>
           </div>
-          <div>
-            <span className={labelClass}>Resource Attributes</span>
-            <p className={helpClass}>Extra key/value attributes added to every span.</p>
-            <div className="mt-2 space-y-2">
-              {otelAttrs.map((r, i) => (
-                <div key={i} className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-2 items-center">
-                  <input type="text" aria-label={`Attribute ${i + 1} key`} placeholder="key" value={r.key} onChange={(e) => setOtelAttrs(otelAttrs.map((x, xi) => (xi === i ? { ...x, key: e.target.value } : x)))} className={monoInputClass} />
-                  <input type="text" aria-label={`Attribute ${i + 1} value`} placeholder="value" value={r.value} onChange={(e) => setOtelAttrs(otelAttrs.map((x, xi) => (xi === i ? { ...x, value: e.target.value } : x)))} className={monoInputClass} />
-                  <button type="button" aria-label={`Remove attribute ${i + 1}`} className="text-xs text-red-500 hover:text-red-600" onClick={() => setOtelAttrs(otelAttrs.filter((_, xi) => xi !== i))}>
-                    Remove
-                  </button>
-                </div>
-              ))}
-              <button type="button" className="text-xs text-primary-600 hover:text-primary-700" onClick={() => setOtelAttrs([...otelAttrs, { key: '', value: '' }])}>
-                Add Attribute
-              </button>
-            </div>
-          </div>
-        </div>
-      ),
+        ),
+      },
     },
     {
       id: 'section-agent-defaults',
@@ -478,23 +482,6 @@ export default function ConfigForm({ initial, onSuccess, onCancel }: ConfigFormP
       description: 'Baseline settings applied to every Agent that does not set them itself.',
       render: () => (
         <div className="space-y-4">
-          <Field label="Workspace Directory" help="Default working directory for Agents (must start with /)." htmlFor="cfg-ad-workspace">
-            <input id="cfg-ad-workspace" type="text" value={agentWorkspace} onChange={(e) => setAgentWorkspace(e.target.value)} placeholder="/workspace" className={monoInputClass} />
-          </Field>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <Field label="CA Bundle (ConfigMap)" help="ConfigMap providing custom CA certificates." htmlFor="cfg-ad-ca-cm">
-              <div className="grid grid-cols-2 gap-2">
-                <input id="cfg-ad-ca-cm" type="text" aria-label="CA ConfigMap name" placeholder="name" value={caName} onChange={(e) => setCaName(e.target.value)} className={monoInputClass} />
-                <input type="text" aria-label="CA ConfigMap key" placeholder="key" value={caKey} onChange={(e) => setCaKey(e.target.value)} className={monoInputClass} />
-              </div>
-            </Field>
-            <Field label="CA Bundle (Secret)" help="Secret providing custom CA certificates." htmlFor="cfg-ad-ca-secret">
-              <div className="grid grid-cols-2 gap-2">
-                <input id="cfg-ad-ca-secret" type="text" aria-label="CA Secret name" placeholder="name" value={caSrcName} onChange={(e) => setCaSrcName(e.target.value)} className={monoInputClass} />
-                <input type="text" aria-label="CA Secret key" placeholder="key" value={caSrcKey} onChange={(e) => setCaSrcKey(e.target.value)} className={monoInputClass} />
-              </div>
-            </Field>
-          </div>
           <Field label="Image Pull Secrets" help="Secrets added to every Agent for pulling images.">
             <ListEditor variant="simple" values={agentPullSecrets} onChange={setAgentPullSecrets} placeholder="secret-name" addLabel="Add Secret" emptyText="None added." />
           </Field>
@@ -503,20 +490,46 @@ export default function ConfigForm({ initial, onSuccess, onCancel }: ConfigFormP
             showInherited={false}
             onChange={setAgentCompaction}
           />
-          <div>
-            <span className={labelClass}>Pod Configuration</span>
-            <p className={helpClass}>Scheduling, resources, security and extra volumes for every Agent.</p>
-            <div className="mt-2">
-              <PodSpecEditor value={agentPod} onChange={setAgentPod} schemaKind="Agent" onInvalidYamlChange={setInvalidYaml} />
-            </div>
-          </div>
         </div>
       ),
+      advanced: {
+        setCount: countSet(
+          agentWorkspace, caName, caSrcName, agentPod,
+        ),
+        render: () => (
+          <div className="space-y-4">
+            <Field label="Workspace Directory" help="Default working directory for Agents (must start with /)." htmlFor="cfg-ad-workspace">
+              <input id="cfg-ad-workspace" type="text" value={agentWorkspace} onChange={(e) => setAgentWorkspace(e.target.value)} placeholder="/workspace" className={monoInputClass} />
+            </Field>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <Field label="CA Bundle (ConfigMap)" help="ConfigMap providing custom CA certificates." htmlFor="cfg-ad-ca-cm">
+                <div className="grid grid-cols-2 gap-2">
+                  <input id="cfg-ad-ca-cm" type="text" aria-label="CA ConfigMap name" placeholder="name" value={caName} onChange={(e) => setCaName(e.target.value)} className={monoInputClass} />
+                  <input type="text" aria-label="CA ConfigMap key" placeholder="key" value={caKey} onChange={(e) => setCaKey(e.target.value)} className={monoInputClass} />
+                </div>
+              </Field>
+              <Field label="CA Bundle (Secret)" help="Secret providing custom CA certificates." htmlFor="cfg-ad-ca-secret">
+                <div className="grid grid-cols-2 gap-2">
+                  <input id="cfg-ad-ca-secret" type="text" aria-label="CA Secret name" placeholder="name" value={caSrcName} onChange={(e) => setCaSrcName(e.target.value)} className={monoInputClass} />
+                  <input type="text" aria-label="CA Secret key" placeholder="key" value={caSrcKey} onChange={(e) => setCaSrcKey(e.target.value)} className={monoInputClass} />
+                </div>
+              </Field>
+            </div>
+            <div>
+              <span className={labelClass}>Pod Configuration</span>
+              <p className={helpClass}>Scheduling, resources, security and extra volumes for every Agent.</p>
+              <div className="mt-2">
+                <PodSpecEditor value={agentPod} onChange={setAgentPod} schemaKind="Agent" onInvalidYamlChange={setInvalidYaml} />
+              </div>
+            </div>
+          </div>
+        ),
+      },
     },
     {
       id: 'section-worker-defaults',
-      title: 'Job Defaults',
-      description: 'Cluster-wide defaults merged under every agent\'s job settings.',
+      title: 'Job Execution',
+      description: 'How every Agent runs its jobs, unless the Agent sets it itself.',
       render: () => (
         <div className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -526,80 +539,18 @@ export default function ConfigForm({ initial, onSuccess, onCancel }: ConfigFormP
             <Field label="Default Effort" help="Reasoning effort used by default." htmlFor="cfg-wd-effort">
               <Select id="cfg-wd-effort" value={wdDefaultEffort} onChange={setWdDefaultEffort} options={[{ value: '', label: 'Default' }, { value: 'low', label: 'low' }, { value: 'medium', label: 'medium' }, { value: 'high', label: 'high' }, { value: 'max', label: 'max' }]} />
             </Field>
-            <Field label="GC Max Age Days" help="Age before completed jobs are garbage collected." htmlFor="cfg-wd-gc">
-              <input id="cfg-wd-gc" type="number" min={1} value={wdGc} onChange={(e) => setWdGc(e.target.value)} placeholder="e.g. 7" className={inputClass} />
-            </Field>
-            <Field label="Stall Minutes" help="Inactivity before a job is flagged stalled." htmlFor="cfg-wd-stall-min">
-              <input id="cfg-wd-stall-min" type="number" min={1} value={wdStallMinutes} onChange={(e) => setWdStallMinutes(e.target.value)} placeholder="e.g. 20" className={inputClass} />
-            </Field>
             <Field label="Max Runtime" help="Maximum execution duration for jobs." htmlFor="cfg-wd-max-runtime">
               <input id="cfg-wd-max-runtime" type="text" value={wdMaxRuntime} onChange={(e) => setWdMaxRuntime(e.target.value)} placeholder="e.g. 2h" className={monoInputClass} />
             </Field>
-            <Field label="Launch Timeout (s)" help="Timeout for launching the agent process." htmlFor="cfg-wd-launch">
-              <input id="cfg-wd-launch" type="number" min={1} value={wdLaunch} onChange={(e) => setWdLaunch(e.target.value)} placeholder="e.g. 60" className={inputClass} />
-            </Field>
-            <Field label="Shutdown Grace (s)" help="Graceful shutdown period for job processes." htmlFor="cfg-wd-shutdown">
-              <input id="cfg-wd-shutdown" type="number" min={1} value={wdShutdown} onChange={(e) => setWdShutdown(e.target.value)} placeholder="e.g. 30" className={inputClass} />
-            </Field>
           </div>
-
-          <div className="border border-stone-200 rounded-lg p-4 space-y-3">
-            <h4 className="text-xs font-semibold text-stone-700">Stall Policy</h4>
-            <div className="max-w-xs">
-              <TriSelect id="cfg-wd-stall-enabled" value={wdStallEnabled} onChange={setWdStallEnabled} label="Enabled" hint="Retry stalled jobs before aborting." effectiveDefault="On" />
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-              <Field label="Threshold" help="No-progress window before retrying." htmlFor="cfg-wd-stall-threshold">
-                <input id="cfg-wd-stall-threshold" type="text" value={wdStallThreshold} onChange={(e) => setWdStallThreshold(e.target.value)} placeholder="20m" className={monoInputClass} />
-              </Field>
-              <Field label="Max Retries" help="Retries before the job is aborted." htmlFor="cfg-wd-stall-retries">
-                <input id="cfg-wd-stall-retries" type="number" min={0} max={10} value={wdStallMaxRetries} onChange={(e) => setWdStallMaxRetries(e.target.value)} placeholder="2" className={inputClass} />
-              </Field>
-              <Field label="Backoff" help="Retry backoff (minimum)." htmlFor="cfg-wd-stall-backoff">
-                <input id="cfg-wd-stall-backoff" type="text" value={wdStallBackoff} onChange={(e) => setWdStallBackoff(e.target.value)} placeholder="1m" className={monoInputClass} />
-              </Field>
-              <Field label="Backoff Max" help="Retry backoff (maximum)." htmlFor="cfg-wd-stall-backoff-max">
-                <input id="cfg-wd-stall-backoff-max" type="text" value={wdStallBackoffMax} onChange={(e) => setWdStallBackoffMax(e.target.value)} placeholder="10m" className={monoInputClass} />
-              </Field>
-            </div>
-          </div>
-
-          <div className="border border-stone-200 rounded-lg p-4 space-y-3">
-            <h4 className="text-xs font-semibold text-stone-700">Sandbox</h4>
-            <Field label="Read-Only Paths" help="Absolute paths the sandbox may read.">
-              <ListEditor variant="simple" values={wdSandboxRoPaths} onChange={setWdSandboxRoPaths} placeholder="/var/lib" addLabel="Add Path" emptyText="None configured." />
-            </Field>
-            <Field label="Allowed Environment Variables" help="Environment variables the sandbox may read.">
-              <ListEditor variant="simple" values={wdSandboxEnvAllow} onChange={setWdSandboxEnvAllow} placeholder="PATH" addLabel="Add Variable" emptyText="None configured." />
-            </Field>
-          </div>
-
-          <div className="border border-stone-200 rounded-lg p-4 space-y-3">
-            <h4 className="text-xs font-semibold text-stone-700">Proxy</h4>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <Field label="HTTP" help="Value or Secret key for HTTP traffic.">{proxyValFields(wdProxyHttp, setWdProxyHttp, 'HTTP')}</Field>
-              <Field label="HTTPS" help="Value or Secret key for HTTPS traffic.">{proxyValFields(wdProxyHttps, setWdProxyHttps, 'HTTPS')}</Field>
-              <Field label="No Proxy" help="Value or Secret key for bypass hosts.">{proxyValFields(wdProxyNoProxy, setWdProxyNoProxy, 'No Proxy')}</Field>
-            </div>
-          </div>
-
           <div className="border border-stone-200 rounded-lg p-4 space-y-3">
             <h4 className="text-xs font-semibold text-stone-700">Hindsight Memory</h4>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="max-w-xs">
               <TriSelect id="cfg-wd-hind-enabled" value={wdHindEnabled} onChange={setWdHindEnabled} label="Enabled" hint="Turn on Hindsight memory." effectiveDefault="Off" />
-              <TriSelect id="cfg-wd-hind-recall" value={wdHindAutoRecall} onChange={setWdHindAutoRecall} label="Auto Recall" hint="Recall related memories automatically." effectiveDefault="Off" />
-              <TriSelect id="cfg-wd-hind-retain" value={wdHindAutoRetain} onChange={setWdHindAutoRetain} label="Auto Retain" hint="Retain new memories automatically." effectiveDefault="Off" />
-              <TriSelect id="cfg-wd-hind-turn" value={wdHindTurnSync} onChange={setWdHindTurnSync} label="Turn Sync" hint="Flush the bank after every turn." effectiveDefault="Off" />
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <Field label="Tag" help="Tag applied to stored memories." htmlFor="cfg-wd-hind-tag">
-                <input id="cfg-wd-hind-tag" type="text" value={wdHindTag} onChange={(e) => setWdHindTag(e.target.value)} placeholder="tag" className={monoInputClass} />
-              </Field>
               <Field label="URL" help="Hindsight service URL." htmlFor="cfg-wd-hind-url">
                 <input id="cfg-wd-hind-url" type="text" value={wdHindUrl} onChange={(e) => setWdHindUrl(e.target.value)} placeholder="https://hindsight.local" className={monoInputClass} />
-              </Field>
-              <Field label="Profile" help="Hindsight profile." htmlFor="cfg-wd-hind-profile">
-                <input id="cfg-wd-hind-profile" type="text" value={wdHindProfile} onChange={(e) => setWdHindProfile(e.target.value)} placeholder="profile" className={monoInputClass} />
               </Field>
               <Field label="API Key Secret" help="Secret holding the Hindsight API key." htmlFor="cfg-wd-hind-api">
                 <div className="grid grid-cols-2 gap-2">
@@ -609,53 +560,110 @@ export default function ConfigForm({ initial, onSuccess, onCancel }: ConfigFormP
               </Field>
             </div>
           </div>
-
-          <div className="border border-stone-200 rounded-lg p-4 space-y-3">
-            <h4 className="text-xs font-semibold text-stone-700">Remote Control</h4>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <TriSelect id="cfg-wd-rc-enabled" value={wdRcEnabled} onChange={setWdRcEnabled} label="Enabled" hint="Start the remote control service." effectiveDefault="Off" />
-              <TriSelect id="cfg-wd-rc-autostart" value={wdRcAutostart} onChange={setWdRcAutostart} label="Autostart" hint="Start the service automatically on boot." effectiveDefault="Off" />
-            </div>
-            <div className="max-w-[200px]">
-              <Field label="Check Seconds" help="Remote control check interval (min 10)." htmlFor="cfg-wd-rc-check">
-                <input id="cfg-wd-rc-check" type="number" min={10} value={wdRcCheckSecs} onChange={(e) => setWdRcCheckSecs(e.target.value)} placeholder="30" className={inputClass} />
-              </Field>
-            </div>
-          </div>
-
-          <div className="border border-stone-200 rounded-lg p-4 space-y-3">
-            <h4 className="text-xs font-semibold text-stone-700">Agent-to-Agent (A2A)</h4>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <TriSelect id="cfg-wd-a2a-enabled" value={wdA2aEnabled} onChange={setWdA2aEnabled} label="Enabled" hint="Enable A2A messaging." effectiveDefault="Off" />
-              <TriSelect id="cfg-wd-a2a-mcp" value={wdA2aMcp} onChange={setWdA2aMcp} label="MCP Tools" hint="Expose A2A MCP tools." effectiveDefault="Off" />
-              <TriSelect id="cfg-wd-a2a-stdin" value={wdA2aLiveStdin} onChange={setWdA2aLiveStdin} label="Live Stdin" hint="Use the live stdin transport." effectiveDefault="Off" />
-              <TriSelect id="cfg-wd-a2a-echo" value={wdA2aEcho} onChange={setWdA2aEcho} label="Echo" hint="Echo A2A messages into transcripts." effectiveDefault="Off" />
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              <Field label="Interrupt Min (s)" help="Minimum gap between interrupt steps." htmlFor="cfg-wd-a2a-interrupt">
-                <input id="cfg-wd-a2a-interrupt" type="number" min={0} value={wdA2aInterrupt} onChange={(e) => setWdA2aInterrupt(e.target.value)} placeholder="0" className={inputClass} />
-              </Field>
-              <Field label="Live Idle (s)" help="Idle seconds before the live channel closes." htmlFor="cfg-wd-a2a-live">
-                <input id="cfg-wd-a2a-live" type="number" min={0} value={wdA2aLiveIdle} onChange={(e) => setWdA2aLiveIdle(e.target.value)} placeholder="0" className={inputClass} />
-              </Field>
-              <Field label="Ack (s)" help="Escalation ack window." htmlFor="cfg-wd-a2a-ack">
-                <input id="cfg-wd-a2a-ack" type="number" min={0} value={wdA2aAck} onChange={(e) => setWdA2aAck(e.target.value)} placeholder="0" className={inputClass} />
-              </Field>
-              <Field label="Force (s)" help="Escalation force timeout (0 = never)." htmlFor="cfg-wd-a2a-force">
-                <input id="cfg-wd-a2a-force" type="number" min={0} value={wdA2aForce} onChange={(e) => setWdA2aForce(e.target.value)} placeholder="0" className={inputClass} />
-              </Field>
-              <Field label="Inbox TTL (s)" help="Inbox message TTL (min 10)." htmlFor="cfg-wd-a2a-inbox">
-                <input id="cfg-wd-a2a-inbox" type="number" min={10} value={wdA2aInboxTtl} onChange={(e) => setWdA2aInboxTtl(e.target.value)} placeholder="300" className={inputClass} />
-              </Field>
-            </div>
-          </div>
         </div>
       ),
+      advanced: {
+        setCount: countSet(
+          wdGc, wdStallMinutes, wdLaunch, wdShutdown, wdStallEnabled, wdStallThreshold,
+          wdStallMaxRetries, wdStallBackoff, wdStallBackoffMax, wdProxyHttp, wdProxyHttps,
+          wdProxyNoProxy, wdHindAutoRecall, wdHindAutoRetain, wdHindTurnSync, wdHindTag,
+          wdHindProfile, wdA2aEnabled, wdA2aMcp, wdA2aLiveStdin, wdA2aEcho, wdA2aInterrupt,
+          wdA2aLiveIdle, wdA2aAck, wdA2aForce, wdA2aInboxTtl,
+        ),
+        render: () => (
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <Field label="GC Max Age Days" help="Age before completed jobs are garbage collected." htmlFor="cfg-wd-gc">
+                <input id="cfg-wd-gc" type="number" min={1} value={wdGc} onChange={(e) => setWdGc(e.target.value)} placeholder="e.g. 7" className={inputClass} />
+              </Field>
+              <Field label="Stall Minutes" help="Inactivity before a job is flagged stalled." htmlFor="cfg-wd-stall-min">
+                <input id="cfg-wd-stall-min" type="number" min={1} value={wdStallMinutes} onChange={(e) => setWdStallMinutes(e.target.value)} placeholder="e.g. 20" className={inputClass} />
+              </Field>
+              <Field label="Launch Timeout (s)" help="Timeout for launching the agent process." htmlFor="cfg-wd-launch">
+                <input id="cfg-wd-launch" type="number" min={1} value={wdLaunch} onChange={(e) => setWdLaunch(e.target.value)} placeholder="e.g. 60" className={inputClass} />
+              </Field>
+              <Field label="Shutdown Grace (s)" help="Graceful shutdown period for job processes." htmlFor="cfg-wd-shutdown">
+                <input id="cfg-wd-shutdown" type="number" min={1} value={wdShutdown} onChange={(e) => setWdShutdown(e.target.value)} placeholder="e.g. 30" className={inputClass} />
+              </Field>
+            </div>
+            <div className="border border-stone-200 rounded-lg p-4 space-y-3">
+              <h4 className="text-xs font-semibold text-stone-700">Stall Policy</h4>
+              <div className="max-w-xs">
+                <TriSelect id="cfg-wd-stall-enabled" value={wdStallEnabled} onChange={setWdStallEnabled} label="Enabled" hint="Retry stalled jobs before aborting." effectiveDefault="On" />
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <Field label="Threshold" help="No-progress window before retrying." htmlFor="cfg-wd-stall-threshold">
+                  <input id="cfg-wd-stall-threshold" type="text" value={wdStallThreshold} onChange={(e) => setWdStallThreshold(e.target.value)} placeholder="20m" className={monoInputClass} />
+                </Field>
+                <Field label="Max Retries" help="Retries before the job is aborted." htmlFor="cfg-wd-stall-retries">
+                  <input id="cfg-wd-stall-retries" type="number" min={0} max={10} value={wdStallMaxRetries} onChange={(e) => setWdStallMaxRetries(e.target.value)} placeholder="2" className={inputClass} />
+                </Field>
+                <Field label="Backoff" help="Retry backoff (minimum)." htmlFor="cfg-wd-stall-backoff">
+                  <input id="cfg-wd-stall-backoff" type="text" value={wdStallBackoff} onChange={(e) => setWdStallBackoff(e.target.value)} placeholder="1m" className={monoInputClass} />
+                </Field>
+                <Field label="Backoff Max" help="Retry backoff (maximum)." htmlFor="cfg-wd-stall-backoff-max">
+                  <input id="cfg-wd-stall-backoff-max" type="text" value={wdStallBackoffMax} onChange={(e) => setWdStallBackoffMax(e.target.value)} placeholder="10m" className={monoInputClass} />
+                </Field>
+              </div>
+            </div>
+            <div className="border border-stone-200 rounded-lg p-4 space-y-3">
+              <h4 className="text-xs font-semibold text-stone-700">Proxy</h4>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <Field label="HTTP" help="Value or Secret key for HTTP traffic.">{proxyValFields(wdProxyHttp, setWdProxyHttp, 'HTTP')}</Field>
+                <Field label="HTTPS" help="Value or Secret key for HTTPS traffic.">{proxyValFields(wdProxyHttps, setWdProxyHttps, 'HTTPS')}</Field>
+                <Field label="No Proxy" help="Value or Secret key for bypass hosts.">{proxyValFields(wdProxyNoProxy, setWdProxyNoProxy, 'No Proxy')}</Field>
+              </div>
+            </div>
+            <div className="border border-stone-200 rounded-lg p-4 space-y-3">
+              <h4 className="text-xs font-semibold text-stone-700">Hindsight Memory</h4>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                <TriSelect id="cfg-wd-hind-recall" value={wdHindAutoRecall} onChange={setWdHindAutoRecall} label="Auto Recall" hint="Recall related memories automatically." effectiveDefault="Off" />
+                <TriSelect id="cfg-wd-hind-retain" value={wdHindAutoRetain} onChange={setWdHindAutoRetain} label="Auto Retain" hint="Retain new memories automatically." effectiveDefault="Off" />
+                <TriSelect id="cfg-wd-hind-turn" value={wdHindTurnSync} onChange={setWdHindTurnSync} label="Turn Sync" hint="Flush the bank after every turn." effectiveDefault="Off" />
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <Field label="Tag" help="Tag applied to stored memories." htmlFor="cfg-wd-hind-tag">
+                  <input id="cfg-wd-hind-tag" type="text" value={wdHindTag} onChange={(e) => setWdHindTag(e.target.value)} placeholder="tag" className={monoInputClass} />
+                </Field>
+                <Field label="Profile" help="Hindsight profile." htmlFor="cfg-wd-hind-profile">
+                  <input id="cfg-wd-hind-profile" type="text" value={wdHindProfile} onChange={(e) => setWdHindProfile(e.target.value)} placeholder="profile" className={monoInputClass} />
+                </Field>
+              </div>
+            </div>
+            <div className="border border-stone-200 rounded-lg p-4 space-y-3">
+              <h4 className="text-xs font-semibold text-stone-700">Agent-to-Agent (A2A)</h4>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <TriSelect id="cfg-wd-a2a-enabled" value={wdA2aEnabled} onChange={setWdA2aEnabled} label="Enabled" hint="Enable A2A messaging." effectiveDefault="Off" />
+                <TriSelect id="cfg-wd-a2a-mcp" value={wdA2aMcp} onChange={setWdA2aMcp} label="MCP Tools" hint="Expose A2A MCP tools." effectiveDefault="Off" />
+                <TriSelect id="cfg-wd-a2a-stdin" value={wdA2aLiveStdin} onChange={setWdA2aLiveStdin} label="Live Stdin" hint="Use the live stdin transport." effectiveDefault="Off" />
+                <TriSelect id="cfg-wd-a2a-echo" value={wdA2aEcho} onChange={setWdA2aEcho} label="Echo" hint="Echo A2A messages into transcripts." effectiveDefault="Off" />
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                <Field label="Interrupt Min (s)" help="Minimum gap between interrupt steps." htmlFor="cfg-wd-a2a-interrupt">
+                  <input id="cfg-wd-a2a-interrupt" type="number" min={0} value={wdA2aInterrupt} onChange={(e) => setWdA2aInterrupt(e.target.value)} placeholder="0" className={inputClass} />
+                </Field>
+                <Field label="Live Idle (s)" help="Idle seconds before the live channel closes." htmlFor="cfg-wd-a2a-live">
+                  <input id="cfg-wd-a2a-live" type="number" min={0} value={wdA2aLiveIdle} onChange={(e) => setWdA2aLiveIdle(e.target.value)} placeholder="0" className={inputClass} />
+                </Field>
+                <Field label="Ack (s)" help="Escalation ack window." htmlFor="cfg-wd-a2a-ack">
+                  <input id="cfg-wd-a2a-ack" type="number" min={0} value={wdA2aAck} onChange={(e) => setWdA2aAck(e.target.value)} placeholder="0" className={inputClass} />
+                </Field>
+                <Field label="Force (s)" help="Escalation force timeout (0 = never)." htmlFor="cfg-wd-a2a-force">
+                  <input id="cfg-wd-a2a-force" type="number" min={0} value={wdA2aForce} onChange={(e) => setWdA2aForce(e.target.value)} placeholder="0" className={inputClass} />
+                </Field>
+                <Field label="Inbox TTL (s)" help="Inbox message TTL (min 10)." htmlFor="cfg-wd-a2a-inbox">
+                  <input id="cfg-wd-a2a-inbox" type="number" min={10} value={wdA2aInboxTtl} onChange={(e) => setWdA2aInboxTtl(e.target.value)} placeholder="300" className={inputClass} />
+                </Field>
+              </div>
+            </div>
+          </div>
+        ),
+      },
     },
     {
       id: 'section-job-defaults',
       title: 'Job Defaults',
-      description: 'Cluster-wide defaults for job execution.',
+      description: 'Values of a job that names none.',
       render: () => (
         <div className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -665,27 +673,34 @@ export default function ConfigForm({ initial, onSuccess, onCancel }: ConfigFormP
             <Field label="Effort" help="Default reasoning effort for jobs." htmlFor="cfg-jd-effort">
               <Select id="cfg-jd-effort" value={jdEffort} onChange={setJdEffort} options={[{ value: '', label: 'Default' }, { value: 'low', label: 'low' }, { value: 'medium', label: 'medium' }, { value: 'high', label: 'high' }, { value: 'max', label: 'max' }]} />
             </Field>
-            <Field label="Proxy" help="Default proxy for jobs." htmlFor="cfg-jd-proxy">
-              <input id="cfg-jd-proxy" type="text" value={jdProxy} onChange={(e) => setJdProxy(e.target.value)} placeholder="http://proxy:3128" className={monoInputClass} />
-            </Field>
           </div>
           <div className="max-w-xs">
             <TriSelect id="cfg-jd-sandbox" value={jdSandbox} onChange={setJdSandbox} label="Sandbox" hint="Run jobs in a sandbox by default." effectiveDefault="Off" />
           </div>
-          <div className="border border-stone-200 rounded-lg p-4 space-y-3">
-            <h4 className="text-xs font-semibold text-stone-700">Hindsight</h4>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <TriSelect id="cfg-jd-hind-enabled" value={jdHindEnabled} onChange={setJdHindEnabled} label="Enabled" hint="Use Hindsight memory for jobs." effectiveDefault="Off" />
-              <TriSelect id="cfg-jd-hind-turn" value={jdHindTurnSync} onChange={setJdHindTurnSync} label="Turn Sync" hint="Flush the bank after every turn." effectiveDefault="Off" />
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        </div>
+      ),
+      advanced: {
+        setCount: countSet(
+          jdProxy, jdHindEnabled, jdHindTurnSync, jdHindQuery,
+        ),
+        render: () => (
+          <div className="space-y-4">
+            <Field label="Proxy" help="Default proxy for jobs." htmlFor="cfg-jd-proxy">
+              <input id="cfg-jd-proxy" type="text" value={jdProxy} onChange={(e) => setJdProxy(e.target.value)} placeholder="http://proxy:3128" className={monoInputClass} />
+            </Field>
+            <div className="border border-stone-200 rounded-lg p-4 space-y-3">
+              <h4 className="text-xs font-semibold text-stone-700">Hindsight Memory</h4>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <TriSelect id="cfg-jd-hind-enabled" value={jdHindEnabled} onChange={setJdHindEnabled} label="Enabled" hint="Use Hindsight memory for jobs." effectiveDefault="Off" />
+                <TriSelect id="cfg-jd-hind-turn" value={jdHindTurnSync} onChange={setJdHindTurnSync} label="Turn Sync" hint="Flush the bank after every turn." effectiveDefault="Off" />
+              </div>
               <Field label="Query" help="Default query for recall." htmlFor="cfg-jd-hind-query">
                 <input id="cfg-jd-hind-query" type="text" value={jdHindQuery} onChange={(e) => setJdHindQuery(e.target.value)} placeholder="query" className={monoInputClass} />
               </Field>
             </div>
           </div>
-        </div>
-      ),
+        ),
+      },
     },
     {
       id: 'section-a2a',

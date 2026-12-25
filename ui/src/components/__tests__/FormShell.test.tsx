@@ -1,7 +1,7 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, act } from '@testing-library/react';
-import FormShell, { FormSectionConfig } from '../FormShell';
+import FormShell, { FormSectionConfig, countSet } from '../FormShell';
 
 describe('FormShell', () => {
   beforeEach(() => {
@@ -21,6 +21,46 @@ describe('FormShell', () => {
       render: () => <div>Body Two</div>,
     },
   ];
+
+  const withAdvanced = (setCount: number, hasError = false): FormSectionConfig[] => [
+    makeSections()[0],
+    {
+      id: 'sec-two',
+      title: 'Section Two',
+      render: () => <div>Body Two</div>,
+      advanced: { setCount, hasError, render: () => <div>Fine Settings</div> },
+    },
+  ];
+  const shell = (sections: FormSectionConfig[], kind = 'test-advanced') => (
+    <FormShell kind={kind} mode="create" title="New Item" sections={sections} onSubmit={vi.fn()} onCancel={vi.fn()} />
+  );
+
+  it('keeps the Advanced part closed, counts its values and remembers its state', () => {
+    const { unmount } = render(shell(withAdvanced(2)));
+    fireEvent.click(screen.getByRole('button', { name: 'Expand All' }));
+    expect(screen.queryByText('Fine Settings')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /^Advanced 2 Set/ }));
+    expect(screen.getByText('Fine Settings')).toBeVisible();
+    unmount();
+
+    render(shell(withAdvanced(0)));
+    expect(screen.getByText('Fine Settings')).toBeVisible();
+    expect(screen.getByRole('button', { name: /^Advanced$/ })).toBeInTheDocument();
+    expect(screen.queryByText(/ Set$/)).not.toBeInTheDocument();
+  });
+
+  it('opens the section and its Advanced part when a field in it has an error', () => {
+    const { rerender } = render(shell(withAdvanced(1), 'test-advanced-error'));
+    expect(screen.queryByText('Body Two')).not.toBeInTheDocument();
+    rerender(shell(withAdvanced(1, true), 'test-advanced-error'));
+    expect(screen.getByText('Fine Settings')).toBeVisible();
+    expect(screen.getByLabelText('Section has errors')).toBeInTheDocument();
+  });
+
+  it('counts only values that are set', () => {
+    expect(countSet('', '  ', undefined, null, [], {}, { a: '' }, false)).toBe(0);
+    expect(countSet('a', 0, ['x'], { a: { b: 1 } }, true, 'false')).toBe(6);
+  });
 
   it('opens the first section by default and keeps others collapsed', () => {
     render(

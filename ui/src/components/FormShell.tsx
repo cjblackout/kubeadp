@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Breadcrumbs, { BreadcrumbItem } from './Breadcrumbs';
-import CollapsibleSection from './CollapsibleSection';
+import CollapsibleSection, { SectionBadge } from './CollapsibleSection';
 
 export interface FormSectionConfig {
   id: string;
@@ -11,8 +11,60 @@ export interface FormSectionConfig {
   hidden?: boolean;
   /** Open on the first visit; by default only the first section is. */
   defaultOpen?: boolean;
+  /** The few fields that nearly everybody sets. */
+  render: () => React.ReactNode;
+  /** Everything else of the section, in a closed part named Advanced. */
+  advanced?: AdvancedPartConfig;
+}
+
+export interface AdvancedPartConfig {
+  /** How many of its fields have a value, see `countSet`. */
+  setCount: number;
+  hasError?: boolean;
   render: () => React.ReactNode;
 }
+
+/** Number of values that are set; blank text, empty lists and empty objects are not. */
+export function countSet(...values: unknown[]): number {
+  return values.filter((value) => {
+    if (value === undefined || value === null || value === false) return false;
+    if (typeof value === 'string') return value.trim() !== '';
+    if (Array.isArray(value)) return value.length > 0;
+    if (typeof value === 'object') return Object.values(value).some((v) => countSet(v) > 0);
+    return true;
+  }).length;
+}
+
+/** The Advanced part of a form section or of an entry in a list. */
+export function AdvancedPart({
+  id,
+  persistKey,
+  setCount,
+  hasError,
+  children,
+}: {
+  id: string;
+  persistKey?: string;
+  setCount: number;
+  hasError?: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <CollapsibleSection
+      id={id}
+      persistKey={persistKey}
+      level="subsection"
+      title="Advanced"
+      hasError={hasError}
+      badge={setCount > 0 ? <SectionBadge>{setCount} Set</SectionBadge> : undefined}
+    >
+      {children}
+    </CollapsibleSection>
+  );
+}
+
+const sectionHasError = (section: FormSectionConfig): boolean =>
+  !!section.hasError || !!section.advanced?.hasError;
 
 export interface FormShellProps {
   /** Resource kind identifier used to persist section collapse state per kind. */
@@ -119,7 +171,7 @@ export default function FormShell({
     const saved = loadSectionState(kind);
     const initial: Record<string, boolean> = {};
     visibleSections.forEach((sec, idx) => {
-      if (sec.hasError) {
+      if (sectionHasError(sec)) {
         initial[sec.id] = true;
       } else if (saved && typeof saved[sec.id] === 'boolean') {
         initial[sec.id] = saved[sec.id];
@@ -315,7 +367,7 @@ export default function FormShell({
 
   // Auto-expand any section that acquires a validation error
   useEffect(() => {
-    const errorIds = visibleSections.filter((s) => s.hasError).map((s) => s.id);
+    const errorIds = visibleSections.filter(sectionHasError).map((s) => s.id);
     if (errorIds.length === 0) return;
     setOpenMap((prev) => {
       let changed = false;
@@ -445,7 +497,7 @@ export default function FormShell({
                     }`}
                   >
                     <span className="truncate">{sec.title}</span>
-                    {sec.hasError && (
+                    {sectionHasError(sec) && (
                       <span
                         className="inline-block w-2 h-2 rounded-full bg-red-500 shrink-0"
                         aria-label="Section has errors"
@@ -469,10 +521,20 @@ export default function FormShell({
                   setSectionOpen(sec.id, next);
                   if (next) setActiveSectionId(sec.id);
                 }}
-                hasError={sec.hasError}
+                hasError={sectionHasError(sec)}
                 badge={sec.badge}
               >
                 {sec.render()}
+                {sec.advanced && (
+                  <AdvancedPart
+                    id={`${sec.id}-advanced`}
+                    persistKey={`${kind}:${sec.id}-advanced`}
+                    setCount={sec.advanced.setCount}
+                    hasError={sec.advanced.hasError}
+                  >
+                    {sec.advanced.render()}
+                  </AdvancedPart>
+                )}
               </CollapsibleSection>
             ))}
 

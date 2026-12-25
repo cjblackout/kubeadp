@@ -80,7 +80,6 @@ const STORED_SPEC: Record<string, unknown> = {
       turnSync: true,
       apiKeySecretRef: { name: 'api-key', key: 'k', optional: true },
     },
-    remoteControl: { enabled: true, autostart: false, checkSecs: 15 },
     a2a: {
       enabled: true,
       interruptMinSecs: 30,
@@ -92,7 +91,6 @@ const STORED_SPEC: Record<string, unknown> = {
       echo: true,
       inboxTtlSecs: 600,
     },
-    sandbox: { roPaths: ['/opt/ro'], envAllow: ['FOO'] },
   },
   jobDefaults: {
     model: 'job-model',
@@ -129,10 +127,24 @@ describe('Config round-trip (stored spec -> form -> patch)', () => {
     });
   });
 
+  it('keeps rarely used settings in the Advanced part of their section', () => {
+    renderWithProviders(<ConfigForm initial={SAMPLE_CONFIG} onSuccess={vi.fn()} onCancel={vi.fn()} />);
+    expect(screen.getByLabelText(/TTL Seconds After Finished/i)).toBeInTheDocument();
+    expect(screen.queryByLabelText(/Cluster Domain/i)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Advanced 3 Set/ })).toBeInTheDocument();
+    const titles = screen
+      .getAllByRole('button')
+      .filter((b) => b.closest('[data-collapsible-level="section"]') && b.hasAttribute('aria-controls'))
+      .filter((b) => b.parentElement?.getAttribute('data-collapsible-level') === 'section')
+      .map((b) => b.textContent);
+    expect(new Set(titles).size).toBe(titles.length);
+  });
+
   it('patches only the changed field when the cluster domain changes', async () => {
     vi.mocked(api.patchConfig).mockResolvedValue(SAMPLE_CONFIG);
     renderWithProviders(<ConfigForm initial={SAMPLE_CONFIG} onSuccess={vi.fn()} onCancel={vi.fn()} />);
 
+    fireEvent.click(screen.getByRole('button', { name: /^Advanced/ }));
     const domain = screen.getByLabelText(/Cluster Domain/i);
     fireEvent.change(domain, { target: { value: 'other.local' } });
 
