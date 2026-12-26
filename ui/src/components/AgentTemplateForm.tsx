@@ -1,45 +1,29 @@
-import React, { useMemo, useState } from 'react';
+import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import api, {
-  AgentTemplate,
-  AgentTemplateSpecInput,
-  DeletionPolicy,
-  engineDisplayName,
-  type CompactionInput,
-} from '../api/client';
+import api, { engineDisplayName, type AgentHost, type AgentTemplate, type AgentTemplateSpecInput } from '../api/client';
 import { useNamespace } from '../contexts/NamespaceContext';
 import { useToast } from '../contexts/ToastContext';
-import FormShell, { AdvancedPart, FormSectionConfig, countSet } from './FormShell';
-import { CompactionSection } from './CompactionSection';
-import Checkbox from './Checkbox';
-import Select from './Select';
-import { EngineLogo } from './EngineLabel';
-import { StorageSection } from './StorageSection';
-import ReferencePicker from './ReferencePicker';
-import ListEditor from './ListEditor';
-import ItemEditorTable, { ItemEditorColumn } from './ItemEditorTable';
-import DataSharingField, { engineHasTermsScreen } from './EngineTermsFields';
+import { specChanges, specPatch } from '../forms/spec';
+import { invalidClass, labelClass, monoInputClass } from '../lib/formStyles';
+import { HOSTS } from './AgentForm';
 import {
-  AdvancedOrchestratorFields,
-  AdvancedOrchestratorValue,
-  AdvancedWorkerFields,
-  AdvancedWorkerValue,
-  QuotaProviderEditor,
-  quotaProviderAdvancedValues,
-  QuotaProviderValue,
-  advancedOrchestratorFromSpec,
-  advancedOrchestratorToSpec,
-  advancedWorkerFromSpec,
-  advancedWorkerToSpec,
-  configRefFromSpec,
-  quotaProviderFromSpec,
-  quotaProviderToSpec,
-} from './AdvancedAgentConfig';
-import { templateScope } from '../utils/templates';
-import { filled, list, number, specPatch, text } from '../forms/spec';
-import { PodSpecEditor, clonePodSpec, diffPodSpec, invalidYamlError, type AgentPodSpec, type InvalidYaml } from './pod';
-import { labelClass, inputClass, monoInputClass } from '../lib/formStyles';
+  AGENT_SETTINGS_FIELDS,
+  agentSettingSections,
+  agentSettings,
+  agentSettingsErrors,
+  agentSettingsToSpec,
+} from './AgentSettings';
+import Checkbox from './Checkbox';
+import { EngineLogo } from './EngineLabel';
+import DataSharingField, { engineHasTermsScreen } from './EngineTermsFields';
+import NamespaceField from './NamespaceField';
+import FormField from './FormField';
+import FormShell, { openFields, type FormSectionConfig } from './FormShell';
+import { nameError } from './NameField';
+import ReferencePicker from './ReferencePicker';
+import Select from './Select';
+import { persistenceToSpec } from './StorageSection';
 
 export interface AgentTemplateFormProps {
   mode: 'create' | 'edit';
@@ -49,1518 +33,295 @@ export interface AgentTemplateFormProps {
   onCancel: () => void;
 }
 
-const readOnlyClass =
-  'block w-full px-3 py-2 rounded-lg border border-stone-200 bg-stone-50 text-sm text-stone-500 font-mono cursor-not-allowed';
-
-interface ExtraPortRow {
-  name: string;
-  port: string;
-  protocol: string;
-}
-
-interface PluginRow {
-  source?: unknown;
-  name: string;
-  target: 'server' | 'tui';
-  options?: string;
-}
-
-interface CredentialRow {
-  name: string;
-  secretRef: { name: string; key?: string };
-  mountPath?: string;
-  env?: string;
-  fileMode?: string;
-}
-
-const DNS_NAME_RE = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/;
+type Scope = 'all' | 'team' | 'project';
+const grid = 'grid grid-cols-1 sm:grid-cols-2 gap-4';
 
 export default function AgentTemplateForm({
   mode,
   initial,
-  namespace: propNamespace,
+  namespace: fixedNamespace,
   onSuccess,
   onCancel,
 }: AgentTemplateFormProps) {
   const queryClient = useQueryClient();
   const { addToast } = useToast();
-  const { formNamespace, isAllNamespaces } = useNamespace();
-
+  const { formNamespace } = useNamespace();
   const isEdit = mode === 'edit';
   const stored: AgentTemplateSpecInput = initial?.spec ?? {};
 
-  const [selectedNamespace, setSelectedNamespace] = useState(
-    initial?.namespace || propNamespace || formNamespace,
-  );
-  const [name, setName] = useState(initial?.name || '');
-  const [selectedTeam, setSelectedTeam] = useState(stored.teamRef?.name || '');
-  const [selectedProject, setSelectedProject] = useState(stored.projectRef?.name || '');
-  const [scope, setScope] = useState<'all' | 'team' | 'project'>(
+  const [namespace, setNamespace] = useState(initial?.namespace ?? fixedNamespace ?? formNamespace);
+  const [name, setName] = useState(initial?.name ?? '');
+  const [scope, setScope] = useState<Scope>(
     stored.teamRef?.name ? 'team' : stored.projectRef?.name ? 'project' : 'all',
   );
-  const [hosts, setHosts] = useState<('jobs' | 'sessions')[]>(
-    (stored.hosts as ('jobs' | 'sessions')[] | undefined) ?? [],
-  );
-  const hostsJobs = hosts.length === 0 || hosts.includes('jobs');
-  const hostsSessions = hosts.length === 0 || hosts.includes('sessions');
-  const toggleHost = (h: 'jobs' | 'sessions') => {
-    setHosts((prev) => (prev.includes(h) ? prev.filter((x) => x !== h) : [...prev, h]));
-  };
-  const [engine, setEngine] = useState<'opencode' | 'antigravity' | 'claude-code'>(
-    stored.engine || 'opencode',
-  );
-  const [dataSharing, setDataSharing] = useState(stored.engineTerms?.dataSharing ?? false);
-  const [workspaceDir, setWorkspaceDir] = useState(stored.workspaceDir || '');
-  const [kubeadpImage, setKubeadpImage] = useState(stored.kubeadpImage || '');
-  const [maxConcurrentJobs, setMaxConcurrentJobs] = useState(
-    stored.maxConcurrentJobs != null ? String(stored.maxConcurrentJobs) : '',
-  );
-  const [podSpec, setPodSpec] = useState<AgentPodSpec | undefined>(() =>
-    clonePodSpec(stored.podSpec),
-  );
-  const [invalidYaml, setInvalidYaml] = useState<InvalidYaml>({});
-  const [maxWait, setMaxWait] = useState(stored.updatePolicy?.maxWait ?? '');
+  const [settings, setSettings] = useState(() => agentSettings({ ...stored, engine: stored.engine ?? 'opencode' }));
   const [showValidation, setShowValidation] = useState(false);
+  const { spec } = settings;
+  const patch = (part: Partial<typeof spec>) => setSettings((s) => ({ ...s, spec: { ...s.spec, ...part } }));
 
-  // Storage / persistence
-  const [sessionsSize, setSessionsSize] = useState(stored.persistence?.sessions?.size ?? '');
-  const [sessionsStorageClass, setSessionsStorageClass] = useState(
-    stored.persistence?.sessions?.storageClassName ?? '',
-  );
-  const [sessionsDeletionPolicy, setSessionsDeletionPolicy] = useState<DeletionPolicy>(
-    stored.persistence?.sessions?.deletionPolicy ?? stored.persistence?.deletionPolicy ?? 'Delete',
-  );
-  const [workspaceSize, setWorkspaceSize] = useState(stored.persistence?.workspace?.size ?? '');
-  const [workspaceStorageClass, setWorkspaceStorageClass] = useState(
-    stored.persistence?.workspace?.storageClassName ?? '',
-  );
-  const [workspaceDeletionPolicy, setWorkspaceDeletionPolicy] = useState<DeletionPolicy>(
-    stored.persistence?.workspace?.deletionPolicy ?? stored.persistence?.deletionPolicy ?? 'Delete',
-  );
-
-  // Quota
-  const [maxJobStarts, setMaxJobStarts] = useState(
-    stored.quota?.maxJobStarts != null ? String(stored.quota.maxJobStarts) : '',
-  );
-  const [windowSeconds, setWindowSeconds] = useState(
-    stored.quota?.windowSeconds != null ? String(stored.quota.windowSeconds) : '',
-  );
-  const [quotaProvider, setQuotaProvider] = useState<QuotaProviderValue>(() =>
-    quotaProviderFromSpec((stored.quota?.provider ?? undefined) as Record<string, unknown> | undefined),
-  );
-  const [compaction, setCompaction] = useState<CompactionInput>(stored.compaction ?? {});
-
-  // Network & ports
-  const [extraPorts, setExtraPorts] = useState<ExtraPortRow[]>(() =>
-    (stored.extraPorts ?? []).map((p) => ({
-      name: p.name,
-      port: String(p.port),
-      protocol: p.protocol || 'TCP',
-    })),
-  );
-  const [httpProxy, setHttpProxy] = useState(stored.proxy?.httpProxy ?? '');
-  const [httpsProxy, setHttpsProxy] = useState(stored.proxy?.httpsProxy ?? '');
-  const [noProxy, setNoProxy] = useState(stored.proxy?.noProxy ?? '');
-  const [caBundleKind, setCaBundleKind] = useState<'configMapRef' | 'secretRef'>(
-    stored.caBundle?.secretRef ? 'secretRef' : 'configMapRef',
-  );
-  const storedCaBundle = stored.caBundle?.configMapRef ?? stored.caBundle?.secretRef;
-  const [caBundleName, setCaBundleName] = useState(storedCaBundle?.name ?? '');
-  const [caBundleKey, setCaBundleKey] = useState(storedCaBundle?.key ?? '');
-  const [imagePullSecrets, setImagePullSecrets] = useState<string[]>(
-    (stored.imagePullSecrets ?? []).map((s) => s.name),
-  );
-
-  // Credentials and plugins
-  const [credentials, setCredentials] = useState<CredentialRow[]>(() =>
-    (stored.credentials ?? []).map((c) => ({
-      ...c,
-      fileMode: c.fileMode != null ? String(c.fileMode) : '',
-    })),
-  );
-  const [plugins, setPlugins] = useState<PluginRow[]>(() =>
-    (stored.plugins ?? []).map((p) => ({
-      source: p,
-      name: p.name,
-      target: (p.target ?? 'server') as PluginRow['target'],
-      options: p.options ? JSON.stringify(p.options, null, 2) : '',
-    })),
-  );
-
-  // Worker advanced
-  const [advWorker, setAdvWorker] = useState(() => advancedWorkerFromSpec(stored.worker));
-  const [gcMaxAgeDays, setGcMaxAgeDays] = useState(
-    stored.worker?.gcMaxAgeDays != null ? String(stored.worker.gcMaxAgeDays) : '',
-  );
-  const [stallMinutes, setStallMinutes] = useState(
-    stored.worker?.stallMinutes != null ? String(stored.worker.stallMinutes) : '',
-  );
-  const [defaultEffort, setDefaultEffort] = useState(stored.worker?.defaultEffort ?? '');
-  const [maxRuntime, setMaxRuntime] = useState(stored.worker?.maxRuntime ?? '');
-
-  // Orchestrator advanced
-  const [advOrchestrator, setAdvOrchestrator] = useState(() =>
-    advancedOrchestratorFromSpec(stored.sessions ?? stored.orchestrator),
-  );
-  const [previewPortStart, setPreviewPortStart] = useState(
-    (stored.sessions ?? stored.orchestrator)?.preview?.portStart != null
-      ? String((stored.sessions ?? stored.orchestrator)?.preview?.portStart)
-      : '',
-  );
-  const [previewPortEnd, setPreviewPortEnd] = useState(
-    (stored.sessions ?? stored.orchestrator)?.preview?.portEnd != null
-      ? String((stored.sessions ?? stored.orchestrator)?.preview?.portEnd)
-      : '',
-  );
-  const [a2aLabels, setA2aLabels] = useState<string[]>(() =>
-    Object.entries((stored.sessions ?? stored.orchestrator)?.a2a?.labels ?? {}).map(([k, v]) => `${k}=${v}`),
-  );
-
-  // Config ref + inline config
-  const [configRefKind, setConfigRefKind] = useState<'configMapRef' | 'secretRef'>(
-    stored.configRef?.secretRef ? 'secretRef' : 'configMapRef',
-  );
-  const storedConfigRef = configRefFromSpec(stored.configRef);
-  const [configRefName, setConfigRefName] = useState(storedConfigRef?.name ?? '');
-  const [configRefKey, setConfigRefKey] = useState(storedConfigRef?.key ?? '');
-  const [configJson, setConfigJson] = useState(() => {
-    if (!stored.config) return '';
-    try {
-      return JSON.stringify(stored.config, null, 2);
-    } catch {
-      return '';
-    }
-  });
-
-  const { data: namespacesData } = useQuery({
-    queryKey: ['namespaces'],
-    queryFn: () => api.getNamespaces(),
-    enabled: !isEdit && isAllNamespaces,
-  });
-
-  const namespaces = useMemo(() => namespacesData?.namespaces || [], [namespacesData]);
-  const effectiveNamespace = selectedNamespace || 'default';
+  const team = spec.teamRef?.name ?? '';
+  const project = spec.projectRef?.name ?? '';
+  const engine = spec.engine ?? 'opencode';
+  // Without a choice the template leaves it to the agent; the settings of both stay available.
+  const hosts: AgentHost[] = spec.hosts ?? [];
+  const runs = {
+    jobs: hosts.length === 0 || hosts.includes('jobs'),
+    sessions: hosts.length === 0 || hosts.includes('sessions'),
+  };
 
   const { data: teamsData, isLoading: teamsLoading } = useQuery({
-    queryKey: ['teams', effectiveNamespace],
-    queryFn: () => api.listTeams(effectiveNamespace),
-    enabled: !!effectiveNamespace,
+    queryKey: ['teams', namespace],
+    queryFn: () => api.listTeams(namespace),
+    enabled: !!namespace,
   });
+  const teams = (teamsData?.teams ?? []).map((t) => t.group);
+  const teamMissing = !!teamsData && !!team && !teams.includes(team);
 
-  const existingTeamList = useMemo(
-    () => (teamsData?.teams ?? []).map((t) => t.group),
-    [teamsData],
-  );
-  const existingTeamNames = useMemo(
-    () => new Set(existingTeamList),
-    [existingTeamList],
-  );
-  const teamMissing = Boolean(teamsData && selectedTeam.trim() && !existingTeamNames.has(selectedTeam.trim()));
-  const noTeamsInNamespace = Boolean(teamsData && existingTeamList.length === 0);
-  const createTeamUrl = `/teams/create?namespace=${encodeURIComponent(effectiveNamespace)}`;
-
-  const teamOptions = useMemo(() => {
-    const opts = existingTeamList.map((t) => ({ value: t, label: t }));
-    if (isEdit && selectedTeam.trim() && !existingTeamNames.has(selectedTeam.trim())) {
-      opts.unshift({ value: selectedTeam.trim(), label: selectedTeam.trim() });
-    }
-    return opts;
-  }, [existingTeamList, existingTeamNames, isEdit, selectedTeam]);
-
-  const buildSpec = (): AgentTemplateSpecInput => {
-    const labels = Object.fromEntries(
-      a2aLabels
-        .filter((entry) => entry.indexOf('=') > 0)
-        .map((entry) => {
-          const idx = entry.indexOf('=');
-          return [entry.slice(0, idx).trim(), entry.slice(idx + 1).trim()];
-        }),
-    );
-    const sessionsSpec = advancedOrchestratorToSpec(stored.sessions ?? stored.orchestrator, advOrchestrator);
-    const hasPreview = !!previewPortStart.trim() && !!previewPortEnd.trim();
-    const includeEngineTerms =
-      engineHasTermsScreen(engine) &&
-      (Boolean(stored.engineTerms) || dataSharing);
-    return {
-      hosts: hosts.length > 0 ? hosts : undefined,
-      engine: engine || undefined,
-      engineTerms: includeEngineTerms
-        ? { dataSharing }
-        : undefined,
-      workspaceDir: text(workspaceDir),
-      teamRef: scope === 'team' ? { name: selectedTeam } : undefined,
-      projectRef: scope === 'project' ? { name: selectedProject } : undefined,
-      kubeadpImage: text(kubeadpImage),
-      command: stored.command,
-      maxConcurrentJobs: number(maxConcurrentJobs),
-      persistence: (() => {
-        const initSessionsPolicy =
-          stored.persistence?.sessions?.deletionPolicy ?? stored.persistence?.deletionPolicy ?? 'Delete';
-        const initWorkspacePolicy =
-          stored.persistence?.workspace?.deletionPolicy ?? stored.persistence?.deletionPolicy ?? 'Delete';
-        const hasStoredPolicy =
-          !!stored.persistence?.deletionPolicy ||
-          !!stored.persistence?.sessions?.deletionPolicy ||
-          !!stored.persistence?.workspace?.deletionPolicy;
-        const writePolicies =
-          !isEdit ||
-          hasStoredPolicy ||
-          sessionsDeletionPolicy !== initSessionsPolicy ||
-          workspaceDeletionPolicy !== initWorkspacePolicy;
-        return filled({
-          ...stored.persistence,
-          deletionPolicy: undefined,
-          sessions: filled({
-            ...stored.persistence?.sessions,
-            deletionPolicy: writePolicies ? sessionsDeletionPolicy : undefined,
-            size: text(sessionsSize),
-            storageClassName: text(sessionsStorageClass),
-          }),
-          workspace: filled({
-            ...stored.persistence?.workspace,
-            deletionPolicy: writePolicies ? workspaceDeletionPolicy : undefined,
-            size: text(workspaceSize),
-            storageClassName: text(workspaceStorageClass),
-          }),
-        });
-      })(),
-      quota: filled({
-        ...stored.quota,
-        maxJobStarts: number(maxJobStarts),
-        windowSeconds: number(windowSeconds),
-        provider: quotaProviderToSpec(quotaProvider),
-      }),
-      compaction: filled({ ...stored.compaction, ...compaction }),
-      extraPorts: list(
-        extraPorts
-          .filter((p) => p.name.trim() && p.port.trim())
-          .map((p) => ({
-            name: p.name.trim(),
-            port: Number(p.port),
-            ...(p.protocol ? { protocol: p.protocol } : {}),
-          })),
-      ),
-      proxy: filled({
-        httpProxy: text(httpProxy),
-        httpsProxy: text(httpsProxy),
-        noProxy: text(noProxy),
-      }),
-      caBundle: text(caBundleName)
-        ? { [caBundleKind]: { name: caBundleName.trim(), key: text(caBundleKey) } }
-        : undefined,
-      imagePullSecrets: list(imagePullSecrets.map((s) => ({ name: s }))),
-      credentials: list(
-        credentials.map((c) => ({
-          name: c.name,
-          secretRef: { name: c.secretRef.name.trim(), key: text(c.secretRef.key ?? '') },
-          env: text(c.env ?? ''),
-          mountPath: text(c.mountPath ?? ''),
-          fileMode:
-            (c.fileMode ?? '') !== ''
-              ? Number((c.fileMode as string | undefined) ?? '')
-              : undefined,
-        })),
-      ),
-      plugins: list(
-        plugins
-          .filter((p) => p.name.trim())
-          .map((p) => ({
-            ...(p.source as object),
-            name: p.name.trim(),
-            target: p.target,
-            options: (p.options ?? '').trim() ? JSON.parse(p.options!) : undefined,
-          })),
-      ),
-      worker: hostsJobs
-        ? filled({
-            ...advancedWorkerToSpec(stored.worker, advWorker),
-            gcMaxAgeDays: number(gcMaxAgeDays),
-            stallMinutes: number(stallMinutes),
-            defaultEffort: text(defaultEffort),
-            maxRuntime: text(maxRuntime),
-          })
-        : undefined,
-      sessions: hostsSessions
-        ? filled({
-            ...sessionsSpec,
-            preview: hasPreview
-              ? { portStart: Number(previewPortStart), portEnd: Number(previewPortEnd) }
-              : undefined,
-            a2a: filled({
-              ...sessionsSpec.a2a,
-              labels: Object.keys(labels).length > 0 ? labels : undefined,
-            }),
-          })
-        : undefined,
-      orchestrator: undefined,
-      configRef: text(configRefName)
-        ? { [configRefKind]: { name: configRefName.trim(), key: text(configRefKey) } }
-        : undefined,
-      updatePolicy: text(maxWait) ? { maxWait: maxWait.trim() } : undefined,
-      config: configJson.trim() ? JSON.parse(configJson) : undefined,
-      podSpec,
-    };
-  };
+  const buildSpec = (): AgentTemplateSpecInput => ({
+    ...agentSettingsToSpec(settings, runs),
+    hosts: hosts.length > 0 ? hosts : undefined,
+    engine,
+    teamRef: scope === 'team' && team ? { name: team } : undefined,
+    projectRef: scope === 'project' && project ? { name: project } : undefined,
+    engineTerms: engineHasTermsScreen(engine) ? spec.engineTerms : undefined,
+    persistence: persistenceToSpec(spec.persistence, !isEdit),
+  });
   const [original] = useState(buildSpec);
+  const changes = isEdit ? specChanges(original, buildSpec()) : [];
+
+  const errors: Record<string, string> = agentSettingsErrors(settings);
+  if (!isEdit && !name.trim()) errors.name = 'Name is required.';
+  if (!isEdit && nameError(name)) errors.name = nameError(name)!;
+  if (scope === 'team' && !team) errors.scope = 'Select the team the template is for.';
+  if (scope === 'team' && !isEdit && teamMissing) errors.scope = `Team "${team}" does not exist in namespace "${namespace}".`;
+  if (scope === 'project' && !project) errors.scope = 'Select the project the template is for.';
+  // A wrong character shows at once, what is missing only after the first try to save.
+  const shown: Record<string, string> = showValidation ? errors : !isEdit && nameError(name) ? { name: errors.name } : {};
 
   const mutation = useMutation({
-    mutationFn: (spec: AgentTemplateSpecInput) =>
-      isEdit && initial
+    mutationFn: () =>
+      initial
         ? api.patchAgentTemplate(initial.namespace, initial.name, {
             generation: initial.generation,
-            spec: specPatch(original, spec),
+            spec: specPatch(original, buildSpec()),
           })
-        : api.createAgentTemplate(selectedNamespace, name.trim(), spec),
-    onSuccess: (tmpl) => {
+        : api.createAgentTemplate(namespace, name.trim(), buildSpec()),
+    onSuccess: (saved) => {
       queryClient.invalidateQueries({ queryKey: ['agent-templates'] });
-      queryClient.invalidateQueries({ queryKey: ['agent-template', tmpl.namespace, tmpl.name] });
-      addToast(
-        isEdit
-          ? `Template "${tmpl.name}" updated successfully`
-          : `Template "${tmpl.name}" created successfully`,
-        'success',
-      );
-      onSuccess(tmpl);
+      queryClient.invalidateQueries({ queryKey: ['agent-template'] });
+      addToast(`Template "${saved.name}" ${isEdit ? 'updated' : 'created'} successfully`, 'success');
+      onSuccess(saved);
     },
-    onError: (err: Error) => {
-      addToast(
-        `Failed to ${isEdit ? 'update' : 'create'} template: ${err.message}`,
-        'error',
-      );
-    },
+    onError: (err: Error) => addToast(`Failed to ${isEdit ? 'update' : 'create'} template: ${err.message}`, 'error'),
   });
-
-  const errors = useMemo(() => {
-    const e: Record<string, string> = {};
-    if (!isEdit && !selectedNamespace) e.namespace = 'Namespace is required.';
-    if (!isEdit && !name.trim()) e.name = 'Template name is required.';
-    if (!isEdit && name.trim() && !DNS_NAME_RE.test(name.trim())) {
-      e.name = 'Letters, numbers and hyphens only; must start and end with a letter or number.';
-    }
-    if (scope === 'team' && !selectedTeam.trim()) e.scope = 'Select the team the template is for.';
-    if (scope === 'team' && !isEdit && teamMissing) {
-      e.scope = `Team "${selectedTeam.trim()}" does not exist in namespace "${effectiveNamespace}".`;
-    }
-    if (scope === 'project' && !selectedProject.trim()) e.scope = 'Select the project the template is for.';
-    if (workspaceDir && !workspaceDir.startsWith('/')) {
-      e.workspaceDir = 'Workspace directory must be an absolute path starting with /';
-    }
-    if ((number(maxJobStarts) !== undefined) !== (number(windowSeconds) !== undefined)) {
-      e.quota = 'Max Job Starts and Window Seconds must be set together.';
-    }
-    if (configJson.trim()) {
-      try {
-        const parsed = JSON.parse(configJson);
-        if (Array.isArray(parsed) || parsed === null || typeof parsed !== 'object') {
-          e.config = 'Inline config must be a JSON object.';
-        }
-      } catch {
-        e.config = 'Inline config must be valid JSON.';
-      }
-    }
-    const podError = invalidYamlError(invalidYaml);
-    if (podError) e.podSpec = podError;
-    return e;
-  }, [invalidYaml, isEdit, selectedNamespace, name, scope, selectedTeam, selectedProject, teamMissing, effectiveNamespace, workspaceDir, maxJobStarts, windowSeconds, configJson]);
-
-  const changes = useMemo(() => {
-    if (!isEdit || !initial) return [];
-    const list: string[] = [];
-    // scope
-    const nextScope = {
-      teamRef: scope === 'team' ? { name: selectedTeam } : undefined,
-      projectRef: scope === 'project' ? { name: selectedProject } : undefined,
-    };
-    if (templateScope(stored) !== templateScope(nextScope)) {
-      list.push(`Can be used by: ${templateScope(stored)} -> ${templateScope(nextScope)}`);
-    }
-    const prevHosts = (stored.hosts ?? []).slice().sort().join(',');
-    const nextHosts = hosts.slice().sort().join(',');
-    if (prevHosts !== nextHosts) {
-      list.push(`hosts: ${prevHosts || 'none'} -> ${nextHosts || 'none'}`);
-    }
-    if ((stored.engine || 'opencode') !== engine) {
-      list.push(`engine: ${stored.engine || 'opencode'} -> ${engine}`);
-    }
-    if ((stored.engineTerms?.dataSharing ?? false) !== dataSharing) {
-      list.push(`Data Sharing: ${stored.engineTerms?.dataSharing ? 'Yes' : 'No'} → ${dataSharing ? 'Yes' : 'No'}`);
-    }
-    if ((stored.workspaceDir || '') !== workspaceDir) {
-      list.push(`workspaceDir: ${stored.workspaceDir || ''} -> ${workspaceDir}`);
-    }
-    if ((stored.kubeadpImage || '') !== kubeadpImage) {
-      list.push(`kubeadpImage: ${stored.kubeadpImage || '(default)'} -> ${kubeadpImage || '(default)'}`);
-    }
-    const initMaxJobs = stored.maxConcurrentJobs != null ? String(stored.maxConcurrentJobs) : '';
-    if (initMaxJobs !== maxConcurrentJobs) {
-      list.push(`maxConcurrentJobs: ${initMaxJobs || '(default)'} -> ${maxConcurrentJobs || '(default)'}`);
-    }
-    const initMaxWait = stored.updatePolicy?.maxWait || '';
-    if (initMaxWait !== maxWait) {
-      list.push(`updatePolicy.maxWait: ${initMaxWait || '(default)'} -> ${maxWait || '(default)'}`);
-    }
-    let spec: AgentTemplateSpecInput;
-    try {
-      spec = buildSpec();
-    } catch {
-      // Invalid JSON in the inline config or a plugin's options: the field
-      // errors below name the problem, so stop here instead of crashing.
-      return list;
-    }
-    const nextWorker = spec.worker;
-    if ((stored.worker && JSON.stringify(stored.worker) !== JSON.stringify(nextWorker)) ||
-        (!stored.worker && nextWorker)) {
-      list.push('worker settings changed');
-    }
-    const storedSessions = stored.sessions ?? stored.orchestrator;
-    if (JSON.stringify(storedSessions) !== JSON.stringify(spec.sessions)) {
-      list.push('session settings changed');
-    }
-    if ((stored.persistence && JSON.stringify(stored.persistence) !== JSON.stringify(spec.persistence)) ||
-        (!stored.persistence && spec.persistence)) {
-      list.push('storage changed');
-    }
-    if ((stored.quota && JSON.stringify(stored.quota) !== JSON.stringify(spec.quota)) ||
-        (!stored.quota && spec.quota)) {
-      list.push('quota changed');
-    }
-    if (JSON.stringify(stored.extraPorts || []) !== JSON.stringify(spec.extraPorts || [])) {
-      list.push('extra ports changed');
-    }
-    if ((stored.proxy && JSON.stringify(stored.proxy) !== JSON.stringify(spec.proxy)) ||
-        (!stored.proxy && spec.proxy)) {
-      list.push('proxy changed');
-    }
-    if ((stored.caBundle && JSON.stringify(stored.caBundle) !== JSON.stringify(spec.caBundle)) ||
-        (!stored.caBundle && spec.caBundle)) {
-      list.push('CA bundle changed');
-    }
-    if (JSON.stringify(stored.imagePullSecrets || []) !== JSON.stringify(spec.imagePullSecrets || [])) {
-      list.push('image pull secrets changed');
-    }
-    if (JSON.stringify(stored.credentials || []) !== JSON.stringify(spec.credentials || [])) {
-      list.push('credentials changed');
-    }
-    if (JSON.stringify(stored.plugins || []) !== JSON.stringify(spec.plugins || [])) {
-      list.push('plugins changed');
-    }
-    if ((stored.configRef && JSON.stringify(stored.configRef) !== JSON.stringify(spec.configRef)) ||
-        (!stored.configRef && spec.configRef)) {
-      list.push('config ref changed');
-    }
-    if ((stored.config && JSON.stringify(stored.config) !== JSON.stringify(spec.config)) ||
-        (!stored.config && spec.config)) {
-      list.push('inline config changed');
-    }
-    list.push(...diffPodSpec(stored.podSpec, podSpec));
-    return list;
-  }, [
-    isEdit, initial, stored, original, scope, selectedTeam, selectedProject, hosts, engine, dataSharing,
-    workspaceDir, kubeadpImage, maxConcurrentJobs,
-    maxJobStarts, windowSeconds, quotaProvider, credentials,
-    plugins, advWorker, advOrchestrator, gcMaxAgeDays, stallMinutes, defaultEffort,
-    maxRuntime,
-    sessionsSize, sessionsStorageClass, workspaceSize, workspaceStorageClass,
-    sessionsDeletionPolicy, workspaceDeletionPolicy, extraPorts, httpProxy, httpsProxy, noProxy, caBundleKind,
-    caBundleName, caBundleKey, imagePullSecrets,
-    previewPortStart, previewPortEnd, a2aLabels, configRefKind,
-    configRefName, configRefKey, maxWait, configJson, podSpec,
-  ]);
-
-  const isDirty = isEdit
-    ? changes.length > 0
-    : Boolean(name || kubeadpImage || podSpec);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setShowValidation(true);
-    if (Object.keys(errors).length > 0) return;
-
-    mutation.mutate(buildSpec());
+    if (Object.keys(errors).length === 0) mutation.mutate();
   };
 
-  const validationSummary = showValidation ? Object.values(errors) : [];
-
-  const credentialColumns: ItemEditorColumn<CredentialRow>[] = [
-    { key: 'name', header: 'Name', render: (c) => <span className="font-mono">{c.name}</span> },
-    {
-      key: 'secretRef',
-      header: 'Secret',
-      render: (c) => (
-        <span className="font-mono">
-          {c.secretRef.key ? `${c.secretRef.name}/${c.secretRef.key}` : c.secretRef.name}
-        </span>
-      ),
-    },
-    {
-      key: 'target',
-      header: 'Target',
-      render: (c) => <span className="font-mono">{c.env ? `env:${c.env}` : c.mountPath || '-'}</span>,
-    },
-  ];
-
-  const pluginColumns: ItemEditorColumn<PluginRow>[] = [
-    { key: 'name', header: 'Package', render: (p) => <span className="font-mono">{p.name}</span> },
-    { key: 'target', header: 'Target', render: (p) => <span>{p.target}</span> },
-  ];
+  const optional = agentSettingSections({
+    settings,
+    onChange: setSettings,
+    namespace,
+    schemaKind: 'AgentTemplate',
+    hosts: runs,
+    engine,
+    errors: shown,
+  });
 
   const sections: FormSectionConfig[] = [
     {
       id: 'section-identity',
-      title: 'Identity',
-      description: 'Name, who can use the template, and what its agents host.',
-      hasError: showValidation && Boolean(errors.name || errors.namespace || errors.scope),
+      title: 'Template',
+      description: 'Its name, and which agents can use it.',
+      hasError: !!shown.name || !!shown.scope,
       render: () => (
-        <div className="space-y-4">
-          {!isEdit && isAllNamespaces && namespaces.length > 0 && (
-            <div>
-              <label htmlFor="namespace" className={labelClass}>
-                Namespace
-              </label>
+        <div className={grid}>
+          <FormField
+            id="name"
+            label="Name"
+            required={!isEdit}
+            error={shown.name}
+            hint={isEdit ? 'Fixed after creation.' : 'Lowercase letters, digits and hyphens.'}
+          >
+            <input
+              type="text"
+              id="name"
+              value={name}
+              disabled={isEdit}
+              onChange={(e) => setName(e.target.value.toLowerCase().replace(/\s+/g, '-'))}
+              placeholder="web-base"
+              className={shown.name ? `${monoInputClass} ${invalidClass}` : monoInputClass}
+            />
+          </FormField>
+          <NamespaceField
+            id="namespace"
+            value={namespace}
+            onChange={(next) => {
+              setNamespace(next);
+              patch({ teamRef: undefined, projectRef: undefined });
+            }}
+            isEdit={isEdit}
+            hint="Only agents of this namespace can use it."
+          />
+          <FormField id="template-scope" label="Can Be Used By">
+            <Select
+              id="template-scope"
+              value={scope}
+              onChange={(v) => setScope(v as Scope)}
+              options={[
+                { value: 'all', label: 'Every Agent of the Namespace' },
+                { value: 'team', label: 'One Team' },
+                { value: 'project', label: 'One Project' },
+              ]}
+            />
+          </FormField>
+          {scope === 'team' && (
+            <FormField
+              id="template-team"
+              label="Team"
+              required
+              error={shown.scope}
+              hint={
+                teamsData && teams.length === 0 ? (
+                  <span data-testid="template-team-empty">
+                    No teams in {namespace}.{' '}
+                    <Link
+                      to={`/teams/create?namespace=${encodeURIComponent(namespace)}`}
+                      className="font-medium text-primary-600 dark:text-primary-400 underline"
+                    >
+                      New Team
+                    </Link>
+                  </span>
+                ) : teamMissing ? (
+                  <span data-testid="template-team-missing-warning" className="text-amber-700 dark:text-amber-300">
+                    Team &ldquo;{team}&rdquo; does not exist in {namespace}.
+                  </span>
+                ) : undefined
+              }
+            >
               <Select
-                id="namespace"
-                value={selectedNamespace}
-                onChange={(v) => {
-                  setSelectedNamespace(v);
-                  setSelectedTeam('');
-                }}
-                options={namespaces.map((ns) => ({ value: ns, label: ns }))}
-                placeholder="Select namespace"
-                required
+                id="template-team"
+                value={team}
+                onChange={(next) => patch({ teamRef: { name: next } })}
+                options={[...new Set([...(team ? [team] : []), ...teams])].map((t) => ({ value: t, label: t }))}
+                placeholder={teamsLoading ? 'Loading teams' : 'Select a team'}
               />
-              {showValidation && errors.namespace && (
-                <p className="mt-1 text-xs text-red-600 dark:text-red-400">{errors.namespace}</p>
-              )}
-            </div>
+            </FormField>
           )}
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label htmlFor="name" className={labelClass}>
-                Name {!isEdit && <span className="text-red-500">*</span>}
-              </label>
-              {isEdit ? (
-                <>
-                  <input
-                    type="text"
-                    id="name"
-                    value={name}
-                    readOnly
-                    disabled
-                    className={readOnlyClass}
-                  />
-                  <p className="mt-1 text-xs text-stone-400">
-                    Immutable after creation.
-                  </p>
-                </>
-              ) : (
-                <>
-                  <input
-                    type="text"
-                    id="name"
-                    value={name}
-                    onChange={(e) => {
-                      const sanitized = e.target.value
-                        .toLowerCase()
-                        .replace(/\s+/g, '-')
-                        .replace(/[^a-z0-9\-.]/g, '');
-                      setName(sanitized);
-                    }}
-                    required
-                    placeholder="my-template"
-                    className={inputClass}
-                  />
-                  {showValidation && errors.name && (
-                    <p className="mt-1 text-xs text-red-600 dark:text-red-400">{errors.name}</p>
-                  )}
-                </>
-              )}
-            </div>
-
-            <div className="space-y-2">
-              <label htmlFor="template-scope" className={labelClass}>
-                Can Be Used By
-              </label>
-              <Select
-                id="template-scope"
-                value={scope}
-                onChange={(v) => setScope(v as 'all' | 'team' | 'project')}
-                options={[
-                  { value: 'all', label: 'Every Agent of the Namespace' },
-                  { value: 'team', label: 'One Team' },
-                  { value: 'project', label: 'One Project' },
-                ]}
-                aria-label="Can be used by"
+          {scope === 'project' && (
+            <FormField id="template-project" label="Project" required error={shown.scope}>
+              <ReferencePicker
+                id="template-project"
+                kind="project"
+                namespace={namespace}
+                value={project}
+                onChange={(next) => patch({ projectRef: { name: next } })}
               />
-              {scope === 'team' && (
-                <Select
-                  id="template-team"
-                  value={selectedTeam}
-                  onChange={setSelectedTeam}
-                  options={teamOptions}
-                  placeholder={teamsLoading ? 'Loading teams' : 'Select team'}
-                  aria-label="Select team"
-                />
-              )}
-              {scope === 'project' && (
-                <ReferencePicker
-                  kind="project"
-                  namespace={effectiveNamespace}
-                  value={selectedProject}
-                  onChange={setSelectedProject}
-                />
-              )}
-              {scope === 'team' && noTeamsInNamespace && (
-                <p data-testid="template-team-empty" className="text-xs text-stone-500">
-                  No teams in {effectiveNamespace} yet.{' '}
-                  <Link to={createTeamUrl} className="underline font-medium text-primary-600">
-                    New Team
-                  </Link>
-                </p>
-              )}
-              {scope === 'team' && isEdit && teamMissing && (
-                <p data-testid="template-team-missing-warning" className="text-xs text-amber-700">
-                  Team &ldquo;{selectedTeam.trim()}&rdquo; does not exist in namespace &ldquo;{effectiveNamespace}&rdquo;.
-                </p>
-              )}
-              {showValidation && errors.scope && (
-                <p data-testid="template-scope-error" className="text-xs text-red-600">
-                  {errors.scope}
-                </p>
-              )}
-            </div>
-
-            <fieldset>
-              <legend className={labelClass}>Hosts</legend>
-              <div className="mt-1 flex items-center gap-6">
-                <Checkbox checked={hosts.includes('jobs')} onChange={() => toggleHost('jobs')} label="Jobs" />
-                <Checkbox checked={hosts.includes('sessions')} onChange={() => toggleHost('sessions')} label="Sessions" />
-              </div>
-              <p className="mt-1 text-xs text-stone-500">
-                Leave both unchecked for no default.
-              </p>
-            </fieldset>
-          </div>
+            </FormField>
+          )}
         </div>
       ),
     },
     {
       id: 'section-engine',
-      title: 'Engine and Model',
-      description: 'Engine that runs the jobs and sessions, and its model.',
+      title: 'Engine and Work',
+      description: 'What runs in the agents of this template.',
       render: () => (
         <div className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label htmlFor="engine" className={labelClass}>
-                Engine
-              </label>
+          <div className={grid}>
+            <FormField id="engine" label="Engine" hint="Agents with another engine cannot use the template.">
               <Select
                 id="engine"
                 value={engine}
-                onChange={(v) => setEngine(v as 'opencode' | 'antigravity' | 'claude-code')}
-                options={['opencode', 'antigravity', 'claude-code'].map((id) => ({
+                onChange={(next) => patch({ engine: next as AgentTemplateSpecInput['engine'] })}
+                options={['opencode', 'claude-code', 'antigravity'].map((id) => ({
                   value: id,
                   label: engineDisplayName(id),
                   icon: <EngineLogo engine={id} />,
                 }))}
               />
-            </div>
+            </FormField>
           </div>
+          <fieldset>
+            <legend className={labelClass}>Runs</legend>
+            <div className="flex flex-wrap gap-x-8 gap-y-3">
+              {HOSTS.map((h) => (
+                <Checkbox
+                  key={h.value}
+                  id={`template-hosts-${h.value}`}
+                  checked={hosts.includes(h.value)}
+                  onChange={(on) => patch({ hosts: on ? [...hosts, h.value] : hosts.filter((x) => x !== h.value) })}
+                  label={h.label}
+                  hint={h.hint}
+                />
+              ))}
+            </div>
+            {hosts.length === 0 && <p className="mt-1.5 text-xs text-stone-500">None chosen: the agent decides.</p>}
+          </fieldset>
           <DataSharingField
             id="template-data-sharing"
             engine={engine}
-            checked={dataSharing}
-            onChange={setDataSharing}
+            checked={spec.engineTerms?.dataSharing ?? false}
+            onChange={(dataSharing) => patch({ engineTerms: { dataSharing } })}
           />
         </div>
       ),
-      advanced: {
-        setCount: countSet(
-          hostsJobs && defaultEffort, workspaceDir, kubeadpImage, configRefName, configJson,
-        ),
-        hasError: showValidation && Boolean(errors.workspaceDir || errors.config),
-        render: () => (
-          <div className="space-y-4">
-            {hostsJobs && (
-              <div className="sm:max-w-xs">
-                <div>
-                  <label htmlFor="worker-default-effort" className={labelClass}>
-                    Default Effort
-                  </label>
-                  <input
-                    type="text"
-                    id="worker-default-effort"
-                    value={defaultEffort}
-                    onChange={(e) => setDefaultEffort(e.target.value)}
-                    placeholder="Default"
-                    className={monoInputClass}
-                  />
-                </div>
-              </div>
-            )}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label htmlFor="workspaceDir" className={labelClass}>
-                  Workspace Directory
-                </label>
-                <input
-                  type="text"
-                  id="workspaceDir"
-                  value={workspaceDir}
-                  onChange={(e) => setWorkspaceDir(e.target.value)}
-                  placeholder="/workspace"
-                  className={monoInputClass}
-                />
-                {showValidation && errors.workspaceDir && (
-                  <p className="mt-1 text-xs text-red-600 dark:text-red-400">{errors.workspaceDir}</p>
-                )}
-              </div>
-              <div>
-                <label htmlFor="kubeadpImage" className={labelClass}>
-                  Kubeadp Image
-                </label>
-                <input
-                  type="text"
-                  id="kubeadpImage"
-                  value={kubeadpImage}
-                  onChange={(e) => setKubeadpImage(e.target.value)}
-                  placeholder="Default operator release image"
-                  className={monoInputClass}
-                />
-              </div>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label htmlFor="advanced-config-ref-kind" className={labelClass}>
-                  Engine Config Reference
-                </label>
-                <Select
-                  id="advanced-config-ref-kind"
-                  value={configRefKind}
-                  onChange={(v) => setConfigRefKind(v as 'configMapRef' | 'secretRef')}
-                  options={[
-                    { value: 'configMapRef', label: 'Config Map' },
-                    { value: 'secretRef', label: 'Secret' },
-                  ]}
-                />
-                <p className="mt-1 text-xs text-stone-500">
-                  Load the engine config from a ConfigMap or Secret instead of inline JSON.
-                </p>
-              </div>
-              <div>
-                <label htmlFor="advanced-config-ref-name" className={labelClass}>
-                  Reference Name
-                </label>
-                <input
-                  type="text"
-                  id="advanced-config-ref-name"
-                  value={configRefName}
-                  onChange={(e) => setConfigRefName(e.target.value)}
-                  className={monoInputClass}
-                />
-              </div>
-              <div>
-                <label htmlFor="advanced-config-ref-key" className={labelClass}>
-                  Key
-                </label>
-                <input
-                  type="text"
-                  id="advanced-config-ref-key"
-                  value={configRefKey}
-                  onChange={(e) => setConfigRefKey(e.target.value)}
-                  className={monoInputClass}
-                />
-              </div>
-            </div>
-            <div>
-              <label htmlFor="agent-config-json" className={labelClass}>
-                Inline Config (JSON)
-              </label>
-              <textarea
-                id="agent-config-json"
-                rows={5}
-                value={configJson}
-                onChange={(e) => setConfigJson(e.target.value)}
-                placeholder='{"model": "opencode/big-pickle"}'
-                className={monoInputClass}
-              />
-              {showValidation && errors.config && (
-                <p className="mt-1 text-xs text-red-600 dark:text-red-400">{errors.config}</p>
-              )}
-            </div>
-          </div>
-        ),
-      },
     },
-    {
-      id: 'section-jobs',
-      title: 'Jobs',
-      hidden: !hostsJobs,
-      description: 'How agents of this template run jobs.',
-      render: () => (
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div>
-            <label htmlFor="maxConcurrentJobs" className={labelClass}>
-              Max Concurrent Jobs
-            </label>
-            <input
-              type="number"
-              id="maxConcurrentJobs"
-              min={1}
-              value={maxConcurrentJobs}
-              onChange={(e) => setMaxConcurrentJobs(e.target.value)}
-              placeholder="Default"
-              className={inputClass}
-            />
-          </div>
-          <div>
-            <label htmlFor="worker-max-runtime" className={labelClass}>
-              Max Runtime
-            </label>
-            <input
-              type="text"
-              id="worker-max-runtime"
-              value={maxRuntime}
-              onChange={(e) => setMaxRuntime(e.target.value)}
-              placeholder="e.g. 30m (default)"
-              className={monoInputClass}
-            />
-          </div>
-        </div>
-      ),
-      advanced: {
-        setCount: countSet(
-          stallMinutes, gcMaxAgeDays, advWorker.launchTimeoutSecs, advWorker.shutdownGraceSecs,
-          advWorker.stallPolicy, advWorker.proxy, advWorker.hindsight, advWorker.a2a,
-        ),
-        render: () => (
-          <div className="space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label htmlFor="worker-stall-minutes" className={labelClass}>
-                  Stall Minutes
-                </label>
-                <input
-                  type="number"
-                  id="worker-stall-minutes"
-                  min={1}
-                  value={stallMinutes}
-                  onChange={(e) => setStallMinutes(e.target.value)}
-                  placeholder="Default"
-                  className={inputClass}
-                />
-              </div>
-              <div>
-                <label htmlFor="worker-gc-max-age" className={labelClass}>
-                  GC Max Age Days
-                </label>
-                <input
-                  type="number"
-                  id="worker-gc-max-age"
-                  min={1}
-                  value={gcMaxAgeDays}
-                  onChange={(e) => setGcMaxAgeDays(e.target.value)}
-                  placeholder="Default"
-                  className={inputClass}
-                />
-              </div>
-            </div>
-            <AdvancedWorkerFields value={advWorker} onChange={setAdvWorker} />
-          </div>
-        ),
-      },
-    },
-    {
-      id: 'section-sessions',
-      title: 'Sessions',
-      hidden: !hostsSessions,
-      description: 'How agents of this template host sessions.',
-      render: () => (
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div>
-            <label htmlFor="orch-preview-start" className={labelClass}>
-              Preview Port Start
-            </label>
-            <input
-              type="number"
-              id="orch-preview-start"
-              min={1}
-              max={65535}
-              value={previewPortStart}
-              onChange={(e) => setPreviewPortStart(e.target.value)}
-              placeholder="Default"
-              className={inputClass}
-            />
-          </div>
-          <div>
-            <label htmlFor="orch-preview-end" className={labelClass}>
-              Preview Port End
-            </label>
-            <input
-              type="number"
-              id="orch-preview-end"
-              min={1}
-              max={65535}
-              value={previewPortEnd}
-              onChange={(e) => setPreviewPortEnd(e.target.value)}
-              placeholder="Default"
-              className={inputClass}
-            />
-          </div>
-        </div>
-      ),
-      advanced: {
-        setCount: countSet(
-          a2aLabels, ...Object.values(advOrchestrator),
-        ),
-        render: () => (
-          <div className="space-y-4">
-            <div>
-              <label htmlFor="orch-a2a-labels" className={labelClass}>
-                A2A Labels
-              </label>
-              <ListEditor
-                values={a2aLabels}
-                onChange={setA2aLabels}
-                placeholder="key=value"
-                addLabel="Add Label"
-              />
-            </div>
-            <AdvancedOrchestratorFields value={advOrchestrator} onChange={setAdvOrchestrator} />
-          </div>
-        ),
-      },
-    },
-    {
-      id: 'section-storage',
-      title: 'Storage',
-      description: 'Persistent volumes for sessions and the workspace.',
-      render: () => (
-        <StorageSection
-          namespace={selectedNamespace}
-          sessionsSize={sessionsSize}
-          onSessionsSizeChange={setSessionsSize}
-          sessionsDeletionPolicy={sessionsDeletionPolicy}
-          onSessionsDeletionPolicyChange={setSessionsDeletionPolicy}
-          sessionsStorageClass={sessionsStorageClass}
-          onSessionsStorageClassChange={setSessionsStorageClass}
-          workspaceSize={workspaceSize}
-          onWorkspaceSizeChange={setWorkspaceSize}
-          workspaceDeletionPolicy={workspaceDeletionPolicy}
-          onWorkspaceDeletionPolicyChange={setWorkspaceDeletionPolicy}
-          workspaceStorageClass={workspaceStorageClass}
-          onWorkspaceStorageClassChange={setWorkspaceStorageClass}
-        />
-      ),
-    },
-    {
-      id: 'section-resources-pod',
-      title: 'Resources and Pod',
-      description: 'Compute resources of the agent pods.',
-      render: () => (
-        <PodSpecEditor
-          part="resources"
-          value={podSpec}
-          onChange={setPodSpec}
-          namespace={effectiveNamespace}
-          schemaKind="AgentTemplate"
-          onInvalidYamlChange={setInvalidYaml}
-        />
-      ),
-      advanced: {
-        setCount: countSet(
-          imagePullSecrets, podSpec && { ...podSpec, resources: undefined },
-        ),
-        hasError: showValidation && Boolean(errors.podSpec),
-        render: () => (
-          <div className="space-y-4">
-            <div>
-              <label htmlFor="imagePullSecrets" className={labelClass}>
-                Image Pull Secrets
-              </label>
-              <ListEditor
-                values={imagePullSecrets}
-                onChange={setImagePullSecrets}
-                placeholder="Secret name for pulling the container image"
-                addLabel="Add Secret"
-              />
-            </div>
-            <PodSpecEditor
-              part="rest"
-              value={podSpec}
-              onChange={setPodSpec}
-              namespace={effectiveNamespace}
-              schemaKind="AgentTemplate"
-              onInvalidYamlChange={setInvalidYaml}
-            />
-          </div>
-        ),
-      },
-    },
-    {
-      id: 'section-network-ports',
-      title: 'Network and Ports',
-      description: 'Extra ports, proxy, and CA bundle.',
-      render: () => null,
-      advanced: {
-        setCount: countSet(
-          httpProxy, httpsProxy, noProxy, caBundleName, extraPorts,
-        ),
-        render: () => (
-          <div className="space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <div>
-                <label htmlFor="agent-http-proxy" className={labelClass}>
-                  HTTP Proxy
-                </label>
-                <input
-                  type="text"
-                  id="agent-http-proxy"
-                  value={httpProxy}
-                  onChange={(e) => setHttpProxy(e.target.value)}
-                  placeholder="http://proxy.example.com:8080"
-                  className={monoInputClass}
-                />
-              </div>
-              <div>
-                <label htmlFor="agent-https-proxy" className={labelClass}>
-                  HTTPS Proxy
-                </label>
-                <input
-                  type="text"
-                  id="agent-https-proxy"
-                  value={httpsProxy}
-                  onChange={(e) => setHttpsProxy(e.target.value)}
-                  placeholder="http://proxy.example.com:8080"
-                  className={monoInputClass}
-                />
-              </div>
-              <div>
-                <label htmlFor="agent-no-proxy" className={labelClass}>
-                  No Proxy
-                </label>
-                <input
-                  type="text"
-                  id="agent-no-proxy"
-                  value={noProxy}
-                  onChange={(e) => setNoProxy(e.target.value)}
-                  placeholder="localhost,127.0.0.1"
-                  className={monoInputClass}
-                />
-              </div>
-            </div>
-            <div>
-              <label htmlFor="ca-bundle" className={labelClass}>
-                CA Bundle
-              </label>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <Select
-                  id="ca-bundle"
-                  value={caBundleKind}
-                  onChange={(v) => setCaBundleKind(v as 'configMapRef' | 'secretRef')}
-                  options={[
-                    { value: 'configMapRef', label: 'ConfigMap' },
-                    { value: 'secretRef', label: 'Secret' },
-                  ]}
-                  aria-label="CA Bundle Source"
-                />
-                <input
-                  type="text"
-                  id="agent-ca-bundle"
-                  value={caBundleName}
-                  onChange={(e) => setCaBundleName(e.target.value)}
-                  placeholder="Name of the ConfigMap or Secret"
-                  className={monoInputClass}
-                />
-                <input
-                  type="text"
-                  aria-label="CA Bundle Key"
-                  value={caBundleKey}
-                  onChange={(e) => setCaBundleKey(e.target.value)}
-                  placeholder={caBundleKind === 'secretRef' ? 'ca.crt' : 'ca-bundle.crt'}
-                  className={monoInputClass}
-                />
-              </div>
-            </div>
-            <div>
-              <label className={labelClass}>Extra Ports</label>
-              <ItemEditorTable<ExtraPortRow>
-                columns={[
-                  { key: 'name', header: 'Name', render: (p) => <span className="font-mono">{p.name}</span> },
-                  { key: 'port', header: 'Port', render: (p) => <span>{p.port}</span> },
-                  { key: 'protocol', header: 'Protocol', render: (p) => <span>{p.protocol}</span> },
-                ]}
-                items={extraPorts}
-                onChange={setExtraPorts}
-                createDraft={() => ({ name: '', port: '', protocol: 'TCP' })}
-                validateDraft={(p) => {
-                  const errs: string[] = [];
-                  if (!p.name.trim()) errs.push('Name is required.');
-                  if (!p.port.trim() || Number(p.port) <= 0) errs.push('Port must be a positive number.');
-                  return errs;
-                }}
-                addLabel="Add Port"
-                itemLabel="port"
-                renderEditor={(draft, setDraft) => (
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <div>
-                      <label htmlFor="extraport-name" className={labelClass}>Name</label>
-                      <input
-                        type="text"
-                        id="extraport-name"
-                        value={draft.name}
-                        onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-                        className={inputClass}
-                      />
-                    </div>
-                    <div>
-                      <label htmlFor="extraport-port" className={labelClass}>Port</label>
-                      <input
-                        type="number"
-                        id="extraport-port"
-                        min={1}
-                        max={65535}
-                        value={draft.port}
-                        onChange={(e) => setDraft({ ...draft, port: e.target.value })}
-                        placeholder="3000"
-                        className={inputClass}
-                      />
-                    </div>
-                    <div>
-                      <label htmlFor="extraport-protocol" className={labelClass}>Protocol</label>
-                      <Select
-                        id="extraport-protocol"
-                        value={draft.protocol}
-                        onChange={(v) => setDraft({ ...draft, protocol: v })}
-                        options={[
-                          { value: 'TCP', label: 'TCP' },
-                          { value: 'UDP', label: 'UDP' },
-                        ]}
-                      />
-                    </div>
-                  </div>
-                )}
-              />
-            </div>
-          </div>
-        ),
-      },
-    },
-    {
-      id: 'section-credentials',
-      title: 'Credentials',
-      description: 'Secrets exposed to agents as environment variables or mounted files.',
-      render: () => (
-        <ItemEditorTable<CredentialRow>
-          columns={credentialColumns}
-          items={credentials}
-          onChange={setCredentials}
-          createDraft={() => ({
-            name: '',
-            secretRef: { name: '', key: '' },
-            env: '',
-            mountPath: '',
-            fileMode: '',
-          })}
-          validateDraft={(c) => {
-            const errs: string[] = [];
-            if (!c.name.trim()) errs.push('Credential name is required.');
-            if (!c.secretRef.name.trim()) errs.push('Secret name is required.');
-            if (c.env?.trim() && !c.secretRef.key?.trim())
-              errs.push('An environment variable needs the key of the Secret.');
-            return errs;
-          }}
-          addLabel="Add Credential"
-          itemLabel="credential"
-          renderEditor={(draft, setDraft) => (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label htmlFor="cred-editor-name" className={labelClass}>Name</label>
-                <input
-                  type="text"
-                  id="cred-editor-name"
-                  value={draft.name}
-                  onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-                  className={inputClass}
-                />
-              </div>
-              <div>
-                <label htmlFor="cred-editor-secret" className={labelClass}>Secret Name</label>
-                <input
-                  type="text"
-                  id="cred-editor-secret"
-                  value={draft.secretRef.name}
-                  onChange={(e) => setDraft({ ...draft, secretRef: { ...draft.secretRef, name: e.target.value } })}
-                  className={monoInputClass}
-                />
-              </div>
-              <div>
-                <label htmlFor="cred-editor-key" className={labelClass}>Secret Key</label>
-                <input
-                  type="text"
-                  id="cred-editor-key"
-                  value={draft.secretRef.key ?? ''}
-                  onChange={(e) => setDraft({ ...draft, secretRef: { ...draft.secretRef, key: e.target.value } })}
-                  placeholder="Key in the Secret (all keys when empty)"
-                  className={monoInputClass}
-                />
-              </div>
-              <div>
-                <label htmlFor="cred-editor-env" className={labelClass}>Environment Variable</label>
-                <input
-                  type="text"
-                  id="cred-editor-env"
-                  value={draft.env ?? ''}
-                  onChange={(e) => setDraft({ ...draft, env: e.target.value })}
-                  placeholder="Environment variable (optional)"
-                  className={monoInputClass}
-                />
-              </div>
-              <div>
-                <label htmlFor="cred-editor-mount" className={labelClass}>Mount Path</label>
-                <input
-                  type="text"
-                  id="cred-editor-mount"
-                  value={draft.mountPath ?? ''}
-                  onChange={(e) => setDraft({ ...draft, mountPath: e.target.value })}
-                  placeholder="Mount path (optional)"
-                  className={monoInputClass}
-                />
-              </div>
-              <div className="sm:col-span-2">
-                <AdvancedPart id="template-credential-advanced" setCount={countSet(draft.fileMode)}>
-                  <div>
-                    <label htmlFor="cred-editor-filemode" className={labelClass}>File Mode</label>
-                    <input
-                      type="text"
-                      id="cred-editor-filemode"
-                      value={draft.fileMode ?? ''}
-                      onChange={(e) => setDraft({ ...draft, fileMode: e.target.value })}
-                      placeholder="File mode, e.g. 0440 (optional)"
-                      className={monoInputClass}
-                    />
-                  </div>
-                </AdvancedPart>
-              </div>
-            </div>
-          )}
-        />
-      ),
-    },
-    {
-      id: 'section-plugins',
-      title: 'Plugins',
-      description: 'OpenCode plugins installed for the agent.',
-      render: () => (
-        <div className="space-y-5">
-          <div>
-            <label className={labelClass}>Plugins</label>
-            <ItemEditorTable<PluginRow>
-              columns={pluginColumns}
-              items={plugins}
-              onChange={setPlugins}
-              createDraft={() => ({
-                name: '',
-                target: 'server',
-                options: '',
-              })}
-              validateDraft={(p) => {
-                const errs: string[] = [];
-                if (!p.name.trim()) errs.push('Package name is required.');
-                if ((p.options ?? '').trim()) {
-                  try {
-                    const parsed = JSON.parse(p.options!);
-                    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-                      errs.push('Options must be a JSON object.');
-                    }
-                  } catch {
-                    errs.push('Options must be valid JSON.');
-                  }
-                }
-                return errs;
-              }}
-              addLabel="Add Plugin"
-              itemLabel="plugin"
-              renderEditor={(draft, setDraft) => (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label htmlFor="plugin-editor-name" className={labelClass}>Package</label>
-                    <input
-                      type="text"
-                      id="plugin-editor-name"
-                      value={draft.name}
-                      onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-                      placeholder="npm package specifier"
-                      className={monoInputClass}
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="plugin-editor-target" className={labelClass}>Target</label>
-                    <Select
-                      id="plugin-editor-target"
-                      value={draft.target}
-                      onChange={(v) => setDraft({ ...draft, target: v as 'server' | 'tui' })}
-                      options={[
-                        { value: 'server', label: 'Server' },
-                        { value: 'tui', label: 'TUI' },
-                      ]}
-                    />
-                  </div>
-                  <div className="sm:col-span-2">
-                    <AdvancedPart id="template-plugin-advanced" setCount={countSet(draft.options)}>
-                      <label htmlFor="plugin-editor-options" className={labelClass}>Options (JSON)</label>
-                      <textarea
-                        id="plugin-editor-options"
-                        rows={3}
-                        value={draft.options ?? ''}
-                        onChange={(e) => setDraft({ ...draft, options: e.target.value })}
-                        placeholder='{"key": "value"}'
-                        className={monoInputClass}
-                      />
-                    </AdvancedPart>
-                  </div>
-                </div>
-              )}
-            />
-          </div>
-        </div>
-      ),
-    },
-    {
-      id: 'section-quota',
-      title: 'Quota',
-      description: 'Limits from the quota of the engine account.',
-      render: () => (
-        <QuotaProviderEditor part="basic" value={quotaProvider} onChange={setQuotaProvider} />
-      ),
-      advanced: {
-        setCount: countSet(
-          maxJobStarts, windowSeconds, ...quotaProviderAdvancedValues(quotaProvider),
-        ),
-        hasError: showValidation && Boolean(errors.quota),
-        render: () => (
-          <div className="space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label htmlFor="quota-max-starts" className={labelClass}>
-                  Max Job Starts
-                </label>
-                <input
-                  type="number"
-                  id="quota-max-starts"
-                  min={1}
-                  value={maxJobStarts}
-                  onChange={(e) => setMaxJobStarts(e.target.value)}
-                  placeholder="e.g. 10"
-                  className={inputClass}
-                />
-              </div>
-              <div>
-                <label htmlFor="quota-window-seconds" className={labelClass}>
-                  Window Seconds
-                </label>
-                <input
-                  type="number"
-                  id="quota-window-seconds"
-                  min={60}
-                  max={86400}
-                  value={windowSeconds}
-                  onChange={(e) => setWindowSeconds(e.target.value)}
-                  placeholder="e.g. 3600"
-                  className={inputClass}
-                />
-              </div>
-            </div>
-            {showValidation && errors.quota && (
-              <p className="text-xs text-red-600 dark:text-red-400">{errors.quota}</p>
-            )}
-            <QuotaProviderEditor part="advanced" value={quotaProvider} onChange={setQuotaProvider} />
-          </div>
-        ),
-      },
-    },
-    {
-      id: 'section-compaction',
-      title: 'Compaction',
-      description: 'Conversation compaction for sessions and jobs, on every engine.',
-      render: () => (
-        <CompactionSection part="basic" value={compaction} showInherited={false} onChange={setCompaction} />
-      ),
-      advanced: {
-        setCount: countSet(
-          compaction.beforeRetry !== undefined, compaction.keepTokens, compaction.model,
-          compaction.instructions,
-        ),
-        render: () => (
-          <CompactionSection part="advanced" value={compaction} showInherited={false} onChange={setCompaction} />
-        ),
-      },
-    },
-    {
-      id: 'section-lifecycle',
-      title: 'Lifecycle',
-      description: 'When a change reaches running agents.',
-      render: () => null,
-      advanced: {
-        setCount: countSet(
-          maxWait,
-        ),
-        render: () => (
-          <div className="sm:max-w-xs">
-            <div>
-              <label htmlFor="updateMaxWait" className={labelClass}>
-                Maximum Update Delay
-              </label>
-              <input
-                type="text"
-                id="updateMaxWait"
-                value={maxWait}
-                onChange={(e) => setMaxWait(e.target.value)}
-                placeholder="60m"
-                className={monoInputClass}
-              />
-              <p className="text-xs text-stone-500 mt-1">
-                A changed image or configuration waits for running jobs, at most this long. 0s updates at once.
-              </p>
-            </div>
-          </div>
-        ),
-      },
-    },
+    optional.jobs,
+    optional.sessions,
+    optional.quota,
+    optional.compaction,
+    optional.memory,
+    optional.messaging,
+    optional.credentials,
+    optional.plugins,
+    optional.engineConfig,
+    optional.image,
+    optional.storage,
+    optional.resources,
+    optional.network,
   ];
-
-  const breadcrumbs = isEdit && initial
-    ? [
-        { label: 'Templates', to: '/templates' },
-        { label: initial.namespace, isNamespace: true },
-        { label: initial.name, to: `/templates/${initial.namespace}/${initial.name}` },
-        { label: 'Edit' },
-      ]
-    : [
-        { label: 'Templates', to: '/templates' },
-        { label: 'New Template' },
-      ];
 
   return (
     <FormShell
       kind="agenttemplate"
       mode={mode}
-      title={isEdit && initial ? `Edit ${initial.name}` : 'New Template'}
+      title={initial ? `Edit ${initial.name}` : 'New Template'}
       subtitle={
         isEdit
-          ? 'Update reusable base configuration for Agents'
-          : 'Create a reusable base configuration for Agents'
+          ? 'Agents take a change over unless they set the value themselves.'
+          : 'Settings that several agents share. An agent can replace each of them.'
       }
-      breadcrumbs={breadcrumbs}
+      breadcrumbs={
+        initial
+          ? [
+              { label: 'Templates', to: '/templates' },
+              { label: initial.namespace, isNamespace: true },
+              { label: initial.name, to: `/templates/${initial.namespace}/${initial.name}` },
+              { label: 'Edit' },
+            ]
+          : [{ label: 'Templates', to: '/templates' }, { label: 'New Template' }]
+      }
       sections={sections}
       onSubmit={handleSubmit}
       onCancel={onCancel}
       submitLabel={isEdit ? 'Save Changes' : 'Create'}
       isSubmitting={mutation.isPending}
-      isDirty={isDirty}
+      isDirty={isEdit ? changes.length > 0 : !!name}
       changes={changes}
-      validationSummary={validationSummary}
+      open={openFields(errors, {
+        name: ['name', 'Name'],
+        scope: [scope === 'team' ? 'template-team' : 'template-project', scope === 'team' ? 'Team' : 'Project'],
+        ...AGENT_SETTINGS_FIELDS,
+      })}
+      summary={[
+        engineDisplayName(engine),
+        scope === 'team' ? `for team ${team}` : scope === 'project' ? `for project ${project}` : `for every agent in ${namespace}`,
+      ].join(' · ')}
+      formError={mutation.error?.message ?? null}
     />
   );
 }

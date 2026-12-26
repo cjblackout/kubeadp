@@ -3,7 +3,8 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api/client';
-import { labelClass, monoInputClass } from '../lib/formStyles';
+import { monoInputClass } from '../lib/formStyles';
+import FormField from './FormField';
 import Select from './Select';
 
 interface ModelPickerProps {
@@ -37,10 +38,13 @@ export default function ModelPicker({ id, namespace, agent, value, onChange, err
   const typing = Boolean(agent) && !isLoading && !listed && (other || value !== '');
 
   return (
-    <div>
-      <label htmlFor={id} className={`${labelClass} after:content-['_*'] after:text-red-500`}>
-        Model
-      </label>
+    <FormField
+      id={id}
+      label="Model"
+      required
+      error={error}
+      hint={agent && !isLoading && models.length === 0 ? 'The agent does not list its models now. Choose Other to enter one.' : undefined}
+    >
       <Select
         id={id}
         value={typing ? OTHER : value}
@@ -70,7 +74,6 @@ export default function ModelPicker({ id, namespace, agent, value, onChange, err
           className={`${monoInputClass} mt-1.5`}
         />
       )}
-      {error && <p className="mt-1 text-xs text-red-600 dark:text-red-400">{error}</p>}
-    </div>
+    </FormField>
   );
 }

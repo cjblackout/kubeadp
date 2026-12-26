@@ -3,7 +3,7 @@ import { screen, fireEvent, waitFor } from '@testing-library/react';
 import { renderWithProviders } from '../../test/utils';
 import SessionDrawer from '../SessionDrawer';
 import api, { Agent, AgentSessionRemoteControlStatus } from '../../api/client';
-import { columnTexts, openAdvanced } from '../../test/forms';
+import { columnTexts } from '../../test/forms';
 
 vi.mock('../SessionTerminal', () => ({
   default: () => <div data-testid="session-terminal" />,
@@ -32,11 +32,11 @@ describe('SessionDrawer', () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText('Sessions are only supported on agents that host sessions.')).toBeInTheDocument();
+      expect(screen.getByText('This agent does not host sessions.')).toBeInTheDocument();
     });
   });
 
-  it('renders session create form with read-only engine, validation, and collapsible sections for orchestrator', async () => {
+  it('checks the names in the create form', async () => {
     vi.spyOn(api, 'getAgent').mockResolvedValue({
       name: 'orch-1',
       namespace: 'default',
@@ -71,23 +71,19 @@ describe('SessionDrawer', () => {
       expect(screen.getByRole('heading', { name: 'New Session' })).toBeInTheDocument();
     });
 
-    openAdvanced();
-    await waitFor(() => {
-      expect(screen.getByDisplayValue('Claude Code')).toBeInTheDocument();
-    });
 
     // Submit with an empty display name triggers inline validation
     fireEvent.click(screen.getByRole('button', { name: 'Create' }));
     expect(screen.getAllByText('Display name is required.').length).toBeGreaterThan(0);
 
     // Duplicate name triggers inline duplicate error
-    fireEvent.change(screen.getByLabelText(/^Name/), {
+    fireEvent.click(screen.getByRole('button', { name: 'Set Name' }));
+    fireEvent.change(document.getElementById('session-name')!, {
       target: { value: 'existing-session' },
     });
     expect(screen.getAllByText(/already exists on this agent/i).length).toBeGreaterThan(0);
 
-    // The repository stands on the first level
-    expect(screen.getByLabelText('Repository URL')).toBeInTheDocument();
+    expect(document.getElementById('section-repository')).toHaveTextContent('Repository');
   });
 
   it('shows the effective settings table in the config view', async () => {

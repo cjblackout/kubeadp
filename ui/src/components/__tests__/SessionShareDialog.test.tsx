@@ -17,8 +17,8 @@ describe('SessionShareDialog', () => {
     renderWithProviders(<SessionShareDialog namespace="default" sessionName="sess-1" open onClose={() => {}} />);
 
     const user = userEvent.setup();
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Enable Share Link' })).toBeInTheDocument());
-    await user.click(screen.getByRole('button', { name: 'Enable Share Link' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Create Link' })).toBeInTheDocument());
+    await user.click(screen.getByRole('button', { name: 'Create Link' }));
 
     await waitFor(() =>
       expect(updateSpy).toHaveBeenCalledWith('default', 'sess-1', {
@@ -80,14 +80,15 @@ describe('SessionShareDialog', () => {
     renderWithProviders(<SessionShareDialog namespace="default" sessionName="sess-1" open onClose={() => {}} />);
 
     const user = userEvent.setup();
-    const checkbox = await screen.findByLabelText('Read-Only');
-    expect(checkbox).toBeChecked();
+    const mode = await screen.findByLabelText('People With the Link Can');
+    expect(mode).toHaveTextContent('Watch');
 
-    await user.click(checkbox);
+    await user.click(mode);
+    await user.click(screen.getByRole('option', { name: 'Watch and Type' }));
     expect(screen.getByText('Everybody with the link can then type into this session terminal.')).toBeInTheDocument();
     const confirmBtn = screen.getByRole('button', { name: 'Allow Typing' });
     await user.click(confirmBtn);
-    expect(checkbox).not.toBeChecked();
+    expect(mode).toHaveTextContent('Watch and Type');
   });
 
   it('confirms before disabling the share link', async () => {
@@ -96,12 +97,12 @@ describe('SessionShareDialog', () => {
     renderWithProviders(<SessionShareDialog namespace="default" sessionName="sess-1" open onClose={() => {}} />);
 
     const user = userEvent.setup();
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Disable Share Link' })).toBeInTheDocument());
-    await user.click(screen.getByRole('button', { name: 'Disable Share Link' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Delete Link' })).toBeInTheDocument());
+    await user.click(screen.getByRole('button', { name: 'Delete Link' }));
     expect(deleteSpy).not.toHaveBeenCalled();
 
     const confirmDialog = screen.getByRole('alertdialog');
-    await user.click(within(confirmDialog).getByRole('button', { name: 'Disable Share Link' }));
+    await user.click(within(confirmDialog).getByRole('button', { name: 'Delete Link' }));
     await waitFor(() => expect(deleteSpy).toHaveBeenCalledWith('default', 'sess-1'));
   });
 
@@ -111,8 +112,8 @@ describe('SessionShareDialog', () => {
     renderWithProviders(<SessionShareDialog namespace="default" sessionName="sess-1" open onClose={() => {}} />);
 
     const user = userEvent.setup();
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Enable Share Link' })).toBeInTheDocument());
-    await user.click(screen.getByRole('button', { name: 'Enable Share Link' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Create Link' })).toBeInTheDocument());
+    await user.click(screen.getByRole('button', { name: 'Create Link' }));
 
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('forbidden'));
   });

@@ -208,7 +208,7 @@ func (h *CronJobHandler) Create(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Build job template
-	jobSpec := kubeadpv1alpha1.JobSpec{}
+	jobSpec := kubeadpv1alpha1.JobSpec{DisplayName: req.DisplayName}
 	if req.Description != "" {
 		jobSpec.Description = &req.Description
 	}
@@ -218,6 +218,7 @@ func (h *CronJobHandler) Create(w http.ResponseWriter, r *http.Request) {
 	jobSpec.Grants = req.Grants
 	jobSpec.Skills = req.Skills
 	jobSpec.MCPServers = req.MCPServers
+	jobSpec.Credentials = req.Credentials
 	jobSpec.Instructions = req.Instructions
 
 	if err := applyJobOptions(&jobSpec, req.JobStartOptions); err != nil {

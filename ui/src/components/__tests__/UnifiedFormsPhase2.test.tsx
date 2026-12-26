@@ -12,7 +12,6 @@ import CronJobForm from '../CronJobForm';
 import ProjectForm from '../ProjectForm';
 import TeamForm from '../TeamForm';
 import ConfigForm from '../ConfigForm';
-import { openAdvanced } from '../../test/forms';
 
 vi.mock('../../api/client', async () => {
   const actual = await vi.importActual<typeof import('../../api/client')>('../../api/client');
@@ -69,7 +68,7 @@ describe('Phase 2 Unified Forms', () => {
     );
     expect(screen.getByRole('heading', { name: 'New Template' })).toBeTruthy();
     expect(screen.getByRole('button', { name: /Expand All/i })).toBeTruthy();
-    expect((screen.getByPlaceholderText('my-template') as HTMLInputElement).disabled).toBe(false);
+    expect((screen.getByLabelText(/^Name( \*)?$/) as HTMLInputElement).disabled).toBe(false);
     unmount();
 
     renderWithProviders(
@@ -96,12 +95,11 @@ describe('Phase 2 Unified Forms', () => {
       />,
     );
     expect(screen.getByRole('heading', { name: 'Edit base-worker' })).toBeTruthy();
-    expect((screen.getByLabelText(/^Name/i) as HTMLInputElement).disabled).toBe(true);
-    expect(screen.getByText(/Immutable after creation/i)).toBeTruthy();
+    expect((screen.getByLabelText(/^Name( \*)?$/) as HTMLInputElement).disabled).toBe(true);
+    expect(screen.getAllByText('Fixed after creation.')).toHaveLength(2);
 
     vi.mocked(api.patchAgentTemplate).mockResolvedValueOnce({} as never);
     fireEvent.click(screen.getByRole('button', { name: /Expand All/i }));
-    openAdvanced();
     fireEvent.change(screen.getByDisplayValue('/workspace'), { target: { value: '/src' } });
     fireEvent.click(screen.getByRole('button', { name: /Save Changes/i }));
     await waitFor(() =>
@@ -112,28 +110,26 @@ describe('Phase 2 Unified Forms', () => {
     );
   });
 
-  it('JobForm: renders collapsible sections and immutability note', () => {
+  it('JobForm: renders its sections', () => {
     renderWithProviders(<JobForm onSuccess={vi.fn()} onCancel={vi.fn()} />);
     expect(screen.getByRole('heading', { name: 'New Job' })).toBeTruthy();
     expect(screen.getByRole('button', { name: /Expand All/i })).toBeTruthy();
-    expect(screen.getAllByText(/immutable after creation/i).length).toBeGreaterThan(0);
   });
 
   it('JobForm: a job without a project is not sent', () => {
     renderWithProviders(<JobForm onSuccess={vi.fn()} onCancel={vi.fn()} />);
-    fireEvent.change(screen.getByLabelText(/^Description/), { target: { value: 'Run checks' } });
+    fireEvent.change(screen.getByLabelText(/^Prompt/), { target: { value: 'Run checks' } });
     fireEvent.click(screen.getByRole('button', { name: 'Create' }));
     expect(screen.getAllByText('Project is required.').length).toBeGreaterThan(0);
     expect(screen.getAllByText('Model is required.').length).toBeGreaterThan(0);
     expect(api.createJob).not.toHaveBeenCalled();
   });
 
-  it('CronJobForm: create/edit parity and immutable name on edit', () => {
+  it('CronJobForm: create and edit show the same form', () => {
     const { unmount } = renderWithProviders(
       <CronJobForm mode="create" onSuccess={vi.fn()} onCancel={vi.fn()} />,
     );
     expect(screen.getByRole('heading', { name: 'New Cron Job' })).toBeTruthy();
-    expect((screen.getByPlaceholderText('nightly-review') as HTMLInputElement).disabled).toBe(false);
     unmount();
 
     renderWithProviders(
@@ -155,7 +151,7 @@ describe('Phase 2 Unified Forms', () => {
       />,
     );
     expect(screen.getByRole('heading', { name: 'Edit nightly' })).toBeTruthy();
-    expect((screen.getByLabelText(/^Name/i) as HTMLInputElement).disabled).toBe(true);
+    expect(screen.queryByRole('button', { name: 'Set Name' })).toBeNull();
   });
 
   it('CronJobForm: edit sends only the changed fields', async () => {
@@ -191,8 +187,7 @@ describe('Phase 2 Unified Forms', () => {
     );
     expect(screen.getByRole('heading', { name: 'Edit nightly' })).toBeTruthy();
 
-    fireEvent.click(document.querySelector('#section-template > button')!);
-    const descInput = screen.getByPlaceholderText('Describe what each cron job should do');
+    const descInput = screen.getByLabelText(/^Prompt/);
     fireEvent.change(descInput, { target: { value: 'Run nightly checks' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
 
@@ -226,7 +221,7 @@ describe('Phase 2 Unified Forms', () => {
       />,
     );
     expect(screen.getByRole('heading', { name: 'Edit alpha' })).toBeTruthy();
-    expect((screen.getByLabelText(/^Name/i) as HTMLInputElement).disabled).toBe(true);
+    expect((screen.getByLabelText(/^Name( \*)?$/) as HTMLInputElement).disabled).toBe(true);
   });
 
   it('TeamForm: create/edit parity and immutable name on edit', () => {
@@ -251,7 +246,7 @@ describe('Phase 2 Unified Forms', () => {
       />,
     );
     expect(screen.getByRole('heading', { name: 'Edit platform' })).toBeTruthy();
-    expect((screen.getByLabelText(/^Name/i) as HTMLInputElement).disabled).toBe(true);
+    expect((screen.getByLabelText(/^Name( \*)?$/) as HTMLInputElement).disabled).toBe(true);
   });
 
   it('ConfigForm: renders edit form with collapsible sections', () => {

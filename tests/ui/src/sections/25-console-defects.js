@@ -136,7 +136,7 @@ async function runSection(page, h, ctx) {
       createdAt: '2026-12-10T15:00:00Z',
     });
     await gotoAndWaitReady(page, `${ctx.baseUrl}/cronjobs/${ctx.ns}/tokyo-report/edit`);
-    await page.getByText('Next 5 Executions (Asia/Tokyo)').first().waitFor();
+    await page.getByText(/Asia\/Tokyo/).first().waitFor();
   });
 
   await h.step('ui_jobs_failed_run_is_not_completed', async () => {

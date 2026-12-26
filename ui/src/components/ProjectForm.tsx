@@ -1,17 +1,17 @@
-import React, { useMemo, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import api, { CreateProjectRequest, Project, ProjectSpec } from '../api/client';
+import React, { useState } from 'react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import api, { type Project, type ProjectSpec } from '../api/client';
 import { useNamespace } from '../contexts/NamespaceContext';
 import { useToast } from '../contexts/ToastContext';
-import FormShell, { FormSectionConfig } from './FormShell';
-import Select from './Select';
-import ProjectSpecForm, {
-  cleanProjectSpec,
-  inputClass,
-  labelClass,
-  validateProjectSpec,
-} from './ProjectSpecForm';
-import { specPatch } from '../forms/spec';
+import { list, specChanges, specPatch, text } from '../forms/spec';
+import { pruned, specFields } from '../forms/specFields';
+import ExternalSecretsEditor from './ExternalSecretsEditor';
+import FormShell, { openFields, type FormSectionConfig } from './FormShell';
+import IdentityFields from './IdentityFields';
+import { nameError } from './NameField';
+import PluginsEditor, { pluginRows, pluginSpecs } from './PluginsEditor';
+import RepositoriesEditor from './RepositoriesEditor';
+import { INPUT_GROUP, SETTINGS_GROUP, runInputSections, runInputsFromSpec, runInputsToSpec, type RunInputsSpec } from './RunInputs';
 
 export interface ProjectFormProps {
   mode: 'create' | 'edit';
@@ -21,222 +21,187 @@ export interface ProjectFormProps {
   onCancel: () => void;
 }
 
-const readOnlyClass =
-  'block w-full px-3 py-2 rounded-lg border border-stone-200 bg-stone-50 text-sm text-stone-500 font-mono cursor-not-allowed';
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
-export default function ProjectForm({
-  mode,
-  initial,
-  namespace: propNamespace,
-  onSuccess,
-  onCancel,
-}: ProjectFormProps) {
+export default function ProjectForm({ mode, initial, namespace: fixedNamespace, onSuccess, onCancel }: ProjectFormProps) {
   const queryClient = useQueryClient();
   const { addToast } = useToast();
-  const { formNamespace, isAllNamespaces } = useNamespace();
-
+  const { formNamespace } = useNamespace();
   const isEdit = mode === 'edit';
+  const stored: ProjectSpec = initial?.spec ?? {
+    displayName: initial?.displayName,
+    description: initial?.description,
+  };
 
-  const initialNs = initial?.namespace || propNamespace || '';
-  const [selectedNamespace, setSelectedNamespace] = useState(
-    initialNs || formNamespace,
-  );
-  const [name, setName] = useState(initial?.name || '');
-  const [spec, setSpec] = useState<ProjectSpec>(() =>
-    initial?.spec
-      ? { ...initial.spec }
-      : initial
-        ? {
-            displayName: initial.displayName,
-            description: initial.description,
-          }
-        : {},
-  );
-  const [validationErrors, setValidationErrors] = useState<string[]>([]);
-  const [openDrafts, setOpenDrafts] = useState<string[]>([]);
-  // Cleaned stored spec: what the form produces when untouched. The PATCH is the
-  // JSON-merge diff against this so unchanged saves are an empty patch and fields
-  // the form does not show survive on the object.
-  const [original] = useState<ProjectSpec>(() =>
-    initial?.spec ? cleanProjectSpec(initial.spec) : {},
-  );
+  const [namespace, setNamespace] = useState(initial?.namespace ?? fixedNamespace ?? formNamespace);
+  const [name, setName] = useState(initial?.name ?? '');
+  const [spec, setSpec] = useState(stored);
+  const [inputs, setInputs] = useState(() => runInputsFromSpec(stored as RunInputsSpec));
+  const [plugins, setPlugins] = useState(() => pluginRows(stored.plugins));
+  const [showValidation, setShowValidation] = useState(false);
+  const set = (part: Partial<ProjectSpec>) => setSpec((s) => ({ ...s, ...part }));
 
-  const { data: namespacesData } = useQuery({
-    queryKey: ['namespaces'],
-    queryFn: () => api.getNamespaces(),
-    enabled: !isEdit && isAllNamespaces,
-  });
+  const buildSpec = (): ProjectSpec => {
+    const { access: _none, ...given } = runInputsToSpec(inputs);
+    return {
+      ...spec,
+      ...(given as Partial<ProjectSpec>),
+      displayName: text(spec.displayName ?? ''),
+      description: text(spec.description ?? ''),
+      repos: list(spec.repos ?? []),
+      externalSecrets: list(spec.externalSecrets ?? []),
+      plugins: pluginSpecs(plugins) as ProjectSpec['plugins'],
+      hindsight: pruned(spec.hindsight),
+    };
+  };
+  const [original] = useState(buildSpec);
+  const changes = isEdit ? specChanges(original, buildSpec()) : [];
 
-  const namespaces = useMemo(() => namespacesData?.namespaces || [], [namespacesData]);
-
-  const buildSpec = () => cleanProjectSpec(spec);
-  const patch = useMemo(() => specPatch(original, buildSpec()), [spec, original]);
+  const errors: Record<string, string> = {};
+  if (!isEdit && !name.trim()) errors.name = 'Name is required.';
+  else if (!isEdit && nameError(name)) errors.name = nameError(name)!;
 
   const mutation = useMutation({
-    mutationFn: (data: CreateProjectRequest) =>
-      isEdit && initial
-        ? api.patchProject(initialNs || selectedNamespace, initial.name, {
+    mutationFn: () =>
+      initial
+        ? api.patchProject(namespace, initial.name, {
             generation: initial.generation,
-            spec: patch,
+            spec: specPatch(original, buildSpec()),
           })
-        : api.createProject(selectedNamespace, data),
+        : api.createProject(namespace, { name: name.trim(), ...buildSpec() }),
     onSuccess: (proj) => {
-      const ns = proj.namespace || selectedNamespace;
+      const ns = proj.namespace || namespace;
       queryClient.invalidateQueries({ queryKey: ['projects'] });
       queryClient.invalidateQueries({ queryKey: ['project', ns, proj.name] });
-      addToast(
-        isEdit
-          ? `Project "${proj.name}" updated successfully`
-          : `Project "${proj.name}" created successfully`,
-        'success',
-      );
+      addToast(`Project "${proj.name}" ${isEdit ? 'updated' : 'created'} successfully`, 'success');
       onSuccess(proj, ns);
     },
-    onError: (err: Error) => {
-      addToast(`Failed to ${isEdit ? 'update' : 'create'} project: ${err.message}`, 'error');
-    },
+    onError: (err: Error) => addToast(`Failed to ${isEdit ? 'update' : 'create'} project: ${err.message}`, 'error'),
   });
-
-  const changes = useMemo(() => {
-    if (!isEdit) return [];
-    return Object.keys(patch).map((k) => `${k} updated`);
-  }, [isEdit, patch]);
-
-  const isDirty = isEdit ? changes.length > 0 : Boolean(name || spec.displayName || spec.description);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const errs: string[] = [];
-    if (!isEdit && !selectedNamespace) errs.push('Namespace is required.');
-    if (!isEdit && !name.trim()) errs.push('Project name is required.');
-    if (openDrafts.length > 0) {
-      errs.push(
-        ...openDrafts.map(
-          (label) =>
-            `You have an unfinished ${label} entry. Add or cancel it before saving the project.`,
-        ),
-      );
-    }
-    errs.push(...validateProjectSpec(spec));
-
-    if (errs.length > 0) {
-      setValidationErrors(errs);
-      return;
-    }
-
-    setValidationErrors([]);
-    const cleaned = buildSpec();
-    mutation.mutate({ name: isEdit && initial ? initial.name : name.trim(), ...cleaned });
+    setShowValidation(true);
+    if (Object.keys(errors).length === 0) mutation.mutate();
   };
+
+  const f = specFields({ spec, onChange: setSpec, namespace });
+  const given = runInputSections({
+    value: inputs,
+    onChange: setInputs,
+    namespace,
+    noun: 'jobs and sessions',
+    idPrefix: 'project',
+  });
 
   const sections: FormSectionConfig[] = [
     {
       id: 'section-identity',
-      title: 'Identity',
-      description: 'Project name and namespace.',
-      hasError: validationErrors.some((e) => e.includes('namespace') || e.includes('project name')),
+      title: 'Project',
+      description: 'What jobs and sessions work on.',
+      hasError: showValidation && !!errors.name,
       render: () => (
-        <div className="space-y-4">
-          {!isEdit && isAllNamespaces && namespaces.length > 0 && (
-            <div>
-              <label htmlFor="namespace" className={labelClass}>
-                Namespace
-              </label>
-              <Select
-                id="namespace"
-                value={selectedNamespace}
-                onChange={setSelectedNamespace}
-                options={namespaces.map((ns) => ({ value: ns, label: ns }))}
-                placeholder="Select namespace"
-                required
-              />
-            </div>
-          )}
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label htmlFor="name" className={labelClass}>
-                Name {!isEdit && <span className="text-red-500">*</span>}
-              </label>
-              {isEdit ? (
-                <>
-                  <input
-                    type="text"
-                    id="name"
-                    value={name}
-                    readOnly
-                    disabled
-                    className={readOnlyClass}
-                  />
-                  <p className="mt-1 text-xs text-stone-400">
-                    Immutable after creation.
-                  </p>
-                </>
-              ) : (
-                <input
-                  type="text"
-                  id="name"
-                  value={name}
-                  onChange={(e) => {
-                    const sanitized = e.target.value
-                      .toLowerCase()
-                      .replace(/\s+/g, '-')
-                      .replace(/[^a-z0-9\-.]/g, '');
-                    setName(sanitized);
-                  }}
-                  required
-                  placeholder="my-project"
-                  className={inputClass}
-                />
-              )}
-            </div>
-          </div>
-        </div>
+        <IdentityFields
+          isEdit={isEdit}
+          name={name}
+          onNameChange={setName}
+          nameError={showValidation ? errors.name : undefined}
+          namePlaceholder="web-app"
+          namespace={namespace}
+          onNamespaceChange={setNamespace}
+          namespaceHint="Agents of this namespace can work on it."
+          displayName={spec.displayName ?? ''}
+          onDisplayNameChange={(displayName) => set({ displayName })}
+          displayNameId="project-displayName"
+          displayNamePlaceholder="Web App"
+          description={spec.description ?? ''}
+          onDescriptionChange={(description) => set({ description })}
+          descriptionId="project-description"
+        />
       ),
     },
     {
-      id: 'section-spec',
-      title: 'Project Configuration',
-      description: 'Display name, repositories, contexts, skills, plugins, credentials, and environment.',
-      hasError: validationErrors.some((e) => !e.includes('namespace') && !e.includes('project name')),
+      id: 'section-repositories',
+      title: 'Repositories',
+      description: 'Every job gets its own worktree of one of them. Without any, the project starts with an empty repository.',
       render: () => (
-        <ProjectSpecForm
-          value={spec}
-          onChange={setSpec}
-          onDraftChange={setOpenDrafts}
+        <RepositoriesEditor items={spec.repos ?? []} onChange={(repos) => set({ repos })} namespace={namespace} />
+      ),
+    },
+    given.contexts,
+    given.instructions,
+    given.skills,
+    given.mcpServers,
+    given.credentials,
+    {
+      id: 'section-external-secrets',
+      group: INPUT_GROUP,
+      title: 'External Secrets',
+      description: 'Secrets from OpenBao, Vault or another store.',
+      setCount: spec.externalSecrets?.length,
+      render: () => (
+        <ExternalSecretsEditor
+          items={spec.externalSecrets ?? []}
+          onChange={(externalSecrets) => set({ externalSecrets })}
+          project={name}
         />
+      ),
+    },
+    {
+      id: 'section-plugins',
+      group: INPUT_GROUP,
+      title: 'Plugins',
+      description: 'OpenCode plugins from the npm registry.',
+      setCount: plugins.length,
+      render: () => <PluginsEditor items={plugins} onChange={setPlugins} />,
+    },
+    given.sandbox,
+    {
+      id: 'section-hindsight',
+      group: SETTINGS_GROUP,
+      title: 'Memory',
+      description: 'What is remembered from one job or session to the next.',
+      setCount: f.count('hindsight'),
+      render: () => (
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          {f.onOff({ path: 'hindsight.enabled', label: 'Memory', default: 'as in the agent' })}
+          {f.code({ path: 'hindsight.bank', label: 'Memory Bank', hint: 'Projects with the same bank share their memory.', placeholder: initial?.hindsightBank || name || 'web-app' })}
+          {f.onOff({ path: 'hindsight.autoRecall', label: 'Recall at the Start', default: 'as in the agent' })}
+          {f.onOff({ path: 'hindsight.autoRetain', label: 'Save at the End', default: 'as in the agent' })}
+          {f.onOff({ path: 'hindsight.turnSync', label: 'Save After Every Turn', default: 'as in the agent' })}
+          {f.code({ path: 'hindsight.tag', label: 'Tag', hint: 'Marks what is saved and limits what is recalled.', placeholder: 'backend' })}
+        </div>
       ),
     },
   ];
 
-  const breadcrumbs =
-    isEdit && initial
-      ? [
-          { label: 'Projects', to: '/projects' },
-          { label: initialNs || selectedNamespace, isNamespace: true },
-          { label: initial.name, to: `/projects/${initialNs || selectedNamespace}/${initial.name}` },
-          { label: 'Edit' },
-        ]
-      : [
-          { label: 'Projects', to: '/projects' },
-          { label: 'New Project' },
-        ];
-
+  const repos = spec.repos?.length ?? 0;
   return (
     <FormShell
       kind="project"
       mode={mode}
-      title={isEdit && initial ? `Edit ${initial.name}` : 'New Project'}
-      subtitle="Group repositories, contexts, skills, plugins and credentials under one named project."
-      breadcrumbs={breadcrumbs}
+      title={initial ? `Edit ${initial.name}` : 'New Project'}
+      subtitle="Repositories, and what every job and session on them is given."
+      breadcrumbs={
+        initial
+          ? [
+              { label: 'Projects', to: '/projects' },
+              { label: namespace, isNamespace: true },
+              { label: initial.name, to: `/projects/${namespace}/${initial.name}` },
+              { label: 'Edit' },
+            ]
+          : [{ label: 'Projects', to: '/projects' }, { label: 'New Project' }]
+      }
       sections={sections}
       onSubmit={handleSubmit}
       onCancel={onCancel}
       submitLabel={isEdit ? 'Save Changes' : 'Create'}
       isSubmitting={mutation.isPending}
-      isDirty={isDirty}
+      isDirty={isEdit ? changes.length > 0 : Boolean(name || spec.displayName)}
       changes={changes}
-      validationSummary={validationErrors}
+      open={openFields(errors, { name: ['name', 'Name'] })}
+      summary={`${namespace}/${name} · ${repos ? plural(repos, 'repository').replace('repositorys', 'repositories') : 'empty repository'}`}
+      formError={mutation.error?.message ?? null}
     />
   );
 }

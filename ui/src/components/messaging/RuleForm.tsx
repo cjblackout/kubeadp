@@ -5,20 +5,17 @@ import React, { useEffect, useMemo, useState } from 'react';
 import type { A2APolicyAction, A2APolicyEffect, A2APolicyRule } from '../../api/client';
 import ReferencePicker from '../ReferencePicker';
 import Select from '../Select';
-import FormShell, { type FormSectionConfig } from '../FormShell';
-import { labelClass, inputClass } from '../ProjectSpecForm';
-import {
-  ActionChips,
-  ConditionCell,
-  EffectBadge,
-  SelectorChips,
-} from './chips';
+import FormShell, { openFields, type FormSectionConfig } from '../FormShell';
+import DurationInput, { durationSeconds } from '../DurationInput';
+import FormField from '../FormField';
+import { inputClass, invalidClass, labelClass, monoInputClass } from '../../lib/formStyles';
 import {
   ACTION_IDS,
   ACTIONS,
   CEL_VARIABLES,
   KIND_VALUES,
   attributesToSelector,
+  chipText,
   isAllActions,
   policyYaml,
   type SelAttribute,
@@ -26,7 +23,6 @@ import {
 } from './model';
 import Checkbox from '../Checkbox';
 
-export const DURATION = /^([0-9]+(ms|s|m|h))+$/;
 export const DNS_NAME = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/;
 
 export type Action = A2APolicyAction;
@@ -167,9 +163,7 @@ function SelectorBuilder({
   return (
     <div className="space-y-2">
       {attrs.length === 0 ? (
-        <p className="text-sm text-stone-500">
-          Any <span className="text-stone-400">— no attribute selected.</span>
-        </p>
+        <p className="text-sm text-stone-600">Everyone</p>
       ) : (
         <div className="space-y-2">
           {attrs.map((a, i) => (
@@ -180,9 +174,10 @@ function SelectorBuilder({
       <button
         type="button"
         onClick={add}
-        className="text-sm font-medium text-primary-600 hover:underline"
+        aria-label={`Limit ${side}`}
+        className="text-sm font-medium text-primary-600 dark:text-primary-400 hover:underline"
       >
-        Add Attribute
+        {attrs.length === 0 ? 'Limit' : 'Limit Further'}
       </button>
     </div>
   );
@@ -219,7 +214,9 @@ export default function RuleForm({
   const [effect, setEffect] = useState<A2APolicyEffect>(initial.effect);
   const [from, setFrom] = useState<Attr[]>(initial.from);
   const [to, setTo] = useState<Attr[]>(initial.to);
-  const [actions, setActions] = useState<string[]>(initial.actions);
+  // In the spec an empty list means every action; here nothing chosen is a mistake.
+  const [allChecked, setAllChecked] = useState(isAllActions(initial.actions));
+  const [actions, setActions] = useState<string[]>(isAllActions(initial.actions) ? [...ACTION_IDS] : initial.actions);
   const [when, setWhen] = useState(initial.when);
   const [ttl, setTtl] = useState(initial.ttl);
   const [attempted, setAttempted] = useState(false);
@@ -234,12 +231,25 @@ export default function RuleForm({
     return () => document.removeEventListener('keydown', onKey);
   }, [onClose]);
 
-  const nameValid = DNS_NAME.test(name);
-  const showNameError = !nameValid && (attempted || name !== '');
-  const ttlValid = !ttl || DURATION.test(ttl);
-  const allChecked = isAllActions(actions);
-  const checkedCount = allChecked ? ACTIONS.length : actions.length;
-  const bothAny = attributesToSelector(from) === undefined && attributesToSelector(to) === undefined;
+  const bothAny = from.length === 0 && to.length === 0;
+
+  // A row without a value would be left out, and the rule would match more than intended.
+  const sideError = (attrs: Attr[]): string | undefined => {
+    if (attrs.some((a) => !a.value.trim())) return 'Every limit needs a value.';
+    if (attrs.some((a) => a.kind === 'label' && a.value.indexOf('=') < 1)) return 'Write a label as key=value.';
+    const single = attrs.filter((a) => a.kind !== 'label').map((a) => a.kind);
+    return new Set(single).size < single.length ? 'Each kind of limit can be used once.' : undefined;
+  };
+  const errors: Record<string, string> = {};
+  if (!name.trim()) errors.name = 'Name is required.';
+  else if (!DNS_NAME.test(name)) errors.name = 'Lowercase letters, digits and hyphens only.';
+  const fromError = sideError(from);
+  const toError = sideError(to);
+  if (fromError) errors.from = fromError;
+  if (toError) errors.to = toError;
+  if (!allChecked && actions.length === 0) errors.actions = 'Choose at least one.';
+  if (ttl && !durationSeconds(ttl)) errors.ttl = 'Must be a length of time such as 24 hours.';
+  const shown: Record<string, string> = attempted ? errors : {};
 
   const rule: A2APolicyRule = useMemo(
     () => ({
@@ -255,12 +265,13 @@ export default function RuleForm({
   );
 
   const toggleAction = (id: string) => {
-    if (allChecked) {
-      setActions(ACTION_IDS.filter((a) => a !== id));
-    } else {
-      const next = actions.includes(id) ? actions.filter((a) => a !== id) : [...actions, id];
-      setActions(next.length === ACTION_IDS.length ? [] : next);
-    }
+    const next = actions.includes(id) ? actions.filter((a) => a !== id) : [...actions, id];
+    setActions(next);
+    setAllChecked(next.length === ACTION_IDS.length);
+  };
+  const toggleAll = (on: boolean) => {
+    setActions(on ? [...ACTION_IDS] : []);
+    setAllChecked(on);
   };
 
   const previewPolicy = useMemo(
@@ -275,41 +286,37 @@ export default function RuleForm({
     [rule, name, target],
   );
 
-  const validationSummary: string[] = [];
-  if (!nameValid) validationSummary.push('Name must be a DNS name (lowercase letters, numbers and dashes).');
-  if (checkedCount === 0 && !allChecked) validationSummary.push('Choose at least one action.');
-  if (!ttlValid) validationSummary.push('Lifetime must be a duration such as 30m or 24h.');
+  const sentence = (attrs: Attr[]) => (attrs.length === 0 ? 'everyone' : attrs.map(chipText).join(' and '));
+  const what = allChecked ? 'everything' : actions.map((id) => ACTIONS.find((a) => a.id === id)?.label ?? id).join(', ');
 
   const sections: FormSectionConfig[] = [
     {
       id: 'general',
-      title: 'General',
+      title: 'Rule',
+      hasError: !!shown.name,
       render: () => (
-        <div className="space-y-4 pt-1">
-          <div>
-            <label htmlFor="rule-name" className={labelClass}>
-              Name
-            </label>
-            <input
-              id="rule-name"
-              className={`${inputClass} font-mono ${showNameError ? 'border-red-400' : ''}`}
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="review-allow"
-            />
-            {showNameError && <p className="mt-1 text-xs text-red-600">Lowercase letters, numbers and dashes.</p>}
-          </div>
-          {namespaces.length > 1 && (
-            <div>
-              <p className={labelClass}>Namespace</p>
-              <Select
-                aria-label="Namespace"
-                options={namespaces.map((n) => ({ value: n, label: n }))}
-                value={target}
-                onChange={setTarget}
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <FormField id="rule-name" label="Name" required error={shown.name}>
+              <input
+                id="rule-name"
+                className={shown.name ? `${monoInputClass} ${invalidClass}` : monoInputClass}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="review-allow"
               />
-            </div>
-          )}
+            </FormField>
+            {namespaces.length > 1 && (
+              <FormField id="rule-namespace" label="Namespace">
+                <Select
+                  id="rule-namespace"
+                  options={namespaces.map((n) => ({ value: n, label: n }))}
+                  value={target}
+                  onChange={setTarget}
+                />
+              </FormField>
+            )}
+          </div>
           <div>
             <p className={labelClass}>Effect</p>
             <div className="inline-flex rounded-lg border border-stone-200 p-0.5" role="group" aria-label="Effect">
@@ -320,49 +327,61 @@ export default function RuleForm({
                   onClick={() => setEffect(e)}
                   aria-pressed={effect === e}
                   className={`px-4 py-1.5 text-sm font-medium rounded-md transition-colors ${
-                    effect === e ? 'bg-white shadow-sm text-stone-900' : 'text-stone-500 hover:text-stone-700'
+                    effect === e
+                      ? 'bg-primary-50 text-primary-700 dark:bg-primary-900/30 dark:text-primary-300'
+                      : 'text-stone-500 hover:text-stone-700'
                   }`}
                 >
                   {e}
                 </button>
               ))}
             </div>
+            <p className="mt-1.5 text-xs text-stone-500">A denial wins over every allowance.</p>
           </div>
         </div>
       ),
     },
     {
-      id: 'source',
-      defaultOpen: true,
-      title: 'Source',
-      description: 'Attributes are combined with AND.',
+      id: 'parties',
+      title: 'Who',
+      description: 'Several limits on one side all have to match.',
+      hasError: !!shown.from || !!shown.to,
       render: () => (
-        <div className="pt-1">
-          <SelectorBuilder side="Source" attrs={from} onChange={setFrom} />
-        </div>
-      ),
-    },
-    {
-      id: 'destination',
-      defaultOpen: true,
-      title: 'Destination',
-      description: 'Attributes are combined with AND.',
-      render: () => (
-        <div className="pt-1">
-          <SelectorBuilder side="Destination" attrs={to} onChange={setTo} />
+        <div className="space-y-5">
+          <FormField id="rule-from" label="From" error={shown.from}>
+            <SelectorBuilder side="Source" attrs={from} onChange={setFrom} />
+          </FormField>
+          <FormField id="rule-to" label="To" error={shown.to}>
+            <SelectorBuilder side="Destination" attrs={to} onChange={setTo} />
+          </FormField>
+          {bothAny && effect === 'Allow' && (
+            <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
+              This rule lets everyone in the cluster talk to everyone.
+            </p>
+          )}
         </div>
       ),
     },
     {
       id: 'actions',
-      defaultOpen: true,
-      title: 'Actions',
+      title: 'What',
+      hasError: !!shown.actions,
       render: () => (
-        <div className="space-y-3 pt-1">
-          <Checkbox checked={allChecked} onChange={() => setActions([])} label={<><span> Select All <span className="text-stone-400">(Default)</span> </span></>} />
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+        <div className="space-y-3">
+          {shown.actions && (
+            <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+              {shown.actions}
+            </p>
+          )}
+          <Checkbox checked={allChecked} onChange={toggleAll} label="Everything" />
+          <div className="grid grid-cols-1 gap-2 pl-6 sm:grid-cols-2">
             {ACTIONS.map((a) => (
-              <Checkbox key={a.id} checked={allChecked || actions.includes(a.id)} onChange={() => toggleAction(a.id)} label={<><span className="font-mono text-[13px]">{a.id}</span> <span className="text-stone-400">{a.label}</span></>} />
+              <Checkbox
+                key={a.id}
+                checked={actions.includes(a.id)}
+                onChange={() => toggleAction(a.id)}
+                label={a.label}
+              />
             ))}
           </div>
         </div>
@@ -370,101 +389,61 @@ export default function RuleForm({
     },
     {
       id: 'constraints',
-      title: 'Constraints',
+      group: 'Optional Settings',
+      title: 'Condition and Lifetime',
+      hasError: !!shown.ttl,
+      setCount: Number(!!when) + Number(!!ttl),
       render: () => (
-        <div className="space-y-4 pt-1">
-          <div>
-            <label htmlFor="rule-when" className={labelClass}>
-              Condition
-            </label>
+        <div className="space-y-4">
+          <FormField id="rule-when" label="Condition" hint="CEL expression. The rule applies only while it is true.">
             <input
               id="rule-when"
-              className={`${inputClass} font-mono`}
+              className={monoInputClass}
               value={when}
               onChange={(e) => setWhen(e.target.value)}
               placeholder="request.hop < 3"
             />
-            <p className="mt-1 text-xs text-stone-500">CEL expression; the rule applies only when it is true.</p>
-            <div className="mt-2 rounded-lg border border-stone-200 bg-stone-50 p-3">
-              <p className="text-[11px] font-display font-medium text-stone-500 mb-1.5">Variables</p>
-              <div className="grid grid-cols-1 gap-x-6 gap-y-1 sm:grid-cols-2">
-                {CEL_VARIABLES.map((v) => (
-                  <span key={v} className="font-mono text-[12px] text-stone-700">
-                    {v}
-                  </span>
-                ))}
-              </div>
+          </FormField>
+          <div>
+            <p className="mb-1 text-xs text-stone-500">Insert a variable</p>
+            <div className="flex flex-wrap gap-1.5">
+              {CEL_VARIABLES.map((v) => (
+                <button
+                  key={v}
+                  type="button"
+                  onClick={() => setWhen((now) => (now ? `${now.trimEnd()} ${v}` : v))}
+                  className="rounded border border-stone-200 bg-stone-50 px-1.5 py-0.5 font-mono text-xs text-stone-700 hover:bg-stone-100"
+                >
+                  {v}
+                </button>
+              ))}
             </div>
           </div>
-          <div>
-            <label htmlFor="rule-ttl" className={labelClass}>
-              Lifetime
-            </label>
-            <input
-              id="rule-ttl"
-              className={`${inputClass} w-48 font-mono ${!ttlValid ? 'border-red-400' : ''}`}
-              value={ttl}
-              onChange={(e) => setTtl(e.target.value)}
-              placeholder="24h"
-            />
-            <p className="mt-1 text-xs text-stone-500">Counts from the creation of the policy.</p>
-            {!ttlValid && <p className="mt-1 text-xs text-red-600">Use a duration such as 30m or 24h.</p>}
+          <div className="sm:w-1/2">
+            <FormField id="rule-ttl" label="Ends After" error={shown.ttl} hint="Counts from the creation of the policy. Empty: never.">
+              <DurationInput id="rule-ttl" label="Ends After" value={ttl} onChange={setTtl} defaultUnit="h" invalid={!!shown.ttl} />
+            </FormField>
           </div>
         </div>
       ),
     },
     {
       id: 'preview',
-      title: 'Preview',
+      group: 'Optional Settings',
+      title: 'YAML',
+      description: 'The policy as it is stored.',
       render: () => (
-        <div className="space-y-3 pt-1">
-          {bothAny && (
-            <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
-              Matches all principals in the cluster.
-            </p>
-          )}
-          <div className="rounded-lg border border-stone-200 p-3">
-            <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
-              <span className="flex items-center gap-2">
-                <span className="text-stone-400">Name</span>
-                <span className="font-mono text-stone-900">{name || '—'}</span>
-              </span>
-              <span className="flex items-center gap-2">
-                <span className="text-stone-400">Effect</span>
-                <EffectBadge effect={effect} />
-              </span>
-              <span className="flex items-center gap-2">
-                <span className="text-stone-400">Source</span>
-                <SelectorChips selector={attributesToSelector(from)} />
-              </span>
-              <span className="flex items-center gap-2">
-                <span className="text-stone-400">Destination</span>
-                <SelectorChips selector={attributesToSelector(to)} />
-              </span>
-              <span className="flex items-center gap-2">
-                <span className="text-stone-400">Actions</span>
-                <ActionChips actions={rule.actions} />
-              </span>
-              <span className="flex items-center gap-2">
-                <span className="text-stone-400">Condition</span>
-                <ConditionCell value={when} />
-              </span>
-            </div>
-          </div>
-          <pre className="max-h-64 overflow-auto rounded-lg bg-stone-900 p-3 font-mono text-[12px] leading-relaxed text-stone-100">
-            {policyYaml(previewPolicy as never)}
-          </pre>
-        </div>
+        <pre className="max-h-64 overflow-auto rounded-lg bg-stone-900 p-3 font-mono text-[12px] leading-relaxed text-stone-100">
+          {policyYaml(previewPolicy as never)}
+        </pre>
       ),
     },
   ];
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (validationSummary.length) {
-      setAttempted(true);
-      return;
-    }
+    setAttempted(true);
+    if (Object.keys(errors).length > 0) return;
     setSaving(true);
     setFormError(null);
     try {
@@ -492,13 +471,20 @@ export default function RuleForm({
           kind="a2a-rule"
           mode={mode}
           title={mode === 'create' ? 'New Rule' : 'Edit Rule'}
-          subtitle={mode === 'create' ? 'Add a rule to an access policy.' : 'Change an access policy rule.'}
+          subtitle="Who may send messages to whom."
           sections={sections}
           onSubmit={submit}
           onCancel={onClose}
           submitLabel={mode === 'create' ? 'Create' : 'Save Changes'}
           isSubmitting={saving}
-          validationSummary={attempted ? validationSummary : []}
+          open={openFields(errors, {
+            name: ['rule-name', 'Name'],
+            from: ['parties', 'From'],
+            to: ['parties', 'To'],
+            actions: ['actions', 'What'],
+            ttl: ['rule-ttl', 'Ends After'],
+          })}
+          summary={`${effect} ${sentence(from)} → ${sentence(to)}: ${what}`}
           formError={formError}
           compact
         />

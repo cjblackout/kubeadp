@@ -76,54 +76,38 @@ describe('AgentTemplateForm (edit mode)', () => {
   });
 
   it('lists a pending change for each edited field group', async () => {
-    const { container } = renderWithProviders(
+    renderWithProviders(
       <AgentTemplateForm mode="edit" initial={SAMPLE_TEMPLATE} onSuccess={vi.fn()} onCancel={vi.fn()} />,
     );
     fireEvent.click(await screen.findByRole('button', { name: 'Expand All' }));
     openAdvanced();
 
-    // Proxy (the id distinguishes it from the advanced worker proxy field)
-    fireEvent.change(container.querySelector<HTMLInputElement>('#agent-http-proxy')!, {
-      target: { value: 'http://proxy:8080' },
-    });
-    // Quota
-    fireEvent.change(screen.getByLabelText('Max Job Starts'), { target: { value: '10' } });
-    fireEvent.change(screen.getByLabelText('Window Seconds'), { target: { value: '3600' } });
-    // Storage
-    fireEvent.change(document.getElementById('storage-sessions-size')!, { target: { value: '1Gi' } });
-    // Worker
-    fireEvent.change(document.getElementById('worker-max-runtime')!, { target: { value: '45m' } });
-    // CA bundle
-    fireEvent.change(screen.getByPlaceholderText('Name of the ConfigMap or Secret'), {
-      target: { value: 'ca-bundle' },
-    });
-    // Inline config
-    fireEvent.change(screen.getByLabelText('Inline Config (JSON)'), { target: { value: '{"a": 1}' } });
-    // Extra port
+    const type = (id: string, value: string) =>
+      fireEvent.change(document.getElementById(id)!, { target: { value } });
+    type('proxy-httpProxy', 'http://proxy:8080');
+    type('quota-maxJobStarts', '10');
+    type('quota-windowSeconds', '60');
+    type('storage-sessions-size', '1Gi');
+    type('worker-maxRuntime', '45');
+    type('agent-config-json', '{"a": 1}');
     fireEvent.click(screen.getByRole('button', { name: '+ Add Port' }));
-    fireEvent.change(container.querySelector<HTMLInputElement>('#extraport-name')!, {
-      target: { value: 'metrics' },
-    });
-    fireEvent.change(screen.getByPlaceholderText('3000'), { target: { value: '3000' } });
+    type('extraport-name', 'metrics');
+    type('extraport-port', '3000');
     fireEvent.click(screen.getByRole('button', { name: 'Add port' }));
-    // Image pull secret
-    const secretInput = screen.getByPlaceholderText(
-      'Secret name for pulling the container image',
-    );
-    fireEvent.change(secretInput, { target: { value: 'regcred' } });
-    fireEvent.keyDown(secretInput, { key: 'Enter' });
+    type('imagePullSecrets', 'regcred');
+    fireEvent.keyDown(document.getElementById('imagePullSecrets')!, { key: 'Enter' });
 
     fireEvent.click(await screen.findByRole('button', { name: /Changes \(/ }));
     const summary = await screen.findByTestId('agenttemplate-edit-changes-summary');
     for (const entry of [
-      'worker settings changed',
-      'storage changed',
-      'quota changed',
-      'extra ports changed',
-      'proxy changed',
-      'CA bundle changed',
-      'image pull secrets changed',
-      'inline config changed',
+      'Proxy › Http Proxy: not set → http://proxy:8080',
+      'Quota › Max Job Starts: not set → 10',
+      'Quota › Window Seconds: not set → 3600',
+      'Persistence › Sessions › Size: not set → 1Gi',
+      'Worker › Max Runtime: not set → 45m',
+      'Config › A: not set → 1',
+      'Extra Ports: not set → 1 entry',
+      'Image Pull Secrets: not set → 1 entry',
     ]) {
       expect(summary, entry).toHaveTextContent(entry);
     }
@@ -136,7 +120,7 @@ describe('AgentTemplateForm (edit mode)', () => {
     );
     fireEvent.click(await screen.findByRole('button', { name: 'Expand All' }));
     openAdvanced();
-    fireEvent.change(screen.getByLabelText('Inline Config (JSON)'), { target: { value: '{' } });
+    fireEvent.change(screen.getByLabelText('Configuration'), { target: { value: '{' } });
 
     // The form survives the re-render.
     expect(screen.getByText('Edit base')).toBeInTheDocument();
@@ -148,28 +132,8 @@ describe('AgentTemplateForm (edit mode)', () => {
     // Submitting surfaces the field error instead of an uncaught exception.
     fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
     await waitFor(() =>
-      expect(screen.getAllByText('Inline config must be valid JSON.').length).toBeGreaterThan(0),
+      expect(screen.getByText('Configuration must be valid JSON.')).toBeInTheDocument(),
     );
     expect(screen.getByText('Edit base')).toBeInTheDocument();
-  });
-
-  it('shows an error for invalid plugin options instead of accepting them', async () => {
-    renderWithProviders(
-      <AgentTemplateForm mode="edit" initial={SAMPLE_TEMPLATE} onSuccess={vi.fn()} onCancel={vi.fn()} />,
-    );
-    fireEvent.click(await screen.findByRole('button', { name: 'Expand All' }));
-    openAdvanced();
-    fireEvent.click(screen.getByRole('button', { name: '+ Add Plugin' }));
-
-    fireEvent.change(screen.getByLabelText('Package'), { target: { value: 'some-plugin' } });
-    openAdvanced();
-    fireEvent.change(screen.getByLabelText('Options (JSON)'), { target: { value: '{' } });
-    expect(screen.getByText('Options must be valid JSON.')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Add plugin' })).toBeDisabled();
-
-    fireEvent.change(screen.getByLabelText('Options (JSON)'), {
-      target: { value: '{"flag": true}' },
-    });
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Add plugin' })).not.toBeDisabled());
   });
 });

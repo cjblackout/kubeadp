@@ -1,69 +1,54 @@
-import React from 'react';
-import { RunGrantsInput } from '../api/client';
+import type { RunGrantsInput } from '../api/client';
+import FormField from './FormField';
 import ListEditor from './ListEditor';
-import { labelClass } from '../lib/formStyles';
 
-const ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*\*?$/;
+const ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]{0,126}\*?$/;
 
-
-export interface SandboxGrantsEditorProps {
+interface SandboxGrantsEditorProps {
   value: RunGrantsInput;
   onChange: (value: RunGrantsInput) => void;
   idPrefix?: string;
 }
 
-/** Read-only paths, read-write paths, and allowed environment variables for a sandbox. */
-export default function SandboxGrantsEditor({
-  value,
-  onChange,
-  idPrefix = 'grants',
-}: SandboxGrantsEditorProps) {
-  const roPaths = value.roPaths ?? [];
-  const rwPaths = value.rwPaths ?? [];
-  const env = value.env ?? [];
+const path = (v: string) => (v.startsWith('/') ? null : 'Must be an absolute path starting with /.');
 
+/** What a sandbox sees of the agent pod besides the worktree. */
+export default function SandboxGrantsEditor({ value, onChange, idPrefix = 'grants' }: SandboxGrantsEditorProps) {
   return (
-    <div className="space-y-4">
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <div>
-          <label className={labelClass}>Read-Only Paths</label>
-          <ListEditor
-            id={`${idPrefix}-ro`}
-            values={roPaths}
-            onChange={(next) => onChange({ ...value, roPaths: next })}
-            placeholder="/opt/tools"
-            addLabel="Add Path"
-            mono
-          />
-        </div>
-        <div>
-          <label className={labelClass}>Read-Write Paths</label>
-          <ListEditor
-            id={`${idPrefix}-rw`}
-            values={rwPaths}
-            onChange={(next) => onChange({ ...value, rwPaths: next })}
-            placeholder="/workspace/cache"
-            addLabel="Add Path"
-            mono
-          />
-        </div>
-      </div>
-      <div>
-        <label className={labelClass}>Allowed Environment Variables</label>
+    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+      <FormField id={`${idPrefix}-ro`} label="Paths to Read" hint="Folders and files of the agent pod.">
+        <ListEditor
+          id={`${idPrefix}-ro`}
+          values={value.roPaths ?? []}
+          onChange={(roPaths) => onChange({ ...value, roPaths })}
+          placeholder="/opt/tools"
+          addLabel="Add Path to Read"
+          validate={path}
+          mono
+        />
+      </FormField>
+      <FormField id={`${idPrefix}-rw`} label="Paths to Write" hint="Shared with everything else on the agent.">
+        <ListEditor
+          id={`${idPrefix}-rw`}
+          values={value.rwPaths ?? []}
+          onChange={(rwPaths) => onChange({ ...value, rwPaths })}
+          placeholder="/workspace/cache"
+          addLabel="Add Path to Write"
+          validate={path}
+          mono
+        />
+      </FormField>
+      <FormField id={`${idPrefix}-env`} label="Variables of the Agent" hint="Names. A * at the end stands for any ending.">
         <ListEditor
           id={`${idPrefix}-env`}
-          values={env}
-          onChange={(next) => onChange({ ...value, env: next })}
-          placeholder="MY_VAR (a trailing * matches a prefix)"
+          values={value.env ?? []}
+          onChange={(env) => onChange({ ...value, env })}
+          placeholder="GOPROXY"
           addLabel="Add Variable"
+          validate={(v) => (ENV_NAME_RE.test(v) ? null : 'Letters, digits and _, with a * only at the end.')}
           mono
-          validate={(v) =>
-            !ENV_NAME_RE.test(v) || v.length > 128
-              ? 'Must be an environment variable name, optionally ending in *'
-              : null
-          }
         />
-      </div>
+      </FormField>
     </div>
   );
 }

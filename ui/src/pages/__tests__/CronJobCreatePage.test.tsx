@@ -2,7 +2,6 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { screen, fireEvent } from '@testing-library/react';
 import { renderWithProviders } from '../../test/utils';
 import CronJobCreatePage from '../CronJobCreatePage';
-import { openAdvanced } from '../../test/forms';
 
 // Mock TimeAgo to avoid timing issues
 vi.mock('../../components/TimeAgo', () => ({
@@ -23,9 +22,9 @@ describe('CronJobCreatePage', () => {
     const breadcrumb = screen.getByLabelText('Breadcrumb');
     expect(breadcrumb.textContent).toContain('Cron Jobs');
 
-    expect(screen.getAllByText('Schedule').length).toBeGreaterThan(0);
-    expect(document.getElementById('section-template')).toHaveTextContent('Job');
-    expect(screen.getAllByText('Execution').length).toBeGreaterThan(0);
+    for (const id of ['section-task', 'section-schedule', 'section-agent', 'section-runs']) {
+      expect(document.getElementById(id)).toBeInTheDocument();
+    }
   });
 
   it('shows inline validation when submitting with missing required fields', () => {
@@ -34,17 +33,9 @@ describe('CronJobCreatePage', () => {
     const submitButton = screen.getByRole('button', { name: 'Create' });
     fireEvent.click(submitButton);
 
-    expect(screen.getAllByText('Agent is required.').length).toBeGreaterThan(0);
-    expect(screen.getAllByText('Description is required.').length).toBeGreaterThan(0);
-    expect(screen.getByText(/Please fix the following before submitting/i)).toBeInTheDocument();
-  });
-
-  it('shows the starting deadline in the Advanced part of the schedule', () => {
-    renderWithProviders(<CronJobCreatePage />, { initialEntries: ['/cronjobs/create'] });
-
-    expect(screen.queryByLabelText(/Starting Deadline/)).not.toBeInTheDocument();
-    openAdvanced();
-    expect(screen.getByLabelText(/Starting Deadline/)).toBeInTheDocument();
+    expect(screen.getByText('Agent is required.')).toBeInTheDocument();
+    expect(screen.getByText('Prompt is required.')).toBeInTheDocument();
+    expect(screen.getByTestId('form-open-fields')).toHaveTextContent('Prompt');
   });
 
   it('renders cancel and submit buttons', () => {

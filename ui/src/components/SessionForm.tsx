@@ -1,53 +1,39 @@
-import React, { useMemo, useState } from 'react';
+import React, { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import api, {
-  Agent,
   agentHostsSessions,
-  AgentSession,
-  CreateAgentSessionRequest,
   engineDisplayName,
-  type AssemblySkillInput,
-  type ConfigMapKeySelectorInput,
-  type ContextItem,
-  type RunGrantsInput,
+  type AgentSession,
+  type AgentSessionRawSpec,
 } from '../api/client';
-import { useToast } from '../contexts/ToastContext';
 import { useNamespace } from '../contexts/NamespaceContext';
-import { specPatch, text, number, list, filled } from '../forms/spec';
-import { useListAll, LIST_PAGE_SIZE } from '../hooks/useListAll';
-import { useDebouncedValue } from '../hooks/useDebounce';
-import FormShell, { FormSectionConfig, countSet } from './FormShell';
-import AccessFormSection, { useAccessConfirm } from './AccessFormSection';
+import { useToast } from '../contexts/ToastContext';
+import { filled, list, number, specChanges, specPatch, text } from '../forms/spec';
+import { errorClass, inputClass, invalidClass, monoInputClass } from '../lib/formStyles';
+import { useAccessConfirm } from './AccessFormSection';
+import AgentPicker from './AgentPicker';
+import type { BreadcrumbItem } from './Breadcrumbs';
 import Checkbox from './Checkbox';
+import DurationInput from './DurationInput';
 import { EngineTermsLink } from './EngineTermsFields';
-import TriSelect, { boolToTri, triToBool, TriValue } from './TriSelect';
-import ReferencePicker from './ReferencePicker';
-import ModelPicker from './ModelPicker';
-import Select from './Select';
-import SandboxGrantsEditor from './SandboxGrantsEditor';
-import InstructionsEditor from './InstructionsEditor';
+import FormField from './FormField';
+import FormShell, { countSet, openFields, type FormSectionConfig } from './FormShell';
 import ListEditor from './ListEditor';
+import ModelPicker from './ModelPicker';
+import NameField, { nameError } from './NameField';
 import ProjectPicker from './ProjectPicker';
-import ContextsEditor, { cleanContextItem } from './ContextsEditor';
-import SkillsEditor, { cleanSkill } from './SkillsEditor';
-import MCPServersEditor, { mcpRowsToInputs, mcpInputsToRows, MCPServerRow } from './MCPServersEditor';
-import { BreadcrumbItem } from './Breadcrumbs';
-import type { AgentSessionRawSpec } from '../api/client';
-import { labelClass, inputClass, monoInputClass } from '../lib/formStyles';
-
-const errorInputClass =
-  'block w-full px-3 py-2 rounded-lg border border-red-500 bg-white shadow-sm text-sm text-stone-700 focus:outline-none focus:ring-2 focus:ring-red-500/30 focus:border-red-500';
-
-const DNS_NAME_RE = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/;
+import ReferencePicker from './ReferencePicker';
+import { INPUT_GROUP, SETTINGS_GROUP, runInputSections, runInputsFromSpec, runInputsToSpec } from './RunInputs';
+import TriSelect, { boolToTri, triToBool, type TriValue } from './TriSelect';
 
 export interface SessionFormProps {
   mode: 'create' | 'edit';
-  /** When provided, the session is bound to this agent and the Agent dropdown is hidden. */
+  /** When provided, the session is bound to this agent and the form does not ask for one. */
   agent?: string;
-  /** Optional namespace; defaults to current NamespaceContext. */
+  /** Offer only the agents of this namespace; defaults to the namespace filter. */
   namespace?: string;
   initial?: AgentSession;
-  /** Existing session names on the target agent for uniqueness validation. */
+  /** Names of the sessions that already exist on the agent. */
   existingNames?: string[];
   breadcrumbs?: BreadcrumbItem[];
   compact?: boolean;
@@ -55,12 +41,47 @@ export interface SessionFormProps {
   onCancel: () => void;
 }
 
+const gridClass = 'grid grid-cols-1 sm:grid-cols-2 gap-4';
+const str = (value: number | undefined) => (value == null ? '' : String(value));
+
+/** The fields of the form, seeded from the stored spec. */
+function sessionState(spec: AgentSessionRawSpec, initial?: AgentSession) {
+  const memory = spec.hindsight ?? {};
+  return {
+    displayName: spec.displayName ?? initial?.displayName ?? '',
+    project: spec.project ?? '',
+    model: spec.model ?? '',
+    acceptTerms: spec.acceptTerms ?? true,
+    sandbox: spec.sandbox ?? true,
+    // Tri-state, so a session that never set it stays unset when it is saved.
+    remoteControl: boolToTri(spec.remoteControl) as TriValue,
+    remoteName: spec.remoteName ?? '',
+    sessionId: spec.sessionId ?? '',
+    engineArgs: spec.claudeArgs ?? [],
+    repoURL: spec.repo?.url ?? '',
+    repoRef: spec.repo?.ref ?? '',
+    repoSecret: spec.repo?.secretRef?.name ?? '',
+    memory: boolToTri(memory.enabled) as TriValue,
+    memoryAutoRetain: boolToTri(memory.autoRetain) as TriValue,
+    memoryTurnSync: boolToTri(memory.turnSync) as TriValue,
+    memoryTag: memory.tag ?? '',
+    readinessPollSecs: str(spec.readinessPollSecs),
+    hangTimeoutSecs: str(spec.hangTimeoutSecs),
+    killGraceSecs: str(spec.killGraceSecs),
+    maxCrashes: str(spec.maxCrashes),
+    crashWindowSecs: str(spec.crashWindowSecs),
+    failedCooldownSecs: str(spec.failedCooldownSecs),
+    suspended: spec.suspended ?? false,
+    inputs: runInputsFromSpec({ ...spec, access: spec.access ?? initial?.access }),
+  };
+}
+
 export default function SessionForm({
   mode,
   agent: fixedAgent,
-  namespace: propNamespace,
+  namespace: fixedNamespace,
   initial,
-  existingNames: propExistingNames,
+  existingNames,
   breadcrumbs,
   compact = false,
   onSuccess,
@@ -68,1013 +89,489 @@ export default function SessionForm({
 }: SessionFormProps) {
   const { addToast } = useToast();
   const queryClient = useQueryClient();
-  const { formNamespace, isAllNamespaces } = useNamespace();
-
+  const { namespace: filter, isAllNamespaces } = useNamespace();
   const isEdit = mode === 'edit';
-  const [effectiveNamespace, setEffectiveNamespace] = useState(
-    initial?.namespace ??
-      propNamespace ??
-      formNamespace,
-  );
-  const pickNamespace = !isEdit && !propNamespace && !fixedAgent && isAllNamespaces;
-  const { data: namespacesData } = useQuery({
-    queryKey: ['namespaces'],
-    queryFn: () => api.getNamespaces(),
-    enabled: pickNamespace,
-  });
-
-  // Agent selection (hidden when `agent` prop is provided)
-  const storedAgentRef = initial?.rawSpec?.agentRef?.name ?? '';
-  const [selectedAgent, setSelectedAgent] = useState(
-    fixedAgent ?? initial?.agentName ?? storedAgentRef ?? '',
-  );
-  const targetAgent = fixedAgent ?? selectedAgent;
-
-  // The stored nested spec; new sessions start from an empty spec.
   const stored = (initial?.rawSpec ?? {}) as AgentSessionRawSpec;
-  const storedHindsight = stored.hindsight ?? {};
-  const storedRepo = stored.repo ?? {};
+  const agentNamespace = initial?.namespace ?? fixedNamespace ?? (isAllNamespaces ? '' : filter);
 
-  // Session fields
-  const [displayName, setDisplayName] = useState(initial?.displayName ?? '');
   const [name, setName] = useState(initial?.name ?? '');
-  const [sandbox, setSandbox] = useState(stored.sandbox ?? true);
-  const [project, setProject] = useState(stored.project ?? '');
-  const [model, setModel] = useState(stored.model ?? '');
-  const [acceptTerms, setAcceptTerms] = useState(stored.acceptTerms ?? true);
-
-  // Remote control: tri-state, so a session that never set it stays unset
-  // when the form is saved without a change.
-  const [remoteControl, setRemoteControl] = useState<TriValue>(boolToTri(stored.remoteControl));
-
-  // Identity
-  const [remoteName, setRemoteName] = useState(stored.remoteName ?? '');
-  const [sessionId, setSessionId] = useState(stored.sessionId ?? '');
-  const [claudeArgs, setClaudeArgs] = useState<string[]>(stored.claudeArgs ?? []);
-
-  // Repository & Instructions
-  const [repoURL, setRepoURL] = useState(storedRepo.url ?? '');
-  const [repoRef, setRepoRef] = useState(storedRepo.ref ?? '');
-  const [repoSecretName, setRepoSecretName] = useState(storedRepo.secretRef?.name ?? '');
-  const [instructions, setInstructions] = useState<ConfigMapKeySelectorInput>(stored.instructions ?? {});
-
-  // Sandbox Grants
-  const [grants, setGrants] = useState<RunGrantsInput>(stored.grants ?? {});
-
-  // Contexts, Skills, MCP Servers
-  const [contexts, setContexts] = useState<ContextItem[]>((stored.contexts ?? []).map((c) => ({ ...c })));
-  const [skills, setSkills] = useState<AssemblySkillInput[]>((stored.skills ?? []).map((s) => cleanSkill(s)));
-  const [mcpServers, setMcpServers] = useState<MCPServerRow[]>(mcpInputsToRows(stored.mcpServers ?? []));
-
-  // Hindsight
-  const [hindsightEnabled, setHindsightEnabled] = useState<TriValue>(boolToTri(storedHindsight.enabled));
-  const [hindsightTag, setHindsightTag] = useState(storedHindsight.tag ?? '');
-  const [hindsightAutoRetain, setHindsightAutoRetain] = useState<TriValue>(boolToTri(storedHindsight.autoRetain));
-  const [hindsightTurnSync, setHindsightTurnSync] = useState<TriValue>(
-    storedHindsight.turnSync != null ? boolToTri(storedHindsight.turnSync) : '',
-  );
-
-  // Lifecycle & Health
-  const [readinessPollSecs, setReadinessPollSecs] = useState(
-    stored.readinessPollSecs != null ? String(stored.readinessPollSecs) : '',
-  );
-  const [hangTimeoutSecs, setHangTimeoutSecs] = useState(
-    stored.hangTimeoutSecs != null ? String(stored.hangTimeoutSecs) : '',
-  );
-  const [killGraceSecs, setKillGraceSecs] = useState(
-    stored.killGraceSecs != null ? String(stored.killGraceSecs) : '',
-  );
-  const [maxCrashes, setMaxCrashes] = useState(
-    stored.maxCrashes != null ? String(stored.maxCrashes) : '',
-  );
-  const [crashWindowSecs, setCrashWindowSecs] = useState(
-    stored.crashWindowSecs != null ? String(stored.crashWindowSecs) : '',
-  );
-  const [failedCooldownSecs, setFailedCooldownSecs] = useState(
-    stored.failedCooldownSecs != null ? String(stored.failedCooldownSecs) : '',
-  );
-  const [suspended, setSuspended] = useState(stored.suspended ?? false);
-  const [access, setAccess] = useState<{ roles?: import('../api/client').AccessRoleRef[]; rules?: import('../api/client').AccessRule[] }>({
-    roles: initial?.access?.roles ?? [],
-    rules: initial?.access?.rules ?? [],
+  const [agentKey, setAgentKey] = useState(() => {
+    const known = fixedAgent ?? initial?.agentName ?? stored.agentRef?.name;
+    return known ? `${agentNamespace}/${known}` : '';
   });
+  const [namespace, agentName = ''] = agentKey ? agentKey.split('/') : [agentNamespace];
+  const [state, setState] = useState(() => sessionState(stored, initial));
+  const set = (part: Partial<typeof state>) => setState((s) => ({ ...s, ...part }));
+  const [showValidation, setShowValidation] = useState(false);
   const { requestConfirm: confirmAccess, accessConfirmDialog } = useAccessConfirm();
 
-  const [showValidation, setShowValidation] = useState(false);
-  const [isDirty, setIsDirty] = useState(false);
-  const [formError, setFormError] = useState<string | null>(null);
-
-  const markDirty = () => {
-    if (!isDirty) setIsDirty(true);
-  };
-
-  // Fetch agents that host sessions when the Agent dropdown is shown
-  const { data: agentsData } = useListAll<Agent>(
-    ['agents-for-session-create', effectiveNamespace],
-    (offset) =>
-      api.listAgents(effectiveNamespace, { limit: LIST_PAGE_SIZE, offset }).then((res) => ({
-        items: res.agents,
-        total: res.total,
-      })),
-    { enabled: !fixedAgent && !!effectiveNamespace },
-  );
-
-  const orchestratorAgents = useMemo<Agent[]>(
-    () => (agentsData ?? []).filter((a) => agentHostsSessions(a)),
-    [agentsData],
-  );
-
-  const orchestratorOptions = useMemo(
-    () => orchestratorAgents.map((a) => ({ value: a.name, label: a.name })),
-    [orchestratorAgents],
-  );
-
-  // Fetch target agent details for role guard and read-only engine display
-  const { data: agentDetail } = useQuery({
-    queryKey: ['agent', effectiveNamespace, targetAgent],
-    queryFn: () => api.getAgent(effectiveNamespace, targetAgent),
-    enabled: !!effectiveNamespace && !!targetAgent,
+  const { data: agent } = useQuery({
+    queryKey: ['agent', namespace, agentName],
+    queryFn: () => api.getAgent(namespace, agentName),
+    enabled: !!namespace && !!agentName,
   });
+  const engine = agent?.engine ?? initial?.engine;
+  const wrongAgent = agent ? !agentHostsSessions(agent) : false;
 
-  const isOrchestrator = agentDetail ? agentHostsSessions(agentDetail) : true;
-  const agentEngine = agentDetail?.engine ?? initial?.engine;
-
-  // Fetch existing sessions for uniqueness check if not provided by caller
-  const { data: existingSessionsData } = useListAll<AgentSession>(
-    ['agentsessions', effectiveNamespace, 'by-agent', targetAgent],
-    (offset) =>
-      api.listAgentSessions(effectiveNamespace, { limit: LIST_PAGE_SIZE, offset }).then((res) => ({
-        items: res.sessions,
-        total: res.total,
-      })),
-    { enabled: !propExistingNames && !!effectiveNamespace && !!targetAgent && !isEdit },
-  );
-
-  const existingNames = useMemo(() => {
-    if (propExistingNames) return propExistingNames;
-    return (existingSessionsData ?? [])
-      .filter((s) => s.agentName === targetAgent)
-      .map((s) => s.name);
-  }, [propExistingNames, existingSessionsData, targetAgent]);
-
-  // The object name the server would derive for the current display name and
-  // agent. The preview comes from the server so the naming rule lives in one
-  // place; the console never reimplements it.
-  // The preview follows the display name with a short delay so typing does not
-  // issue a request per keystroke.
-  const debouncedDisplayName = useDebouncedValue(displayName, 300);
-  const {
-    data: previewData,
-    isFetching: previewFetching,
-    error: previewError,
-  } = useQuery({
-    queryKey: ['name-preview', effectiveNamespace, 'agentsessions', debouncedDisplayName, targetAgent],
-    queryFn: () =>
-      api.previewObjectName(
-        effectiveNamespace,
-        'agentsessions',
-        debouncedDisplayName.trim(),
-        targetAgent.trim(),
-      ),
-    enabled: !isEdit && !!targetAgent.trim() && !!debouncedDisplayName.trim(),
-    retry: false,
+  // The stored spec is carried along in every field so that editing one field
+  // never drops its neighbours. Only what changed reaches the server.
+  const buildSpec = (): AgentSessionRawSpec => ({
+    ...stored,
+    ...runInputsToSpec(state.inputs),
+    agentRef: { name: agentName },
+    project: state.project,
+    model: state.model.trim(),
+    acceptTerms: state.acceptTerms,
+    displayName: state.displayName.trim(),
+    sandbox: state.sandbox,
+    remoteControl: engine === 'opencode' ? undefined : triToBool(state.remoteControl),
+    remoteName: text(state.remoteName),
+    sessionId: text(state.sessionId),
+    claudeArgs: list(state.engineArgs.map((a) => a.trim()).filter(Boolean)),
+    repo: text(state.repoURL)
+      ? {
+          ...stored.repo,
+          url: state.repoURL.trim(),
+          ref: text(state.repoRef),
+          secretRef: text(state.repoSecret) ? { name: state.repoSecret.trim() } : undefined,
+        }
+      : undefined,
+    hindsight: filled({
+      ...stored.hindsight,
+      enabled: triToBool(state.memory),
+      tag: text(state.memoryTag),
+      autoRetain: triToBool(state.memoryAutoRetain),
+      turnSync: triToBool(state.memoryTurnSync),
+    }),
+    readinessPollSecs: number(state.readinessPollSecs),
+    hangTimeoutSecs: number(state.hangTimeoutSecs),
+    killGraceSecs: number(state.killGraceSecs),
+    maxCrashes: number(state.maxCrashes),
+    crashWindowSecs: number(state.crashWindowSecs),
+    failedCooldownSecs: number(state.failedCooldownSecs),
+    suspended: state.suspended,
   });
-  const previewName = name.trim() ? name.trim() : (previewData?.name ?? '');
-
-  const fieldErrors = useMemo(() => {
-    const errs: Record<string, string> = {};
-    if (!fixedAgent && !targetAgent.trim()) {
-      errs.agent = 'Agent is required.';
-    }
-    if (!isOrchestrator) {
-      errs.agent = 'Sessions can only be created on agents that host sessions.';
-    }
-    if (!isEdit) {
-      if (!displayName.trim()) {
-        errs.displayName = 'Display name is required.';
-      }
-      if (name.trim() && !DNS_NAME_RE.test(name.trim())) {
-        errs.name = 'Name must be lowercase alphanumeric and hyphens (DNS label).';
-      } else if (previewName && existingNames.includes(previewName)) {
-        errs.name = `A session named "${previewName}" already exists on this agent.`;
-      }
-    }
-    if (!project.trim()) {
-      errs.project = 'Project is required.';
-    }
-    if (!model.trim()) {
-      errs.model = 'Model is required.';
-    }
-    if (!acceptTerms) {
-      errs.acceptTerms = 'A session starts only with accepted terms.';
-    }
-    return errs;
-  }, [fixedAgent, targetAgent, isOrchestrator, isEdit, displayName, name, previewName, existingNames, project, model, acceptTerms]);
-
-  const validationSummary = useMemo(
-    () => (showValidation ? Object.values(fieldErrors) : []),
-    [showValidation, fieldErrors],
-  );
-
-  // The stored nested spec is carried along in every field so that editing one
-  // field never drops its neighbours. Only what changed reaches the server.
-  const buildSpec = (): AgentSessionRawSpec => {
-    const hasGrants = grants.roPaths?.length || grants.rwPaths?.length || grants.env?.length;
-    const hasHindsight =
-      triToBool(hindsightEnabled) !== undefined ||
-      hindsightTag.trim() ||
-      triToBool(hindsightAutoRetain) !== undefined ||
-      triToBool(hindsightTurnSync) !== undefined;
-    const cleanedContexts = contexts
-      .map((c) => cleanContextItem(c))
-      .filter(
-        (c) =>
-          c.type &&
-          (c.name?.trim() ||
-            c.text?.trim() ||
-            c.configMap?.name?.trim() ||
-            c.git?.repository?.trim() ||
-            c.url?.source?.trim() ||
-            c.skill?.repository?.trim()),
-      );
-    const mcp = mcpRowsToInputs(mcpServers);
-    return {
-      ...stored,
-      agentRef: { name: targetAgent.trim() },
-      project: project.trim(),
-      model: model.trim(),
-      acceptTerms,
-      displayName: displayName.trim(),
-      sandbox,
-      remoteControl: agentEngine === 'opencode' ? undefined : triToBool(remoteControl),
-      remoteName: text(remoteName),
-      sessionId: text(sessionId),
-      claudeArgs: list(claudeArgs.map((a) => a.trim()).filter(Boolean)),
-      repo: filled({
-        ...storedRepo,
-        url: text(repoURL),
-        ref: text(repoRef),
-        secretRef: text(repoSecretName) ? { name: repoSecretName.trim() } : undefined,
-      }),
-      instructions: filled({
-        ...instructions,
-        name: text(instructions.name ?? ''),
-        key: text(instructions.key ?? ''),
-        optional: instructions.optional || undefined,
-      }),
-      grants: hasGrants
-        ? {
-            ...grants,
-            roPaths: list((grants.roPaths ?? []).map((p) => p.trim()).filter(Boolean)),
-            rwPaths: list((grants.rwPaths ?? []).map((p) => p.trim()).filter(Boolean)),
-            env: list((grants.env ?? []).map((v) => v.trim()).filter(Boolean)),
-          }
-        : undefined,
-      contexts: cleanedContexts.length > 0 ? cleanedContexts : undefined,
-      skills: skills.length > 0 ? skills : undefined,
-      mcpServers: mcp.length > 0 ? mcp : undefined,
-      hindsight: hasHindsight
-        ? {
-            ...storedHindsight,
-            enabled: triToBool(hindsightEnabled),
-            tag: text(hindsightTag),
-            autoRetain: triToBool(hindsightAutoRetain),
-            turnSync: triToBool(hindsightTurnSync),
-          }
-        : undefined,
-      readinessPollSecs: number(readinessPollSecs),
-      hangTimeoutSecs: number(hangTimeoutSecs),
-      killGraceSecs: number(killGraceSecs),
-      maxCrashes: number(maxCrashes),
-      crashWindowSecs: number(crashWindowSecs),
-      failedCooldownSecs: number(failedCooldownSecs),
-      suspended,
-      access:
-        (access.roles?.length ?? 0) > 0 || (access.rules?.length ?? 0) > 0 ? access : undefined,
-    };
-  };
   const [original] = useState(buildSpec);
+  const changes = isEdit ? specChanges(original, buildSpec()) : [];
 
-  const patchMutation = useMutation({
+  const mutation = useMutation({
     mutationFn: () =>
-      api.patchAgentSession(effectiveNamespace, initial!.name, {
-        generation: initial!.generation,
-        spec: specPatch(original, buildSpec()),
-      }),
+      initial
+        ? api.patchAgentSession(initial.namespace, initial.name, {
+            generation: initial.generation,
+            spec: specPatch(original, buildSpec()),
+          })
+        : api.createAgentSession(namespace, {
+            name: name.trim(),
+            displayName: state.displayName.trim(),
+            agentName,
+            spec: buildSpec(),
+          }),
     onSuccess: (saved) => {
-      queryClient.invalidateQueries({ queryKey: ['agentsessions', effectiveNamespace] });
-      queryClient.invalidateQueries({ queryKey: ['agent-sessions', effectiveNamespace] });
-      setIsDirty(false);
-      addToast(`Session "${saved.name}" updated`, 'success');
+      queryClient.invalidateQueries({ queryKey: ['agentsessions'] });
+      queryClient.invalidateQueries({ queryKey: ['agentsession'] });
+      queryClient.invalidateQueries({ queryKey: ['agent-sessions'] });
+      addToast(`Session "${saved.name}" ${isEdit ? 'updated' : 'created'}`, 'success');
       onSuccess(saved);
     },
-    onError: (err: Error & { status?: number }) => {
-      const msg =
-        err.status === 409
-          ? 'The session changed, reload'
-          : err.message || 'Failed to save session.';
-      setFormError(msg);
-      addToast(msg, 'error');
-    },
+    onError: (err: Error) => addToast(message(err), 'error'),
   });
+  const message = (err: Error & { status?: number }) =>
+    isEdit && err.status === 409
+      ? 'The session was changed elsewhere. Reload the page and repeat the change.'
+      : err.message || 'The session could not be saved.';
 
-  const createMutation = useMutation({
-    mutationFn: (payload: CreateAgentSessionRequest) =>
-      api.createAgentSession(effectiveNamespace, payload),
-    onSuccess: (created) => {
-      queryClient.invalidateQueries({ queryKey: ['agentsessions', effectiveNamespace] });
-      queryClient.invalidateQueries({ queryKey: ['agent-sessions', effectiveNamespace] });
-      setIsDirty(false);
-      addToast(`Session "${created.name}" created`, 'success');
-      onSuccess(created);
-    },
-    onError: (err: Error) => {
-      setFormError(err.message || 'Failed to create session.');
-      addToast(err.message || 'Failed to create session', 'error');
-    },
-  });
-
-  const changes = useMemo(() => {
-    if (!isEdit) return [];
-    return Object.keys(specPatch(original, buildSpec()));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isEdit, buildSpec, original]);
-
-  const isSubmitting = isEdit ? patchMutation.isPending : createMutation.isPending;
+  const errors: Record<string, string> = {};
+  if (!isEdit && !state.displayName.trim()) errors.displayName = 'Display name is required.';
+  if (!isEdit && nameError(name)) errors.name = nameError(name)!;
+  if (!isEdit && name.trim() && existingNames?.includes(name.trim())) {
+    errors.name = `A session named "${name.trim()}" already exists on this agent.`;
+  }
+  if (!agentName) errors.agent = 'Agent is required.';
+  if (!state.project) errors.project = 'Project is required.';
+  if (!state.model.trim()) errors.model = 'Model is required.';
+  if (!state.acceptTerms) errors.acceptTerms = 'A session starts only with accepted terms.';
+  const shown: Record<string, string> = showValidation ? errors : {};
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setShowValidation(true);
-    setFormError(null);
-    if (Object.keys(fieldErrors).length > 0) {
-      return;
-    }
-
-    confirmAccess(access, effectiveNamespace, initial?.access, () => {
-      if (isEdit && initial) {
-        patchMutation.mutate();
-        return;
-      }
-      const payload: CreateAgentSessionRequest = {
-        name: name.trim(),
-        displayName: displayName.trim(),
-        agentName: targetAgent.trim(),
-        spec: buildSpec(),
-      };
-      createMutation.mutate(payload);
-    });
+    if (Object.keys(errors).length > 0) return;
+    confirmAccess(state.inputs.access, namespace, initial?.access, () => mutation.mutate());
   };
+
+  const seconds = (
+    key: 'readinessPollSecs' | 'hangTimeoutSecs' | 'killGraceSecs' | 'crashWindowSecs' | 'failedCooldownSecs',
+    label: string,
+    hint: string,
+    defaultValue: string,
+  ) => (
+    <FormField id={`session-${key}`} label={label} hint={hint}>
+      <DurationInput
+        id={`session-${key}`}
+        label={label}
+        base="seconds"
+        value={state[key]}
+        onChange={(next) => set({ [key]: next })}
+        defaultValue={defaultValue}
+      />
+    </FormField>
+  );
+
+  const inputs = runInputSections({
+    value: state.inputs,
+    onChange: (next) => set({ inputs: next }),
+    namespace,
+    noun: 'session',
+    idPrefix: 'session',
+    hideGrants: !state.sandbox,
+    sandbox: {
+      setCount: countSet(!state.sandbox),
+      fields: (
+        <Checkbox
+          id="session-sandbox"
+          checked={state.sandbox}
+          onChange={(sandbox) => set({ sandbox })}
+          label="Run in Sandbox"
+          hint="Without the sandbox the session sees everything in the pod of the agent."
+        />
+      ),
+    },
+  });
 
   const sections: FormSectionConfig[] = [
     {
       id: 'section-session',
       title: 'Session',
-      description: 'Agent, project and repository.',
-      hasError:
-        showValidation &&
-        (!!fieldErrors.agent || !!fieldErrors.displayName || !!fieldErrors.project || !!fieldErrors.model || !!fieldErrors.acceptTerms || (!!fieldErrors.name && !name.trim())),
+      description: isEdit ? 'Name, project and model.' : 'Which agent, for which project, with which model.',
+      hasError: ['displayName', 'name', 'agent', 'project', 'model', 'acceptTerms'].some((k) => shown[k]),
       render: () => (
         <div className="space-y-4">
-          {!isOrchestrator && targetAgent && (
-            <div
-              role="alert"
-              className="rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/20 px-3 py-2 text-xs text-amber-800 dark:text-amber-200"
-            >
-              Sessions are only supported on agents that host sessions.
-            </div>
+          {wrongAgent && (
+            <p role="alert" className={errorClass}>
+              This agent does not host sessions.
+            </p>
           )}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label htmlFor="session-display-name" className={labelClass}>
-                Display Name {!isEdit && <span className="text-red-500">*</span>}
-              </label>
-              <input
-                id="session-display-name"
-                type="text"
-                value={displayName}
-                onChange={(e) => {
-                  setDisplayName(e.target.value);
-                  markDirty();
-                }}
-                placeholder="e.g. Release retro"
-                className={showValidation && fieldErrors.displayName ? errorInputClass : inputClass}
-              />
-              {!isEdit && debouncedDisplayName.trim() && (
-                <p className="mt-1 text-xs text-stone-500">
-                  {previewFetching ? (
-                    'Name: …'
-                  ) : previewError ? (
-                    <span className="text-red-600 dark:text-red-400">
-                      {previewError instanceof Error && previewError.message
-                        ? previewError.message
-                        : 'Could not compute the object name.'}
-                    </span>
-                  ) : (
-                    <>
-                      Name:{' '}
-                      <span className="font-mono text-stone-600">
-                        {previewName || '…'}
-                      </span>
-                    </>
-                  )}
-                </p>
-              )}
-              {showValidation && fieldErrors.displayName && (
-                <p className="mt-1 text-xs text-red-600 dark:text-red-400">{fieldErrors.displayName}</p>
-              )}
-            </div>
-            {pickNamespace && (
-              <div>
-                <label htmlFor="session-namespace" className={labelClass}>
-                  Namespace
-                </label>
-                <Select
-                  id="session-namespace"
-                  value={effectiveNamespace}
-                  onChange={(v) => {
-                    setEffectiveNamespace(v);
-                    setSelectedAgent('');
-                    setProject('');
-                    setModel('');
-                    markDirty();
-                  }}
-                  options={(namespacesData?.namespaces || []).map((ns) => ({ value: ns, label: ns }))}
-                  placeholder="Select namespace"
-                  required
+          <div className={gridClass}>
+            {isEdit ? (
+              <FormField id="session-display-name" label="Display Name" hint={`Name: ${initial?.name ?? ''}`}>
+                <input
+                  id="session-display-name"
+                  type="text"
+                  value={state.displayName}
+                  onChange={(e) => set({ displayName: e.target.value })}
+                  className={inputClass}
                 />
-              </div>
-            )}
-            {!fixedAgent && (
-              <div>
-                <label htmlFor="session-agent" className={labelClass}>
-                  Agent <span className="text-red-500">*</span>
-                </label>
-                {isEdit ? (
-                  <div>
-                    <input
-                      id="session-agent"
-                      type="text"
-                      value={targetAgent}
-                      disabled
-                      readOnly
-                      className={monoInputClass}
-                    />
-                    <p className="mt-1 text-xs text-stone-400">
-                      Agent reference is immutable after creation.
-                    </p>
-                  </div>
-                ) : (
-                  <ReferencePicker
-                    id="session-agent"
-                    kind="agent"
-                    namespace={effectiveNamespace}
-                    value={selectedAgent}
-                    onChange={(v) => {
-                      setSelectedAgent(v);
-                      setProject('');
-                      setModel('');
-                      markDirty();
-                    }}
-                    options={orchestratorOptions}
-                    placeholder="Select agent"
-                    emptyHint={`No agents that host sessions in ${effectiveNamespace}. Create one first.`}
-                    required
-                  />
-                )}
-                {showValidation && fieldErrors.agent && (
-                  <p className="mt-1 text-xs text-red-600 dark:text-red-400">{fieldErrors.agent}</p>
-                )}
-              </div>
-            )}
-            <div>
-              <ProjectPicker
-                namespace={effectiveNamespace}
-                agent={agentDetail}
-                project={project}
-                onProjectChange={(p) => {
-                  setProject(p);
-                  markDirty();
-                }}
+              </FormField>
+            ) : (
+              <NameField
+                id="session-display-name"
+                nameId="session-name"
+                resource="agentsessions"
+                namespace={namespace}
+                agent={agentName}
+                displayName={state.displayName}
+                onDisplayNameChange={(displayName) => set({ displayName })}
+                name={name}
+                onNameChange={setName}
+                required
+                placeholder="Login refactoring"
+                taken={existingNames}
+                error={shown.displayName}
+                nameError={shown.name}
               />
-              {showValidation && fieldErrors.project && (
-                <p className="mt-1 text-xs text-red-600 dark:text-red-400">{fieldErrors.project}</p>
-              )}
-            </div>
+            )}
+            {isEdit ? (
+              <FormField
+                id="session-agent"
+                label="Agent"
+                hint={[engine && engineDisplayName(engine), 'fixed after creation'].filter(Boolean).join(' · ')}
+              >
+                <input id="session-agent" type="text" value={agentName} disabled readOnly className={monoInputClass} />
+              </FormField>
+            ) : (
+              !fixedAgent && (
+                <AgentPicker
+                  id="session-agent"
+                  hosts="sessions"
+                  namespace={agentNamespace}
+                  value={agentKey}
+                  onChange={(next) => {
+                    setAgentKey(next);
+                    // Projects and models belong to the agent.
+                    if (next !== agentKey) set({ project: '', model: '' });
+                  }}
+                  error={shown.agent}
+                />
+              )
+            )}
+            <ProjectPicker
+              namespace={namespace}
+              agent={agentName ? agent : undefined}
+              project={state.project}
+              onProjectChange={(project) => set({ project })}
+              projectError={shown.project}
+            />
             <ModelPicker
               id="session-model"
-              namespace={effectiveNamespace}
-              agent={targetAgent}
-              value={model}
-              onChange={(m) => {
-                setModel(m);
-                markDirty();
-              }}
-              error={showValidation ? fieldErrors.model : undefined}
+              namespace={namespace}
+              agent={agentName}
+              value={state.model}
+              onChange={(model) => set({ model })}
+              error={shown.model}
             />
           </div>
           <div>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
               <Checkbox
                 id="session-accept-terms"
-                checked={acceptTerms}
-                onChange={(checked) => {
-                  setAcceptTerms(checked);
-                  markDirty();
-                }}
+                checked={state.acceptTerms}
+                onChange={(acceptTerms) => set({ acceptTerms })}
                 label={
                   <>
                     Accept Terms of Service <span className="text-red-500">*</span>
                   </>
                 }
               />
-              <EngineTermsLink engine={agentEngine} />
+              <EngineTermsLink engine={engine} />
             </div>
-            {showValidation && fieldErrors.acceptTerms && (
-              <p className="mt-1 text-xs text-red-600 dark:text-red-400">{fieldErrors.acceptTerms}</p>
-            )}
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label htmlFor="session-repo-url" className={labelClass}>
-                Repository URL
-              </label>
-              <input
-                id="session-repo-url"
-                type="text"
-                value={repoURL}
-                onChange={(e) => {
-                  setRepoURL(e.target.value);
-                  markDirty();
-                }}
-                placeholder="https://github.com/example/repo.git"
-                className={monoInputClass}
-              />
-            </div>
-            <div>
-              <label htmlFor="session-repo-ref" className={labelClass}>
-                Repository Ref
-              </label>
-              <input
-                id="session-repo-ref"
-                type="text"
-                value={repoRef}
-                onChange={(e) => {
-                  setRepoRef(e.target.value);
-                  markDirty();
-                }}
-                placeholder="main"
-                className={monoInputClass}
-              />
-            </div>
+            {shown.acceptTerms && <p className={errorClass}>{shown.acceptTerms}</p>}
           </div>
         </div>
       ),
-      advanced: {
-        setCount: countSet(
-          !isEdit && name, !sandbox, remoteControl, remoteName, sessionId, repoSecretName,
-          claudeArgs,
-        ),
-        hasError: showValidation && !!fieldErrors.name && !!name.trim(),
-        render: () => (
-          <div className="space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label htmlFor="session-name" className={labelClass}>
-                  Name {isEdit ? '' : <span className="font-normal normal-case text-stone-400">(optional)</span>}
-                </label>
-                <input
-                  id="session-name"
-                  type="text"
-                  value={name}
-                  disabled={isEdit}
-                  onChange={(e) => {
-                    setName(e.target.value);
-                    markDirty();
-                  }}
-                  placeholder="e.g. main-session"
-                  className={showValidation && fieldErrors.name && name.trim() ? errorInputClass : monoInputClass}
-                />
-                {isEdit && (
-                  <p className="mt-1 text-xs text-stone-400">Session name is immutable after creation.</p>
-                )}
-                {showValidation && fieldErrors.name && name.trim() && (
-                  <p className="mt-1 text-xs text-red-600 dark:text-red-400">{fieldErrors.name}</p>
-                )}
-              </div>
-              <div>
-                <label htmlFor="session-engine" className={labelClass}>
-                  Engine (Inherited)
-                </label>
-                <input
-                  id="session-engine"
-                  type="text"
-                  value={agentEngine ? engineDisplayName(agentEngine) : 'Inherited from Agent'}
-                  disabled
-                  readOnly
-                  className={inputClass}
-                />
-                <p className="mt-1 text-xs text-stone-400">
-                  Sessions always run the engine configured on their agent.
-                </p>
-              </div>
-            </div>
-            <Checkbox
-              id="session-sandbox"
-              checked={sandbox}
-              onChange={(checked) => {
-                setSandbox(checked);
-                markDirty();
-              }}
-              label="Run in Sandbox"
+    },
+    {
+      id: 'section-repository',
+      group: INPUT_GROUP,
+      title: 'Repository',
+      description: 'A clone of its own for the session.',
+      setCount: countSet(state.repoURL),
+      render: () => (
+        <div className="space-y-4">
+          <FormField id="session-repo-url" label="URL" hint="Empty: the workspace of the project.">
+            <input
+              id="session-repo-url"
+              type="text"
+              value={state.repoURL}
+              onChange={(e) => set({ repoURL: e.target.value })}
+              placeholder="https://github.com/example/repo.git"
+              className={monoInputClass}
             />
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              {agentEngine !== 'opencode' && (
-                <div>
-                  <TriSelect
-                    id="session-remote-control"
-                    value={remoteControl}
-                    onChange={(v) => {
-                      setRemoteControl(v);
-                      markDirty();
-                    }}
-                    label="Remote Control"
-                    effectiveDefault="On"
-                  />
-                </div>
-              )}
-              <div>
-                <label htmlFor="session-remote-name" className={labelClass}>
-                  Remote Name
-                </label>
+          </FormField>
+          {state.repoURL.trim() && (
+            <div className={gridClass}>
+              <FormField id="session-repo-ref" label="Branch or Tag" hint="Empty: the default branch.">
                 <input
-                  id="session-remote-name"
+                  id="session-repo-ref"
                   type="text"
-                  value={remoteName}
-                  onChange={(e) => {
-                    setRemoteName(e.target.value);
-                    markDirty();
-                  }}
-                  placeholder="label for a remote session (optional)"
+                  value={state.repoRef}
+                  onChange={(e) => set({ repoRef: e.target.value })}
+                  placeholder="main"
                   className={monoInputClass}
                 />
-              </div>
-              <div>
-                <label htmlFor="session-session-id" className={labelClass}>
-                  Session ID
-                </label>
-                <input
-                  id="session-session-id"
-                  type="text"
-                  value={sessionId}
-                  onChange={(e) => {
-                    setSessionId(e.target.value);
-                    markDirty();
-                  }}
-                  placeholder="bind to an engine session id (optional)"
-                  className={monoInputClass}
-                />
-              </div>
-              <div>
-                <label htmlFor="session-repo-secret" className={labelClass}>
-                  Repository Credential
-                </label>
-                <input
+              </FormField>
+              <FormField id="session-repo-secret" label="Credential" hint="Secret with the key password, for a private repository.">
+                <ReferencePicker
                   id="session-repo-secret"
-                  type="text"
-                  value={repoSecretName}
-                  onChange={(e) => {
-                    setRepoSecretName(e.target.value);
-                    markDirty();
-                  }}
-                  placeholder="git secret name (optional)"
-                  className={monoInputClass}
+                  kind="secret"
+                  namespace={namespace}
+                  value={state.repoSecret}
+                  onChange={(repoSecret) => set({ repoSecret })}
+                  includeEmpty
+                  allowCustom
                 />
-              </div>
+              </FormField>
             </div>
-            <div>
-              <label className={labelClass}>Engine Arguments</label>
-              <ListEditor
-                values={claudeArgs}
-                onChange={(items) => {
-                  setClaudeArgs(items);
-                  markDirty();
-                }}
-                placeholder="argument"
-                addLabel="Add Argument"
-                mono
-              />
-            </div>
-          </div>
-        ),
-      },
-    },
-    {
-      id: 'section-contexts',
-      title: 'Contexts',
-      description: 'Inline sources injected into the session context.',
-      render: () => (
-        <ContextsEditor
-          items={contexts}
-          onChange={(next) => {
-            setContexts(next);
-            markDirty();
-          }}
-        />
-      ),
-    },
-    {
-      id: 'section-grants',
-      title: 'Sandbox Grants',
-      description: 'Additional paths and environment variables exposed inside the sandbox.',
-      hidden: !sandbox,
-      render: () => (
-        <SandboxGrantsEditor
-          value={grants}
-          onChange={(next) => {
-            setGrants(next);
-            markDirty();
-          }}
-          idPrefix="session-grants"
-        />
-      ),
-    },
-    {
-      id: 'section-skills',
-      title: 'Skills',
-      description: 'Git repositories with SKILL.md folders added to the session.',
-      render: () => (
-        <SkillsEditor
-          items={skills}
-          onChange={(next) => {
-            setSkills(next);
-            markDirty();
-          }}
-        />
-      ),
-    },
-    {
-      id: 'section-mcp-servers',
-      title: 'MCP Servers',
-      description: 'Model Context Protocol servers attached to the session.',
-      render: () => (
-        <MCPServersEditor
-          items={mcpRowsToInputs(mcpServers)}
-          onChange={(inputs) => {
-            setMcpServers(mcpInputsToRows(inputs));
-            markDirty();
-          }}
-        />
-      ),
-    },
-    {
-      id: 'section-instructions',
-      title: 'Instructions',
-      description: 'A ConfigMap key with instructions for this session.',
-      render: () => (
-        <InstructionsEditor
-          value={instructions}
-          onChange={(next) => {
-            setInstructions(next);
-            markDirty();
-          }}
-          idPrefix="session-instructions"
-        />
-      ),
-    },
-    {
-      id: 'section-hindsight',
-      title: 'Hindsight Memory',
-      description: 'Memory of this session; the bank is the one of the project.',
-      render: () => (
-        <div className="sm:max-w-xs">
-          <TriSelect
-            id="session-hindsight-enabled"
-            value={hindsightEnabled}
-            onChange={(v) => {
-              setHindsightEnabled(v);
-              markDirty();
-            }}
-            label="Memory"
-            hint="Overrides the inherited hindsight setting for this session."
-          />
+          )}
         </div>
       ),
-      advanced: {
-        setCount: countSet(
-          hindsightAutoRetain, hindsightTurnSync, hindsightTag,
-        ),
-        render: () => (
-          <div className="space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+    },
+    inputs.contexts,
+    inputs.instructions,
+    inputs.skills,
+    inputs.mcpServers,
+    inputs.credentials,
+    {
+      id: 'section-engine',
+      group: SETTINGS_GROUP,
+      title: 'Engine',
+      description: 'Remote control, conversation and start options.',
+      setCount: countSet(state.remoteControl, state.remoteName, state.sessionId, state.engineArgs),
+      render: () => (
+        <div className="space-y-4">
+          <div className={gridClass}>
+            {engine !== 'opencode' && (
               <TriSelect
-                id="session-hindsight-autoretain"
-                value={hindsightAutoRetain}
-                onChange={(v) => {
-                  setHindsightAutoRetain(v);
-                  markDirty();
-                }}
-                label="Auto Retain"
-                hint="Retain new memories from the session automatically."
-              />
-              <TriSelect
-                id="session-hindsight-turnsync"
-                value={hindsightTurnSync}
-                onChange={(v) => {
-                  setHindsightTurnSync(v);
-                  markDirty();
-                }}
-                label="Save After Every Turn"
-                hint="On by default when the project has memory."
+                id="session-remote-control"
+                value={state.remoteControl}
+                onChange={(remoteControl) => set({ remoteControl })}
+                label="Remote Control"
+                hint="Shows the session in the app of the engine."
                 effectiveDefault="On"
               />
-            </div>
-            <div className="sm:max-w-xs">
-              <div>
-                <label htmlFor="session-hindsight-tag" className={labelClass}>
-                  Tag
-                </label>
+            )}
+            <FormField
+              id="session-remote-name"
+              label="Remote Name"
+              hint="Name in the app. Antigravity chooses its own. Empty: agent and session name."
+            >
+              <input
+                id="session-remote-name"
+                type="text"
+                value={state.remoteName}
+                onChange={(e) => set({ remoteName: e.target.value })}
+                className={inputClass}
+              />
+            </FormField>
+            <FormField id="session-session-id" label="Conversation ID" hint="Continues an existing conversation of the engine.">
+              <input
+                id="session-session-id"
+                type="text"
+                value={state.sessionId}
+                onChange={(e) => set({ sessionId: e.target.value })}
+                placeholder="123e4567-e89b-12d3-a456-426614174000"
+                className={monoInputClass}
+              />
+            </FormField>
+          </div>
+          <FormField id="session-engine-args" label="Start Options" hint="Added to the command line of the engine.">
+            <ListEditor
+              id="session-engine-args"
+              values={state.engineArgs}
+              onChange={(engineArgs) => set({ engineArgs })}
+              placeholder="--verbose"
+              addLabel="Add Option"
+              mono
+            />
+          </FormField>
+        </div>
+      ),
+    },
+    inputs.sandbox,
+    {
+      id: 'section-hindsight',
+      group: SETTINGS_GROUP,
+      title: 'Memory',
+      description: 'What the session recalls and saves, in the memory of the project.',
+      setCount: countSet(state.memory, state.memoryAutoRetain, state.memoryTurnSync, state.memoryTag),
+      render: () => (
+        <div className={gridClass}>
+          <TriSelect
+            id="session-hindsight-enabled"
+            value={state.memory}
+            onChange={(memory) => set({ memory })}
+            label="Memory"
+            effectiveDefault="as in the project"
+          />
+          {state.memory !== 'false' && (
+            <>
+              <TriSelect
+                id="session-hindsight-turnsync"
+                value={state.memoryTurnSync}
+                onChange={(memoryTurnSync) => set({ memoryTurnSync })}
+                label="Save After Every Turn"
+                hint="Keeps the memory of a session that ends unexpectedly."
+                effectiveDefault="as in the project"
+              />
+              <TriSelect
+                id="session-hindsight-autoretain"
+                value={state.memoryAutoRetain}
+                onChange={(memoryAutoRetain) => set({ memoryAutoRetain })}
+                label="Save Automatically"
+                hint="Off: only what the agent saves itself."
+                effectiveDefault="as in the project"
+              />
+              <FormField id="session-hindsight-tag" label="Tag" hint="Marks what this session saves. Empty: the tag of the project.">
                 <input
                   id="session-hindsight-tag"
                   type="text"
-                  value={hindsightTag}
-                  onChange={(e) => {
-                    setHindsightTag(e.target.value);
-                    markDirty();
-                  }}
-                  placeholder="Inherited from agent or project"
+                  value={state.memoryTag}
+                  onChange={(e) => set({ memoryTag: e.target.value })}
                   className={monoInputClass}
                 />
-              </div>
-            </div>
-          </div>
-        ),
-      },
+              </FormField>
+            </>
+          )}
+        </div>
+      ),
     },
     {
       id: 'section-lifecycle',
-      title: 'Lifecycle and Health',
-      description: 'Suspension, timeouts and restarts.',
-      render: () => (
-        <Checkbox
-          id="session-suspended"
-          checked={suspended}
-          onChange={(checked) => {
-            setSuspended(checked);
-            markDirty();
-          }}
-          label="Start Suspended"
-        />
+      group: SETTINGS_GROUP,
+      title: 'Start and Restart',
+      description: 'Suspension, and what happens when the engine hangs or crashes.',
+      setCount: countSet(
+        state.suspended, state.readinessPollSecs, state.hangTimeoutSecs, state.killGraceSecs,
+        state.maxCrashes, state.crashWindowSecs, state.failedCooldownSecs,
       ),
-      advanced: {
-        setCount: countSet(
-          readinessPollSecs, hangTimeoutSecs, killGraceSecs, maxCrashes, crashWindowSecs,
-          failedCooldownSecs,
-        ),
-        render: () => (
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div>
-              <label htmlFor="session-readiness-poll" className={labelClass}>
-                Readiness Poll (s)
-              </label>
-              <input
-                id="session-readiness-poll"
-                type="number"
-                min={1}
-                value={readinessPollSecs}
-                onChange={(e) => {
-                  setReadinessPollSecs(e.target.value);
-                  markDirty();
-                }}
-                className={inputClass}
-              />
-            </div>
-            <div>
-              <label htmlFor="session-hang-timeout" className={labelClass}>
-                Hang Timeout (s)
-              </label>
-              <input
-                id="session-hang-timeout"
-                type="number"
-                min={0}
-                value={hangTimeoutSecs}
-                onChange={(e) => {
-                  setHangTimeoutSecs(e.target.value);
-                  markDirty();
-                }}
-                className={inputClass}
-              />
-            </div>
-            <div>
-              <label htmlFor="session-kill-grace" className={labelClass}>
-                Stop Grace (s)
-              </label>
-              <input
-                id="session-kill-grace"
-                type="number"
-                min={1}
-                value={killGraceSecs}
-                onChange={(e) => {
-                  setKillGraceSecs(e.target.value);
-                  markDirty();
-                }}
-                className={inputClass}
-              />
-            </div>
-            <div>
-              <label htmlFor="session-max-crashes" className={labelClass}>
-                Max Restarts
-              </label>
+      render: () => (
+        <div className="space-y-4">
+          <Checkbox
+            id="session-suspended"
+            checked={state.suspended}
+            onChange={(suspended) => set({ suspended })}
+            label={isEdit ? 'Suspended' : 'Create Suspended'}
+            hint="The session does not run until it is resumed."
+          />
+          <div className={gridClass}>
+            <FormField id="session-max-crashes" label="Crashes Until Failed" hint="0: restarts without a limit.">
               <input
                 id="session-max-crashes"
                 type="number"
                 min={0}
-                value={maxCrashes}
-                onChange={(e) => {
-                  setMaxCrashes(e.target.value);
-                  markDirty();
-                }}
+                value={state.maxCrashes}
+                onChange={(e) => set({ maxCrashes: e.target.value })}
+                placeholder="5"
                 className={inputClass}
               />
-            </div>
-            <div>
-              <label htmlFor="session-crash-window" className={labelClass}>
-                Restart Window (s)
-              </label>
-              <input
-                id="session-crash-window"
-                type="number"
-                min={1}
-                value={crashWindowSecs}
-                onChange={(e) => {
-                  setCrashWindowSecs(e.target.value);
-                  markDirty();
-                }}
-                className={inputClass}
-              />
-            </div>
-            <div>
-              <label htmlFor="session-failed-cooldown" className={labelClass}>
-                Failure Cooldown (s)
-              </label>
-              <input
-                id="session-failed-cooldown"
-                type="number"
-                min={1}
-                value={failedCooldownSecs}
-                onChange={(e) => {
-                  setFailedCooldownSecs(e.target.value);
-                  markDirty();
-                }}
-                className={inputClass}
-              />
-            </div>
+            </FormField>
+            {seconds('crashWindowSecs', 'Counted Within', 'Older crashes do not count.', '60')}
+            {seconds('failedCooldownSecs', 'Retry a Failed Session After', 'Then it starts again.', '300')}
+            {seconds('hangTimeoutSecs', 'Restart When Silent For', '0: a silent session keeps running.', '0')}
+            {seconds('killGraceSecs', 'Time to Stop', 'Then the engine is killed.', '5')}
+            {seconds('readinessPollSecs', 'Sign-In Check Every', 'Until the engine is signed in.', '5')}
           </div>
-        ),
-      },
-    },
-    {
-      id: 'section-access',
-      title: 'Access',
-      description: 'Kubernetes roles and custom rules granted to this session.',
-      render: () => (
-        <AccessFormSection
-          namespace={effectiveNamespace}
-          value={access}
-          onChange={(next) => {
-            setAccess(next);
-            markDirty();
-          }}
-          idPrefix="session-access"
-        />
+        </div>
       ),
     },
+    inputs.access,
   ];
 
   return (
     <>
-    <FormShell
-      kind="session"
-      mode={mode}
-      title={isEdit ? `Edit Session: ${initial?.name ?? ''}` : 'New Session'}
-      subtitle={
-        fixedAgent
-          ? `Create an interactive session on agent ${fixedAgent}, which hosts sessions.`
-          : 'Create an interactive session on an agent that hosts sessions.'
-      }
-      breadcrumbs={breadcrumbs}
-      sections={sections}
-      onSubmit={handleSubmit}
-      onCancel={onCancel}
-      submitLabel={isEdit ? 'Save Changes' : 'Create'}
-      isSubmitting={isSubmitting}
-      submitDisabled={!isOrchestrator}
-      isDirty={isEdit ? changes.length > 0 : isDirty}
-      changes={isEdit ? changes : undefined}
-      validationSummary={validationSummary}
-      formError={formError}
-      compact={compact}
-    />
-    {accessConfirmDialog}
+      <FormShell
+        kind="session"
+        mode={mode}
+        title={isEdit ? `Edit ${state.displayName || initial?.name || 'Session'}` : 'New Session'}
+        subtitle={
+          isEdit
+            ? 'A changed model, repository or start option restarts the session.'
+            : fixedAgent
+              ? `A live terminal on agent ${fixedAgent}.`
+              : 'A live terminal on an agent.'
+        }
+        breadcrumbs={breadcrumbs}
+        sections={sections}
+        onSubmit={handleSubmit}
+        onCancel={onCancel}
+        submitLabel={isEdit ? 'Save Changes' : 'Create'}
+        isSubmitting={mutation.isPending}
+        submitDisabled={wrongAgent}
+        isDirty={isEdit ? changes.length > 0 : !!(state.displayName || name)}
+        changes={changes}
+        open={openFields(errors, {
+          displayName: ['session-display-name', 'Display Name'],
+          name: ['session-name', 'Name'],
+          agent: ['session-agent', 'Agent'],
+          project: ['project', 'Project'],
+          model: ['session-model', 'Model'],
+          acceptTerms: ['session-accept-terms', 'Terms of Service'],
+        })}
+        summary={[agentName, state.project, state.model].filter(Boolean).join(' · ')}
+        formError={mutation.error ? message(mutation.error) : null}
+        compact={compact}
+      />
+      {accessConfirmDialog}
     </>
   );
 }

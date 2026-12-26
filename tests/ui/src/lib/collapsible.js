@@ -1,10 +1,6 @@
-// Helpers for the "Advanced" parts of form sections.
-//
-// Every create and edit form shows the usual fields of a section first and
-// stands everything else in a closed part titled "Advanced" inside that
-// section. The part is the element with id "<part id>", its toggle is the
-// button inside it, and its open or closed state is remembered per form in
-// localStorage under "kubeadp:form-subsections".
+// Helpers for the optional sections of the forms. They start closed, carry a
+// badge with the number of set values, and remember per form whether they are
+// open.
 
 /** Toggle button of a collapsible section by its element id. */
 function sectionButton(page, id) {
@@ -44,26 +40,9 @@ async function isCollapsibleOpen(page, id) {
   return (await button.first().getAttribute('aria-expanded')) === 'true';
 }
 
-/**
- * Open an "Advanced" part and the sections that contain it.
- *
- * The part is closed at first and only exists in the document once its
- * containing section has been shown, so every closed ancestor in
- * `ancestors` (outermost first) is opened before the part itself. Does
- * nothing when the part is already open.
- *
- * Example: openAdvanced(page, 'section-engine-advanced', ['section-engine'])
- */
-async function openAdvanced(page, partId, ancestors = []) {
-  for (const id of ancestors) {
-    await openCollapsible(page, id);
-  }
-  await openCollapsible(page, partId);
-}
-
-/** The "N Set" badge of an "Advanced" part; absent while nothing is set. */
-function advancedBadge(page, partId) {
-  return sectionButton(page, partId).locator('span.rounded-full', { hasText: 'Set' });
+/** The "N Set" badge of an optional section; absent while nothing is set. */
+function setBadge(page, id) {
+  return sectionButton(page, id).locator('span.rounded-full', { hasText: 'Set' });
 }
 
 /** Remove the remembered open states of all form sections and parts. */
@@ -83,7 +62,6 @@ module.exports = {
   openCollapsible,
   closeCollapsible,
   isCollapsibleOpen,
-  openAdvanced,
-  advancedBadge,
+  setBadge,
   resetFormState,
 };

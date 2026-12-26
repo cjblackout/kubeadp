@@ -31,7 +31,7 @@ describe('AgentCreatePage', () => {
   it('renders form fields', () => {
     renderWithProviders(<AgentCreatePage />, { initialEntries: ['/agents/create'] });
 
-    expect(screen.getByPlaceholderText('e.g. my-agent')).toBeInTheDocument();
+    expect(screen.getByLabelText(/^Name( \*)?$/)).toBeInTheDocument();
   });
 
   it('renders cancel and submit buttons', () => {
@@ -47,7 +47,7 @@ describe('AgentCreatePage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Create' }));
 
     await waitFor(() => {
-      expect(screen.getAllByText('Agent name is required.').length).toBeGreaterThan(0);
+      expect(screen.getAllByText('Name is required.').length).toBeGreaterThan(0);
     });
   });
 
@@ -63,16 +63,16 @@ describe('AgentCreatePage', () => {
 
     renderWithProviders(<AgentCreatePage />, { initialEntries: ['/agents/create'] });
 
-    fireEvent.change(screen.getByPlaceholderText('e.g. my-agent'), { target: { value: 'worker-1' } });
+    fireEvent.change(screen.getByLabelText(/^Name( \*)?$/), { target: { value: 'worker-1' } });
     fireEvent.click(screen.getByRole('button', { name: 'Expand All' }));
-    fireEvent.change(document.getElementById('worker-max-runtime')!, { target: { value: '45m' } });
+    fireEvent.change(document.getElementById('worker-maxRuntime')!, { target: { value: '45' } });
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: /Select team/i })).toHaveTextContent('default');
+      expect(document.getElementById('agent-team')!).toHaveTextContent('default');
     });
 
     fireEvent.click(screen.getByLabelText('Sessions'));
     fireEvent.click(document.getElementById('agent-projects')!);
-    fireEvent.click(await screen.findByRole('button', { name: /^web$/i }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Web App' }));
 
     fireEvent.click(screen.getByRole('button', { name: 'Create' }));
 
@@ -102,14 +102,14 @@ describe('AgentCreatePage', () => {
 
     renderWithProviders(<AgentCreatePage />, { initialEntries: ['/agents/create'] });
 
-    fireEvent.change(screen.getByPlaceholderText('e.g. my-agent'), { target: { value: 'orch-1' } });
+    fireEvent.change(screen.getByLabelText(/^Name( \*)?$/), { target: { value: 'orch-1' } });
     fireEvent.click(screen.getByRole('button', { name: 'Expand All' }));
 
     // Uncheck Jobs so agent hosts sessions only
     fireEvent.click(screen.getByLabelText('Jobs'));
 
     fireEvent.click(document.getElementById('agent-projects')!);
-    fireEvent.click(await screen.findByRole('button', { name: /^web$/i }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Web App' }));
 
     fireEvent.click(screen.getByRole('button', { name: 'Create' }));
 
@@ -133,15 +133,15 @@ describe('AgentCreatePage', () => {
 
     renderWithProviders(<AgentCreatePage />, { initialEntries: ['/agents/create'] });
 
-    fireEvent.change(screen.getByPlaceholderText('e.g. my-agent'), { target: { value: 'orch-2' } });
+    fireEvent.change(screen.getByLabelText(/^Name( \*)?$/), { target: { value: 'orch-2' } });
     fireEvent.click(screen.getByLabelText('Jobs'));
 
     fireEvent.click(screen.getByRole('button', { name: 'Expand All' }));
-    fireEvent.change(screen.getByLabelText(/Preview Port Start/i), { target: { value: '18060' } });
-    fireEvent.change(screen.getByLabelText(/Preview Port End/i), { target: { value: '18079' } });
+    fireEvent.change(document.getElementById('sessions-preview-portStart')!, { target: { value: '18060' } });
+    fireEvent.change(document.getElementById('sessions-preview-portEnd')!, { target: { value: '18079' } });
 
     fireEvent.click(document.getElementById('agent-projects')!);
-    fireEvent.click(await screen.findByRole('button', { name: /^web$/i }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Web App' }));
 
     fireEvent.click(screen.getByRole('button', { name: 'Create' }));
 

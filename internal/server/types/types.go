@@ -896,24 +896,28 @@ type ProxyConfigInfo struct {
 
 // CreateCronJobRequest represents a request to create a CronJob
 type CreateCronJobRequest struct {
-	Name                    string                        `json:"name,omitempty"`
-	Schedule                string                        `json:"schedule"`
-	TimeZone                string                        `json:"timeZone,omitempty"`
-	ConcurrencyPolicy       string                        `json:"concurrencyPolicy,omitempty"`
-	Suspend                 bool                          `json:"suspend,omitempty"`
-	SkipOnFailure           bool                          `json:"skipOnFailure,omitempty"`
-	StartingDeadlineSeconds *int64                        `json:"startingDeadlineSeconds,omitempty"`
-	MaxRetainedJobs         *int32                        `json:"maxRetainedJobs,omitempty"`
-	Description             string                        `json:"description,omitempty"`
-	AgentRef                *AgentReference               `json:"agentRef,omitempty"`
-	Timeout                 string                        `json:"timeout,omitempty"`
-	Contexts                []kubeadpv1alpha1.ContextItem `json:"contexts,omitempty"`
-	Access                  *kubeadpv1alpha1.AccessSpec   `json:"access,omitempty"`
+	Name                    string `json:"name,omitempty"`
+	Schedule                string `json:"schedule"`
+	TimeZone                string `json:"timeZone,omitempty"`
+	ConcurrencyPolicy       string `json:"concurrencyPolicy,omitempty"`
+	Suspend                 bool   `json:"suspend,omitempty"`
+	SkipOnFailure           bool   `json:"skipOnFailure,omitempty"`
+	StartingDeadlineSeconds *int64 `json:"startingDeadlineSeconds,omitempty"`
+	MaxRetainedJobs         *int32 `json:"maxRetainedJobs,omitempty"`
+	// DisplayName is the human readable name of the created Jobs.
+	DisplayName string                        `json:"displayName,omitempty"`
+	Description string                        `json:"description,omitempty"`
+	AgentRef    *AgentReference               `json:"agentRef,omitempty"`
+	Timeout     string                        `json:"timeout,omitempty"`
+	Contexts    []kubeadpv1alpha1.ContextItem `json:"contexts,omitempty"`
+	Access      *kubeadpv1alpha1.AccessSpec   `json:"access,omitempty"`
 	// Grants re-exposes selected resources (env, roPaths, rwPaths) to a
 	// sandboxed Job created by this CronJob.
 	Grants *kubeadpv1alpha1.SessionGrants `json:"grants,omitempty"`
 	// Skills configures external skills for the Jobs this CronJob creates.
 	Skills []kubeadpv1alpha1.SkillSource `json:"skills,omitempty"`
+	// Credentials attach Secrets of the namespace to the Jobs this CronJob creates.
+	Credentials []kubeadpv1alpha1.Credential `json:"credentials,omitempty"`
 	// MCPServers configures MCP servers for the Jobs this CronJob creates.
 	MCPServers []kubeadpv1alpha1.MCPServerSpec `json:"mcpServers,omitempty"`
 	// Instructions selects a ConfigMap key holding instructions for the Jobs

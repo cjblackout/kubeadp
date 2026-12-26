@@ -66,19 +66,8 @@ async function runSection(page, h, ctx) {
     // Open the create form from the header action.
     await page.getByRole('button', { name: 'New session' }).first().click();
     await expandAllSections(page);
+    await drawer.getByRole('button', { name: 'Set Name' }).click();
     h.assert((await drawer.getByRole('heading', { name: /^New Session$/i }).count()) > 0, 'Expected the new-session form heading');
-    const engineInput = page.locator('#session-engine');
-    await engineInput.waitFor({ state: 'visible', timeout: 10000 });
-    await page.waitForFunction(
-      () => {
-        const el = document.querySelector('#session-engine');
-        return !!el && /Antigravity/i.test(el.value || '');
-      },
-      undefined,
-      { timeout: 10000 }
-    );
-    const engineVal = await engineInput.inputValue();
-    h.assert(/Antigravity/i.test(engineVal), `Expected the engine label for the orchestrator, got: ${engineVal}`);
     const body = await page.locator('body').innerText();
     const nameInput = page.locator('#session-name');
     h.assert((await nameInput.count()) > 0, 'Expected a session name field');
@@ -164,10 +153,10 @@ async function runSection(page, h, ctx) {
   await h.step('ui_sessions_page', async () => {
     await page.goto(`${ctx.baseUrl}/sessions`, { waitUntil: 'domcontentloaded' });
     await page.getByRole('heading', { name: /^Sessions$/ }).first().waitFor({ state: 'visible', timeout: 10000 });
-    // A session with a display name shows both names in its row.
-    const row = page.locator('tr, li').filter({ hasText: 'session-orch-01' }).filter({ visible: true }).first();
+    // A session with a display name shows only that one in its row.
+    const row = page.locator('tr, li').filter({ hasText: 'Release retro' }).filter({ visible: true }).first();
     await row.waitFor({ state: 'visible', timeout: 10000 });
-    h.assert((await row.getByText('Release retro').count()) > 0, 'Expected the display name in the row');
+    h.assert((await row.getByText('session-orch-01').count()) === 0, 'Expected no object name beside the display name');
   });
 
   // The state object is only available where the fixtures run in-process

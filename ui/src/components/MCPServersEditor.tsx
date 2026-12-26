@@ -1,167 +1,73 @@
-import React from 'react';
-import { MCPServerInput } from '../api/client';
-import { AdvancedPart, countSet } from './FormShell';
-import ItemEditorTable, { ItemEditorColumn } from './ItemEditorTable';
-import { labelClass, monoInputClass } from '../lib/formStyles';
+import type { MCPServerInput } from '../api/client';
+import { list } from '../forms/spec';
+import { specFields } from '../forms/specFields';
+import ItemEditorTable from './ItemEditorTable';
 
-const MCP_NAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]*$/;
+const NAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}$/;
 
-
-/** Form row for an MCP server; args and env are edited as text. */
-export interface MCPServerRow {
+/** An MCP server while it is edited: variables as NAME=value. */
+interface Row {
   name: string;
-  pkg: string;
-  args: string;
-  env: string;
+  package: string;
+  args: string[];
+  env: string[];
 }
 
-export function mcpRowToInput(row: MCPServerRow): MCPServerInput {
-  const args = row.args.split(',').map((a) => a.trim()).filter(Boolean);
-  let env: Record<string, string> | undefined;
-  if (row.env.trim()) {
-    try {
-      const parsed = JSON.parse(row.env);
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        env = Object.fromEntries(
-          Object.entries(parsed).map(([k, v]) => [k, String(v)]),
-        );
-      }
-    } catch {
-      // Invalid JSON is rejected by validateDraft; drop it on conversion.
-    }
-  }
-  return {
-    name: row.name.trim(),
-    package: row.pkg.trim(),
-    args: args.length > 0 ? args : undefined,
-    env: env && Object.keys(env).length > 0 ? env : undefined,
-  };
-}
+const toRow = (s: MCPServerInput): Row => ({
+  name: s.name,
+  package: s.package,
+  args: s.args ?? [],
+  env: Object.entries(s.env ?? {}).map(([k, v]) => `${k}=${v}`),
+});
 
-export function mcpInputToRow(input: MCPServerInput): MCPServerRow {
-  return {
-    name: input.name,
-    pkg: input.package,
-    args: (input.args ?? []).join(', '),
-    env: input.env && Object.keys(input.env).length > 0 ? JSON.stringify(input.env, null, 2) : '',
-  };
-}
+const toInput = (r: Row): MCPServerInput => ({
+  name: r.name.trim(),
+  package: r.package.trim(),
+  args: list(r.args),
+  env: r.env.length > 0 ? Object.fromEntries(r.env.map((e) => [e.slice(0, e.indexOf('=')).trim(), e.slice(e.indexOf('=') + 1)])) : undefined,
+});
 
-export function mcpRowsToInputs(rows: MCPServerRow[]): MCPServerInput[] {
-  return rows.map(mcpRowToInput);
-}
-
-export function mcpInputsToRows(inputs: MCPServerInput[]): MCPServerRow[] {
-  return inputs.map(mcpInputToRow);
-}
-
-export interface MCPServersEditorProps {
+interface MCPServersEditorProps {
   items: MCPServerInput[];
   onChange: (items: MCPServerInput[]) => void;
 }
 
-/** Table editor for MCP servers installed from the npm registry. */
+/** MCP servers from the npm registry. */
 export default function MCPServersEditor({ items, onChange }: MCPServersEditorProps) {
-  const rows = React.useMemo(() => mcpInputsToRows(items), [items]);
-
-  const columns: ItemEditorColumn<MCPServerRow>[] = [
-    { key: 'name', header: 'Name', render: (r) => <span className="font-mono">{r.name}</span> },
-    { key: 'package', header: 'Package', render: (r) => <span className="font-mono">{r.pkg}</span> },
-    {
-      key: 'args',
-      header: 'Arguments',
-      render: (r) =>
-        r.args ? (
-          <span className="font-mono text-xs">{r.args}</span>
-        ) : (
-          <span className="text-stone-400">—</span>
-        ),
-    },
-  ];
-
   return (
-    <ItemEditorTable<MCPServerRow>
-      items={rows}
-      columns={columns}
-      emptyText="No MCP servers. Add a package to wire one into every engine."
+    <ItemEditorTable<Row>
+      items={items.map(toRow)}
+      onChange={(rows) => onChange(rows.map(toInput))}
+      columns={[
+        { key: 'name', header: 'Name', render: (r) => <span className="font-mono">{r.name}</span> },
+        { key: 'package', header: 'Package', render: (r) => <span className="font-mono text-xs">{r.package}</span> },
+        { key: 'args', header: 'Arguments', render: (r) => <span className="font-mono text-xs">{r.args.join(' ') || '—'}</span> },
+      ]}
       addLabel="Add MCP Server"
-      itemLabel="mcp server"
-      createDraft={() => ({ name: '', pkg: '', args: '', env: '' })}
-      cloneItem={(r) => ({ ...r })}
-      validateDraft={(draft) => {
-        const errs: string[] = [];
+      itemLabel="MCP server"
+      createDraft={() => ({ name: '', package: '', args: [], env: [] })}
+      validateDraft={(draft, index, rows) => {
         const name = draft.name.trim();
-        if (!name) {
-          errs.push('Name is required.');
-        } else if (!MCP_NAME_RE.test(name) || name.length > 63) {
-          errs.push('Name must be 1-63 characters: letters, digits, - and _.');
-        }
-        if (!draft.pkg.trim()) {
-          errs.push('Package is required.');
-        }
-        if (draft.env.trim()) {
-          try {
-            const parsed = JSON.parse(draft.env);
-            if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-              errs.push('Env must be a JSON object.');
-            }
-          } catch {
-            errs.push('Env must be valid JSON.');
-          }
-        }
-        return errs;
+        const variable = draft.env.find((e) => e.indexOf('=') < 1);
+        return [
+          ...(name ? [] : ['Name is required.']),
+          ...(name && !NAME_RE.test(name) ? ['Name: letters, digits, - and _, at most 63.'] : []),
+          ...(rows.some((r, i) => i !== index && r.name === name) ? ['The name is already used.'] : []),
+          ...(draft.package.trim() ? [] : ['Package is required.']),
+          ...(variable ? [`"${variable}": write it as NAME=value.`] : []),
+        ];
       }}
-      onChange={(next) => onChange(mcpRowsToInputs(next))}
-      renderEditor={(draft, setDraft) => (
-        <div className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className={labelClass}>Name</label>
-              <input
-                type="text"
-                value={draft.name}
-                onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-                placeholder="my-server"
-                className={monoInputClass}
-              />
-            </div>
-            <div>
-              <label className={labelClass}>Package</label>
-              <input
-                type="text"
-                value={draft.pkg}
-                onChange={(e) => setDraft({ ...draft, pkg: e.target.value })}
-                placeholder="npm package specifier"
-                className={monoInputClass}
-              />
-            </div>
+      renderEditor={(draft, setDraft) => {
+        const f = specFields({ spec: draft, onChange: setDraft, idPrefix: 'mcp-' });
+        return (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            {f.code({ path: 'name', label: 'Name', required: true, placeholder: 'filesystem' })}
+            {f.code({ path: 'package', label: 'Package', required: true, hint: 'From the npm registry, with a version if it has to stay the same.', placeholder: '@modelcontextprotocol/server-filesystem' })}
+            {f.list({ path: 'args', label: 'Arguments', hint: 'One at a time, in their order.', placeholder: '--port=8080', addLabel: 'Add Argument' })}
+            {f.list({ path: 'env', label: 'Variables', hint: 'Not for secrets: add those under Credentials.', placeholder: 'LOG_LEVEL=info', addLabel: 'Add Variable' })}
           </div>
-          <AdvancedPart id="mcp-server-advanced" setCount={countSet(draft.args, draft.env)}>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className={labelClass}>Arguments</label>
-                <input
-                  type="text"
-                  value={draft.args}
-                  onChange={(e) => setDraft({ ...draft, args: e.target.value })}
-                  placeholder="comma-separated, e.g. --port=8080"
-                  className={monoInputClass}
-                />
-              </div>
-              <div>
-                <label className={labelClass}>Env (JSON)</label>
-                <input
-                  type="text"
-                  value={draft.env}
-                  onChange={(e) => setDraft({ ...draft, env: e.target.value })}
-                  placeholder='{"KEY": "value"}'
-                  className={monoInputClass}
-                />
-              </div>
-            </div>
-          </AdvancedPart>
-        </div>
-      )}
+        );
+      }}
     />
   );
 }

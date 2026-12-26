@@ -1,14 +1,18 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api/client';
 import Checkbox from './Checkbox';
-import CollapsibleSection from './CollapsibleSection';
+import DurationInput from './DurationInput';
+import EffortSelect from './EffortSelect';
+import FormField from './FormField';
+import { countSet } from './FormShell';
 import ListEditor from './ListEditor';
 import ModelPicker from './ModelPicker';
 import ProjectPicker from './ProjectPicker';
+import ReferencePicker from './ReferencePicker';
 import Select from './Select';
 import TriSelect from './TriSelect';
-import { labelClass, monoInputClass as inputClass } from '../lib/formStyles';
+import { inputClass, monoInputClass } from '../lib/formStyles';
 
 /** Worker job options shared by the Job and CronJob forms. */
 export interface JobOptions {
@@ -30,6 +34,7 @@ export interface JobOptions {
   fromPatchCMKey: string;
   fromPatchCMOptional: boolean;
   fromWorktree: string;
+  timeout: string;
   maxRuntime: string;
   stallPolicyEnabled: '' | 'true' | 'false';
   stallPolicyThreshold: string;
@@ -58,6 +63,7 @@ export const emptyJobOptions: JobOptions = {
   fromPatchCMKey: '',
   fromPatchCMOptional: false,
   fromWorktree: '',
+  timeout: '',
   maxRuntime: '',
   stallPolicyEnabled: '',
   stallPolicyThreshold: '',
@@ -95,6 +101,7 @@ export function jobOptionsFromSpec(spec: Record<string, unknown> | undefined): J
     fromPatchCMKey: cm.key ?? '',
     fromPatchCMOptional: cm.optional ?? false,
     fromWorktree: s.fromWorktree ?? '',
+    timeout: s.timeout ?? '',
     maxRuntime: s.maxRuntime ?? '',
     stallPolicyEnabled: tri(sp.enabled),
     stallPolicyThreshold: sp.threshold ?? '',
@@ -121,6 +128,7 @@ export function jobOptionsToRequest(o: JobOptions) {
     hindsight?: { enabled?: boolean; query?: string; turnSync?: boolean };
     fromPatch?: { text?: string; configMapKeyRef?: { name: string; key?: string; optional?: boolean } };
     fromWorktree?: string;
+    timeout?: string;
     maxRuntime?: string;
     stallPolicy?: { enabled?: boolean; threshold?: string; maxRetries?: number; backoff?: string; backoffMax?: string };
     compaction?: { beforeRetry?: boolean };
@@ -155,6 +163,7 @@ export function jobOptionsToRequest(o: JobOptions) {
     req.fromPatch = { text: o.fromPatch.trim() };
   }
   if (o.fromWorktree.trim()) req.fromWorktree = o.fromWorktree.trim();
+  if (o.timeout.trim()) req.timeout = o.timeout.trim();
   if (o.maxRuntime.trim()) req.maxRuntime = o.maxRuntime.trim();
   if (
     o.stallPolicyEnabled ||
@@ -178,268 +187,354 @@ export function jobOptionsToRequest(o: JobOptions) {
 }
 
 
-interface Props {
-  value: JobOptions;
-  onChange: (next: JobOptions) => void;
-  namespace?: string;
-  /** The agent the job runs on; its attached projects populate the picker. */
-  agent?: { name: string; projects?: Array<{ name: string }> } | null;
-  /** Project, code and model, the effort, or all other options. */
-  part: 'source' | 'effort' | 'advanced';
-  /** Validation errors of the project and model fields. */
-  projectError?: string;
-  modelError?: string;
+/** How many values of each optional part are set, for the counters of the form. */
+export function jobOptionCounts(o: JobOptions): Record<'start' | 'limits' | 'sandbox' | 'memory', number> {
+  return {
+    start: countSet(o.fromPatch, o.fromPatchCMName, o.fromWorktree),
+    limits: countSet(
+      o.timeout, o.maxRuntime, o.printTimeout, o.stallPolicyEnabled, o.stallPolicyThreshold,
+      o.stallPolicyMaxRetries, o.stallPolicyBackoff, o.stallPolicyBackoffMax, o.compactBeforeRetry,
+    ),
+    sandbox: countSet(o.sandbox, o.proxy, o.addDirs),
+    memory: countSet(o.hindsight, o.hindsightTurnSync, o.hindsightQuery),
+  };
 }
 
-export default function JobOptionsForm({ value, onChange, namespace = 'default', agent, part, projectError, modelError }: Props) {
-  const [selectedRepo, setSelectedRepo] = useState('');
+interface PartProps {
+  value: JobOptions;
+  onChange: (next: JobOptions) => void;
+  namespace: string;
+}
+
+const gridClass = 'grid grid-cols-1 sm:grid-cols-2 gap-4';
+
+/** Project, repository and branch, then the model and its effort. */
+export function JobSourceFields({
+  value,
+  onChange,
+  namespace,
+  agent,
+  projectError,
+  modelError,
+}: PartProps & {
+  /** The agent the job runs on; its attached projects populate the picker. */
+  agent?: { name: string; projects?: Array<{ name: string }> } | null;
+  projectError?: string;
+  modelError?: string;
+}) {
   // The default branch is only filled in after the user picks a project or a
   // repository; opening a stored object must not add fields to the patch.
   const [sourceTouched, setSourceTouched] = useState(false);
-  const set = <K extends keyof JobOptions>(key: K, v: JobOptions[K]) => onChange({ ...value, [key]: v });
 
-  const {
-    data: projectsData,
-  } = useQuery({
+  const { data: projectsData } = useQuery({
     queryKey: ['projects', namespace],
     queryFn: () => api.listProjects(namespace),
     enabled: !!namespace,
   });
+  const repos = projectsData?.projects?.find((p) => p.name === value.project)?.repos ?? [];
+  const repo = value.repository || (repos.length === 1 ? repos[0].name : '');
 
-  const projects = projectsData?.projects || [];
-  const selectedProject = projects.find((p) => p.name === value.project);
-  const repos = selectedProject?.repos || [];
-  const effectiveRepo = value.repository || (repos.length === 1 ? repos[0].name : '');
-
-  const {
-    data: branchesData,
-    isLoading: branchesLoading,
-    isError: branchesError,
-  } = useQuery({
-    queryKey: ['project-repo-branches', namespace, value.project, effectiveRepo],
-    queryFn: () => api.listProjectRepoBranches(namespace, value.project, effectiveRepo),
-    enabled: !!namespace && !!value.project && !!effectiveRepo,
+  const { data: branches, isLoading: branchesLoading, isError: branchesError } = useQuery({
+    queryKey: ['project-repo-branches', namespace, value.project, repo],
+    queryFn: () => api.listProjectRepoBranches(namespace, value.project, repo),
+    enabled: !!namespace && !!value.project && !!repo,
   });
 
   useEffect(() => {
-    if (!selectedRepo && repos.length === 1) {
-      setSelectedRepo(repos[0].name);
-    }
-  }, [repos, selectedRepo]);
+    if (!sourceTouched || !repo || value.gitRef) return;
+    const branch = branches?.default || repos.find((r) => r.name === repo)?.defaultBranch;
+    if (branch) onChange({ ...value, gitRef: branch });
+  }, [branches, repo, repos, value, onChange, sourceTouched]);
 
-  useEffect(() => {
-    if (!sourceTouched || !effectiveRepo || value.gitRef) return;
-    const defaultBranch = branchesData?.default || repos.find((r) => r.name === effectiveRepo)?.defaultBranch;
-    if (defaultBranch) {
-      onChange({ ...value, gitRef: defaultBranch });
-    }
-  }, [branchesData, effectiveRepo, repos, value, onChange, sourceTouched]);
+  const branchNames = branches?.branches ?? [];
+  const showBranch = !!repo || !!value.gitRef;
 
-  const handleProjectChange = (nextProject: string) => {
-    const proj = projects.find((p) => p.name === nextProject);
-    const singleRepo = proj && proj.repos.length === 1 ? proj.repos[0].name : '';
-    setSelectedRepo(singleRepo);
-    setSourceTouched(true);
-    onChange({ ...value, project: nextProject, repository: '', gitRef: '' });
-  };
-
-  const handleRepoChange = (nextRepo: string) => {
-    setSelectedRepo(nextRepo);
-    setSourceTouched(true);
-    onChange({ ...value, repository: nextRepo, gitRef: '' });
-  };
-
-  const text = (key: keyof JobOptions, label: string, placeholder: string) => (
-    <div>
-      <label className={labelClass} htmlFor={`job-${key}`}>{label}</label>
-      <input
-        id={`job-${key}`}
-        type="text"
-        value={value[key] as string}
-        onChange={(e) => set(key, e.target.value as never)}
-        placeholder={placeholder}
-        className={inputClass}
-      />
-    </div>
-  );
-
-  const triDefault: Record<'sandbox' | 'hindsight' | 'hindsightTurnSync' | 'stallPolicyEnabled' | 'compactBeforeRetry', 'On' | 'Off'> = {
-    sandbox: 'Off',
-    hindsight: 'Off',
-    hindsightTurnSync: 'Off',
-    stallPolicyEnabled: 'On',
-    compactBeforeRetry: 'On',
-  };
-  const tri = (key: 'sandbox' | 'hindsight' | 'hindsightTurnSync' | 'stallPolicyEnabled' | 'compactBeforeRetry', label: string) => (
-    <TriSelect
-      id={`job-${key}`}
-      value={value[key]}
-      onChange={(v) => set(key, v)}
-      label={label}
-      effectiveDefault={triDefault[key]}
-    />
-  );
-
-  if (part === 'source') {
-    return (
-      <div className="space-y-4">
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <ProjectPicker
-            namespace={namespace}
-            agent={agent}
-            project={value.project}
-            onProjectChange={handleProjectChange}
-            repository={value.repository}
-            onRepositoryChange={handleRepoChange}
-            projectError={projectError}
-          />
-          <div>
-            <label className={labelClass} htmlFor="job-gitRef">Branch</label>
+  return (
+    <>
+      <div className={gridClass}>
+        <ProjectPicker
+          namespace={namespace}
+          agent={agent}
+          project={value.project}
+          onProjectChange={(project) => {
+            setSourceTouched(true);
+            onChange({ ...value, project, repository: '', gitRef: '' });
+          }}
+          repository={value.repository}
+          onRepositoryChange={(repository) => {
+            setSourceTouched(true);
+            onChange({ ...value, repository, gitRef: '' });
+          }}
+          projectError={projectError}
+        />
+        {showBranch && (
+          <FormField
+            id="job-gitRef"
+            label="Branch"
+            error={branchesError ? 'The branches could not be loaded.' : undefined}
+            hint={repos.length === 1 ? `Repository ${repos[0].name}` : undefined}
+          >
             <Select
               id="job-gitRef"
               value={value.gitRef}
-              onChange={(v) => set('gitRef', v)}
-              disabled={!effectiveRepo || branchesLoading}
-              placeholder={
-                !value.project
-                  ? 'Select a project first'
-                  : !effectiveRepo
-                    ? 'Select a repository first'
-                    : branchesLoading
-                      ? 'Loading branches'
-                      : 'Select branch'
-              }
-              options={(branchesData?.branches || []).map((b) => ({ value: b, label: b }))}
+              onChange={(gitRef) => onChange({ ...value, gitRef })}
+              disabled={!repo || branchesLoading}
+              placeholder={branchesLoading ? 'Loading branches' : 'Default branch'}
+              options={(value.gitRef && !branchNames.includes(value.gitRef)
+                ? [value.gitRef, ...branchNames]
+                : branchNames
+              ).map((b) => ({ value: b, label: b }))}
             />
-            {branchesError && (
-              <p className="mt-1 text-xs text-red-600">Failed to load branches.</p>
-            )}
-          </div>
-          <ModelPicker
-            id="job-model"
-            namespace={namespace}
-            agent={agent?.name}
-            value={value.model}
-            onChange={(model) => set('model', model)}
-            error={modelError}
-          />
-        </div>
+          </FormField>
+        )}
       </div>
-    );
-  }
-  if (part === 'effort') {
-    return (
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        {text('effort', 'Effort Level', 'e.g. low, medium, high')}
+      <div className={gridClass}>
+        <ModelPicker
+          id="job-model"
+          namespace={namespace}
+          agent={agent?.name}
+          value={value.model}
+          onChange={(model) => onChange({ ...value, model })}
+          error={modelError}
+        />
+        <FormField id="job-effort" label="Effort" hint="How long the model reasons before it answers.">
+          <EffortSelect id="job-effort" value={value.effort} onChange={(effort) => onChange({ ...value, effort })} />
+        </FormField>
       </div>
-    );
-  }
+    </>
+  );
+}
+
+type Start = 'branch' | 'text' | 'configmap' | 'worktree';
+
+/** What the worktree of the job contains at the start. */
+export function JobStartFields({ value, onChange, namespace }: PartProps) {
+  const [start, setStart] = useState<Start>(
+    value.fromWorktree ? 'worktree' : value.fromPatchCMName ? 'configmap' : value.fromPatch ? 'text' : 'branch',
+  );
   return (
-    <div className="space-y-3">
-      <CollapsibleSection id="job-sub-source" level="subsection" title="Start From">
-        <div>
-          <label className={labelClass} htmlFor="job-fromPatch">Seed Patch (applied to the worktree before the job)</label>
+    <div className="space-y-4">
+      <div className={gridClass}>
+        <FormField id="job-start" label="Start From">
+          <Select
+            id="job-start"
+            value={start}
+            onChange={(next) => {
+              setStart(next as Start);
+              onChange({
+                ...value,
+                fromPatch: '',
+                fromPatchCMName: '',
+                fromPatchCMKey: '',
+                fromPatchCMOptional: false,
+                fromWorktree: '',
+              });
+            }}
+            options={[
+              { value: 'branch', label: 'The branch' },
+              { value: 'text', label: 'The branch with a patch' },
+              { value: 'configmap', label: 'The branch with a patch from a ConfigMap' },
+              { value: 'worktree', label: 'The worktree of another job' },
+            ]}
+          />
+        </FormField>
+        {start === 'worktree' && (
+          <FormField id="job-fromWorktree" label="Worktree" hint="Path on the agent, shown on the page of the other job.">
+            <input
+              id="job-fromWorktree"
+              type="text"
+              value={value.fromWorktree}
+              onChange={(e) => onChange({ ...value, fromWorktree: e.target.value })}
+              placeholder="/workspace/.agent-jobs/web/1a2b3c4d"
+              className={monoInputClass}
+            />
+          </FormField>
+        )}
+      </div>
+      {start === 'text' && (
+        <FormField id="job-fromPatch" label="Patch" hint="Output of git diff or git format-patch.">
           <textarea
             id="job-fromPatch"
             value={value.fromPatch}
-            onChange={(e) => set('fromPatch', e.target.value)}
-            rows={4}
-            placeholder="git diff / format-patch text (optional)"
-            className="block w-full px-3 py-2 rounded-lg border border-stone-200 shadow-sm text-xs text-stone-700 font-mono"
+            onChange={(e) => onChange({ ...value, fromPatch: e.target.value })}
+            rows={6}
+            className={`${monoInputClass} text-xs`}
           />
-          <p className="mt-1 text-xs text-stone-500">Alternatively pull the patch from a ConfigMap below.</p>
-        </div>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <div>
-            <label className={labelClass} htmlFor="job-fromPatchCMName">Patch ConfigMap</label>
-            <input
-              id="job-fromPatchCMName"
-              type="text"
-              value={value.fromPatchCMName}
-              onChange={(e) => set('fromPatchCMName', e.target.value)}
-              placeholder="configmap name (optional)"
-              className={inputClass}
-            />
-          </div>
-          <div>
-            <label className={labelClass} htmlFor="job-fromPatchCMKey">Patch Key</label>
-            <input
-              id="job-fromPatchCMKey"
-              type="text"
-              value={value.fromPatchCMKey}
-              onChange={(e) => set('fromPatchCMKey', e.target.value)}
-              placeholder="data key (optional)"
-              className={inputClass}
-            />
+        </FormField>
+      )}
+      {start === 'configmap' && (
+        <>
+          <div className={gridClass}>
+            <FormField id="job-fromPatchCMName" label="ConfigMap">
+              <ReferencePicker
+                id="job-fromPatchCMName"
+                kind="configmap"
+                namespace={namespace}
+                value={value.fromPatchCMName}
+                onChange={(fromPatchCMName) => onChange({ ...value, fromPatchCMName })}
+                allowCustom
+              />
+            </FormField>
+            <FormField id="job-fromPatchCMKey" label="Key">
+              <input
+                id="job-fromPatchCMKey"
+                type="text"
+                value={value.fromPatchCMKey}
+                onChange={(e) => onChange({ ...value, fromPatchCMKey: e.target.value })}
+                placeholder="change.patch"
+                className={monoInputClass}
+              />
+            </FormField>
           </div>
           <Checkbox
             id="job-fromPatchCMOptional"
             checked={value.fromPatchCMOptional}
-            onChange={(checked) => set('fromPatchCMOptional', checked)}
-            label="Patch Optional (continue if missing)"
+            onChange={(fromPatchCMOptional) => onChange({ ...value, fromPatchCMOptional })}
+            label="Start Without the Patch if It Is Missing"
           />
-        </div>
-        {text('fromWorktree', 'From Worktree', 'worktree path to start from (optional)')}
-      </CollapsibleSection>
-      <CollapsibleSection id="job-sub-execution" level="subsection" title="Execution">
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          {text('maxRuntime', 'Max Runtime', 'e.g. 30m, 2h (default: unlimited)')}
-          {text('printTimeout', 'Print Timeout', 'e.g. 30s, 5m')}
-          {text('proxy', 'Proxy', 'http://proxy:3128')}
-          {tri('sandbox', 'Engine Sandbox')}
-        </div>
-        <div>
-          <label className={labelClass} htmlFor="job-addDirs">Additional Directories</label>
-          <ListEditor
-            id="job-addDirs"
-            values={value.addDirs.split(',').map((d) => d.trim()).filter(Boolean)}
-            onChange={(dirs) => set('addDirs', dirs.join(', '))}
-            placeholder="/opt/extra"
-            mono
-            aria-label="Additional Directories"
-          />
-        </div>
-        <Checkbox
-          id="job-plan"
-          checked={value.plan}
-          onChange={(checked) => set('plan', checked)}
-          label="Plan Mode (read-only plan before execution)"
-        />
-      </CollapsibleSection>
-      <CollapsibleSection id="job-sub-memory" level="subsection" title="Hindsight Memory">
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          {tri('hindsight', 'Hindsight Memory')}
-          {tri('hindsightTurnSync', 'Per-Turn Hindsight Sync')}
-          {text('hindsightQuery', 'Hindsight Query', 'initial memory query (optional)')}
-        </div>
-      </CollapsibleSection>
-      <CollapsibleSection id="job-sub-stall" level="subsection" title="Stall Policy">
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          {tri('stallPolicyEnabled', 'Stall Detection')}
-          {text('stallPolicyThreshold', 'Threshold', 'e.g. 20m (default)')}
-          {text('stallPolicyMaxRetries', 'Max Retries', 'e.g. 2 (default)')}
-          {text('stallPolicyBackoff', 'Backoff', 'e.g. 1m (default)')}
-          {text('stallPolicyBackoffMax', 'Backoff Max', 'e.g. 10m (default)')}
-        </div>
-      </CollapsibleSection>
-      <CollapsibleSection id="job-sub-compaction" level="subsection" title="Compaction">
-        <div>
-          {tri('compactBeforeRetry', 'Compact Before Retry')}
-          <p className="mt-1 text-xs text-stone-500">
-            By default the agent compacts the conversation before it is restarted. Turn it off for this job to retry without compacting.
-          </p>
-        </div>
-      </CollapsibleSection>
+        </>
+      )}
     </div>
   );
 }
 
-/** The values of the advanced part, for its counter. */
-export const jobOptionsAdvancedValues = ({
-  project: _project,
-  repository: _repository,
-  gitRef: _gitRef,
-  model: _model,
-  effort: _effort,
-  ...rest
-}: JobOptions): unknown[] => Object.values(rest);
+/** Time limits, and what happens to a job that makes no progress. */
+export function JobLimitFields({ value, onChange }: PartProps) {
+  const duration = (
+    key: 'timeout' | 'maxRuntime' | 'printTimeout' | 'stallPolicyThreshold' | 'stallPolicyBackoff' | 'stallPolicyBackoffMax',
+    label: string,
+    hint: string,
+    defaultValue?: string,
+    defaultUnit?: 's' | 'm' | 'h',
+  ) => (
+    <FormField id={`job-${key}`} label={label} hint={hint}>
+      <DurationInput
+        id={`job-${key}`}
+        label={label}
+        value={value[key]}
+        onChange={(next) => onChange({ ...value, [key]: next })}
+        defaultValue={defaultValue}
+        defaultUnit={defaultUnit}
+      />
+    </FormField>
+  );
+  return (
+    <div className="space-y-4">
+      <div className={gridClass}>
+        {duration('timeout', 'Time Limit', 'Stops the job. Time in the queue does not count. Empty: no limit.', undefined, 'h')}
+        {duration('maxRuntime', 'Run Limit', 'Limit of the agent for one run. Empty: the time limit.', undefined, 'h')}
+        {duration('printTimeout', 'Answer Limit', 'Longest wait for the answer of the engine. Antigravity only.')}
+      </div>
+      <div className={gridClass}>
+        <TriSelect
+          id="job-stallPolicyEnabled"
+          value={value.stallPolicyEnabled}
+          onChange={(stallPolicyEnabled) => onChange({ ...value, stallPolicyEnabled })}
+          label="Retry Stalled Jobs"
+          hint="A job without progress is retried, then stopped."
+          effectiveDefault="On"
+        />
+        <TriSelect
+          id="job-compactBeforeRetry"
+          value={value.compactBeforeRetry}
+          onChange={(compactBeforeRetry) => onChange({ ...value, compactBeforeRetry })}
+          label="Compact Before Retry"
+          hint="Shortens the conversation before every retry."
+          effectiveDefault="On"
+        />
+        {value.stallPolicyEnabled !== 'false' && (
+          <>
+            {duration('stallPolicyThreshold', 'Stalled After', 'Time without progress.', '20m')}
+            <FormField id="job-stallPolicyMaxRetries" label="Retries" hint="Then the job fails.">
+              <input
+                id="job-stallPolicyMaxRetries"
+                type="number"
+                min={0}
+                value={value.stallPolicyMaxRetries}
+                onChange={(e) => onChange({ ...value, stallPolicyMaxRetries: e.target.value })}
+                placeholder="2"
+                className={inputClass}
+              />
+            </FormField>
+            {duration('stallPolicyBackoff', 'Wait Before Retry', 'Doubles with every retry.', '1m')}
+            {duration('stallPolicyBackoffMax', 'Longest Wait', 'Upper bound of the wait.', '10m')}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** The sandbox of the engine and the network of the job. */
+export function JobSandboxFields({ value, onChange }: PartProps) {
+  return (
+    <div className="space-y-4">
+      <div className={gridClass}>
+        <TriSelect
+          id="job-sandbox"
+          value={value.sandbox}
+          onChange={(sandbox) => onChange({ ...value, sandbox })}
+          label="Engine Sandbox"
+          hint="A second sandbox of the engine, inside the one of the job."
+          effectiveDefault="Off"
+        />
+        <FormField id="job-proxy" label="Proxy" hint="Empty: the proxy of the agent.">
+          <input
+            id="job-proxy"
+            type="text"
+            value={value.proxy}
+            onChange={(e) => onChange({ ...value, proxy: e.target.value })}
+            placeholder="http://proxy:3128"
+            className={monoInputClass}
+          />
+        </FormField>
+      </div>
+      <FormField id="job-addDirs" label="Workspace Directories" hint="Directories the engine treats as part of the workspace.">
+        <ListEditor
+          id="job-addDirs"
+          values={value.addDirs.split(',').map((d) => d.trim()).filter(Boolean)}
+          onChange={(dirs) => onChange({ ...value, addDirs: dirs.join(', ') })}
+          placeholder="/opt/extra"
+          mono
+          aria-label="Workspace Directories"
+        />
+      </FormField>
+    </div>
+  );
+}
+
+/** Memory of the job; the bank is the one of the project. */
+export function JobMemoryFields({ value, onChange }: PartProps) {
+  return (
+    <div className="space-y-4">
+      <div className={gridClass}>
+        <TriSelect
+          id="job-hindsight"
+          value={value.hindsight}
+          onChange={(hindsight) => onChange({ ...value, hindsight })}
+          label="Memory"
+          hint="Recalls before the job and saves after it."
+          effectiveDefault="as in the project"
+        />
+        <TriSelect
+          id="job-hindsightTurnSync"
+          value={value.hindsightTurnSync}
+          onChange={(hindsightTurnSync) => onChange({ ...value, hindsightTurnSync })}
+          label="Save After Every Turn"
+          hint="Keeps the memory of a job that does not finish."
+          effectiveDefault="as in the project"
+        />
+      </div>
+      <FormField id="job-hindsightQuery" label="Recall Query" hint="What to look up before the job. Empty: the prompt.">
+        <input
+          id="job-hindsightQuery"
+          type="text"
+          value={value.hindsightQuery}
+          onChange={(e) => onChange({ ...value, hindsightQuery: e.target.value })}
+          placeholder="Decisions about the login flow"
+          className={inputClass}
+        />
+      </FormField>
+    </div>
+  );
+}

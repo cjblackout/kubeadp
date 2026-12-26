@@ -1,7 +1,7 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import api, { Job, TeamSpec, formatHosts } from '../api/client';
+import api, { Job, formatHosts } from '../api/client';
 import AgentStatusBadge from '../components/AgentStatusBadge';
 import { EngineLabel } from '../components/EngineLabel';
 import Breadcrumbs from '../components/Breadcrumbs';
@@ -10,7 +10,6 @@ import { teamHealth } from '../utils/teamHealth';
 import { jobStateLabel } from '../utils/jobStatus';
 import { DetailSkeleton } from '../components/Skeleton';
 import { useToast } from '../contexts/ToastContext';
-import TeamSpecForm, { cleanTeamSpec, validateTeamSpec } from '../components/TeamSpecForm';
 import RawButton from '../components/RawButton';
 import { EditIconButton } from '../components/EditIconButton';
 import MessagingCard from '../components/messaging/MessagingCard';
@@ -27,9 +26,6 @@ function TeamDetailPage() {
   const queryClient = useQueryClient();
   const { addToast } = useToast();
 
-  const [activeTab, setActiveTab] = useState<'overview' | 'settings'>('overview');
-  const [spec, setSpec] = useState<TeamSpec>({});
-  const [validationErrors, setValidationErrors] = useState<string[]>([]);
   const [deleteOpen, setDeleteOpen] = useState(false);
 
   const { data: team, isLoading, error, refetch } = useQuery({
@@ -99,29 +95,6 @@ function TeamDetailPage() {
       }));
   }, [jobsData, jobHostNames, startedBy]);
 
-  useEffect(() => {
-    if (team) {
-      setSpec(
-        team.spec || {
-          displayName: team.displayName,
-          description: team.description,
-        }
-      );
-    }
-  }, [team]);
-
-  const updateMutation = useMutation({
-    mutationFn: (nextSpec: TeamSpec) => api.updateTeam(namespace, group, nextSpec),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['team', namespace, group] });
-      queryClient.invalidateQueries({ queryKey: ['teams', namespace] });
-      addToast(`Team "${group}" updated`, 'success');
-    },
-    onError: (err: Error) => {
-      addToast(`Failed to update team: ${err.message}`, 'error');
-    },
-  });
-
   const deleteMutation = useMutation({
     mutationFn: () => api.deleteTeam(namespace, group),
     onSuccess: () => {
@@ -134,17 +107,6 @@ function TeamDetailPage() {
       addToast(`Failed to delete team: ${err.message}`, 'error');
     },
   });
-
-  const handleSave = (e: React.FormEvent) => {
-    e.preventDefault();
-    const errs = validateTeamSpec(spec);
-    if (errs.length > 0) {
-      setValidationErrors(errs);
-      return;
-    }
-    setValidationErrors([]);
-    updateMutation.mutate(cleanTeamSpec(spec));
-  };
 
   if (isLoading) {
     return (
@@ -224,28 +186,7 @@ function TeamDetailPage() {
           </div>
         </div>
 
-        {/* Tabs */}
-        <div className="tabbar">
-          <nav className="tabbar-nav">
-            <button
-              type="button"
-              onClick={() => setActiveTab('overview')}
-              className={`tab ${activeTab === 'overview' ? 'tab-active' : 'tab-idle'}`}
-            >
-              Overview
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('settings')}
-              className={`tab ${activeTab === 'settings' ? 'tab-active' : 'tab-idle'}`}
-            >
-              Settings
-            </button>
-          </nav>
-        </div>
-
         <div className="p-6">
-          {activeTab === 'overview' ? (
             <div className="space-y-6">
               {/* Health + job counts */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
@@ -457,36 +398,6 @@ function TeamDetailPage() {
                 </div>
               )}
             </div>
-          ) : (
-            <div className="max-w-4xl">
-              <form onSubmit={handleSave} className="space-y-6">
-                <TeamSpecForm
-                  value={spec}
-                  onChange={setSpec}
-                />
-
-                {validationErrors.length > 0 && (
-                  <div className="bg-red-50 border border-red-200 rounded-lg p-4 space-y-1">
-                    {validationErrors.map((err, i) => (
-                      <p key={i} className="text-red-700 text-sm">
-                        {err}
-                      </p>
-                    ))}
-                  </div>
-                )}
-
-                <div className="flex justify-end pt-2 border-t border-stone-100">
-                  <button
-                    type="submit"
-                    disabled={updateMutation.isPending}
-                    className="px-5 py-2.5 text-sm font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 disabled:opacity-40 transition-colors"
-                  >
-                    {updateMutation.isPending ? 'Saving...' : 'Save'}
-                  </button>
-                </div>
-              </form>
-            </div>
-          )}
         </div>
       </div>
 

@@ -117,10 +117,7 @@ export default function ListEditor<K extends string = string>(props: ListEditorP
 
   const handleAdd = () => {
     const trimmed = draft.trim();
-    if (!trimmed) {
-      setError('Value cannot be empty');
-      return;
-    }
+    if (!trimmed) return;
 
     if (isKeyed) {
       const kind = activeKindOption ? activeKindOption.value : selectedKind;
@@ -198,12 +195,13 @@ export default function ListEditor<K extends string = string>(props: ListEditorP
           type="text"
           value={draft}
           disabled={disabled}
-          aria-label={ariaLabel ?? effectivePlaceholder}
+          aria-label={ariaLabel ?? (id ? undefined : effectivePlaceholder)}
           onChange={(e) => {
             setDraft(e.target.value);
             if (error) setError(null);
           }}
           onKeyDown={handleKeyDown}
+          onBlur={handleAdd}
           placeholder={effectivePlaceholder}
           className={inputClass}
         />

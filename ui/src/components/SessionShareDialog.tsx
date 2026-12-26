@@ -1,11 +1,14 @@
-import React, { useState, useEffect, useRef } from 'react';
+import { useState, useEffect } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import api from '../api/client';
 import { useToast } from '../contexts/ToastContext';
 import { formatDateTime } from '../utils/time';
 import ConfirmDialog from './ConfirmDialog';
 import ListEditor from './ListEditor';
-import Checkbox from './Checkbox';
+import Dialog from './Dialog';
+import FormField from './FormField';
+import Select from './Select';
+import { monoInputClass } from '../lib/formStyles';
 
 interface SessionShareDialogProps {
   namespace: string;
@@ -14,25 +17,32 @@ interface SessionShareDialogProps {
   onClose: () => void;
 }
 
-export default function SessionShareDialog({
-  namespace,
-  sessionName,
-  open,
-  onClose,
-}: SessionShareDialogProps) {
+const KEEP = 'keep';
+const NEVER = '0';
+const LIFETIMES = [
+  { value: '1h', label: '1 Hour' },
+  { value: '24h', label: '1 Day' },
+  { value: '168h', label: '7 Days' },
+  { value: '720h', label: '30 Days' },
+  { value: NEVER, label: 'No Limit' },
+];
+
+export default function SessionShareDialog(props: SessionShareDialogProps) {
+  // The settings start from the stored ones each time the dialog opens.
+  return props.open ? <OpenShareDialog {...props} /> : null;
+}
+
+function OpenShareDialog({ namespace, sessionName, onClose }: SessionShareDialogProps) {
   const { addToast } = useToast();
   const queryClient = useQueryClient();
-  const dialogRef = useRef<HTMLDialogElement>(null);
-  const openerRef = useRef<Element | null>(null);
 
   const { data: shareToken, refetch } = useQuery({
     queryKey: ['sessionShare', namespace, sessionName],
     queryFn: () => api.getSessionShare(namespace, sessionName),
-    enabled: open,
-    refetchInterval: open ? 10000 : false,
+    refetchInterval: 10000,
   });
 
-  const [expiresIn, setExpiresIn] = useState('24h');
+  const [lifetime, setLifetime] = useState('24h');
   const [allowedIPs, setAllowedIPs] = useState<string[]>([]);
   const [readOnly, setReadOnly] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -42,37 +52,11 @@ export default function SessionShareDialog({
   const [writableConfirmOpen, setWritableConfirmOpen] = useState(false);
 
   useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    if (open) {
-      openerRef.current = document.activeElement;
-      setError(null);
-      if (typeof dialog.showModal === 'function' && !dialog.open) {
-        dialog.showModal();
-      } else {
-        dialog.setAttribute('open', '');
-      }
-    } else {
-      if (typeof dialog.close === 'function' && dialog.open) {
-        dialog.close();
-      } else {
-        dialog.removeAttribute('open');
-      }
-      if (openerRef.current instanceof HTMLElement) {
-        openerRef.current.focus();
-      }
-      openerRef.current = null;
-    }
-  }, [open]);
-
-  useEffect(() => {
     if (!shareToken) return;
     setAllowedIPs(shareToken.allowedIPs ?? []);
     setReadOnly(shareToken.readOnly ?? true);
-    setExpiresIn(shareToken.enabled ? '' : '24h');
+    setLifetime(shareToken.enabled ? KEEP : '24h');
   }, [shareToken?.allowedIPs, shareToken?.readOnly, shareToken?.enabled]);
-
-  if (!open) return null;
 
   const enabled = shareToken?.enabled ?? false;
   const shareUrl = shareToken?.path ? `${window.location.origin}${shareToken.path}` : '';
@@ -99,9 +83,7 @@ export default function SessionShareDialog({
       invalidate();
       await refetch();
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to update share link';
-      setError(msg);
-      addToast(msg, 'error');
+      setError(err instanceof Error ? err.message : 'The link could not be saved.');
     } finally {
       setSaving(false);
     }
@@ -112,25 +94,17 @@ export default function SessionShareDialog({
     setError(null);
     try {
       await api.deleteSessionShare(namespace, sessionName);
-      addToast('Share link disabled', 'success');
+      addToast('Share link deleted', 'success');
       setDisableConfirmOpen(false);
       invalidate();
       await refetch();
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to disable share link';
+      const msg = err instanceof Error ? err.message : 'The link could not be deleted.';
       setError(msg);
       addToast(msg, 'error');
     } finally {
       setSaving(false);
     }
-  };
-
-  const handleReadOnlyToggle = (checked: boolean) => {
-    if (!checked && readOnly) {
-      setWritableConfirmOpen(true);
-      return;
-    }
-    setReadOnly(checked);
   };
 
   const handleCopy = () => {
@@ -140,147 +114,90 @@ export default function SessionShareDialog({
     setTimeout(() => setCopied(false), 2000);
   };
 
+  // A new link without a limit simply names none.
+  const expiresIn = lifetime === KEEP || (!enabled && lifetime === NEVER) ? undefined : lifetime;
+
   return (
     <>
-      <dialog
-        ref={dialogRef}
-        aria-label="Share Link"
-        onCancel={(e) => {
-          e.preventDefault();
-          if (saving || disableConfirmOpen || writableConfirmOpen) return;
-          onClose();
+      <Dialog
+        title="Share Session"
+        description={
+          <>
+            Everybody with the link sees the terminal of <span className="font-mono">{sessionName}</span>, without signing in.
+          </>
+        }
+        submitLabel={enabled ? 'Save Settings' : 'Create Link'}
+        cancelLabel="Close"
+        busy={saving}
+        error={error}
+        onSubmit={() =>
+          void applyShare({ enabled: true, readOnly, expiresIn, allowedIPs }, enabled ? 'Share link updated' : 'Share link created')
+        }
+        onClose={() => {
+          if (!disableConfirmOpen && !writableConfirmOpen) onClose();
         }}
-        className="fixed inset-0 z-50 m-auto p-0 bg-transparent backdrop:bg-black/40 w-full max-w-lg"
-      >
-        <div className="bg-white rounded-xl border border-stone-200 shadow-xl p-5 space-y-4">
-          <div className="flex items-center justify-between gap-3">
-            <h3 className="text-base font-semibold text-stone-900">
-              Share Link — <span className="font-mono text-sm">{sessionName}</span>
-            </h3>
+        extra={
+          enabled && (
             <button
               type="button"
-              onClick={onClose}
-              aria-label="Close"
-              className="text-stone-400 hover:text-stone-700 p-1 rounded"
+              disabled={saving}
+              onClick={() => setDisableConfirmOpen(true)}
+              className="rounded-lg border border-red-200 px-4 py-2 text-sm font-medium text-red-700 hover:bg-red-50 disabled:opacity-50"
             >
-              ×
+              Delete Link
             </button>
-          </div>
-
-          <div className="flex items-center justify-between rounded-lg bg-stone-50 border border-stone-200 px-3 py-2 text-xs">
-            <span className="flex items-center gap-2 font-medium text-stone-700">
-              <span className={`w-2 h-2 rounded-full ${!enabled ? 'bg-stone-300' : shareToken?.active ? 'bg-emerald-500' : 'bg-amber-500'}`} />
-              {!enabled ? 'Disabled' : shareToken?.active ? 'Active' : 'Provisioning'}
-            </span>
-            {enabled && shareToken?.readOnly !== false && (
-              <span className="px-2 py-0.5 rounded bg-stone-200 text-stone-700 font-medium">Read-Only</span>
-            )}
-            {enabled && shareToken?.readOnly === false && (
-              <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-800 font-medium">Read-Write</span>
-            )}
-          </div>
-
-          {error && (
-            <div role="alert" className="rounded-lg bg-rose-50 border border-rose-200 px-3 py-2 text-xs text-rose-700">
-              {error}
-            </div>
-          )}
-
-          {enabled && shareUrl && (
-            <div className="space-y-1">
-              <label className="block text-xs font-medium text-stone-700">Link URL</label>
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  readOnly
-                  value={shareUrl}
-                  aria-label="Share Link URL"
-                  className="flex-1 text-xs font-mono px-2.5 py-1.5 bg-stone-50 border border-stone-200 rounded-lg text-stone-700"
-                />
-                <button
-                  type="button"
-                  onClick={handleCopy}
-                  className="px-3 py-1.5 text-xs font-medium rounded-lg border border-stone-200 hover:bg-stone-50 text-stone-700"
-                >
-                  {copied ? 'Copied' : 'Copy Link'}
-                </button>
-              </div>
-              {shareToken?.expiresAt && (
-                <p className="text-[11px] text-stone-500">
-                  Expires: <span title={new Date(shareToken.expiresAt).toISOString()}>{formatDateTime(shareToken.expiresAt)}</span>
-                </p>
-              )}
-            </div>
-          )}
-
-          <div className="space-y-3">
-            <div>
-              <label htmlFor="session-share-expiry" className="block text-xs font-medium text-stone-700 mb-1">
-                Expires In
-              </label>
-              <input
-                id="session-share-expiry"
-                type="text"
-                value={expiresIn}
-                onChange={(e) => setExpiresIn(e.target.value)}
-                placeholder={enabled ? 'Unchanged (0 to remove)' : 'e.g. 1h, 24h'}
-                className="w-full text-xs font-mono px-2.5 py-1.5 border border-stone-200 rounded-lg"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-stone-700 mb-1">
-                Allowed Addresses
-              </label>
-              <ListEditor
-                aria-label="Allowed Addresses"
-                values={allowedIPs}
-                onChange={setAllowedIPs}
-                placeholder="e.g. 10.0.0.0/8"
-              />
-            </div>
-
-            <Checkbox checked={readOnly} onChange={(on) => handleReadOnlyToggle(on)} label="Read-Only" />
-          </div>
-
-          <div className="flex items-center justify-between pt-2 border-t border-stone-100">
-            <div>
-              {enabled && (
-                <button
-                  type="button"
-                  disabled={saving}
-                  onClick={() => setDisableConfirmOpen(true)}
-                  className="px-3 py-1.5 text-xs font-medium rounded-lg text-rose-700 border border-rose-200 hover:bg-rose-50 disabled:opacity-50"
-                >
-                  Disable Share Link
-                </button>
-              )}
-            </div>
+          )
+        }
+      >
+        {enabled && shareUrl && (
+          <FormField
+            id="session-share-url"
+            label="Link"
+            hint={[
+              shareToken?.active ? 'Active' : 'Being set up',
+              shareToken?.expiresAt ? `ends ${formatDateTime(shareToken.expiresAt)}` : 'without an end',
+            ].join(' · ')}
+          >
             <div className="flex gap-2">
+              <input id="session-share-url" type="text" readOnly value={shareUrl} className={monoInputClass} />
               <button
                 type="button"
-                onClick={onClose}
-                className="px-3 py-1.5 text-xs font-medium rounded-lg border border-stone-200 text-stone-700 hover:bg-stone-50"
+                onClick={handleCopy}
+                className="shrink-0 rounded-lg border border-stone-200 px-3 py-2 text-sm font-medium text-stone-700 hover:bg-stone-50"
               >
-                Close
-              </button>
-              <button
-                type="button"
-                disabled={saving}
-                onClick={() =>
-                  applyShare(
-                    { enabled: true, readOnly, expiresIn: expiresIn.trim() || undefined, allowedIPs },
-                    enabled ? 'Share link updated' : 'Share link enabled',
-                  )
-                }
-                className="px-3 py-1.5 text-xs font-medium rounded-lg bg-primary-600 text-white hover:bg-primary-700 disabled:opacity-50"
-              >
-                {enabled ? 'Save Settings' : 'Enable Share Link'}
+                {copied ? 'Copied' : 'Copy Link'}
               </button>
             </div>
-          </div>
+          </FormField>
+        )}
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <FormField id="session-share-mode" label="People With the Link Can">
+            <Select
+              id="session-share-mode"
+              value={readOnly ? 'watch' : 'type'}
+              onChange={(mode) => {
+                if (mode === 'watch') setReadOnly(true);
+                else if (readOnly) setWritableConfirmOpen(true);
+              }}
+              options={[
+                { value: 'watch', label: 'Watch' },
+                { value: 'type', label: 'Watch and Type' },
+              ]}
+            />
+          </FormField>
+          <FormField id="session-share-expiry" label="Works For" hint={enabled ? 'Counted from now.' : undefined}>
+            <Select
+              id="session-share-expiry"
+              value={lifetime}
+              onChange={setLifetime}
+              options={[...(enabled ? [{ value: KEEP, label: 'Unchanged' }] : []), ...LIFETIMES]}
+            />
+          </FormField>
         </div>
-      </dialog>
+        <FormField id="session-share-ips" label="Only From These Addresses" hint="Address ranges. Empty: from everywhere.">
+          <ListEditor id="session-share-ips" values={allowedIPs} onChange={setAllowedIPs} placeholder="10.0.0.0/8" addLabel="Add Address" mono />
+        </FormField>
+      </Dialog>
 
       <ConfirmDialog
         open={writableConfirmOpen}
@@ -297,9 +214,9 @@ export default function SessionShareDialog({
 
       <ConfirmDialog
         open={disableConfirmOpen}
-        title="Disable Share Link"
-        message={`Disable the share link for "${sessionName}"?`}
-        confirmLabel="Disable Share Link"
+        title="Delete Link"
+        message="The link stops working at once. A new one has another address."
+        confirmLabel="Delete Link"
         variant="danger"
         busy={saving}
         onConfirm={handleDisable}

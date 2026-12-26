@@ -1,222 +1,68 @@
-import React from 'react';
 import { useQuery } from '@tanstack/react-query';
-import api, { type DeletionPolicy, type StorageClassInfo } from '../api/client';
+import api, { type CreatePersistenceConfig, type DeletionPolicy, type StorageClassInfo } from '../api/client';
+import { filled, text } from '../forms/spec';
+import { monoInputClass } from '../lib/formStyles';
+import FormField from './FormField';
 import Select, { type SelectOption } from './Select';
-import { labelClass, monoInputClass } from '../lib/formStyles';
 
+type VolumeKey = 'sessions' | 'workspace';
 
-const DELETION_POLICY_OPTIONS: SelectOption[] = [
-  { value: 'Delete', label: 'Delete' },
-  { value: 'Retain', label: 'Retain' },
+const POLICIES: { value: DeletionPolicy; label: string }[] = [
+  { value: 'Delete', label: 'Delete the volume' },
+  { value: 'Retain', label: 'Keep the volume' },
 ];
+
+const VOLUMES: { key: VolumeKey; title: string; description: string; size: string }[] = [
+  { key: 'sessions', title: 'Conversations', description: 'Home of the engine: sign-in, conversations and logs.', size: '1Gi' },
+  { key: 'workspace', title: 'Workspace', description: 'Repositories and the worktrees of jobs.', size: '10Gi' },
+];
+
+/**
+ * The persistence of the spec. A policy is written when the user or the stored
+ * object set one, and for a new object without a template (`writeDefaults`).
+ */
+export function persistenceToSpec(
+  value: CreatePersistenceConfig | undefined,
+  writeDefaults: boolean,
+): CreatePersistenceConfig | undefined {
+  const volume = (key: VolumeKey) => {
+    const v = value?.[key];
+    return filled({
+      ...v,
+      deletionPolicy: v?.deletionPolicy ?? value?.deletionPolicy ?? (writeDefaults ? 'Delete' : undefined),
+      size: text(v?.size ?? ''),
+      storageClassName: text(v?.storageClassName ?? ''),
+    });
+  };
+  return filled({ ...value, deletionPolicy: undefined, sessions: volume('sessions'), workspace: volume('workspace') });
+}
 
 export interface StorageSectionProps {
   namespace: string;
-  sessionsSize: string;
-  onSessionsSizeChange: (value: string) => void;
-  sessionsSizeInherited?: boolean;
-  sessionsDeletionPolicy: DeletionPolicy;
-  onSessionsDeletionPolicyChange: (value: DeletionPolicy) => void;
-  sessionsDeletionPolicyInherited?: boolean;
-  sessionsStorageClass: string;
-  onSessionsStorageClassChange: (value: string) => void;
-  sessionsStorageClassInherited?: boolean;
-  workspaceSize: string;
-  onWorkspaceSizeChange: (value: string) => void;
-  workspaceSizeInherited?: boolean;
-  workspaceDeletionPolicy: DeletionPolicy;
-  onWorkspaceDeletionPolicyChange: (value: DeletionPolicy) => void;
-  workspaceDeletionPolicyInherited?: boolean;
-  workspaceStorageClass: string;
-  onWorkspaceStorageClassChange: (value: string) => void;
-  workspaceStorageClassInherited?: boolean;
-  /** True when the volume PVCs already exist (edit mode on Agent). */
+  value: CreatePersistenceConfig;
+  /** The persistence of the template; it applies where the agent sets nothing. */
+  inherited?: CreatePersistenceConfig;
+  onChange: (next: CreatePersistenceConfig) => void;
+  /** The volumes already exist: size and storage class are fixed. */
   volumesExist?: boolean;
 }
 
-interface VolumeBlockProps {
-  idPrefix: 'sessions' | 'workspace';
-  title: string;
-  size: string;
-  sizePlaceholder: string;
-  sizeInherited?: boolean;
-  onSizeChange: (value: string) => void;
-  deletionPolicy: DeletionPolicy;
-  deletionPolicyInherited?: boolean;
-  onDeletionPolicyChange: (value: DeletionPolicy) => void;
-  storageClass: string;
-  storageClassInherited?: boolean;
-  onStorageClassChange: (value: string) => void;
-  storageClasses?: StorageClassInfo[];
-  storageClassesError: Error | null;
-  storageClassesLoading: boolean;
-  readOnly: boolean;
-}
-
-function VolumeBlock({
-  idPrefix,
-  title,
-  size,
-  sizePlaceholder,
-  sizeInherited = false,
-  onSizeChange,
-  deletionPolicy,
-  deletionPolicyInherited = false,
-  onDeletionPolicyChange,
-  storageClass,
-  storageClassInherited = false,
-  onStorageClassChange,
-  storageClasses,
-  storageClassesError,
-  storageClassesLoading,
-  readOnly,
-}: VolumeBlockProps) {
-  const defaultClass = storageClasses?.find((sc) => sc.default);
-  const storedClassMissing =
-    !!storageClass &&
-    !!storageClasses &&
-    !storageClasses.some((sc) => sc.name === storageClass);
-
-  const classOptions: SelectOption[] = [
-    {
-      value: '',
-      label: defaultClass
-        ? `Cluster Default (${defaultClass.name})`
-        : 'Cluster Default',
-    },
-    ...(storageClasses ?? []).map((sc) => ({
+function classOptions(classes: StorageClassInfo[] | undefined, current: string): SelectOption[] {
+  const standard = classes?.find((sc) => sc.default);
+  const known = !classes || !current || classes.some((sc) => sc.name === current);
+  return [
+    { value: '', label: standard ? `Cluster Default (${standard.name})` : 'Cluster Default' },
+    ...(classes ?? []).map((sc) => ({
       value: sc.name,
       label: sc.provisioner ? `${sc.name} (${sc.provisioner})` : sc.name,
     })),
+    ...(known ? [] : [{ value: current, label: `${current} (Not Found)` }]),
   ];
-
-  if (storedClassMissing) {
-    classOptions.push({
-      value: storageClass,
-      label: `${storageClass} (Not Found)`,
-    });
-  }
-
-  return (
-    <div className="space-y-4 rounded-md border border-stone-200 p-4">
-      <h4 className="text-sm font-medium text-stone-900">{title}</h4>
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <div>
-          <div className="flex items-baseline gap-2">
-            <label htmlFor={`storage-${idPrefix}-size`} className={labelClass}>
-              Size
-            </label>
-            {sizeInherited && (
-              <span className="text-xs text-stone-500">Inherited From Template</span>
-            )}
-          </div>
-          <input
-            id={`storage-${idPrefix}-size`}
-            type="text"
-            value={size}
-            onChange={(e) => onSizeChange(e.target.value)}
-            placeholder={sizePlaceholder}
-            disabled={readOnly}
-            readOnly={readOnly}
-            className={monoInputClass}
-          />
-        </div>
-        <div>
-          <div className="flex items-baseline gap-2">
-            <label htmlFor={`storage-${idPrefix}-deletion-policy`} className={labelClass}>
-              Deletion Policy
-            </label>
-            {deletionPolicyInherited && (
-              <span className="text-xs text-stone-500">Inherited From Template</span>
-            )}
-          </div>
-          <Select
-            id={`storage-${idPrefix}-deletion-policy`}
-            value={deletionPolicy}
-            onChange={(v) => onDeletionPolicyChange(v as DeletionPolicy)}
-            options={DELETION_POLICY_OPTIONS}
-          />
-        </div>
-      </div>
-      <div>
-        <div className="flex items-baseline gap-2">
-          <label
-            htmlFor={`storage-${idPrefix}-class`}
-            className={labelClass}
-          >
-            Storage Class
-          </label>
-          {storageClassInherited && (
-            <span className="text-xs text-stone-500">Inherited From Template</span>
-          )}
-          {storedClassMissing && (
-            <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-amber-50 text-amber-800 border border-amber-200">
-              Not Found
-            </span>
-          )}
-        </div>
-        {storageClassesError ? (
-          <div className="space-y-1.5">
-            <input
-              id={`storage-${idPrefix}-class`}
-              type="text"
-              value={storageClass}
-              onChange={(e) => onStorageClassChange(e.target.value)}
-              placeholder="Cluster default"
-              disabled={readOnly}
-              readOnly={readOnly}
-              className={monoInputClass}
-            />
-            <p className="text-xs text-red-600">
-              Could not load storage classes: {storageClassesError.message}
-            </p>
-          </div>
-        ) : (
-          <Select
-            id={`storage-${idPrefix}-class`}
-            value={storageClass}
-            onChange={onStorageClassChange}
-            options={classOptions}
-            disabled={readOnly || storageClassesLoading}
-          />
-        )}
-      </div>
-      {readOnly && (
-        <p className="text-xs text-stone-500">
-          Size and storage class cannot be changed after the volume is created.
-        </p>
-      )}
-    </div>
-  );
 }
 
-export function StorageSection({
-  namespace,
-  sessionsSize,
-  onSessionsSizeChange,
-  sessionsSizeInherited,
-  sessionsDeletionPolicy,
-  onSessionsDeletionPolicyChange,
-  sessionsDeletionPolicyInherited,
-  sessionsStorageClass,
-  onSessionsStorageClassChange,
-  sessionsStorageClassInherited,
-  workspaceSize,
-  onWorkspaceSizeChange,
-  workspaceSizeInherited,
-  workspaceDeletionPolicy,
-  onWorkspaceDeletionPolicyChange,
-  workspaceDeletionPolicyInherited,
-  workspaceStorageClass,
-  onWorkspaceStorageClassChange,
-  workspaceStorageClassInherited,
-  volumesExist = false,
-}: StorageSectionProps) {
-  const {
-    data,
-    error,
-    isLoading,
-  } = useQuery({
+/** Size, storage class and fate of the two volumes of an agent. */
+export function StorageSection({ namespace, value, inherited, onChange, volumesExist = false }: StorageSectionProps) {
+  const { data, error, isLoading } = useQuery({
     queryKey: ['storageclasses', namespace],
     queryFn: () => api.listStorageClasses(namespace),
     enabled: !!namespace,
@@ -224,47 +70,81 @@ export function StorageSection({
     retry: false,
   });
 
-  const storageClassesError =
-    error instanceof Error ? error : error ? new Error(String(error)) : null;
-
   return (
-    <div className="space-y-4">
-      <VolumeBlock
-        idPrefix="sessions"
-        title="Sessions"
-        size={sessionsSize}
-        sizePlaceholder="1Gi"
-        sizeInherited={sessionsSizeInherited}
-        onSizeChange={onSessionsSizeChange}
-        deletionPolicy={sessionsDeletionPolicy}
-        deletionPolicyInherited={sessionsDeletionPolicyInherited}
-        onDeletionPolicyChange={onSessionsDeletionPolicyChange}
-        storageClass={sessionsStorageClass}
-        storageClassInherited={sessionsStorageClassInherited}
-        onStorageClassChange={onSessionsStorageClassChange}
-        storageClasses={data?.items}
-        storageClassesError={storageClassesError}
-        storageClassesLoading={isLoading}
-        readOnly={volumesExist}
-      />
-      <VolumeBlock
-        idPrefix="workspace"
-        title="Workspace"
-        size={workspaceSize}
-        sizePlaceholder="10Gi"
-        sizeInherited={workspaceSizeInherited}
-        onSizeChange={onWorkspaceSizeChange}
-        deletionPolicy={workspaceDeletionPolicy}
-        deletionPolicyInherited={workspaceDeletionPolicyInherited}
-        onDeletionPolicyChange={onWorkspaceDeletionPolicyChange}
-        storageClass={workspaceStorageClass}
-        storageClassInherited={workspaceStorageClassInherited}
-        onStorageClassChange={onWorkspaceStorageClassChange}
-        storageClasses={data?.items}
-        storageClassesError={storageClassesError}
-        storageClassesLoading={isLoading}
-        readOnly={volumesExist}
-      />
+    <div className="space-y-6">
+      {VOLUMES.map(({ key, title, description, size }) => {
+        const own = value[key] ?? {};
+        const above = inherited?.[key] ?? {};
+        const set = (part: typeof own) => onChange({ ...value, [key]: { ...own, ...part } });
+        const policy =
+          own.deletionPolicy ?? value.deletionPolicy ?? above.deletionPolicy ?? inherited?.deletionPolicy ?? 'Delete';
+        const policyInherited =
+          !own.deletionPolicy && !value.deletionPolicy && !!(above.deletionPolicy ?? inherited?.deletionPolicy);
+        const storageClass = own.storageClassName ?? above.storageClassName ?? '';
+        const fromTemplate = (is: boolean) => (is ? 'From the template.' : undefined);
+        const fixed = volumesExist ? 'Fixed after creation.' : undefined;
+        return (
+          <fieldset key={key} className="space-y-3">
+            <legend className="text-sm font-medium text-stone-800">{title}</legend>
+            <p className="!mt-0 text-xs text-stone-500">{description}</p>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <FormField
+                id={`storage-${key}-size`}
+                label="Size"
+                hint={fixed ?? fromTemplate(own.size === undefined && !!above.size) ?? 'For example 10Gi.'}
+              >
+                <input
+                  id={`storage-${key}-size`}
+                  type="text"
+                  value={own.size ?? above.size ?? ''}
+                  onChange={(e) => set({ size: e.target.value })}
+                  placeholder={size}
+                  disabled={volumesExist}
+                  className={monoInputClass}
+                />
+              </FormField>
+              <FormField
+                id={`storage-${key}-class`}
+                label="Storage Class"
+                error={error ? `The storage classes could not be loaded: ${error.message}` : undefined}
+                hint={fixed ?? fromTemplate(own.storageClassName === undefined && !!above.storageClassName)}
+              >
+                {error ? (
+                  <input
+                    id={`storage-${key}-class`}
+                    type="text"
+                    value={storageClass}
+                    onChange={(e) => set({ storageClassName: e.target.value })}
+                    placeholder="Cluster default"
+                    disabled={volumesExist}
+                    className={monoInputClass}
+                  />
+                ) : (
+                  <Select
+                    id={`storage-${key}-class`}
+                    value={storageClass}
+                    onChange={(storageClassName) => set({ storageClassName })}
+                    options={classOptions(data?.items, storageClass)}
+                    disabled={volumesExist || isLoading}
+                  />
+                )}
+              </FormField>
+              <FormField
+                id={`storage-${key}-deletion-policy`}
+                label="When the Agent Is Deleted"
+                hint={fromTemplate(policyInherited)}
+              >
+                <Select
+                  id={`storage-${key}-deletion-policy`}
+                  value={policy}
+                  onChange={(v) => set({ deletionPolicy: v as DeletionPolicy })}
+                  options={POLICIES}
+                />
+              </FormField>
+            </div>
+          </fieldset>
+        );
+      })}
     </div>
   );
 }

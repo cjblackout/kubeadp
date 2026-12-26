@@ -1,7 +1,7 @@
 // Copyright Contributors to the kubeadp project
 import React from 'react';
 import Select from './Select';
-import { labelClass } from '../lib/formStyles';
+import { hintClass, labelClass } from '../lib/formStyles';
 
 export type TriValue = '' | 'true' | 'false';
 
@@ -13,9 +13,7 @@ export function triToBool(v: TriValue): boolean | undefined {
   return v === '' ? undefined : v === 'true';
 }
 
-const helpClass = 'mt-1 text-xs text-stone-400';
-
-export function triOptions(effectiveDefault?: 'On' | 'Off') {
+export function triOptions(effectiveDefault?: string) {
   return [
     { value: '', label: effectiveDefault ? `Default (${effectiveDefault})` : 'Default' },
     { value: 'true', label: 'On' },
@@ -29,8 +27,8 @@ interface TriSelectProps {
   onChange: (value: TriValue) => void;
   label: string;
   hint?: string;
-  /** The default "Default" resolves to, when it is known. */
-  effectiveDefault?: 'On' | 'Off';
+  /** What "Default" stands for: "On", "Off" or where the value comes from. */
+  effectiveDefault?: string;
   disabled?: boolean;
 }
 
@@ -56,7 +54,7 @@ export default function TriSelect({
         placeholder="Default"
         disabled={disabled}
       />
-      {hint ? <p className={helpClass}>{hint}</p> : null}
+      {hint ? <p className={hintClass}>{hint}</p> : null}
     </div>
   );
 }

@@ -7,7 +7,6 @@ import AgentForm from '../AgentForm';
 import { ToastProvider } from '../../contexts/ToastContext';
 import { NamespaceProvider } from '../../contexts/NamespaceContext';
 import api, { Agent } from '../../api/client';
-import { openAdvanced } from '../../test/forms';
 
 vi.mock('../../api/client', async () => {
   const actual = await vi.importActual<typeof import('../../api/client')>('../../api/client');
@@ -45,18 +44,19 @@ const SAMPLE_AGENT: Agent = {
 };
 
 const EXPECTED_SECTIONS = [
-  'Identity',
-  'Engine and Model',
+  'Agent',
+  'Engine and Work',
   'Jobs',
-  'Projects and Team',
-  'Storage',
-  'Resources and Pod',
-  'Network and Ports',
-  'Credentials',
-  'Plugins',
   'Quota',
   'Compaction',
-  'Standby and Lifecycle',
+  'Suspension and Standby',
+  'Credentials',
+  'Instructions',
+  'Plugins',
+  'Image and Workspace',
+  'Storage',
+  'Resources and Pod',
+  'Network',
 ];
 
 function renderWithProviders(ui: React.ReactElement) {
@@ -100,7 +100,7 @@ describe('AgentForm', () => {
       <AgentForm mode="edit" initial={SAMPLE_AGENT} onSuccess={vi.fn()} onCancel={vi.fn()} />,
     );
 
-    const nameInput = screen.getByLabelText(/^Name$/i) as HTMLInputElement;
+    const nameInput = screen.getByLabelText(/^Name( \*)?$/) as HTMLInputElement;
     expect(nameInput).toBeDisabled();
     expect(nameInput.value).toBe('worker-1');
 
@@ -133,15 +133,15 @@ describe('AgentForm', () => {
     await waitFor(() => {
       expect(screen.getByTestId('agent-team-empty')).toBeInTheDocument();
     });
-    expect(screen.getByTestId('agent-team-empty')).toHaveTextContent('No teams in fresh-ns yet.');
+    expect(screen.getByTestId('agent-team-empty')).toHaveTextContent('No teams in fresh-ns.');
     const createLink = screen.getByRole('link', { name: /New Team/i });
     expect(createLink).toHaveAttribute('href', '/teams/create?namespace=fresh-ns');
 
-    fireEvent.change(screen.getByPlaceholderText('e.g. my-agent'), { target: { value: 'my-agent' } });
+    fireEvent.change(screen.getByLabelText(/^Name( \*)?$/), { target: { value: 'my-agent' } });
     fireEvent.click(screen.getByRole('button', { name: 'Create' }));
 
     await waitFor(() => {
-      expect(screen.getByTestId('agent-team-error')).toHaveTextContent('Team is required.');
+      expect(screen.getByText('Team is required.')).toBeInTheDocument();
     });
     expect(api.createAgent).not.toHaveBeenCalled();
   });
@@ -155,10 +155,10 @@ describe('AgentForm', () => {
     fireEvent.click(screen.getByRole('button', { name: /Expand All/i }));
 
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: /Select team/i })).toHaveTextContent('alpha');
+      expect(document.getElementById('agent-team')!).toHaveTextContent('alpha');
     });
 
-    fireEvent.change(screen.getByPlaceholderText('e.g. my-agent'), { target: { value: 'worker-alpha' } });
+    fireEvent.change(screen.getByLabelText(/^Name( \*)?$/), { target: { value: 'worker-alpha' } });
     // A create needs at least one project (there is no default project any more).
     fireEvent.click(document.getElementById('agent-projects')!);
     fireEvent.click(screen.getByRole('button', { name: /^web$/i }));
@@ -184,7 +184,7 @@ describe('AgentForm', () => {
     fireEvent.click(screen.getByRole('button', { name: /Expand All/i }));
 
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: /Select team/i })).toHaveTextContent('default');
+      expect(document.getElementById('agent-team')!).toHaveTextContent('default');
     });
   });
 
@@ -199,14 +199,14 @@ describe('AgentForm', () => {
     fireEvent.click(screen.getByRole('button', { name: /Expand All/i }));
 
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: /Select team/i })).toHaveTextContent('Select team');
+      expect(document.getElementById('agent-team')!).toHaveTextContent('Select a team');
     });
 
-    fireEvent.change(screen.getByPlaceholderText('e.g. my-agent'), { target: { value: 'worker-multi' } });
+    fireEvent.change(screen.getByLabelText(/^Name( \*)?$/), { target: { value: 'worker-multi' } });
     fireEvent.click(screen.getByRole('button', { name: 'Create' }));
 
     await waitFor(() => {
-      expect(screen.getByTestId('agent-team-error')).toHaveTextContent('Team is required.');
+      expect(screen.getByText('Team is required.')).toBeInTheDocument();
     });
     expect(api.createAgent).not.toHaveBeenCalled();
   });
@@ -228,15 +228,13 @@ describe('AgentForm', () => {
     fireEvent.click(screen.getByRole('button', { name: /Expand All/i }));
 
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: /Select team/i })).not.toHaveTextContent('Loading teams');
+      expect(document.getElementById('agent-team')!).not.toHaveTextContent('Loading teams');
     });
 
     fireEvent.click(screen.getByRole('button', { name: 'Create' }));
 
     await waitFor(() => {
-      expect(screen.getByTestId('agent-team-error')).toHaveTextContent(
-        'Team "ghost-team" does not exist in namespace "default". Create a Team first or pick an existing team.',
-      );
+      expect(screen.getByText('Team "ghost-team" does not exist in namespace "default".')).toBeInTheDocument();
     });
     expect(api.createAgent).not.toHaveBeenCalled();
   });
@@ -260,7 +258,7 @@ describe('AgentForm', () => {
 
     await waitFor(() => {
       expect(screen.getByTestId('agent-team-missing-warning')).toHaveTextContent(
-        /Team .removed-team. does not exist in namespace .default./,
+        /Team .removed-team. does not exist in default./,
       );
     });
 
@@ -282,7 +280,7 @@ describe('AgentForm', () => {
     });
 
     // Submit with no project selected is refused.
-    fireEvent.change(screen.getByPlaceholderText('e.g. my-agent'), {
+    fireEvent.change(screen.getByLabelText(/^Name( \*)?$/), {
       target: { value: 'worker-proj' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Create' }));
@@ -319,26 +317,28 @@ describe('AgentForm', () => {
     await waitFor(() => {
       expect(document.getElementById('agent-projects')!).not.toHaveTextContent('Loading');
     });
-    fireEvent.change(screen.getByPlaceholderText('e.g. my-agent'), {
+    fireEvent.change(screen.getByLabelText(/^Name( \*)?$/), {
       target: { value: 'worker-plugin' },
     });
     fireEvent.click(document.getElementById('agent-projects')!);
     fireEvent.click(screen.getByRole('button', { name: /^web$/i }));
 
     fireEvent.click(screen.getByRole('button', { name: /Add Plugin/i }));
-    fireEvent.change(screen.getByPlaceholderText('npm package specifier'), {
+    fireEvent.change(screen.getByLabelText(/^Package/), {
       target: { value: '@acme/plugin' },
     });
-    openAdvanced();
     fireEvent.change(screen.getByPlaceholderText('{"key": "value"}'), {
       target: { value: '{' },
     });
 
-    // The invalid JSON is reported at the field and the draft cannot be confirmed.
-    await waitFor(() => {
-      expect(screen.getByText('Options must be valid JSON.')).toBeInTheDocument();
-    });
-    expect(screen.getByRole('button', { name: 'Add plugin' })).toBeDisabled();
+    // The invalid JSON is reported and the entry is not added.
+    fireEvent.click(screen.getByRole('button', { name: 'Add plugin' }));
+    expect(screen.getByText('Options must be valid JSON.')).toBeInTheDocument();
+
+    // The form cannot be sent while the entry is open, it would be lost.
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+    expect(screen.getByText(/The plugin is not added yet/)).toBeInTheDocument();
+    expect(api.createAgent).not.toHaveBeenCalled();
 
     // A non-object JSON value is refused as well.
     fireEvent.change(screen.getByPlaceholderText('{"key": "value"}'), {
@@ -351,9 +351,6 @@ describe('AgentForm', () => {
     // Valid options confirm the draft and submit carries the parsed object.
     fireEvent.change(screen.getByPlaceholderText('{"key": "value"}'), {
       target: { value: '{"flag": true}' },
-    });
-    await waitFor(() => {
-      expect(screen.getByRole('button', { name: 'Add plugin' })).toBeEnabled();
     });
     fireEvent.click(screen.getByRole('button', { name: 'Add plugin' }));
     fireEvent.click(screen.getByRole('button', { name: 'Create' }));
@@ -445,7 +442,6 @@ describe('AgentForm', () => {
 
     renderWithProviders(<AgentForm mode="create" onSuccess={vi.fn()} onCancel={vi.fn()} />);
     fireEvent.click(screen.getByRole('button', { name: /Expand All/i }));
-    openAdvanced();
 
     fireEvent.change(document.getElementById('agent-name')!, { target: { value: 'inheriting-agent' } });
     fireEvent.change(screen.getByLabelText(/Workspace Directory/i), { target: { value: '/workspace' } });
@@ -460,14 +456,14 @@ describe('AgentForm', () => {
     fireEvent.click(screen.getByRole('option', { name: /retain-tmpl/i }));
 
     await waitFor(() => {
-      expect(document.getElementById('storage-sessions-deletion-policy')).toHaveTextContent('Retain');
-      expect(document.getElementById('storage-workspace-deletion-policy')).toHaveTextContent('Retain');
+      expect(document.getElementById('storage-sessions-deletion-policy')).toHaveTextContent('Keep the volume');
+      expect(document.getElementById('storage-workspace-deletion-policy')).toHaveTextContent('Keep the volume');
       expect(document.getElementById('storage-sessions-size')).toHaveValue('2Gi');
-      expect(screen.getAllByText('Inherited From Template').length).toBeGreaterThanOrEqual(2);
+      expect(screen.getAllByText('From the template.').length).toBeGreaterThanOrEqual(2);
     });
 
     fireEvent.click(document.getElementById('agent-projects')!);
-    fireEvent.click(screen.getByText('web'));
+    fireEvent.click(screen.getByRole('button', { name: /^web$/i }));
     fireEvent.click(screen.getByRole('button', { name: 'Create' }));
 
     await waitFor(() => {
@@ -509,14 +505,14 @@ describe('AgentForm', () => {
     fireEvent.click(document.getElementById('agent-template')!);
     fireEvent.click(await screen.findByRole('option', { name: /tmpl-retain/i }));
     await waitFor(() => {
-      expect(document.getElementById('storage-sessions-deletion-policy')).toHaveTextContent('Retain');
+      expect(document.getElementById('storage-sessions-deletion-policy')).toHaveTextContent('Keep the volume');
     });
 
     fireEvent.click(document.getElementById('agent-template')!);
     fireEvent.click(await screen.findByRole('option', { name: /tmpl-delete/i }));
     await waitFor(() => {
-      expect(document.getElementById('storage-sessions-deletion-policy')).toHaveTextContent('Delete');
-      expect(document.getElementById('storage-workspace-deletion-policy')).toHaveTextContent('Retain');
+      expect(document.getElementById('storage-sessions-deletion-policy')).toHaveTextContent('Delete the volume');
+      expect(document.getElementById('storage-workspace-deletion-policy')).toHaveTextContent('Keep the volume');
     });
   });
 
@@ -549,9 +545,9 @@ describe('AgentForm', () => {
     fireEvent.click(screen.getByRole('button', { name: /Expand All/i }));
 
     await waitFor(() => {
-      expect(document.getElementById('storage-workspace-deletion-policy')).toHaveTextContent('Retain');
+      expect(document.getElementById('storage-workspace-deletion-policy')).toHaveTextContent('Keep the volume');
       expect(document.getElementById('storage-workspace-size')).toHaveValue('20Gi');
-      expect(screen.getAllByText('Inherited From Template').length).toBeGreaterThanOrEqual(2);
+      expect(screen.getAllByText('From the template.').length).toBeGreaterThanOrEqual(1);
     });
     expect(screen.queryByRole('button', { name: /Changes \(/ })).not.toBeInTheDocument();
 
@@ -591,7 +587,6 @@ describe('AgentForm', () => {
 
     renderWithProviders(<AgentForm mode="create" onSuccess={vi.fn()} onCancel={vi.fn()} />);
     fireEvent.click(screen.getByRole('button', { name: /Expand All/i }));
-    openAdvanced();
 
     fireEvent.change(document.getElementById('agent-name')!, { target: { value: 'override-delete' } });
     fireEvent.change(screen.getByLabelText(/Workspace Directory/i), { target: { value: '/workspace' } });
@@ -599,13 +594,13 @@ describe('AgentForm', () => {
     fireEvent.click(await screen.findByRole('option', { name: /retain-tmpl/i }));
 
     await waitFor(() => {
-      expect(document.getElementById('storage-sessions-deletion-policy')).toHaveTextContent('Retain');
+      expect(document.getElementById('storage-sessions-deletion-policy')).toHaveTextContent('Keep the volume');
     });
     fireEvent.click(document.getElementById('storage-sessions-deletion-policy')!);
-    fireEvent.click(await screen.findByRole('option', { name: 'Delete' }));
+    fireEvent.click(await screen.findByRole('option', { name: 'Delete the volume' }));
 
     fireEvent.click(document.getElementById('agent-projects')!);
-    fireEvent.click(screen.getByText('web'));
+    fireEvent.click(screen.getByRole('button', { name: /^web$/i }));
     fireEvent.click(screen.getByRole('button', { name: 'Create' }));
 
     await waitFor(() => {

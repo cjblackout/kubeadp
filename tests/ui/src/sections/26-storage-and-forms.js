@@ -27,13 +27,11 @@ async function runSection(page, h, ctx) {
     await page.locator('#storage-workspace-class').waitFor({ state: 'visible', timeout: 10000 });
 
     // Maximum Update Delay label replaces Longest Wait Before an Update.
-    const updateLabel = await page.locator('label[for="agent-update-max-wait"]').innerText();
+    const updateLabel = await page.locator('label[for="updatePolicy-maxWait"]').innerText();
     h.assert(
       updateLabel.includes('Maximum Update Delay'),
       `Expected Maximum Update Delay label, got "${updateLabel}"`,
     );
-    const placeholder = await page.locator('#agent-update-max-wait').getAttribute('placeholder');
-    h.assert(placeholder === '60m', `Expected placeholder "60m", got "${placeholder}"`);
   });
 
   await h.step(`ui_storage_agent_template_create_${projectLabel}`, async () => {
@@ -45,7 +43,7 @@ async function runSection(page, h, ctx) {
     await page.locator('#storage-workspace-size').waitFor({ state: 'visible', timeout: 10000 });
     await page.locator('#storage-workspace-deletion-policy').waitFor({ state: 'visible', timeout: 10000 });
 
-    const updateLabel = await page.locator('label[for="updateMaxWait"]').innerText();
+    const updateLabel = await page.locator('label[for="updatePolicy-maxWait"]').innerText();
     h.assert(
       updateLabel.includes('Maximum Update Delay'),
       `Expected Maximum Update Delay label on template form, got "${updateLabel}"`,

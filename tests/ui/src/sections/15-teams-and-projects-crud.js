@@ -56,8 +56,8 @@ async function runSection(page, h, ctx) {
     const tableText = await table.innerText();
     h.assert(/\bSessions\b/.test(tableText) && /\bJobs\b/.test(tableText),
       'Expected what each agent hosts (Jobs, Sessions) in the Agents table');
-    h.assert(/session-orch-01/.test(body), 'Expected the orchestrator session in the Sessions section');
-    h.assert(/job-running-01/.test(body), 'Expected the job listed in the Jobs section');
+    h.assert(/Release retro/.test(body), 'Expected the orchestrator session in the Sessions section');
+    h.assert(/Dashboard tests/.test(body), 'Expected the job listed in the Jobs section');
   });
 
   await h.step('ui_teams_detail_health_and_jobs', async () => {

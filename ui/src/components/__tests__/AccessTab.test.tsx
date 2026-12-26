@@ -214,13 +214,15 @@ describe('AccessTab', () => {
       <AccessTab ownerKind="agentsessions" namespace="team-a" name="sess-1" generation={2} />,
     );
     await user.click(await screen.findByRole('button', { name: 'Edit Access' }));
-    await user.click(screen.getByLabelText('Available Role'));
+    await user.click(screen.getByRole('button', { name: '+ Add Role' }));
+    await user.click(document.querySelector<HTMLElement>('[id$="-role"]')!);
     await user.click(screen.getByRole('option', { name: /^cluster-admin \(/ }));
 
     const rolesSection = within(screen.getByRole('region', { name: 'Roles' }));
-    expect(rolesSection.getByRole('radio', { name: 'This Namespace' })).toHaveAttribute('aria-checked', 'true');
-    await user.click(rolesSection.getByRole('radio', { name: 'Whole Cluster' }));
-    await user.click(rolesSection.getByRole('button', { name: 'Add Role' }));
+    expect(rolesSection.getByLabelText('Applies In')).toHaveTextContent('Namespace team-a');
+    await user.click(rolesSection.getByLabelText('Applies In'));
+    await user.click(screen.getByRole('option', { name: 'Whole Cluster' }));
+    await user.click(rolesSection.getByRole('button', { name: 'Add role' }));
     await user.click(screen.getByRole('button', { name: 'Save Access' }));
 
     expect(screen.getByText('Grant Cluster Administrator Role')).toBeInTheDocument();
@@ -252,11 +254,12 @@ describe('AccessTab', () => {
       />,
     );
     await user.click(await screen.findByRole('button', { name: 'Edit Access' }));
-    await user.click(screen.getByLabelText('Available Role'));
+    await user.click(screen.getByRole('button', { name: '+ Add Role' }));
+    await user.click(document.querySelector<HTMLElement>('[id$="-role"]')!);
     await user.click(screen.getByRole('option', { name: /^configmap-reader \(/ }));
-    await user.click(screen.getByRole('button', { name: 'Add Role' }));
+    await user.click(screen.getByRole('button', { name: 'Add role' }));
 
-    expect(screen.getByText('This role is already in the list with the same scope.')).toBeInTheDocument();
+    expect(screen.getByText('This role is in the list already.')).toBeInTheDocument();
   });
 
   it('shows conflict message with Reload button on 409', async () => {
@@ -268,9 +271,10 @@ describe('AccessTab', () => {
       <AccessTab ownerKind="jobs" namespace="team-a" name="job-1" generation={5} />,
     );
     await user.click(await screen.findByRole('button', { name: 'Edit Access' }));
-    await user.click(screen.getByLabelText('Available Role'));
+    await user.click(screen.getByRole('button', { name: '+ Add Role' }));
+    await user.click(document.querySelector<HTMLElement>('[id$="-role"]')!);
     await user.click(screen.getByRole('option', { name: /^configmap-reader \(/ }));
-    await user.click(screen.getByRole('button', { name: 'Add Role' }));
+    await user.click(screen.getByRole('button', { name: 'Add role' }));
     await user.click(screen.getByRole('button', { name: 'Save Access' }));
 
     expect(await screen.findByText(/This job was changed by someone else/i)).toBeInTheDocument();
@@ -295,8 +299,7 @@ describe('AccessTab', () => {
       />,
     );
     await user.click(await screen.findByRole('button', { name: 'Edit Access' }));
-    expect(screen.getByText('12 of 12 used')).toBeInTheDocument();
-    expect(screen.getByText('Maximum of 12 roles reached.')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Add Role' })).toBeDisabled();
+    expect(screen.getByText('12 of at most 12')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '+ Add Role' })).toBeDisabled();
   });
 });

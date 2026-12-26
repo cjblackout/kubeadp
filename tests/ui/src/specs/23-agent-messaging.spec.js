@@ -89,7 +89,7 @@ test.describe('Messaging', () => {
     await open(page, '/messaging?tab=rules', { a2aDirectory: directory, a2aPolicies: policies });
     await page.getByRole('button', { name: 'New Rule' }).click();
     const dialog = page.getByRole('dialog', { name: 'New Rule' });
-    await dialog.getByLabel('Name', { exact: true }).fill('lead-to-builder');
+    await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill('lead-to-builder');
     await dialog.getByRole('button', { name: 'Create' }).click();
     await expect(dialog).toBeHidden();
     await expect(page.getByText('lead-to-builder', { exact: true })).toBeVisible();

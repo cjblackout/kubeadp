@@ -323,7 +323,8 @@ func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeadpv1a
 		// status.worker is never re-read after an action (commit/discard/review/revert/clean all
 		// change what the worker reports). Re-mirror it in the same reconcile that persists the
 		// action, so the new commit/finishedAt/elapsed are visible the moment the action lands.
-		if actionErr == nil && req.Type != "retry" && isJobFinished(job.Status.Phase) {
+		// Fork and review leave this worker job alone (and have no client here).
+		if actionErr == nil && wc != nil && req.Type != "retry" && isJobFinished(job.Status.Phase) {
 			r.refreshFinishedWorkerStatus(ctx, job, wc)
 		}
 

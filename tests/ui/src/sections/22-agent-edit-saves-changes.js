@@ -16,9 +16,9 @@ async function runSection(page, h, ctx) {
     await h.allowExpectedError({ status: 409, urlPattern: /agents/ }, async () => {
       await gotoAndWaitReady(page, `${ctx.baseUrl}/agents/${ns}/worker-opencode/edit`);
       await expandAllSections(page);
-      await page.getByLabel(/Max Concurrent Jobs/i).fill('7');
+      await page.locator('#maxConcurrentJobs').fill('7');
       await page.getByRole('button', { name: 'Save Changes' }).click();
-      await page.getByText('The agent changed, reload').first().waitFor();
+      await page.getByText(/The agent was changed elsewhere/).first().waitFor();
     });
     await page.unroute(`**/api/v1/namespaces/${ns}/agents/worker-opencode`);
     h.assert(

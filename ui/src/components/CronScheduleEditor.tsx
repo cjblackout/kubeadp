@@ -1,4 +1,5 @@
 import React, { useMemo } from 'react';
+import { errorClass, hintClass, invalidClass, monoInputClass } from '../lib/formStyles';
 import { describeCronExpression, nextCronRuns, validateCronExpression } from '../utils/cron';
 import { formatDateInTimeZone, formatTimeInTimeZone } from '../utils/time';
 
@@ -8,17 +9,14 @@ interface CronPreset {
 }
 
 const PRESETS: CronPreset[] = [
-  { label: 'Every hour', cron: '0 * * * *' },
-  { label: 'Daily at 9am', cron: '0 9 * * *' },
-  { label: 'Weekdays at 9am', cron: '0 9 * * 1-5' },
-  { label: 'Daily at midnight', cron: '0 0 * * *' },
-  { label: 'Weekly (Monday)', cron: '0 10 * * 1' },
-  { label: 'Monthly (1st)', cron: '0 10 1 * *' },
   { label: 'Every 30 min', cron: '*/30 * * * *' },
+  { label: 'Every hour', cron: '0 * * * *' },
   { label: 'Every 6 hours', cron: '0 */6 * * *' },
+  { label: 'Daily, 9:00', cron: '0 9 * * *' },
+  { label: 'Weekdays, 9:00', cron: '0 9 * * 1-5' },
+  { label: 'Mondays, 10:00', cron: '0 10 * * 1' },
+  { label: '1st of the month, 10:00', cron: '0 10 1 * *' },
 ];
-
-const CRON_FIELDS = ['Minute', 'Hour', 'Day (Month)', 'Month', 'Day (Week)'];
 
 interface CronScheduleEditorProps {
   id?: string;
@@ -38,12 +36,29 @@ function CronScheduleEditor({ id, value, onChange, timeZone }: CronScheduleEdito
     [value, error],
   );
   const nextRuns = useMemo(() => nextCronRuns(value, timeZone, 5), [value, timeZone]);
-  const parts = value.trim().split(/\s+/).filter(Boolean);
-  const hasFiveFields = parts.length === 5;
 
   return (
     <div className="space-y-3">
-      {/* Input */}
+      <div className="flex flex-wrap gap-1.5" role="group" aria-label="Usual Schedules">
+        {PRESETS.map((preset) => {
+          const active = value.trim() === preset.cron;
+          return (
+            <button
+              key={preset.cron}
+              type="button"
+              aria-pressed={active}
+              onClick={() => onChange(preset.cron)}
+              className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors ${
+                active
+                  ? 'bg-primary-50 text-primary-700 border-primary-200 dark:bg-primary-900/30 dark:text-primary-300 dark:border-primary-800'
+                  : 'bg-white text-stone-600 border-stone-200 hover:bg-stone-50'
+              }`}
+            >
+              {preset.label}
+            </button>
+          );
+        })}
+      </div>
       <div>
         <input
           id={id}
@@ -52,68 +67,33 @@ function CronScheduleEditor({ id, value, onChange, timeZone }: CronScheduleEdito
           onChange={(e) => onChange(e.target.value)}
           required
           placeholder="0 9 * * 1-5"
-          className="block w-full px-3 py-2 rounded-lg border border-stone-200 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm text-stone-700 font-mono placeholder:text-stone-400 placeholder:font-body"
+          className={error ? `${monoInputClass} ${invalidClass}` : monoInputClass}
         />
         {error ? (
-          <p className="mt-1.5 text-xs text-red-500">{error}</p>
+          <p className={errorClass}>{error}</p>
         ) : (
-          description && (
-            <p className="mt-1.5 text-xs text-stone-500">{description}</p>
-          )
+          <p className={hintClass}>
+            {description ? `${description}. ` : ''}Minute, hour, day of the month, month, day of the week.
+          </p>
         )}
       </div>
 
-      {/* Field labels */}
-      {hasFiveFields && (
-        <div className="flex gap-1">
-          {parts.map((part, idx) => (
-            <div key={idx} className="flex-1 text-center">
-              <div className="bg-stone-100 rounded px-2 py-1 text-xs font-mono text-stone-700">{part}</div>
-              <div className="text-[9px] text-stone-400 mt-0.5">{CRON_FIELDS[idx]}</div>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {/* Presets */}
-      <div>
-        <p className="text-[10px] font-display font-medium text-stone-400 mb-1.5">Quick Presets</p>
-        <div className="flex flex-wrap gap-1.5">
-          {PRESETS.map((preset) => (
-            <button
-              key={preset.cron}
-              type="button"
-              onClick={() => onChange(preset.cron)}
-              className={`px-2.5 py-1 text-[11px] font-medium rounded-md border transition-colors ${
-                value.trim() === preset.cron
-                  ? 'bg-primary-50 text-primary-700 border-primary-200'
-                  : 'bg-white text-stone-500 border-stone-200 hover:bg-stone-50 hover:text-stone-700'
-              }`}
-            >
-              {preset.label}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* Next runs preview */}
       {!error && nextRuns.length > 0 && (
-        <div className="bg-stone-50 rounded-lg border border-stone-100 p-3">
-          <p className="text-[10px] font-display font-medium text-stone-400 mb-2">
-            Next {nextRuns.length} Executions ({timeZone || 'UTC'})
+        <div>
+          <p className={hintClass}>
+            Next {nextRuns.length} Runs ({timeZone || 'UTC'})
           </p>
-          <div className="space-y-1">
-            {nextRuns.map((date, idx) => (
-              <div key={idx} className="flex items-center justify-between gap-3 text-xs">
-                <span className="text-stone-500 font-mono text-[11px]">
-                  {formatDateInTimeZone(date, timeZone)}
-                </span>
-                <span className="text-stone-700 font-mono text-[11px]">
-                  {formatTimeInTimeZone(date, timeZone)}
-                </span>
-              </div>
+          <ul className="mt-1.5 flex flex-wrap gap-1.5">
+            {nextRuns.map((date) => (
+              <li
+                key={date.getTime()}
+                className="rounded-lg border border-stone-100 bg-stone-50 px-2.5 py-1 text-xs tabular-nums text-stone-600"
+              >
+                {formatDateInTimeZone(date, timeZone)}{' '}
+                <span className="font-medium text-stone-800">{formatTimeInTimeZone(date, timeZone)}</span>
+              </li>
             ))}
-          </div>
+          </ul>
         </div>
       )}
     </div>

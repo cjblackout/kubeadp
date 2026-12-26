@@ -1,38 +1,11 @@
-import React, { useMemo, useState } from 'react';
-import type {
-  AccessAPIGroup,
-  AccessGrantableRole,
-  AccessPolicyRule,
-  AccessRoleRef,
-  AccessRule,
-  AccessSpec,
-} from '../api/client';
-import { inputClass, labelClass } from '../lib/formStyles';
-import Checkbox from './Checkbox';
+import type { AccessAPIGroup, AccessGrantableRole, AccessRoleRef, AccessRule, AccessSpec } from '../api/client';
+import { hintClass } from '../lib/formStyles';
+import FormField from './FormField';
+import ItemEditorTable from './ItemEditorTable';
+import { RulesEditor, ScopeField, canonicalRuleKey, formatPolicyRulesSummary, scopeError, scopeText } from './RulesEditor';
 import Select from './Select';
-import { ChipMultiSelect, ScopeControl, type ScopeMode } from './RulesEditor';
 
 export const MAX_ACCESS_ENTRIES = 12;
-
-const DEFAULT_VERBS = ['get', 'list', 'watch', 'create', 'update', 'patch', 'delete'];
-
-export function formatPolicyRulesSummary(rules?: AccessPolicyRule[]): string {
-  if (!rules || rules.length === 0) return 'No rules listed.';
-  return rules
-    .map((rule) => {
-      const groups = (rule.apiGroups ?? [''])
-        .map((g) => (g === '' ? 'core' : g))
-        .join(', ');
-      const resources = (rule.resources ?? ['*']).join(', ');
-      const verbs = (rule.verbs ?? ['*']).join(', ');
-      const names =
-        rule.resourceNames && rule.resourceNames.length > 0
-          ? ` (${rule.resourceNames.join(', ')})`
-          : '';
-      return `${verbs} ${resources}${names} in ${groups}`;
-    })
-    .join('; ');
-}
 
 export function isClusterWideRole(role: AccessRoleRef): boolean {
   return role.kind === 'ClusterRole' && !role.namespace;
@@ -44,17 +17,6 @@ export function isClusterAdminRole(role: AccessRoleRef): boolean {
 
 function canonicalRoleKey(role: AccessRoleRef): string {
   return `${role.kind}:${role.namespace ?? ''}:${role.name}`;
-}
-
-function canonicalRuleKey(rule: AccessRule): string {
-  const norm = (arr?: string[]) => [...(arr ?? [])].sort().join(',');
-  return [
-    rule.namespace ?? '',
-    norm(rule.apiGroups),
-    norm(rule.resources),
-    norm(rule.resourceNames),
-    norm(rule.verbs),
-  ].join('|');
 }
 
 export function hasHighPrivilegeChanges(
@@ -101,17 +63,6 @@ export function hasHighPrivilegeChanges(
   };
 }
 
-function splitList(raw: string): string[] {
-  return raw
-    .split(',')
-    .map((s) => s.trim())
-    .filter((s) => s.length > 0);
-}
-
-function displayGroup(g: string): string {
-  return g === '' ? 'core' : g;
-}
-
 export interface AccessEditorProps {
   namespace: string;
   value: AccessSpec;
@@ -121,10 +72,12 @@ export interface AccessEditorProps {
   operatorGrantAny: boolean;
   canEscalateRole: boolean;
   canEscalateClusterRole: boolean;
-  readOnly?: boolean;
   idPrefix?: string;
 }
 
+const roleKey = (role: AccessRoleRef) => `${role.kind}:${role.kind === 'Role' ? role.namespace ?? '' : ''}:${role.name}`;
+
+/** Roles and own rules for the service account of one job or session. */
 export function AccessEditor({
   namespace,
   value,
@@ -134,657 +87,101 @@ export function AccessEditor({
   operatorGrantAny,
   canEscalateRole,
   canEscalateClusterRole,
-  readOnly = false,
   idPrefix = 'access-editor',
 }: AccessEditorProps) {
-  const roleEntries = value.roles ?? [];
-  const ruleEntries = value.rules ?? [];
-
-  const [selectedRoleKey, setSelectedRoleKey] = useState('');
-  const [roleScopeMode, setRoleScopeMode] = useState<ScopeMode>('this');
-  const [roleOtherNs, setRoleOtherNs] = useState('');
-  const [editingRoleIndex, setEditingRoleIndex] = useState<number | null>(null);
-  const [roleError, setRoleError] = useState<string | null>(null);
-
-  const [ruleScopeMode, setRuleScopeMode] = useState<ScopeMode>('this');
-  const [ruleOtherNs, setRuleOtherNs] = useState('');
-  const [ruleGroups, setRuleGroups] = useState<string[]>(['']);
-  const [ruleResources, setRuleResources] = useState<string[]>([]);
-  const [ruleResourceNames, setRuleResourceNames] = useState('');
-  const [ruleVerbs, setRuleVerbs] = useState<string[]>(['get', 'list']);
-  const [editingRuleIndex, setEditingRuleIndex] = useState<number | null>(null);
-  const [ruleError, setRuleError] = useState<string | null>(null);
-
-  const roleKey = (r: AccessGrantableRole) => `${r.kind}:${r.namespace ?? ''}:${r.name}`;
-
-  const selectedRole = useMemo(
-    () => roles.find((r) => roleKey(r) === selectedRoleKey),
-    [roles, selectedRoleKey],
-  );
-
-  const canAddAnyCustomRule = operatorGrantAny && (canEscalateRole || canEscalateClusterRole);
-  const ownRuleBlocker = useMemo(() => {
-    if (!operatorGrantAny) {
-      return 'The operator is configured to allow listed roles only. Ask a cluster administrator to add the role you need or enable custom rules.';
-    }
-    if (!canEscalateRole && !canEscalateClusterRole) {
-      return 'You do not have permission to create custom rules. Choose an existing role instead.';
-    }
-    return null;
-  }, [operatorGrantAny, canEscalateRole, canEscalateClusterRole]);
-
-  const ruleScopeBlocker = useMemo(() => {
-    if (!operatorGrantAny) return null;
-    if (ruleScopeMode === 'cluster' && !canEscalateClusterRole) {
-      return 'You cannot create cluster-wide rules. Choose This Namespace or Other Namespace.';
-    }
-    if (ruleScopeMode !== 'cluster' && !canEscalateRole) {
-      return 'You cannot create namespaced rules in this namespace.';
-    }
-    return null;
-  }, [operatorGrantAny, canEscalateRole, canEscalateClusterRole, ruleScopeMode]);
-
-  const discoveredGroups = useMemo(() => {
-    const names = new Set<string>(['']);
-    for (const g of discoveryGroups) {
-      names.add(g.name);
-    }
-    return Array.from(names).sort((a, b) => {
-      if (a === '') return -1;
-      if (b === '') return 1;
-      return a.localeCompare(b);
-    });
-  }, [discoveryGroups]);
-
-  const suggestedResources = useMemo(() => {
-    const names = new Set<string>();
-    const activeGroups = ruleGroups.length > 0 ? new Set(ruleGroups) : null;
-    for (const g of discoveryGroups) {
-      if (activeGroups && !activeGroups.has(g.name)) continue;
-      for (const r of g.resources) {
-        names.add(r.name);
-      }
-    }
-    return Array.from(names).sort();
-  }, [discoveryGroups, ruleGroups]);
-
-  const availableVerbs = useMemo(() => {
-    const verbs = new Set<string>();
-    const activeResources = new Set(ruleResources);
-    for (const g of discoveryGroups) {
-      for (const r of g.resources) {
-        if (activeResources.size > 0 && !activeResources.has(r.name)) continue;
-        for (const v of r.verbs) verbs.add(v);
-      }
-    }
-    if (verbs.size === 0) {
-      return DEFAULT_VERBS;
-    }
-    return Array.from(verbs).sort();
-  }, [discoveryGroups, ruleResources]);
-
-  const resolveScopeNamespace = (mode: ScopeMode, otherNs: string): string | undefined => {
-    if (mode === 'cluster') return undefined;
-    if (mode === 'other') return otherNs.trim() || undefined;
-    return namespace;
-  };
-
-  const handleSaveRole = () => {
-    if (!selectedRole) return;
-    setRoleError(null);
-
-    if (selectedRole.kind === 'ClusterRole' && roleScopeMode === 'other' && !roleOtherNs.trim()) {
-      setRoleError('Namespace is required.');
-      return;
-    }
-
-    const entry: AccessRoleRef =
-      selectedRole.kind === 'Role'
-        ? { kind: 'Role', name: selectedRole.name, namespace: selectedRole.namespace || namespace }
-        : roleScopeMode === 'cluster'
-          ? { kind: 'ClusterRole', name: selectedRole.name }
-          : {
-              kind: 'ClusterRole',
-              name: selectedRole.name,
-              namespace: resolveScopeNamespace(roleScopeMode, roleOtherNs) || namespace,
-            };
-
-    const dupKey = canonicalRoleKey(entry);
-    const duplicate = roleEntries.some(
-      (existing, i) => i !== editingRoleIndex && canonicalRoleKey(existing) === dupKey,
-    );
-    if (duplicate) {
-      setRoleError('This role is already in the list with the same scope.');
-      return;
-    }
-
-    const nextRoles = [...roleEntries];
-    if (editingRoleIndex !== null) {
-      nextRoles[editingRoleIndex] = entry;
-    } else {
-      if (nextRoles.length >= MAX_ACCESS_ENTRIES) return;
-      nextRoles.push(entry);
-    }
-    onChange({ ...value, roles: nextRoles });
-    setSelectedRoleKey('');
-    setRoleScopeMode('this');
-    setRoleOtherNs('');
-    setEditingRoleIndex(null);
-  };
-
-  const handleEditRole = (index: number) => {
-    const entry = roleEntries[index];
-    const match = roles.find(
-      (r) =>
-        r.kind === entry.kind &&
-        r.name === entry.name &&
-        (entry.kind === 'ClusterRole' || r.namespace === entry.namespace),
-    );
-    if (match) {
-      setSelectedRoleKey(roleKey(match));
-    }
-    if (!entry.namespace) {
-      setRoleScopeMode('cluster');
-      setRoleOtherNs('');
-    } else if (entry.namespace === namespace) {
-      setRoleScopeMode('this');
-      setRoleOtherNs('');
-    } else {
-      setRoleScopeMode('other');
-      setRoleOtherNs(entry.namespace);
-    }
-    setRoleError(null);
-    setEditingRoleIndex(index);
-  };
-
-  const handleRemoveRole = (index: number) => {
-    const nextRoles = roleEntries.filter((_, i) => i !== index);
-    onChange({ ...value, roles: nextRoles });
-    if (editingRoleIndex === index) {
-      setEditingRoleIndex(null);
-      setSelectedRoleKey('');
-      setRoleError(null);
-    }
-  };
-
-  const toggleVerb = (verb: string) => {
-    setRuleVerbs((prev) =>
-      prev.includes(verb) ? prev.filter((v) => v !== verb) : [...prev, verb],
-    );
-  };
-
-  const handleSaveRule = () => {
-    if (ownRuleBlocker || ruleScopeBlocker) return;
-    setRuleError(null);
-    if (ruleScopeMode === 'other' && !ruleOtherNs.trim()) {
-      setRuleError('Namespace is required.');
-      return;
-    }
-    if (ruleResources.length === 0 || ruleVerbs.length === 0) return;
-
-    const ns = resolveScopeNamespace(ruleScopeMode, ruleOtherNs);
-    const apiGroups = ruleGroups.length === 0 ? [''] : [...ruleGroups];
-    const resourceNames = splitList(ruleResourceNames);
-
-    const entry: AccessRule = {
-      ...(ns ? { namespace: ns } : {}),
-      apiGroups,
-      resources: [...ruleResources],
-      ...(resourceNames.length > 0 ? { resourceNames } : {}),
-      verbs: [...ruleVerbs],
-    };
-
-    const dupKey = canonicalRuleKey(entry);
-    const duplicate = ruleEntries.some(
-      (existing, i) => i !== editingRuleIndex && canonicalRuleKey(existing) === dupKey,
-    );
-    if (duplicate) {
-      setRuleError('An identical custom rule is already in the list.');
-      return;
-    }
-
-    const nextRules = [...ruleEntries];
-    if (editingRuleIndex !== null) {
-      nextRules[editingRuleIndex] = entry;
-    } else {
-      if (nextRules.length >= MAX_ACCESS_ENTRIES) return;
-      nextRules.push(entry);
-    }
-    onChange({ ...value, rules: nextRules });
-    setRuleScopeMode('this');
-    setRuleOtherNs('');
-    setRuleGroups(['']);
-    setRuleResources([]);
-    setRuleResourceNames('');
-    setRuleVerbs(['get', 'list']);
-    setEditingRuleIndex(null);
-  };
-
-  const handleEditRule = (index: number) => {
-    const entry = ruleEntries[index];
-    if (!entry.namespace) {
-      setRuleScopeMode('cluster');
-      setRuleOtherNs('');
-    } else if (entry.namespace === namespace) {
-      setRuleScopeMode('this');
-      setRuleOtherNs('');
-    } else {
-      setRuleScopeMode('other');
-      setRuleOtherNs(entry.namespace);
-    }
-    setRuleGroups(entry.apiGroups && entry.apiGroups.length > 0 ? [...entry.apiGroups] : ['']);
-    setRuleResources([...(entry.resources ?? [])]);
-    setRuleResourceNames((entry.resourceNames ?? []).join(', '));
-    setRuleVerbs([...(entry.verbs ?? [])]);
-    setRuleError(null);
-    setEditingRuleIndex(index);
-  };
-
-  const handleRemoveRule = (index: number) => {
-    const nextRules = ruleEntries.filter((_, i) => i !== index);
-    onChange({ ...value, rules: nextRules });
-    if (editingRuleIndex === index) {
-      setEditingRuleIndex(null);
-      setRuleError(null);
-    }
-  };
-
-  const rolesAtLimit = roleEntries.length >= MAX_ACCESS_ENTRIES && editingRoleIndex === null;
-  const rulesAtLimit = ruleEntries.length >= MAX_ACCESS_ENTRIES && editingRuleIndex === null;
-
+  const known = new Map(roles.map((role) => [roleKey(role), role]));
+  const rules = value.rules ?? [];
+  const ownRulesBlocked = !operatorGrantAny
+    ? 'Only the listed roles can be granted here. A cluster administrator can add a role or allow own rules.'
+    : !canEscalateRole && !canEscalateClusterRole
+      ? 'Your account may not create own rules. Choose a role.'
+      : null;
   return (
     <div className="space-y-6">
-      {/* Existing roles section */}
-      <section aria-labelledby={`${idPrefix}-roles-heading`} className="space-y-3">
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h4 id={`${idPrefix}-roles-heading`} className="text-sm font-semibold text-stone-900">
-            Roles
-          </h4>
-          <span className="text-xs text-stone-500">
-            {roleEntries.length} of {MAX_ACCESS_ENTRIES} used
-          </span>
-        </div>
-
-        {roleEntries.length === 0 ? (
-          <p className="text-sm text-stone-500">No existing roles selected.</p>
-        ) : (
-          <div className="border border-stone-200 rounded-lg overflow-hidden">
-            {/* Desktop table */}
-            <table className="hidden md:table min-w-full divide-y divide-stone-200 text-sm">
-              <thead className="bg-stone-50">
-                <tr>
-                  <th className="px-3 py-2 text-left font-medium text-stone-600">Role</th>
-                  <th className="px-3 py-2 text-left font-medium text-stone-600">Scope</th>
-                  {!readOnly && (
-                    <th className="px-3 py-2 text-right font-medium text-stone-600">Actions</th>
+      <section aria-labelledby={`${idPrefix}-roles`} className="space-y-3">
+        <h4 id={`${idPrefix}-roles`} className="text-sm font-medium text-stone-800">
+          Roles
+        </h4>
+        <ItemEditorTable<AccessRoleRef>
+          items={value.roles ?? []}
+          columns={[
+            { key: 'name', header: 'Role', render: (role) => <span className="font-mono break-all">{role.name}</span> },
+            { key: 'scope', header: 'Applies In', render: (role) => scopeText(role.namespace) },
+            { key: 'allows', header: 'Allows', render: (role) => formatPolicyRulesSummary(known.get(roleKey(role))?.rules) },
+          ]}
+          emptyText={roles.length === 0 ? 'No role is available to grant in this namespace.' : undefined}
+          addLabel="Add Role"
+          itemLabel="role"
+          max={MAX_ACCESS_ENTRIES}
+          createDraft={() => ({ kind: 'Role', name: '', namespace })}
+          validateDraft={(draft, index, all) => {
+            if (!draft.name) return ['Choose a role.'];
+            const where = scopeError(draft.namespace);
+            if (where) return [where];
+            return all.some((role, i) => i !== index && canonicalRoleKey(role) === canonicalRoleKey(draft))
+              ? ['This role is in the list already.']
+              : [];
+          }}
+          onChange={(next) => onChange({ ...value, roles: next })}
+          renderEditor={(draft, setDraft) => {
+            const chosen = known.get(roleKey(draft));
+            return (
+              <div className="space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <FormField id={`${idPrefix}-role`} label="Role" required>
+                    <Select
+                      id={`${idPrefix}-role`}
+                      value={draft.name ? roleKey(draft) : ''}
+                      onChange={(key) => {
+                        const role = known.get(key);
+                        if (role) setDraft({ kind: role.kind, name: role.name, namespace: role.kind === 'Role' ? role.namespace || namespace : namespace });
+                      }}
+                      placeholder="Select a role"
+                      options={[
+                        ...roles.map((role) => ({
+                          value: roleKey(role),
+                          label: role.kind === 'Role' ? `${role.name} (${role.namespace || namespace})` : `${role.name} (cluster role)`,
+                        })),
+                        ...(draft.name && !chosen ? [{ value: roleKey(draft), label: draft.name }] : []),
+                      ]}
+                    />
+                  </FormField>
+                  {draft.kind === 'ClusterRole' && (
+                    <ScopeField
+                      key={draft.name}
+                      id={`${idPrefix}-role-scope`}
+                      ownerNamespace={namespace}
+                      value={draft.namespace}
+                      onChange={(where) => {
+                        const { namespace: _old, ...role } = draft;
+                        setDraft(where === undefined ? role : { ...role, namespace: where });
+                      }}
+                      allowCluster
+                    />
                   )}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-stone-200 bg-white">
-                {roleEntries.map((entry, idx) => (
-                  <tr key={`${canonicalRoleKey(entry)}-${idx}`}>
-                    <td className="px-3 py-2 text-stone-900 break-all">
-                      <span className="font-medium">{entry.name}</span>{' '}
-                      <span className="text-xs text-stone-500">({entry.kind})</span>
-                    </td>
-                    <td className="px-3 py-2 text-stone-600">
-                      {entry.namespace ? `Namespace ${entry.namespace}` : 'Whole Cluster'}
-                    </td>
-                    {!readOnly && (
-                      <td className="px-3 py-2 text-right whitespace-nowrap space-x-2">
-                        <button
-                          type="button"
-                          onClick={() => handleEditRole(idx)}
-                          className="min-h-[40px] px-2 text-xs font-medium text-primary-600 hover:underline focus:outline-none focus:ring-2 focus:ring-primary-500 rounded"
-                        >
-                          Edit
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveRole(idx)}
-                          className="min-h-[40px] px-2 text-xs font-medium text-red-600 hover:underline focus:outline-none focus:ring-2 focus:ring-red-500 rounded"
-                        >
-                          Remove
-                        </button>
-                      </td>
-                    )}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-
-            {/* Mobile stacked rows */}
-            <ul className="md:hidden divide-y divide-stone-200 bg-white">
-              {roleEntries.map((entry, idx) => (
-                <li key={`m-${canonicalRoleKey(entry)}-${idx}`} className="p-3 space-y-1.5 text-sm">
-                  <div className="font-medium text-stone-900 break-all">
-                    {entry.name} <span className="text-xs font-normal text-stone-500">({entry.kind})</span>
-                  </div>
-                  <div className="text-xs text-stone-600">
-                    Scope: {entry.namespace ? `Namespace ${entry.namespace}` : 'Whole Cluster'}
-                  </div>
-                  {!readOnly && (
-                    <div className="flex flex-wrap gap-2 pt-1">
-                      <button
-                        type="button"
-                        onClick={() => handleEditRole(idx)}
-                        className="min-h-[40px] px-3 rounded-lg border border-stone-300 text-xs font-medium text-primary-700 bg-white focus:outline-none focus:ring-2 focus:ring-primary-500"
-                      >
-                        Edit
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveRole(idx)}
-                        className="min-h-[40px] px-3 rounded-lg border border-red-200 text-xs font-medium text-red-700 bg-white focus:outline-none focus:ring-2 focus:ring-red-500"
-                      >
-                        Remove
-                      </button>
-                    </div>
-                  )}
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
-
-        {!readOnly && (
-          <div className="space-y-3 pt-1">
-            {roles.length === 0 ? (
-              <p className="text-sm text-stone-500">
-                No roles are currently available for you to grant in this namespace.
-              </p>
-            ) : (
-              <div className="space-y-3">
-                <div>
-                  <label
-                    htmlFor={`${idPrefix}-role-select`}
-                    className={labelClass}
-                  >
-                    Available Role
-                  </label>
-                  <Select
-                    id={`${idPrefix}-role-select`}
-                    value={selectedRoleKey}
-                    onChange={(nextKey) => {
-                      setSelectedRoleKey(nextKey);
-                      setRoleError(null);
-                      // Always default to This Namespace so a ClusterRole never silently becomes cluster-wide.
-                      setRoleScopeMode('this');
-                      setRoleOtherNs('');
-                    }}
-                    placeholder="Select role"
-                    options={roles.map((r) => ({
-                      value: roleKey(r),
-                      label: `${r.name} (${r.kind}${r.namespace ? ` in ${r.namespace}` : ''})`,
-                    }))}
-                  />
                 </div>
-
-                {selectedRole?.kind === 'ClusterRole' && (
-                  <ScopeControl
-                    idPrefix={`${idPrefix}-role-scope`}
-                    ownerNamespace={namespace}
-                    mode={roleScopeMode}
-                    otherNamespace={roleOtherNs}
-                    onModeChange={setRoleScopeMode}
-                    onOtherNamespaceChange={setRoleOtherNs}
-                    allowCluster
-                  />
-                )}
+                {chosen && <p className={hintClass}>Allows: {formatPolicyRulesSummary(chosen.rules)}</p>}
               </div>
-            )}
-
-            {selectedRole && (
-              <div className="rounded-lg border border-stone-200 bg-stone-50 px-3 py-2 text-xs text-stone-600">
-                <span className="font-medium text-stone-800">Allows: </span>
-                {formatPolicyRulesSummary(selectedRole.rules)}
-              </div>
-            )}
-
-            {roleError && (
-              <p role="alert" className="text-xs text-red-600">
-                {roleError}
-              </p>
-            )}
-
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                disabled={!selectedRole || rolesAtLimit}
-                onClick={handleSaveRole}
-                className="min-h-[40px] px-4 py-2 text-sm font-medium rounded-lg bg-primary-600 text-white hover:bg-primary-700 disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none focus:ring-2 focus:ring-primary-500"
-              >
-                {editingRoleIndex !== null ? 'Update Role' : 'Add Role'}
-              </button>
-              {editingRoleIndex !== null && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditingRoleIndex(null);
-                    setSelectedRoleKey('');
-                    setRoleError(null);
-                  }}
-                  className="min-h-[40px] px-4 py-2 text-sm font-medium rounded-lg border border-stone-300 bg-white text-stone-700 hover:bg-stone-50 focus:outline-none focus:ring-2 focus:ring-stone-400"
-                >
-                  Cancel Edit
-                </button>
-              )}
-              {rolesAtLimit && (
-                <span className="text-xs text-amber-700">
-                  Maximum of {MAX_ACCESS_ENTRIES} roles reached.
-                </span>
-              )}
-            </div>
-          </div>
-        )}
+            );
+          }}
+        />
       </section>
 
-      {/* Own permissions section */}
-      <section
-        aria-labelledby={`${idPrefix}-rules-heading`}
-        className="space-y-3 border-t border-stone-200 pt-5"
-      >
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h4 id={`${idPrefix}-rules-heading`} className="text-sm font-semibold text-stone-900">
-            Custom Rules
-          </h4>
-          <span className="text-xs text-stone-500">
-            {ruleEntries.length} of {MAX_ACCESS_ENTRIES} used
-          </span>
-        </div>
-
-        {ruleEntries.length === 0 ? (
-          <p className="text-sm text-stone-500">No custom rules added.</p>
-        ) : (
-          <div className="border border-stone-200 rounded-lg overflow-hidden">
-            {/* Desktop table */}
-            <table className="hidden md:table min-w-full divide-y divide-stone-200 text-sm">
-              <thead className="bg-stone-50">
-                <tr>
-                  <th className="px-3 py-2 text-left font-medium text-stone-600">Allows</th>
-                  <th className="px-3 py-2 text-left font-medium text-stone-600">Scope</th>
-                  {!readOnly && (
-                    <th className="px-3 py-2 text-right font-medium text-stone-600">Actions</th>
-                  )}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-stone-200 bg-white">
-                {ruleEntries.map((entry, idx) => (
-                  <tr key={`${canonicalRuleKey(entry)}-${idx}`}>
-                    <td className="px-3 py-2 text-stone-900 break-words">
-                      {formatPolicyRulesSummary([entry])}
-                    </td>
-                    <td className="px-3 py-2 text-stone-600 whitespace-nowrap">
-                      {entry.namespace ? `Namespace ${entry.namespace}` : 'Whole Cluster'}
-                    </td>
-                    {!readOnly && (
-                      <td className="px-3 py-2 text-right whitespace-nowrap space-x-2">
-                        <button
-                          type="button"
-                          onClick={() => handleEditRule(idx)}
-                          className="min-h-[40px] px-2 text-xs font-medium text-primary-600 hover:underline focus:outline-none focus:ring-2 focus:ring-primary-500 rounded"
-                        >
-                          Edit
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveRule(idx)}
-                          className="min-h-[40px] px-2 text-xs font-medium text-red-600 hover:underline focus:outline-none focus:ring-2 focus:ring-red-500 rounded"
-                        >
-                          Remove
-                        </button>
-                      </td>
-                    )}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-
-            {/* Mobile stacked rows */}
-            <ul className="md:hidden divide-y divide-stone-200 bg-white">
-              {ruleEntries.map((entry, idx) => (
-                <li key={`m-${canonicalRuleKey(entry)}-${idx}`} className="p-3 space-y-1.5 text-sm">
-                  <div className="text-stone-900 break-words">
-                    {formatPolicyRulesSummary([entry])}
-                  </div>
-                  <div className="text-xs text-stone-600">
-                    Scope: {entry.namespace ? `Namespace ${entry.namespace}` : 'Whole Cluster'}
-                  </div>
-                  {!readOnly && (
-                    <div className="flex flex-wrap gap-2 pt-1">
-                      <button
-                        type="button"
-                        onClick={() => handleEditRule(idx)}
-                        className="min-h-[40px] px-3 rounded-lg border border-stone-300 text-xs font-medium text-primary-700 bg-white focus:outline-none focus:ring-2 focus:ring-primary-500"
-                      >
-                        Edit
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveRule(idx)}
-                        className="min-h-[40px] px-3 rounded-lg border border-red-200 text-xs font-medium text-red-700 bg-white focus:outline-none focus:ring-2 focus:ring-red-500"
-                      >
-                        Remove
-                      </button>
-                    </div>
-                  )}
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
-
-        {!readOnly && ownRuleBlocker && (
-          <div
-            role="note"
-            className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800"
-          >
-            {ownRuleBlocker}
-          </div>
-        )}
-
-        {!readOnly && canAddAnyCustomRule && (
-          <div className="space-y-4 pt-1">
-            <ScopeControl
-              idPrefix={`${idPrefix}-rule-scope`}
-              ownerNamespace={namespace}
-              mode={ruleScopeMode}
-              otherNamespace={ruleOtherNs}
-              onModeChange={setRuleScopeMode}
-              onOtherNamespaceChange={setRuleOtherNs}
-              allowCluster={canEscalateClusterRole}
-            />
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <ChipMultiSelect
-                id={`${idPrefix}-rule-groups`}
-                label="API Groups"
-                options={discoveredGroups}
-                selected={ruleGroups}
-                onChange={setRuleGroups}
-                formatOption={displayGroup}
-                placeholder="Search API groups"
-              />
-
-              <ChipMultiSelect
-                id={`${idPrefix}-rule-resources`}
-                label="Resources"
-                options={suggestedResources}
-                selected={ruleResources}
-                onChange={setRuleResources}
-                placeholder="Search or enter resource"
-              />
-            </div>
-
-            <fieldset className="space-y-2">
-              <legend className={labelClass}>Verbs</legend>
-              <div className="flex flex-wrap gap-2">
-                {availableVerbs.map((verb) => {
-                  const checked = ruleVerbs.includes(verb);
-                  return (
-                    <Checkbox key={verb} checked={checked} onChange={() => toggleVerb(verb)} label={verb} />
-                  );
-                })}
-              </div>
-            </fieldset>
-
-            <div>
-              <label
-                htmlFor={`${idPrefix}-rule-names`}
-                className={labelClass}
-              >
-                Resource Names <span className="font-normal text-stone-400">(optional)</span>
-              </label>
-              <input
-                id={`${idPrefix}-rule-names`}
-                type="text"
-                value={ruleResourceNames}
-                onChange={(e) => setRuleResourceNames(e.target.value)}
-                placeholder="Leave empty for all names"
-                className={inputClass}
-              />
-            </div>
-
-            {ruleScopeBlocker && <p className="text-xs text-amber-700">{ruleScopeBlocker}</p>}
-            {ruleError && (
-              <p role="alert" className="text-xs text-red-600">
-                {ruleError}
-              </p>
-            )}
-
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                disabled={
-                  Boolean(ruleScopeBlocker) ||
-                  rulesAtLimit ||
-                  ruleResources.length === 0 ||
-                  ruleVerbs.length === 0
-                }
-                onClick={handleSaveRule}
-                className="min-h-[40px] px-4 py-2 text-sm font-medium rounded-lg bg-primary-600 text-white hover:bg-primary-700 disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none focus:ring-2 focus:ring-primary-500"
-              >
-                {editingRuleIndex !== null ? 'Update Rule' : 'Add Rule'}
-              </button>
-              {editingRuleIndex !== null && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditingRuleIndex(null);
-                    setRuleError(null);
-                  }}
-                  className="min-h-[40px] px-4 py-2 text-sm font-medium rounded-lg border border-stone-300 bg-white text-stone-700 hover:bg-stone-50 focus:outline-none focus:ring-2 focus:ring-stone-400"
-                >
-                  Cancel Edit
-                </button>
-              )}
-              {rulesAtLimit && (
-                <span className="text-xs text-amber-700">
-                  Maximum of {MAX_ACCESS_ENTRIES} custom rules reached.
-                </span>
-              )}
-            </div>
-          </div>
+      <section aria-labelledby={`${idPrefix}-rules`} className="space-y-3">
+        <h4 id={`${idPrefix}-rules`} className="text-sm font-medium text-stone-800">
+          Own Rules
+        </h4>
+        {ownRulesBlocked && <p className={hintClass}>{ownRulesBlocked}</p>}
+        {(!ownRulesBlocked || rules.length > 0) && (
+          <RulesEditor
+            idPrefix={`${idPrefix}-rule`}
+            rules={rules}
+            onChange={(next) => onChange({ ...value, rules: next as AccessRule[] })}
+            discoveryGroups={discoveryGroups}
+            readOnly={!!ownRulesBlocked}
+            max={MAX_ACCESS_ENTRIES}
+            scope={{ ownerNamespace: namespace, allowCluster: canEscalateClusterRole, allowNamespaces: canEscalateRole }}
+          />
         )}
       </section>
     </div>

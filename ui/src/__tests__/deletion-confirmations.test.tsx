@@ -152,18 +152,18 @@ describe('deletion confirmations', () => {
     }, spy);
   });
 
-  it('Disable Share Link is confirmed first', async () => {
+  it('Delete Link is confirmed first', async () => {
     vi.spyOn(api, 'getSessionShare').mockResolvedValue({ enabled: true, readOnly: true, path: '/s/t', active: true });
     const spy = vi.spyOn(api, 'deleteSessionShare').mockResolvedValue({} as any);
     renderWithProviders(
       <SessionShareDialog namespace={NS} sessionName="sess-1" open onClose={() => {}} />,
     );
 
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Disable Share Link' })).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Delete Link' })).toBeInTheDocument());
     await guard(
-      'Disable Share Link',
-      'Disable Share Link',
-      async (u) => u.click(screen.getByRole('button', { name: 'Disable Share Link' })),
+      'Delete Link',
+      'Delete Link',
+      async (u) => u.click(screen.getByRole('button', { name: 'Delete Link' })),
       spy,
       (s) => expect(s).toHaveBeenCalledWith(NS, 'sess-1'),
     );

@@ -1,121 +1,107 @@
-import React from 'react';
+import { useState } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import api from '../../api/client';
-import { StorageSection, type StorageSectionProps } from '../StorageSection';
+import api, { type CreatePersistenceConfig } from '../../api/client';
+import { StorageSection, persistenceToSpec, type StorageSectionProps } from '../StorageSection';
 
 vi.mock('../../api/client', async () => {
   const actual = await vi.importActual<typeof import('../../api/client')>('../../api/client');
-  return {
-    ...actual,
-    default: {
-      ...actual.default,
-      listStorageClasses: vi.fn(),
-    },
-  };
+  return { ...actual, default: { ...actual.default, listStorageClasses: vi.fn() } };
 });
 
-function renderStorage(overrides: Partial<StorageSectionProps> = {}) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const props: StorageSectionProps = {
-    namespace: 'default',
-    sessionsSize: '1Gi',
-    onSessionsSizeChange: vi.fn(),
-    sessionsDeletionPolicy: 'Delete',
-    onSessionsDeletionPolicyChange: vi.fn(),
-    sessionsStorageClass: '',
-    onSessionsStorageClassChange: vi.fn(),
-    workspaceSize: '10Gi',
-    onWorkspaceSizeChange: vi.fn(),
-    workspaceDeletionPolicy: 'Retain',
-    onWorkspaceDeletionPolicyChange: vi.fn(),
-    workspaceStorageClass: '',
-    onWorkspaceStorageClassChange: vi.fn(),
-    ...overrides,
-  };
-  return {
-    props,
-    ...render(
-      <QueryClientProvider client={qc}>
-        <StorageSection {...props} />
-      </QueryClientProvider>,
-    ),
-  };
+function show(props: Partial<StorageSectionProps> = {}) {
+  const onChange = vi.fn();
+  function Form() {
+    const [value, setValue] = useState<CreatePersistenceConfig>(props.value ?? {});
+    return (
+      <StorageSection
+        namespace="default"
+        {...props}
+        value={value}
+        onChange={(next) => {
+          onChange(next);
+          setValue(next);
+        }}
+      />
+    );
+  }
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <Form />
+    </QueryClientProvider>,
+  );
+  return onChange;
 }
+
+const byId = (id: string) => document.getElementById(id) as HTMLInputElement;
+const standard = { name: 'standard', provisioner: 'rancher.io/local-path', default: true };
 
 describe('StorageSection', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(api.listStorageClasses).mockResolvedValue({ items: [standard] });
   });
 
-  it('renders Sessions and Workspace blocks with Cluster Default (<name>) and Delete/Retain options', async () => {
-    vi.mocked(api.listStorageClasses).mockResolvedValue({
-      items: [
-        { name: 'standard', provisioner: 'rancher.io/local-path', default: true },
-        { name: 'fast-ssd', provisioner: 'csi.example.io/ssd', default: false },
-      ],
-    });
-
-    renderStorage();
-
-    expect(screen.getByRole('heading', { name: 'Sessions' })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Workspace' })).toBeInTheDocument();
-
-    await waitFor(() => {
-      const btn = document.getElementById('storage-sessions-class');
-      expect(btn?.textContent).toContain('Cluster Default (standard)');
-    });
-
-    // Deletion Policy has Delete and Retain only (no Default option)
-    const policyBtn = document.getElementById('storage-sessions-deletion-policy')!;
-    fireEvent.click(policyBtn);
-    expect(screen.getByRole('option', { name: 'Delete' })).toBeInTheDocument();
-    expect(screen.getByRole('option', { name: 'Retain' })).toBeInTheDocument();
-    expect(screen.queryByRole('option', { name: 'Default' })).not.toBeInTheDocument();
+  it('names the class of the cluster default', async () => {
+    show();
+    await waitFor(() => expect(byId('storage-sessions-class')).toHaveTextContent('Cluster Default (standard)'));
   });
 
-  it('keeps a missing stored storage class selected with the Not Found badge', async () => {
-    vi.mocked(api.listStorageClasses).mockResolvedValue({
-      items: [{ name: 'standard', provisioner: 'rancher.io/local-path', default: true }],
+  it('changes one field and leaves the others alone', () => {
+    const onChange = show({ value: { sessions: { size: '1Gi' }, workspace: { size: '10Gi' } } });
+    fireEvent.change(byId('storage-workspace-size'), { target: { value: '20Gi' } });
+    expect(onChange).toHaveBeenLastCalledWith({ sessions: { size: '1Gi' }, workspace: { size: '20Gi' } });
+    fireEvent.click(byId('storage-workspace-deletion-policy'));
+    fireEvent.click(screen.getByRole('option', { name: 'Keep the volume' }));
+    expect(onChange).toHaveBeenLastCalledWith({
+      sessions: { size: '1Gi' },
+      workspace: { size: '20Gi', deletionPolicy: 'Retain' },
     });
-
-    renderStorage({ workspaceStorageClass: 'legacy-sc' });
-
-    await waitFor(() => {
-      expect(screen.getByText('Not Found')).toBeInTheDocument();
-    });
-    const btn = document.getElementById('storage-workspace-class');
-    expect(btn?.textContent).toContain('legacy-sc');
   });
 
-  it('falls back to a text input with the error when storage classes cannot be loaded', async () => {
+  it('shows the values of the template and says so', () => {
+    const onChange = show({ inherited: { workspace: { size: '50Gi', deletionPolicy: 'Retain' } } });
+    expect(byId('storage-workspace-size').value).toBe('50Gi');
+    expect(byId('storage-workspace-deletion-policy')).toHaveTextContent('Keep the volume');
+    expect(screen.getAllByText('From the template.')).toHaveLength(2);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('keeps a stored storage class that no longer exists', async () => {
+    show({ value: { workspace: { storageClassName: 'old' } } });
+    await waitFor(() => expect(byId('storage-workspace-class')).toHaveTextContent('old (Not Found)'));
+  });
+
+  it('takes the class as text when the classes cannot be loaded', async () => {
     vi.mocked(api.listStorageClasses).mockRejectedValue(new Error('forbidden'));
-
-    renderStorage({ sessionsStorageClass: 'manual-sc' });
-
-    await waitFor(() => {
-      expect(screen.getAllByText(/Could not load storage classes: forbidden/).length).toBe(2);
-    });
-    const input = document.getElementById('storage-sessions-class') as HTMLInputElement;
-    expect(input.tagName).toBe('INPUT');
-    expect(input.value).toBe('manual-sc');
+    show({ value: { sessions: { storageClassName: 'manual' } } });
+    await waitFor(() => expect(byId('storage-sessions-class').tagName).toBe('INPUT'));
+    expect(byId('storage-sessions-class').value).toBe('manual');
+    expect(screen.getAllByText(/could not be loaded: forbidden/)).toHaveLength(2);
   });
 
-  it('makes Size and Storage Class read-only when volumes already exist while keeping Deletion Policy editable', async () => {
-    vi.mocked(api.listStorageClasses).mockResolvedValue({
-      items: [{ name: 'standard', provisioner: 'rancher.io/local-path', default: true }],
-    });
+  it('fixes size and class of existing volumes, not their fate', () => {
+    show({ volumesExist: true });
+    expect(byId('storage-sessions-size')).toBeDisabled();
+    expect(byId('storage-sessions-class')).toBeDisabled();
+    expect(byId('storage-sessions-deletion-policy')).not.toBeDisabled();
+  });
+});
 
-    renderStorage({ volumesExist: true });
-
-    await waitFor(() => {
-      expect(document.getElementById('storage-sessions-class')).toBeDisabled();
+describe('persistenceToSpec', () => {
+  it('writes the default fate only for a new object', () => {
+    expect(persistenceToSpec(undefined, false)).toBeUndefined();
+    expect(persistenceToSpec(undefined, true)).toMatchObject({
+      sessions: { deletionPolicy: 'Delete' },
+      workspace: { deletionPolicy: 'Delete' },
     });
-    expect(document.getElementById('storage-sessions-size')).toBeDisabled();
-    expect(document.getElementById('storage-workspace-size')).toBeDisabled();
-    expect(document.getElementById('storage-workspace-class')).toBeDisabled();
-    expect(document.getElementById('storage-sessions-deletion-policy')).not.toBeDisabled();
-    expect(document.getElementById('storage-workspace-deletion-policy')).not.toBeDisabled();
+  });
+
+  it('moves the common policy of older objects to the volumes', () => {
+    expect(persistenceToSpec({ deletionPolicy: 'Retain', workspace: { size: '5Gi' } }, false)).toMatchObject({
+      sessions: { deletionPolicy: 'Retain' },
+      workspace: { size: '5Gi', deletionPolicy: 'Retain' },
+    });
   });
 });

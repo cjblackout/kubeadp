@@ -2235,13 +2235,13 @@ class FakeREST(RESTMixin):
         if action_type == "pause":
             if worker.get("status") != "running":
                 return self._err("job is not running", 409, error="ActionFailed")
-            # The operator records the pause as an action; the worker keeps
-            # status "running" (the CRD enum has no "paused" worker state).
+            worker["status"] = "paused"
             aid = self.cluster.record_action(job, "pause")
             return self._ok({"status": "paused", "actionId": aid})
         if action_type == "resume":
-            if worker.get("status") != "running":
+            if worker.get("status") not in ("running", "paused"):
                 return self._err("job is not running", 409, error="ActionFailed")
+            worker["status"] = "running"
             aid = self.cluster.record_action(job, "resume")
             return self._ok({"status": "resumed", "actionId": aid})
         if action_type == "message":
@@ -2255,6 +2255,10 @@ class FakeREST(RESTMixin):
             aid = self.cluster.record_action(job, "message")
             return self._ok({"status": "sent", "actionId": aid})
         if action_type == "compact":
+            if worker.get("status") == "running":
+                why = "job is still running; wait for it to finish before compacting"
+                self.cluster.record_action(job, "compact", err=why)
+                return self._err(why, 409, error="ActionFailed")
             m["compacted"] = True
             aid = self.cluster.record_action(job, "compact")
             return self._ok({"status": "compacted", "actionId": aid})

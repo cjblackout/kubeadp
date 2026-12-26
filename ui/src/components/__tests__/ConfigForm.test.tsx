@@ -126,24 +126,31 @@ describe('Config round-trip (stored spec -> form -> patch)', () => {
     });
   });
 
-  it('keeps rarely used settings in the Advanced part of their section', () => {
+  it('shows the cleanup at once and counts what is set in the folded sections', () => {
     renderWithProviders(<ConfigForm initial={SAMPLE_CONFIG} onSuccess={vi.fn()} onCancel={vi.fn()} />);
-    expect(screen.getByLabelText(/TTL Seconds After Finished/i)).toBeInTheDocument();
-    expect(screen.queryByLabelText(/Cluster Domain/i)).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /^Advanced\s*3 Set/ })).toBeInTheDocument();
-    const titles = screen
-      .getAllByRole('button')
-      .filter((b) => b.closest('[data-collapsible-level="section"]') && b.hasAttribute('aria-controls'))
-      .filter((b) => b.parentElement?.getAttribute('data-collapsible-level') === 'section')
-      .map((b) => b.textContent);
-    expect(new Set(titles).size).toBe(titles.length);
+    expect(screen.getByLabelText('Delete Finished Jobs After')).toHaveValue(1);
+    expect(screen.queryByLabelText('Cluster Domain')).not.toBeInTheDocument();
+    expect(document.getElementById('section-system')).toHaveTextContent('3 Set');
+  });
+
+  it('asks for the collector when telemetry is switched on', () => {
+    renderWithProviders(
+      <ConfigForm
+        initial={{ ...SAMPLE_CONFIG, rawSpec: { observability: { openTelemetry: { enabled: true } } } }}
+        onSuccess={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Save Changes/i }));
+    expect(screen.getByText('Collector is required while telemetry is on.')).toBeInTheDocument();
+    expect(api.patchConfig).not.toHaveBeenCalled();
   });
 
   it('offers the default engine of the agents', async () => {
     vi.mocked(api.patchConfig).mockResolvedValue(SAMPLE_CONFIG);
     const { container } = renderWithProviders(<ConfigForm initial={SAMPLE_CONFIG} onSuccess={vi.fn()} onCancel={vi.fn()} />);
     fireEvent.click(screen.getByRole('button', { name: 'Expand All' }));
-    const engine = container.querySelector('#cfg-ad-engine') as HTMLElement;
+    const engine = container.querySelector('#agentDefaults-engine') as HTMLElement;
     expect(engine).toHaveTextContent('Antigravity');
     fireEvent.click(engine);
     fireEvent.click(screen.getByRole('option', { name: 'Claude Code' }));
@@ -159,7 +166,7 @@ describe('Config round-trip (stored spec -> form -> patch)', () => {
     vi.mocked(api.patchConfig).mockResolvedValue(SAMPLE_CONFIG);
     renderWithProviders(<ConfigForm initial={SAMPLE_CONFIG} onSuccess={vi.fn()} onCancel={vi.fn()} />);
 
-    fireEvent.click(screen.getByRole('button', { name: /^Advanced/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Expand All' }));
     const domain = screen.getByLabelText(/Cluster Domain/i);
     fireEvent.change(domain, { target: { value: 'other.local' } });
 

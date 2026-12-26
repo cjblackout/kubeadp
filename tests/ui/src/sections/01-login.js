@@ -3,7 +3,7 @@ const { waitForText } = require('../lib');
 async function runSection(page, h, ctx) {
   await h.step('ui_login_invalid_token_error', async () => {
     await page.goto(ctx.baseUrl, { waitUntil: 'domcontentloaded' });
-    const btn = page.getByRole('button', { name: /Use a Kubernetes bearer token instead/i });
+    const btn = page.getByRole('button', { name: /Use a Kubernetes token instead/i });
     const input0 = page.locator('input[type="password"], input[name="token"], input[placeholder*="token" i]').first();
     await Promise.race([
       btn.waitFor({ state: 'visible', timeout: 20000 }).catch(() => {}),

@@ -249,6 +249,17 @@ pub fn one_command_git(dir: &Path) -> Result<Command> {
     one_command_git_with_config(worker_config()?, dir)
 }
 
+/// Whether a sandbox can get a network namespace of its own. It needs user
+/// namespaces, which some nodes do not allow. Probed once.
+fn private_network_available() -> bool {
+    static AVAILABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *AVAILABLE.get_or_init(|| {
+        crate::sandbox::detect::probe_environment(None)
+            .user_namespace
+            .ok
+    })
+}
+
 /// The one-command entry point, with the worker configuration injected (the
 /// public [`one_command_git`] loads it once).
 pub(crate) fn one_command_git_with_config(
@@ -266,7 +277,13 @@ pub(crate) fn one_command_git_with_config(
             dir,
         )
     });
-    let policy = crate::sandbox::SandboxPolicy::for_one_command(config, dir, own.as_ref());
+    let mut policy = crate::sandbox::SandboxPolicy::for_one_command(config, dir, own.as_ref());
+    if !private_network_available() {
+        // The runs of this pod share its network for the same reason. Refusing
+        // here would break fork and start-from-worktree; the command still has
+        // no credentials and can write nothing.
+        policy.net = "host".to_string();
+    }
     let path = one_command_policy_path(&config.state_root, dir);
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).with_context(|| {

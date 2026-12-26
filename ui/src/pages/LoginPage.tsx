@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { getOidcInfo, refreshOidcInfo, setToken, startLogin, type OidcInfo } from '../auth';
 import { formatTimeOfDay } from '../utils/time';
+import { hintClass, monoInputClass } from '../lib/formStyles';
 import logoImg from '../assets/logo.png';
 
 interface LoginPageProps {
@@ -138,7 +139,7 @@ export default function LoginPage({ onToken, rejected, authError }: LoginPagePro
                 onClick={() => setShowToken(true)}
                 className="mt-5 text-xs text-stone-500 underline"
               >
-                Use a Kubernetes bearer token instead
+                Use a Kubernetes token instead
               </button>
             )}
           </div>
@@ -147,7 +148,7 @@ export default function LoginPage({ onToken, rejected, authError }: LoginPagePro
         {useToken && (
           <form onSubmit={submit} className="mt-6" aria-label="Sign in with a token">
             <label htmlFor="bearer-token" className="block text-xs font-medium text-stone-500">
-              Kubernetes bearer token
+              Kubernetes Token
             </label>
             <input
               id="bearer-token"
@@ -155,9 +156,13 @@ export default function LoginPage({ onToken, rejected, authError }: LoginPagePro
               autoFocus={!oidc?.enabled}
               value={token}
               onChange={(e) => setTokenValue(e.target.value)}
-              placeholder="Bearer token"
-              className="mt-1.5 w-full rounded-lg border border-stone-200 px-3 py-2 font-mono text-xs"
+              className={`mt-1.5 ${monoInputClass}`}
+              autoComplete="off"
+              aria-describedby="bearer-token-hint"
             />
+            <p id="bearer-token-hint" className={hintClass}>
+              From <code className="font-mono">kubectl create token &lt;service account&gt;</code>
+            </p>
             <button
               type="submit"
               disabled={!token.trim()}

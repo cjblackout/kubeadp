@@ -1,4 +1,4 @@
-const { gotoAndWaitReady, expandAllSections, openAdvanced } = require('../lib');
+const { gotoAndWaitReady, expandAllSections } = require('../lib');
 
 async function runSection(page, h, ctx) {
   await h.loginWithToken(page, ctx.baseUrl, ctx.token);
@@ -34,10 +34,8 @@ async function runSection(page, h, ctx) {
     const body = await page.locator('body').innerText();
     h.assert(/Agent/i.test(body), 'Expected Agent picker on standalone /sessions/create form');
 
-    // The per-session remote control setting stands in the Advanced part of
-    // the Session section (default On); it is hidden once an OpenCode agent
-    // is picked.
-    await openAdvanced(page, 'section-session-advanced', ['section-session']);
+    // Remote control (default On) is hidden once an OpenCode agent is picked.
+    await expandAllSections(page);
     const rcLabel = page.getByText('Remote Control', { exact: true });
     await rcLabel.first().waitFor({ state: 'visible', timeout: 10000 });
     h.assert((await rcLabel.count()) > 0, 'Session form must offer the remote control setting');
@@ -51,8 +49,7 @@ async function runSection(page, h, ctx) {
     const toggles = page.locator('form section > button[aria-expanded]');
     const count = await toggles.count();
     h.assert(count >= 2, `Expected >=2 collapsible sections on /agents/create, got ${count}`);
-    h.assert((await toggles.nth(0).getAttribute('aria-expanded')) === 'true', 'First section should be expanded by default');
-    h.assert((await toggles.nth(1).getAttribute('aria-expanded')) === 'false', 'Second section should be collapsed by default');
+    h.assert((await toggles.nth(1).getAttribute('aria-expanded')) === 'false', 'Optional sections should be collapsed by default');
 
     // Keyboard toggle on second section
     await toggles.nth(1).focus();
@@ -75,15 +72,17 @@ async function runSection(page, h, ctx) {
     await submit.waitFor({ state: 'visible', timeout: 10000 });
     await submit.click();
     const body = await page.locator('body').innerText();
-    h.assert(/Please fix the following before submitting/i.test(body), 'Expected FormShell validation summary banner');
+    for (const text of ['Prompt is required.', 'Agent is required.', 'To complete']) {
+      h.assert(body.includes(text), `Expected "${text}" after an empty submit`);
+    }
   });
 
   await h.step('ui_forms_create_edit_parity', async () => {
     await gotoAndWaitReady(page, `${ctx.baseUrl}/agents/create`);
-    const createTitles = await page.locator('form section > button[aria-expanded] span.font-display').allInnerTexts();
+    const createTitles = await page.locator('form section [data-section-title]').allInnerTexts();
     await gotoAndWaitReady(page, `${ctx.baseUrl}/agents/${ns}/worker-opencode/edit`);
     await page.getByRole('heading', { name: /Edit Agent/i }).first().waitFor({ state: 'visible', timeout: 10000 });
-    const editTitles = await page.locator('form section > button[aria-expanded] span.font-display').allInnerTexts();
+    const editTitles = await page.locator('form section [data-section-title]').allInnerTexts();
     h.assert(createTitles.length > 0 && editTitles.length > 0, 'Expected section titles on both create and edit');
     h.assert(createTitles[0] === editTitles[0], `Expected matching first section title: create=${createTitles[0]} edit=${editTitles[0]}`);
   });

@@ -71,7 +71,7 @@ describe('AgentEditPage', () => {
       namespace: 'default',
       hosts: ['jobs'],
       projects: [{ name: 'web' }],
-      spec: { hosts: ['jobs'], workspaceDir: '/workspace' },
+      spec: { hosts: ['jobs'], workspaceDir: '/workspace', projects: [{ name: 'web' }] },
       credentialsCount: 0,
       pluginsCount: 0,
       createdAt: '2026-01-01T00:00:00Z',
@@ -90,7 +90,7 @@ describe('AgentEditPage', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Save Changes' })).toBeInTheDocument());
     fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
 
-    await waitFor(() => expect(screen.getByText('The agent changed, reload')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(/The agent was changed elsewhere/)).toBeInTheDocument());
   });
 
   it('shows section navigator, projects picker, and changes summary', async () => {

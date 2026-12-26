@@ -35,8 +35,7 @@ export function useAccessConfirm() {
       setState({
         open: true,
         title: 'Grant Cluster Administrator Role',
-        message:
-          'You are granting cluster-admin, which gives full control over every resource in the cluster. Are you sure you want to continue?',
+        message: 'cluster-admin gives full control over every resource in the cluster.',
         variant: 'danger',
         onProceed,
       });
@@ -46,7 +45,7 @@ export function useAccessConfirm() {
       setState({
         open: true,
         title: 'Grant Cluster-Wide Access',
-        message: `This grants cluster-wide access (${clusterWide.join(', ')}), which applies across all namespaces. Are you sure you want to continue?`,
+        message: `${clusterWide.join(', ')}: applies in every namespace of the cluster.`,
         variant: 'warning',
         onProceed,
       });
@@ -56,7 +55,7 @@ export function useAccessConfirm() {
       setState({
         open: true,
         title: 'Grant Access in Another Namespace',
-        message: `This grants access outside namespace ${ownerNamespace} (${otherNamespaces.join(', ')}). Are you sure you want to continue?`,
+        message: `Access also in ${otherNamespaces.join(', ')}, not only in ${ownerNamespace}.`,
         variant: 'warning',
         onProceed,
       });
@@ -70,7 +69,7 @@ export function useAccessConfirm() {
       open={state.open}
       title={state.title}
       message={state.message}
-      confirmLabel="Continue"
+      confirmLabel="Grant"
       variant={state.variant}
       onConfirm={() => {
         const fn = state.onProceed;
@@ -112,7 +111,7 @@ export function AccessFormSection({
   if (!namespace) {
     return (
       <p className="text-sm text-stone-500">
-        Select a namespace to choose available roles.
+        Choose the agent first: the roles come from its namespace.
       </p>
     );
   }
@@ -141,7 +140,7 @@ export function AccessFormSection({
   return (
     <div className="space-y-3">
       <p className="text-xs text-stone-500">
-        Granted to the Service Account of this run only.
+        For the service account of this run only.
       </p>
       <AccessEditor
         namespace={namespace}

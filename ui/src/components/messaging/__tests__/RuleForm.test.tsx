@@ -74,5 +74,29 @@ describe('RuleForm attribute rows', () => {
     await waitFor(() => expect(onSave).toHaveBeenCalled());
     const rule = onSave.mock.calls[0][0];
     expect(rule.from).toEqual({ agent: 'worker-x' });
+    expect(rule.actions).toEqual([]);
+  });
+
+  it('does not save a limit without a value, it would match everyone', () => {
+    const onSave = vi.fn();
+    renderForm(onSave);
+    switchSourceToAgent();
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+    expect(screen.getByText('Every limit needs a value.')).toBeInTheDocument();
+    expect(onSave).not.toHaveBeenCalled();
+  });
+
+  it('does not take "nothing chosen" as every action', async () => {
+    const onSave = vi.fn().mockResolvedValue(undefined);
+    renderForm(onSave);
+    fireEvent.click(screen.getByLabelText('Everything'));
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+    expect(screen.getByText('Choose at least one.')).toBeInTheDocument();
+    expect(onSave).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByLabelText('Send'));
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+    await waitFor(() => expect(onSave).toHaveBeenCalled());
+    expect(onSave.mock.calls[0][0].actions).toEqual(['send']);
   });
 });

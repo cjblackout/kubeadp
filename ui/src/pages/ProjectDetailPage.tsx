@@ -6,7 +6,7 @@ import StatusBadge from '../components/StatusBadge';
 import AgentStatusBadge from '../components/AgentStatusBadge';
 import { EngineLabel, EngineLogo } from '../components/EngineLabel';
 import ContextList from '../components/ContextList';
-import type { ContextInfo, ProjectContextSpec } from '../api/client';
+import type { ContextInfo, ProjectContextSpec, ProjectCredentialSpec, ProjectExternalSecretSpec } from '../api/client';
 import { useListAll, LIST_PAGE_SIZE } from '../hooks/useListAll';
 import Breadcrumbs from '../components/Breadcrumbs';
 import { ErrorState } from '../components/ErrorState';
@@ -18,10 +18,6 @@ import ReferencePicker from '../components/ReferencePicker';
 import { resourceToYaml } from '../lib/yaml';
 import { useToast } from '../contexts/ToastContext';
 import ConfirmDialog from '../components/ConfirmDialog';
-import {
-  getUnifiedContexts,
-  getUnifiedCredentials,
-} from '../components/ProjectSpecForm';
 import { DeleteIconButton } from '../components/ActionIconButtons';
 
 function specFromProject(project: Project): ProjectSpec {
@@ -41,6 +37,24 @@ function specFromProject(project: Project): ProjectSpec {
     })),
   };
 }
+
+type CredentialEntry =
+  | { kind: 'secret'; credential: ProjectCredentialSpec }
+  | { kind: 'external'; externalSecret: ProjectExternalSecretSpec };
+
+/** Repositories and skills in the shape of the context list. */
+const repositoryContexts = (spec: ProjectSpec): ProjectContextSpec[] =>
+  (spec.repos ?? []).map((r) => ({ name: r.name, description: r.description, type: 'Git', git: r.git }));
+const givenContexts = (spec: ProjectSpec): ProjectContextSpec[] => [
+  ...(spec.contexts ?? []),
+  ...(spec.skills ?? []).map(
+    (s): ProjectContextSpec => ({ name: s.name, type: 'Skill', skill: s.git ?? { repository: '' } }),
+  ),
+];
+const credentialEntries = (spec: ProjectSpec): CredentialEntry[] => [
+  ...(spec.credentials ?? []).map((credential): CredentialEntry => ({ kind: 'secret', credential })),
+  ...(spec.externalSecrets ?? []).map((externalSecret): CredentialEntry => ({ kind: 'external', externalSecret })),
+];
 
 /** Maps a Project context spec (editable spec shape) to the read-only ContextInfo
  * shape used by the shared ContextList. */
@@ -178,9 +192,9 @@ export const ProjectDetailPage: React.FC = () => {
   }
 
   const effectiveSpec = specFromProject(project);
-  const unifiedContexts = getUnifiedContexts(effectiveSpec);
-  const unifiedCredentials = getUnifiedCredentials(effectiveSpec);
-  const plugins = effectiveSpec.plugins || [];
+  const repositories = repositoryContexts(effectiveSpec);
+  const contexts = givenContexts(effectiveSpec);
+  const credentials = credentialEntries(effectiveSpec);
 
   const allAgents = agentsData || [];
   const agentsByName = new Map(allAgents.map((a) => [a.name, a]));
@@ -244,9 +258,9 @@ export const ProjectDetailPage: React.FC = () => {
               {/* Summary metrics */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
                 <div className="bg-stone-50 rounded-xl p-4 border border-stone-100">
-                  <p className="text-[11px] font-display font-medium text-stone-500">Contexts</p>
+                  <p className="text-[11px] font-display font-medium text-stone-500">Repositories</p>
                   <p className="font-display text-lg font-semibold text-stone-900 mt-1">
-                    {unifiedContexts.length}
+                    {repositories.length}
                   </p>
                 </div>
                 <div className="bg-stone-50 rounded-xl p-4 border border-stone-100">
@@ -258,13 +272,13 @@ export const ProjectDetailPage: React.FC = () => {
                 <div className="bg-stone-50 rounded-xl p-4 border border-stone-100">
                   <p className="text-[11px] font-display font-medium text-stone-500">Credentials</p>
                   <p className="font-display text-lg font-semibold text-stone-900 mt-1">
-                    {unifiedCredentials.length}
+                    {credentials.length}
                   </p>
                 </div>
                 <div className="bg-stone-50 rounded-xl p-4 border border-stone-100">
-                  <p className="text-[11px] font-display font-medium text-stone-500">Plugins</p>
+                  <p className="text-[11px] font-display font-medium text-stone-500">Contexts</p>
                   <p className="font-display text-lg font-semibold text-stone-900 mt-1">
-                    {plugins.length}
+                    {contexts.length}
                   </p>
                 </div>
               </div>
@@ -280,6 +294,15 @@ export const ProjectDetailPage: React.FC = () => {
                 </div>
               )}
 
+              <div className="bg-stone-50 rounded-xl p-5 border border-stone-100">
+                <h3 className="font-display text-sm font-semibold text-stone-800 mb-3">Repositories</h3>
+                {repositories.length === 0 ? (
+                  <p className="text-sm text-stone-500">None. Jobs work in an empty repository named {name}.</p>
+                ) : (
+                  <ContextList title="" contexts={repositories.map(toContextInfo)} />
+                )}
+              </div>
+
               {/* Contexts Table */}
               <div className="bg-stone-50 rounded-xl p-5 border border-stone-100">
                 <div className="flex items-center justify-between mb-3">
@@ -288,12 +311,12 @@ export const ProjectDetailPage: React.FC = () => {
                   </h3>
                   <EditIconButton to={`/projects/${namespace}/${name}/edit`} />
                 </div>
-                {unifiedContexts.length === 0 ? (
+                {contexts.length === 0 ? (
                   <p className="text-sm text-stone-500">No contexts configured.</p>
                 ) : (
                   <ContextList
                     title=""
-                    contexts={unifiedContexts.map(toContextInfo)}
+                    contexts={contexts.map(toContextInfo)}
                     loadContent={(id) => api.getProjectContextContent(namespace, name, id)}
                   />
                 )}
@@ -305,15 +328,9 @@ export const ProjectDetailPage: React.FC = () => {
                   <h3 className="font-display text-sm font-semibold text-stone-800">
                     Credentials
                   </h3>
-                  <button
-                    type="button"
-                    onClick={() => navigate(`/projects/${namespace}/${name}/edit`)}
-                    className="text-xs font-medium text-primary-600 hover:text-primary-700"
-                  >
-                    Manage Credentials
-                  </button>
+                  <EditIconButton to={`/projects/${namespace}/${name}/edit`} />
                 </div>
-                {unifiedCredentials.length === 0 ? (
+                {credentials.length === 0 ? (
                   <p className="text-sm text-stone-500">No credentials configured.</p>
                 ) : (
                   <div className="overflow-x-auto rounded-lg border border-stone-200 bg-white">
@@ -324,40 +341,32 @@ export const ProjectDetailPage: React.FC = () => {
                           <th className="px-4 py-2.5">Type</th>
                           <th className="px-4 py-2.5">Source</th>
                           <th className="px-4 py-2.5">Target</th>
-                          <th className="px-4 py-2.5 text-right">Actions</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-stone-100">
-                        {unifiedCredentials.map((entry, i) => (
+                        {credentials.map((entry, i) => (
                           <tr key={i}>
                             <td className="px-4 py-2.5 font-medium text-stone-800">
-                              {entry.kind === 'external'
-                                ? entry.externalSecret?.name
-                                : entry.credential?.name}
+                              {entry.kind === 'external' ? entry.externalSecret.name : entry.credential.name}
                             </td>
                             <td className="px-4 py-2.5">
                               <span className="px-2 py-0.5 rounded bg-stone-100 text-stone-700 text-xs font-medium">
                                 {entry.kind === 'external'
                                   ? 'External Secret'
-                                  : entry.kind === 'env'
-                                    ? 'Environment Secret'
-                                    : 'Mounted Secret'}
+                                  : entry.credential.mountPath
+                                    ? 'File'
+                                    : 'Variable'}
                               </span>
                             </td>
                             <td className="px-4 py-2.5 font-mono text-xs text-stone-600">
                               {entry.kind === 'external'
-                                ? `${entry.externalSecret?.storeRef?.kind || 'ClusterSecretStore'}/${entry.externalSecret?.storeRef?.name}`
-                                : entry.credential?.secretRef.name}
+                                ? `${entry.externalSecret.storeRef.kind || 'ClusterSecretStore'}/${entry.externalSecret.storeRef.name}`
+                                : entry.credential.secretRef.name}
                             </td>
                             <td className="px-4 py-2.5 font-mono text-xs text-stone-500">
                               {entry.kind === 'external'
-                                ? `${(entry.externalSecret?.data?.length || 0) + (entry.externalSecret?.dataFrom?.length || 0)} mapping(s)`
-                                : entry.credential?.env || entry.credential?.mountPath || 'All keys as env'}
-                            </td>
-                            <td className="px-4 py-2.5 text-right">
-                              <EditIconButton
-                                onClick={() => navigate(`/projects/${namespace}/${name}/edit`)}
-                              />
+                                ? `${(entry.externalSecret.data?.length || 0) + (entry.externalSecret.dataFrom?.length || 0)} mapping(s)`
+                                : entry.credential.env || entry.credential.mountPath || 'All keys as variables'}
                             </td>
                           </tr>
                         ))}

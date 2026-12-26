@@ -2,7 +2,7 @@ import React, { useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api/client';
 import Select from './Select';
-import { labelClass } from '../lib/formStyles';
+import FormField from './FormField';
 
 
 interface ProjectPickerProps {
@@ -66,8 +66,7 @@ export default function ProjectPicker({
 
   return (
     <div className="contents">
-      <div>
-        <label htmlFor="project" className={`${labelClass} after:content-['_*'] after:text-red-500`}>Project</label>
+      <FormField id="project" label="Project" required error={projectError}>
         <Select
           id="project"
           value={project}
@@ -88,11 +87,9 @@ export default function ProjectPicker({
             label: p.displayName || p.name,
           }))}
         />
-        {projectError && <p className="mt-1 text-xs text-red-600 dark:text-red-400">{projectError}</p>}
-      </div>
+      </FormField>
       {showRepository && (
-        <div>
-          <label className={labelClass} htmlFor="repository">Repository</label>
+        <FormField id="repository" label="Repository">
           <Select
             id="repository"
             value={repository ?? ''}
@@ -101,7 +98,7 @@ export default function ProjectPicker({
             placeholder="Select a repository"
             options={repos.map((r) => ({ value: r.name, label: r.name }))}
           />
-        </div>
+        </FormField>
       )}
     </div>
   );

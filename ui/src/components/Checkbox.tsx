@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useId, useRef } from 'react';
 
 export interface CheckboxProps {
   id?: string;
@@ -26,6 +26,7 @@ export default function Checkbox({
   onClick,
 }: CheckboxProps) {
   const inputRef = useRef<HTMLInputElement>(null);
+  const hintId = useId();
 
   useEffect(() => {
     if (inputRef.current) {
@@ -44,6 +45,7 @@ export default function Checkbox({
         checked={checked}
         disabled={disabled}
         aria-label={ariaLabel}
+        aria-describedby={hint ? hintId : undefined}
         aria-checked={indeterminate ? 'mixed' : checked}
         onClick={onClick}
         onChange={(e) => onChange(e.target.checked)}
@@ -81,40 +83,26 @@ export default function Checkbox({
     );
   }
 
-  if (!hint) {
-    return (
-      <label
-        htmlFor={id}
-        className={`inline-flex items-center gap-2.5 select-none ${
-          disabled ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'
-        } ${className}`}
-      >
-        {control}
-        {label && (
-          <span className="text-sm font-medium text-stone-700 leading-5">
-            {label}
-          </span>
-        )}
-      </label>
-    );
-  }
-
-  return (
+  const text = (
     <label
       htmlFor={id}
       className={`inline-flex items-start gap-2.5 select-none ${
         disabled ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'
-      } ${className}`}
+      } ${hint ? '' : className}`}
     >
       <span className="inline-flex h-5 items-center shrink-0">{control}</span>
-      <span className="flex flex-col">
-        {label && (
-          <span className="text-sm font-medium text-stone-700 leading-5">
-            {label}
-          </span>
-        )}
-        <span className="text-xs text-stone-400 mt-0.5 leading-4">{hint}</span>
-      </span>
+      {label && <span className="text-sm font-medium text-stone-700 leading-5">{label}</span>}
     </label>
+  );
+  if (!hint) return text;
+
+  // The hint stands outside the label: it describes the box, it is not its name.
+  return (
+    <div className={className}>
+      {text}
+      <p id={hintId} className="ml-[26px] mt-0.5 text-xs text-stone-500 leading-4">
+        {hint}
+      </p>
+    </div>
   );
 }

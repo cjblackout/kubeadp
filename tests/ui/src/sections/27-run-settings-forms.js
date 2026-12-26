@@ -4,7 +4,7 @@
 const { gotoAndWaitReady, expandAllSections } = require('../lib');
 
 async function sectionTitles(page) {
-  return page.locator('form section > button[aria-expanded] span.font-display').allInnerTexts();
+  return page.locator('form section [data-section-title]').allInnerTexts();
 }
 
 async function runSection(page, h, ctx) {
@@ -15,23 +15,13 @@ async function runSection(page, h, ctx) {
     await gotoAndWaitReady(page, `${ctx.baseUrl}/jobs/create`);
     await expandAllSections(page);
     const titles = await sectionTitles(page);
-    for (const t of ['Skills', 'MCP Servers', 'Instructions']) {
+    for (const t of ['Skills', 'MCP Servers', 'Instructions', 'Credentials']) {
       h.assert(titles.includes(t), `Job form must have a ${t} section, got: ${titles.join(', ')}`);
     }
-    h.assert(titles.includes('Sandbox Grants'), 'Job form must always show the Sandbox Grants section');
+    h.assert(titles.includes('Sandbox'), 'Job form must have a Sandbox section');
 
-    // The sandbox select stands in the Execution section.
-    await page.getByLabel('Engine Sandbox', { exact: true }).click();
-    await page.getByRole('option', { name: 'On', exact: true }).click();
-    const titles2 = await sectionTitles(page);
-    h.assert(titles2.includes('Sandbox Grants'), 'Sandbox Grants section must stay visible when the sandbox is on');
-
-    const grantsHeader = page.locator('form section > button[aria-expanded]', { hasText: 'Sandbox Grants' });
-    if ((await grantsHeader.getAttribute('aria-expanded')) === 'false') {
-      await grantsHeader.click();
-    }
     for (const ph of ['/opt/tools', '/workspace/cache']) {
-      h.assert((await page.getByPlaceholder(ph).count()) > 0, `Sandbox Grants must offer ${ph}`);
+      h.assert((await page.getByPlaceholder(ph).count()) > 0, `Sandbox must offer ${ph}`);
     }
   });
 
@@ -39,7 +29,7 @@ async function runSection(page, h, ctx) {
     await gotoAndWaitReady(page, `${ctx.baseUrl}/cronjobs/create`);
     await expandAllSections(page);
     const titles = await sectionTitles(page);
-    for (const t of ['Skills', 'MCP Servers', 'Instructions', 'Sandbox Grants']) {
+    for (const t of ['Skills', 'MCP Servers', 'Instructions', 'Sandbox']) {
       h.assert(titles.includes(t), `Cron Job form must have a ${t} section, got: ${titles.join(', ')}`);
     }
   });
@@ -48,7 +38,7 @@ async function runSection(page, h, ctx) {
     await gotoAndWaitReady(page, `${ctx.baseUrl}/sessions/create`);
     await expandAllSections(page);
     const titles = await sectionTitles(page);
-    for (const t of ['Contexts', 'Skills', 'MCP Servers', 'Sandbox Grants']) {
+    for (const t of ['Contexts', 'Skills', 'MCP Servers', 'Sandbox']) {
       h.assert(titles.includes(t), `Session form must have a ${t} section, got: ${titles.join(', ')}`);
     }
   });
@@ -57,7 +47,7 @@ async function runSection(page, h, ctx) {
     await gotoAndWaitReady(page, `${ctx.baseUrl}/projects/create`);
     await expandAllSections(page);
     const titles = await sectionTitles(page);
-    for (const t of ['MCP Servers', 'Instructions', 'Sandbox Grants']) {
+    for (const t of ['Repositories', 'MCP Servers', 'Instructions', 'Credentials', 'Sandbox']) {
       h.assert(titles.includes(t), `Project form must have a ${t} section, got: ${titles.join(', ')}`);
     }
   });

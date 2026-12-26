@@ -161,7 +161,7 @@ export default function ReferencePicker({
   const effectiveEmptyHint =
     emptyHint ??
     (needsNamespace && !namespace
-      ? `Select a namespace to list ${kindInfo.plural}.`
+      ? `Choose the agent first: the ${kindInfo.plural} are in its namespace.`
       : `No ${kindInfo.plural} found${namespace ? ` in ${namespace}` : ''}.`);
 
   const handleSelectChange = (next: string) => {

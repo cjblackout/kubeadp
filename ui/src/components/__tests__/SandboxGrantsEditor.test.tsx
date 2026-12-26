@@ -27,7 +27,7 @@ describe('SandboxGrantsEditor', () => {
   it('adds an environment variable with a prefix wildcard', () => {
     const onChange = vi.fn();
     render(<SandboxGrantsEditor value={{}} onChange={onChange} />);
-    const input = screen.getByPlaceholderText('MY_VAR (a trailing * matches a prefix)');
+    const input = screen.getByPlaceholderText('GOPROXY');
     fireEvent.change(input, { target: { value: 'API_*' } });
     fireEvent.keyDown(input, { key: 'Enter' });
     expect(onChange).toHaveBeenCalledWith({ env: ['API_*'] });
@@ -35,9 +35,9 @@ describe('SandboxGrantsEditor', () => {
 
   it('rejects invalid environment variable names', () => {
     render(<SandboxGrantsEditor value={{}} onChange={() => {}} />);
-    const input = screen.getByPlaceholderText('MY_VAR (a trailing * matches a prefix)');
+    const input = screen.getByPlaceholderText('GOPROXY');
     fireEvent.change(input, { target: { value: '1BAD' } });
     fireEvent.keyDown(input, { key: 'Enter' });
-    expect(screen.getByRole('alert')).toHaveTextContent('Must be an environment variable name');
+    expect(screen.getByRole('alert')).toHaveTextContent('Letters, digits and _');
   });
 });

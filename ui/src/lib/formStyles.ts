@@ -1,8 +1,15 @@
 /** The one style of form labels and text boxes. */
-export const labelClass = 'block text-xs font-display font-medium text-stone-500 mb-1.5';
+export const labelClass = 'block text-[13px] font-medium text-stone-700 mb-1.5';
+
+/** Help below a field: the unit, the default or the effect. */
+export const hintClass = 'mt-1.5 text-xs text-stone-500';
+export const errorClass = 'mt-1.5 text-xs text-red-600 dark:text-red-400';
 
 export const inputClass =
   'block w-full px-3 py-2 rounded-lg border border-stone-200 bg-white shadow-sm text-sm text-stone-700 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-primary-500/30 focus:border-primary-500 disabled:bg-stone-50 disabled:text-stone-500 disabled:cursor-not-allowed';
+
+/** Added to a text box whose value is missing or wrong. */
+export const invalidClass = '!border-red-500 focus:ring-red-500/30';
 
 export const monoInputClass = `${inputClass} font-mono placeholder:font-body`;
 

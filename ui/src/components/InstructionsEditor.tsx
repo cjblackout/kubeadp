@@ -1,12 +1,15 @@
 import React from 'react';
 import { ConfigMapKeySelectorInput } from '../api/client';
 import Checkbox from './Checkbox';
-import { labelClass, monoInputClass } from '../lib/formStyles';
+import FormField from './FormField';
+import ReferencePicker from './ReferencePicker';
+import { monoInputClass } from '../lib/formStyles';
 
 
 export interface InstructionsEditorProps {
   value: ConfigMapKeySelectorInput;
   onChange: (value: ConfigMapKeySelectorInput) => void;
+  namespace?: string;
   idPrefix?: string;
 }
 
@@ -14,6 +17,7 @@ export interface InstructionsEditorProps {
 export default function InstructionsEditor({
   value,
   onChange,
+  namespace,
   idPrefix = 'instructions',
 }: InstructionsEditorProps) {
   const name = value.name ?? '';
@@ -23,23 +27,18 @@ export default function InstructionsEditor({
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <div>
-          <label htmlFor={`${idPrefix}-name`} className={labelClass}>
-            ConfigMap
-          </label>
-          <input
-            type="text"
+        <FormField id={`${idPrefix}-name`} label="ConfigMap">
+          <ReferencePicker
             id={`${idPrefix}-name`}
+            kind="configmap"
+            namespace={namespace}
             value={name}
-            onChange={(e) => onChange({ ...value, name: e.target.value })}
-            placeholder="run-instructions"
-            className={monoInputClass}
+            onChange={(next) => onChange({ ...value, name: next })}
+            includeEmpty
+            allowCustom
           />
-        </div>
-        <div>
-          <label htmlFor={`${idPrefix}-key`} className={labelClass}>
-            Key
-          </label>
+        </FormField>
+        <FormField id={`${idPrefix}-key`} label="Key">
           <input
             type="text"
             id={`${idPrefix}-key`}
@@ -48,13 +47,13 @@ export default function InstructionsEditor({
             placeholder="instructions.md"
             className={monoInputClass}
           />
-        </div>
+        </FormField>
       </div>
       <Checkbox
         id={`${idPrefix}-optional`}
         checked={optional}
         onChange={(checked) => onChange({ ...value, optional: checked || undefined })}
-        label="Continue if Instructions Missing"
+        label="Start Without Instructions if They Are Missing"
       />
     </div>
   );

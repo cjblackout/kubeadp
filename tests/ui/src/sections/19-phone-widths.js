@@ -168,7 +168,7 @@ async function sweepPhone(page, h, ctx, theme, orchName) {
   await page.setViewportSize({ width: 390, height: 844 });
   await h.step('ui_phone_sessions_list_name_visible', async () => {
     await gotoAndWaitReady(page, `${ctx.baseUrl}/sessions`);
-    const name = page.getByRole('link', { name: /session-orch-01/ }).filter({ visible: true }).first();
+    const name = page.getByRole('link', { name: /Release retro/ }).filter({ visible: true }).first();
     await name.waitFor({ state: 'visible', timeout: 10000 });
     const box = await name.boundingBox();
     h.assert(box && box.width >= 40, `session name width ${box?.width}px < 40px`);

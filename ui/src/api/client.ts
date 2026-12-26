@@ -227,6 +227,7 @@ export interface CreateJobRequest {
   skills?: AssemblySkillInput[];
   mcpServers?: MCPServerInput[];
   instructions?: ConfigMapKeySelectorInput;
+  credentials?: CredentialSpec[];
 }
 
 export interface CreateVolumePersistence {
@@ -1223,6 +1224,7 @@ export interface AgentSessionRawSpec {
     turnSync?: boolean;
   };
   access?: AccessSpec;
+  credentials?: CredentialSpec[];
 }
 
 export interface AgentSession {
@@ -1450,6 +1452,8 @@ export interface CreateCronJobRequest {
   jobTemplateAnnotations?: Record<string, string>;
   startingDeadlineSeconds?: number;
   maxRetainedJobs?: number;
+  /** Display name of the created jobs. */
+  displayName?: string;
   description?: string;
   agentRef?: AgentReference;
   timeout?: string;
@@ -1475,6 +1479,7 @@ export interface CreateCronJobRequest {
   skills?: AssemblySkillInput[];
   mcpServers?: MCPServerInput[];
   instructions?: ConfigMapKeySelectorInput;
+  credentials?: CredentialSpec[];
 }
 
 export type AuthMode = 'token' | 'oidc' | 'anonymous' | 'disabled';

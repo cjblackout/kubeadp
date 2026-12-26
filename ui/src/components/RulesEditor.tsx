@@ -1,12 +1,16 @@
 // Copyright Contributors to the kubeadp project
 import React, { useMemo, useState } from 'react';
 import type { AccessAPIGroup, AccessPolicyRule } from '../api/client';
-import { inputClass, labelClass } from '../lib/formStyles';
+import { hintClass, inputClass, labelClass, monoInputClass } from '../lib/formStyles';
 import { menuClass, menuItemClass } from '../lib/menuStyles';
 import Checkbox from './Checkbox';
+import FormField from './FormField';
+import ItemEditorTable from './ItemEditorTable';
+import ListEditor from './ListEditor';
+import Select from './Select';
 
 /** The scope of a namespaced rule: this namespace, another namespace, or the whole cluster. */
-export type ScopeMode = 'this' | 'other' | 'cluster';
+type ScopeMode = 'this' | 'other' | 'cluster';
 
 const DEFAULT_VERBS = ['get', 'list', 'watch', 'create', 'update', 'patch', 'delete'];
 
@@ -26,13 +30,6 @@ export function formatPolicyRulesSummary(rules?: AccessPolicyRule[]): string {
       return `${verbs} ${resources}${names} in ${groups}`;
     })
     .join('; ');
-}
-
-function splitList(raw: string): string[] {
-  return raw
-    .split(',')
-    .map((s) => s.trim())
-    .filter((s) => s.length > 0);
 }
 
 function displayGroup(g: string): string {
@@ -90,7 +87,7 @@ interface ChipMultiSelectProps {
   allowCustom?: boolean;
 }
 
-export function ChipMultiSelect({
+function ChipMultiSelect({
   id,
   label,
   options,
@@ -169,358 +166,223 @@ export function ChipMultiSelect({
   );
 }
 
-interface ScopeControlProps {
-  idPrefix: string;
+const DNS_NAME = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/;
+
+/** Where a grant applies, as the table shows it. */
+export const scopeText = (namespace: string | undefined): string => (namespace ? `Namespace ${namespace}` : 'Whole Cluster');
+
+/** Undefined stands for the whole cluster, an empty text for a name that is still missing. */
+export const scopeError = (namespace: string | undefined): string | null =>
+  namespace === undefined
+    ? null
+    : !namespace
+      ? 'Namespace is required.'
+      : DNS_NAME.test(namespace)
+        ? null
+        : 'Namespace: lowercase letters, digits and hyphens only.';
+
+interface ScopeFieldProps {
+  id: string;
   ownerNamespace: string;
-  mode: ScopeMode;
-  otherNamespace: string;
-  onModeChange: (next: ScopeMode) => void;
-  onOtherNamespaceChange: (next: string) => void;
+  value: string | undefined;
+  onChange: (namespace: string | undefined) => void;
   allowCluster: boolean;
-  disabled?: boolean;
 }
 
-export function ScopeControl({
-  idPrefix,
-  ownerNamespace,
-  mode,
-  otherNamespace,
-  onModeChange,
-  onOtherNamespaceChange,
-  allowCluster,
-  disabled = false,
-}: ScopeControlProps) {
-  const btn = (m: ScopeMode, label: string, active: string) => (
-    <button type="button" role="radio" aria-checked={mode === m} disabled={disabled} onClick={() => onModeChange(m)} className={`min-h-[40px] px-3 py-2 rounded-lg border text-sm font-medium transition-colors disabled:opacity-50 ${mode === m ? active : 'border-stone-300 bg-white text-stone-700 hover:bg-stone-50'}`}>{label}</button>
-  );
+/** The namespace of the owner first, so that nothing becomes cluster-wide by accident. */
+export function ScopeField({ id, ownerNamespace, value, onChange, allowCluster }: ScopeFieldProps) {
+  const [mode, setMode] = useState<ScopeMode>(value === undefined ? 'cluster' : value === ownerNamespace ? 'this' : 'other');
+  const choose = (next: ScopeMode) => {
+    setMode(next);
+    onChange(next === 'cluster' ? undefined : next === 'this' ? ownerNamespace : '');
+  };
   return (
-    <div className="space-y-2">
-      <span className={labelClass}>Scope</span>
-      <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Scope">
-        {btn('this', 'This Namespace', 'border-primary-500 bg-primary-50 text-primary-700')}
-        {btn('other', 'Other Namespace', 'border-primary-500 bg-primary-50 text-primary-700')}
-        {allowCluster && btn('cluster', 'Whole Cluster', 'border-amber-500 bg-amber-50 text-amber-800')}
-      </div>
-      {mode === 'this' && <p className="text-xs text-stone-500">Applies in namespace {ownerNamespace}.</p>}
+    <>
+      <FormField id={id} label="Applies In" hint={mode === 'cluster' ? 'In every namespace, also in new ones.' : undefined}>
+        <Select
+          id={id}
+          value={mode}
+          onChange={(v) => choose(v as ScopeMode)}
+          options={[
+            { value: 'this', label: `Namespace ${ownerNamespace}` },
+            { value: 'other', label: 'Another Namespace' },
+            ...(allowCluster || mode === 'cluster' ? [{ value: 'cluster', label: 'Whole Cluster' }] : []),
+          ]}
+        />
+      </FormField>
       {mode === 'other' && (
-        <div>
-          <label htmlFor={`${idPrefix}-other-ns`} className="sr-only">Target Namespace</label>
-          <input id={`${idPrefix}-other-ns`} type="text" disabled={disabled} value={otherNamespace} onChange={(e) => onOtherNamespaceChange(e.target.value)} placeholder="Enter namespace name" className={inputClass} />
-        </div>
+        <FormField id={`${id}-namespace`} label="Namespace" required>
+          <input
+            id={`${id}-namespace`}
+            type="text"
+            value={value ?? ''}
+            onChange={(e) => onChange(e.target.value.trim())}
+            placeholder="team-b"
+            className={monoInputClass}
+          />
+        </FormField>
       )}
-      {mode === 'cluster' && <p className="text-xs text-amber-700">Applies across every namespace in the cluster.</p>}
+    </>
+  );
+}
+
+interface RuleFieldsProps {
+  idPrefix: string;
+  rule: RuleEntry;
+  onChange: (rule: RuleEntry) => void;
+  discoveryGroups: AccessAPIGroup[];
+  scope?: { ownerNamespace: string; allowCluster: boolean };
+}
+
+function RuleFields({ idPrefix, rule, onChange, discoveryGroups, scope }: RuleFieldsProps) {
+  const groups = rule.apiGroups ?? [''];
+  const resources = rule.resources ?? [];
+  const verbs = rule.verbs ?? [];
+  const known = [...new Set(discoveryGroups.flatMap((g) => g.resources.map((r) => r.name)))].sort();
+  const possible = [
+    ...new Set(
+      discoveryGroups.flatMap((g) =>
+        g.resources.filter((r) => resources.length === 0 || resources.includes(r.name)).flatMap((r) => r.verbs),
+      ),
+    ),
+  ].sort();
+  const offered = [...new Set([...(possible.length > 0 ? possible : DEFAULT_VERBS), ...verbs])];
+
+  // The API groups follow from the resources, so nobody has to know that deployments are in "apps".
+  const groupsOf = (list: string[]) => {
+    const found = list.flatMap((name) => {
+      const holding = discoveryGroups.filter((g) => g.resources.some((r) => r.name === name)).map((g) => g.name);
+      return holding.includes('') ? [''] : holding.slice(0, 1);
+    });
+    return found.length > 0 ? [...new Set(found)] : [''];
+  };
+  const chooseResources = (next: string[]) => {
+    const follows = [...groups].sort().join() === [...groupsOf(resources)].sort().join();
+    onChange({ ...rule, resources: next, ...(follows ? { apiGroups: groupsOf(next) } : {}) });
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <ChipMultiSelect
+          id={`${idPrefix}-resources`}
+          label="Resources"
+          options={known}
+          selected={resources}
+          onChange={chooseResources}
+          placeholder="pods, configmaps"
+        />
+        <FormField id={`${idPrefix}-names`} label="Only These Names" hint="Empty: every one.">
+          <ListEditor
+            id={`${idPrefix}-names`}
+            values={rule.resourceNames ?? []}
+            onChange={(resourceNames) => onChange({ ...rule, resourceNames })}
+            placeholder="app-config"
+            addLabel="Add Name"
+            mono
+          />
+        </FormField>
+      </div>
+      <fieldset className="space-y-2">
+        <legend className={labelClass}>Allowed Actions</legend>
+        <div className="flex flex-wrap gap-x-5 gap-y-2">
+          {offered.map((verb) => (
+            <Checkbox
+              key={verb}
+              checked={verbs.includes(verb)}
+              onChange={(on) => onChange({ ...rule, verbs: on ? [...verbs, verb] : verbs.filter((v) => v !== verb) })}
+              label={verb}
+            />
+          ))}
+        </div>
+      </fieldset>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        {scope && (
+          <ScopeField
+            id={`${idPrefix}-scope`}
+            ownerNamespace={scope.ownerNamespace}
+            value={rule.namespace}
+            onChange={(namespace) => onChange({ ...rule, namespace })}
+            allowCluster={scope.allowCluster}
+          />
+        )}
+        <div>
+          <ChipMultiSelect
+            id={`${idPrefix}-groups`}
+            label="API Groups"
+            options={[...new Set(['', ...discoveryGroups.map((g) => g.name)])].sort()}
+            selected={groups}
+            onChange={(apiGroups) => onChange({ ...rule, apiGroups })}
+            formatOption={displayGroup}
+            placeholder="Search API groups"
+          />
+          <p className={hintClass}>Filled in from the resources.</p>
+        </div>
+      </div>
     </div>
   );
 }
 
 export interface RulesEditorProps {
   idPrefix: string;
-  title: string;
   rules: RuleEntry[];
   onChange: (next: RuleEntry[]) => void;
   discoveryGroups: AccessAPIGroup[];
   readOnly?: boolean;
-  maxEntries?: number;
-  /** When true each rule carries a namespace and a scope control is shown. */
-  scoped?: boolean;
-  ownerNamespace?: string;
-  allowCluster?: boolean;
-  canEscalateRole?: boolean;
-  canEscalateClusterRole?: boolean;
-  /** A note explaining why rules cannot be added; when set the form is hidden. */
-  note?: string | null;
-  /** Whether the add/edit form is available at all. */
-  canEdit?: boolean;
+  max?: number;
+  /** With a scope every rule says where it applies. */
+  scope?: { ownerNamespace: string; allowCluster: boolean; allowNamespaces: boolean };
 }
 
-export function RulesEditor({
-  idPrefix,
-  title,
-  rules,
-  onChange,
-  discoveryGroups,
-  readOnly = false,
-  maxEntries,
-  scoped = false,
-  ownerNamespace = '',
-  allowCluster = false,
-  canEscalateRole = true,
-  canEscalateClusterRole = true,
-  note = null,
-  canEdit = true,
-}: RulesEditorProps) {
-  const [scopeMode, setScopeMode] = useState<ScopeMode>('this');
-  const [otherNs, setOtherNs] = useState('');
-  const [groups, setGroups] = useState<string[]>(['']);
-  const [resources, setResources] = useState<string[]>([]);
-  const [resourceNames, setResourceNames] = useState('');
-  const [verbs, setVerbs] = useState<string[]>(['get', 'list']);
-  const [editingIndex, setEditingIndex] = useState<number | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  const scopeBlocker = useMemo(() => {
-    if (!scoped) return null;
-    if (scopeMode === 'cluster' && !canEscalateClusterRole) {
-      return 'You cannot create cluster-wide rules. Choose This Namespace or Other Namespace.';
-    }
-    if (scopeMode !== 'cluster' && !canEscalateRole) {
-      return 'You cannot create namespaced rules in this namespace.';
-    }
-    return null;
-  }, [scoped, canEscalateRole, canEscalateClusterRole, scopeMode]);
-
-  const discoveredGroups = useMemo(() => {
-    const names = new Set<string>(['']);
-    for (const g of discoveryGroups) {
-      names.add(g.name);
-    }
-    return Array.from(names).sort((a, b) => {
-      if (a === '') return -1;
-      if (b === '') return 1;
-      return a.localeCompare(b);
-    });
-  }, [discoveryGroups]);
-
-  const suggestedResources = useMemo(() => {
-    const names = new Set<string>();
-    const activeGroups = groups.length > 0 ? new Set(groups) : null;
-    for (const g of discoveryGroups) {
-      if (activeGroups && !activeGroups.has(g.name)) continue;
-      for (const r of g.resources) {
-        names.add(r.name);
-      }
-    }
-    return Array.from(names).sort();
-  }, [discoveryGroups, groups]);
-
-  const availableVerbs = useMemo(() => {
-    const verbsSet = new Set<string>();
-    const activeResources = new Set(resources);
-    for (const g of discoveryGroups) {
-      for (const r of g.resources) {
-        if (activeResources.size > 0 && !activeResources.has(r.name)) continue;
-        for (const v of r.verbs) verbsSet.add(v);
-      }
-    }
-    if (verbsSet.size === 0) {
-      return DEFAULT_VERBS;
-    }
-    return Array.from(verbsSet).sort();
-  }, [discoveryGroups, resources]);
-
-  const resolveNamespace = (mode: ScopeMode, other: string): string | undefined => {
-    if (!scoped) return undefined;
-    if (mode === 'cluster') return undefined;
-    if (mode === 'other') return other.trim() || undefined;
-    return ownerNamespace;
-  };
-
-  const toggleVerb = (verb: string) => {
-    setVerbs((prev) => (prev.includes(verb) ? prev.filter((v) => v !== verb) : [...prev, verb]));
-  };
-
-  const handleSave = () => {
-    if (!canEdit || note || scopeBlocker) return;
-    setError(null);
-    if (scoped && scopeMode === 'other' && !otherNs.trim()) {
-      setError('Namespace is required.');
-      return;
-    }
-    if (resources.length === 0 || verbs.length === 0) return;
-
-    const ns = resolveNamespace(scopeMode, otherNs);
-    const apiGroups = groups.length === 0 ? [''] : [...groups];
-    const names = splitList(resourceNames);
-
-    const base: RuleEntry = editingIndex !== null ? { ...rules[editingIndex] } : {};
-    const entry: RuleEntry = {
-      ...base,
-      apiGroups,
-      resources: [...resources],
-      verbs: [...verbs],
+/** The rules of a role, or the own rules of a job or session. */
+export function RulesEditor({ idPrefix, rules, onChange, discoveryGroups, readOnly = false, max, scope }: RulesEditorProps) {
+  const store = (rule: RuleEntry): RuleEntry => {
+    const { namespace, resourceNames, ...rest } = rule;
+    return {
+      ...(namespace ? { namespace } : {}),
+      ...rest,
+      ...(resourceNames && resourceNames.length > 0 ? { resourceNames } : {}),
     };
-    if (scoped && ns) entry.namespace = ns;
-    else delete entry.namespace;
-    if (names.length > 0) entry.resourceNames = names;
-    else delete entry.resourceNames;
-
-    const dupKey = canonicalRuleKey(entry);
-    const duplicate = rules.some(
-      (existing, i) => i !== editingIndex && canonicalRuleKey(existing) === dupKey,
-    );
-    if (duplicate) {
-      setError('An identical custom rule is already in the list.');
-      return;
-    }
-
-    const next = [...rules];
-    if (editingIndex !== null) {
-      next[editingIndex] = entry;
-    } else {
-      if (maxEntries !== undefined && next.length >= maxEntries) return;
-      next.push(entry);
-    }
-    onChange(next);
-    setScopeMode('this');
-    setOtherNs('');
-    setGroups(['']);
-    setResources([]);
-    setResourceNames('');
-    setVerbs(['get', 'list']);
-    setEditingIndex(null);
   };
-
-  const handleEdit = (index: number) => {
-    const entry = rules[index];
-    if (scoped) {
-      if (!entry.namespace) {
-        setScopeMode('cluster');
-        setOtherNs('');
-      } else if (entry.namespace === ownerNamespace) {
-        setScopeMode('this');
-        setOtherNs('');
-      } else {
-        setScopeMode('other');
-        setOtherNs(entry.namespace);
-      }
-    }
-    setGroups(entry.apiGroups && entry.apiGroups.length > 0 ? [...entry.apiGroups] : ['']);
-    setResources([...(entry.resources ?? [])]);
-    setResourceNames((entry.resourceNames ?? []).join(', '));
-    setVerbs([...(entry.verbs ?? [])]);
-    setError(null);
-    setEditingIndex(index);
-  };
-
-  const handleRemove = (index: number) => {
-    const next = rules.filter((_, i) => i !== index);
-    onChange(next);
-    if (editingIndex === index) {
-      setEditingIndex(null);
-      setError(null);
-    }
-  };
-
-  const atLimit = maxEntries !== undefined && rules.length >= maxEntries && editingIndex === null;
-  const showForm = !readOnly && canEdit && !note;
-
   return (
-    <section aria-labelledby={`${idPrefix}-heading`} className="space-y-3">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h4 id={`${idPrefix}-heading`} className="text-sm font-semibold text-stone-900">
-          {title}
-        </h4>
-        {maxEntries !== undefined && (
-          <span className="text-xs text-stone-500">
-            {rules.length} of {maxEntries} used
-          </span>
-        )}
-      </div>
-
-      {rules.length === 0 ? (
-        <p className="text-sm text-stone-500">No rules added.</p>
-      ) : (
-        <div className="border border-stone-200 rounded-lg overflow-hidden">
-          <table className="hidden md:table min-w-full divide-y divide-stone-200 text-sm">
-            <thead className="bg-stone-50">
-              <tr>
-                <th className="px-3 py-2 text-left font-medium text-stone-600">Allows</th>
-                {scoped && <th className="px-3 py-2 text-left font-medium text-stone-600">Scope</th>}
-                {!readOnly && <th className="px-3 py-2 text-right font-medium text-stone-600">Actions</th>}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-stone-200 bg-white">
-              {rules.map((entry, idx) => {
-                const editable = !readOnly && !isNonResourceRule(entry);
-                return (
-                  <tr key={`${canonicalRuleKey(entry)}-${idx}`}>
-                    <td className="px-3 py-2 text-stone-900 break-words">{formatRuleRow(entry)}</td>
-                    {scoped && <td className="px-3 py-2 text-stone-600 whitespace-nowrap">{entry.namespace ? `Namespace ${entry.namespace}` : 'Whole Cluster'}</td>}
-                    {!readOnly && (
-                      <td className="px-3 py-2 text-right whitespace-nowrap space-x-2">
-                        {editable ? (
-                          <>
-                            <button type="button" onClick={() => handleEdit(idx)} className="min-h-[40px] px-2 text-xs font-medium text-primary-600 hover:underline focus:outline-none focus:ring-2 focus:ring-primary-500 rounded">Edit</button>
-                            <button type="button" onClick={() => handleRemove(idx)} className="min-h-[40px] px-2 text-xs font-medium text-red-600 hover:underline focus:outline-none focus:ring-2 focus:ring-red-500 rounded">Remove</button>
-                          </>
-                        ) : (
-                          <span className="text-xs text-stone-400">Read-only</span>
-                        )}
-                      </td>
-                    )}
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-          <ul className="md:hidden divide-y divide-stone-200 bg-white">
-            {rules.map((entry, idx) => {
-              const editable = !readOnly && !isNonResourceRule(entry);
-              return (
-                <li key={`m-${canonicalRuleKey(entry)}-${idx}`} className="p-3 space-y-1.5 text-sm">
-                  <div className="text-stone-900 break-words">{formatRuleRow(entry)}</div>
-                  {scoped && <div className="text-xs text-stone-600">Scope: {entry.namespace ? `Namespace ${entry.namespace}` : 'Whole Cluster'}</div>}
-                  {!readOnly && (
-                    <div className="flex flex-wrap gap-2 pt-1">
-                      {editable ? (
-                        <>
-                          <button type="button" onClick={() => handleEdit(idx)} className="min-h-[40px] px-3 rounded-lg border border-stone-300 text-xs font-medium text-primary-700 bg-white focus:outline-none focus:ring-2 focus:ring-primary-500">Edit</button>
-                          <button type="button" onClick={() => handleRemove(idx)} className="min-h-[40px] px-3 rounded-lg border border-red-200 text-xs font-medium text-red-700 bg-white focus:outline-none focus:ring-2 focus:ring-red-500">Remove</button>
-                        </>
-                      ) : (
-                        <span className="text-xs text-stone-400">Read-only</span>
-                      )}
-                    </div>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        </div>
+    <ItemEditorTable<RuleEntry>
+      items={rules}
+      columns={[
+        { key: 'allows', header: 'Allows', render: formatRuleRow, className: 'break-words' },
+        ...(scope ? [{ key: 'scope', header: 'Applies In', render: (rule: RuleEntry) => scopeText(rule.namespace) }] : []),
+      ]}
+      emptyText="No rules."
+      addLabel="Add Rule"
+      itemLabel="rule"
+      max={max}
+      readOnly={readOnly}
+      isFixed={isNonResourceRule}
+      createDraft={() => ({
+        ...(scope ? { namespace: scope.ownerNamespace } : {}),
+        apiGroups: [''],
+        resources: [],
+        verbs: ['get', 'list'],
+      })}
+      validateDraft={(draft, index, all) => {
+        const problems: string[] = [];
+        if (!draft.resources?.length) problems.push('Choose at least one resource.');
+        if (!draft.verbs?.length) problems.push('Choose at least one action.');
+        if (scope) {
+          const where = scopeError(draft.namespace);
+          if (where) problems.push(where);
+          if (draft.namespace === undefined && !scope.allowCluster) problems.push('You cannot create rules for the whole cluster.');
+          if (draft.namespace !== undefined && !scope.allowNamespaces) problems.push('You cannot create rules in a namespace.');
+        }
+        if (all.some((rule, i) => i !== index && canonicalRuleKey(rule) === canonicalRuleKey(draft))) {
+          problems.push('This rule is in the list already.');
+        }
+        return problems;
+      }}
+      onChange={(next) => onChange(next.map((rule) => (rules.includes(rule) ? rule : store(rule))))}
+      renderEditor={(draft, setDraft) => (
+        <RuleFields idPrefix={idPrefix} rule={draft} onChange={setDraft} discoveryGroups={discoveryGroups} scope={scope} />
       )}
-
-      {!readOnly && note && (
-        <div
-          role="note"
-          className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800"
-        >
-          {note}
-        </div>
-      )}
-
-      {showForm && (
-        <div className="space-y-4 pt-1">
-          {scoped && (
-            <ScopeControl idPrefix={`${idPrefix}-scope`} ownerNamespace={ownerNamespace} mode={scopeMode} otherNamespace={otherNs} onModeChange={setScopeMode} onOtherNamespaceChange={setOtherNs} allowCluster={allowCluster} />
-          )}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <ChipMultiSelect id={`${idPrefix}-groups`} label="API Groups" options={discoveredGroups} selected={groups} onChange={setGroups} formatOption={displayGroup} placeholder="Search API groups" />
-            <ChipMultiSelect id={`${idPrefix}-resources`} label="Resources" options={suggestedResources} selected={resources} onChange={setResources} placeholder="Search or enter resource" />
-          </div>
-          <fieldset className="space-y-2">
-            <legend className={labelClass}>Verbs</legend>
-            <div className="flex flex-wrap gap-x-5 gap-y-2">
-              {availableVerbs.map((verb) => (
-                <Checkbox key={verb} checked={verbs.includes(verb)} onChange={() => toggleVerb(verb)} label={verb} />
-              ))}
-            </div>
-          </fieldset>
-          <div>
-            <label htmlFor={`${idPrefix}-names`} className={labelClass}>Resource Names <span className="font-normal text-stone-400">(optional)</span></label>
-            <input id={`${idPrefix}-names`} type="text" value={resourceNames} onChange={(e) => setResourceNames(e.target.value)} placeholder="Leave empty for all names" className={inputClass} />
-          </div>
-          {scopeBlocker && <p className="text-xs text-amber-700">{scopeBlocker}</p>}
-          {error && <p role="alert" className="text-xs text-red-600">{error}</p>}
-          <div className="flex flex-wrap items-center gap-2">
-            <button type="button" disabled={Boolean(scopeBlocker) || atLimit || resources.length === 0 || verbs.length === 0} onClick={handleSave} className="min-h-[40px] px-4 py-2 text-sm font-medium rounded-lg bg-primary-600 text-white hover:bg-primary-700 disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none focus:ring-2 focus:ring-primary-500">{editingIndex !== null ? 'Update Rule' : 'Add Rule'}</button>
-            {editingIndex !== null && (
-              <button type="button" onClick={() => { setEditingIndex(null); setError(null); }} className="min-h-[40px] px-4 py-2 text-sm font-medium rounded-lg border border-stone-300 bg-white text-stone-700 hover:bg-stone-50 focus:outline-none focus:ring-2 focus:ring-stone-400">Cancel Edit</button>
-            )}
-            {atLimit && <span className="text-xs text-amber-700">Maximum of {maxEntries} rules reached.</span>}
-          </div>
-        </div>
-      )}
-    </section>
+    />
   );
 }
 

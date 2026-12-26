@@ -310,7 +310,8 @@ impl SandboxPolicy {
     /// gone or the command is a worker-side probe of such a place: the
     /// worktree and its git dir are readable, nothing else is writable, there
     /// is no private tmp, the environment carries nothing but `PATH`, and the
-    /// network is relay-only. A filter, fsmonitor or hook a run planted in
+    /// network is relay-only (the caller falls back to the network of the pod
+    /// where the node allows no namespaces). A filter, fsmonitor or hook a run planted in
     /// the repository's config can then execute -- if at all -- only inside
     /// this sandbox (no credentials, no network, no writes), never at worker
     /// privilege.

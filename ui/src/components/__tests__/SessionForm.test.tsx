@@ -7,7 +7,7 @@ import SessionForm from '../SessionForm';
 import { ToastProvider } from '../../contexts/ToastContext';
 import { NamespaceProvider } from '../../contexts/NamespaceContext';
 import api, { AgentSession, AgentSessionRawSpec } from '../../api/client';
-import { openAdvanced } from '../../test/forms';
+import { openSection, pick } from '../../test/forms';
 
 vi.mock('../../api/client', async () => {
   const actual = await vi.importActual<typeof import('../../api/client')>('../../api/client');
@@ -15,7 +15,7 @@ vi.mock('../../api/client', async () => {
   // some components (AccessFormSection) import the named export.
   const mockApi = {
     ...actual.api,
-    listAgents: vi.fn().mockResolvedValue({
+    listAllAgents: vi.fn().mockResolvedValue({
       agents: [
         { name: 'orch-1', namespace: 'default', hosts: ['sessions'], engine: 'claude-code' },
         { name: 'worker-1', namespace: 'default', hosts: ['jobs'], engine: 'opencode' },
@@ -100,8 +100,11 @@ describe('SessionForm', () => {
 
     expect(screen.getByLabelText(/^Agent/)).toBeInTheDocument();
     await waitFor(() => {
-      expect(api.listAgents).toHaveBeenCalledWith('default', { limit: 100, offset: 0 });
+      expect(api.listAllAgents).toHaveBeenCalled();
     });
+    fireEvent.click(await screen.findByText('Select an agent'));
+    expect(await screen.findByRole('option', { name: 'orch-1' })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'worker-1' })).toBeNull();
   });
 
   it('hides the Agent dropdown when agent prop is provided (Agent detail page)', async () => {
@@ -116,12 +119,6 @@ describe('SessionForm', () => {
     );
 
     expect(screen.queryByLabelText(/^Agent/)).not.toBeInTheDocument();
-    openAdvanced();
-    await waitFor(() => {
-      const engineInput = screen.getByLabelText(/Engine/i) as HTMLInputElement;
-      expect(engineInput).toBeDisabled();
-      expect(engineInput.value).toBe('Claude Code');
-    });
   });
 
   it('round-trips an unchanged session to an empty spec patch', async () => {
@@ -214,7 +211,7 @@ describe('SessionForm', () => {
       />,
     );
 
-    openAdvanced();
+    openSection('section-engine');
     // The control disappears once the agent's engine has been loaded.
     await waitFor(() => {
       expect(screen.queryByLabelText('Remote Control')).not.toBeInTheDocument();
@@ -229,16 +226,15 @@ describe('SessionForm', () => {
     await waitFor(() => {
       expect(api.getAgent).toHaveBeenCalled();
     });
-    openAdvanced();
+    openSection('section-engine');
 
     fireEvent.change(screen.getByLabelText(/Display Name/), { target: { value: 'New session' } });
-    fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: 'new-sess' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Set Name' }));
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'new-sess' } });
     fireEvent.click(screen.getByLabelText('Remote Control'));
     fireEvent.click(screen.getByRole('option', { name: 'Off' }));
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Project' })).toHaveTextContent('web-app'));
-    await waitFor(() => expect(document.getElementById('session-model')).toBeEnabled());
-    fireEvent.click(document.getElementById('session-model')!);
-    fireEvent.click(await screen.findByRole('option', { name: 'sonnet' }));
+    await waitFor(() => expect(document.getElementById('project')).toHaveTextContent('web-app'));
+    await pick('session-model', 'sonnet');
     fireEvent.click(screen.getByRole('button', { name: 'Create' }));
 
     await waitFor(() => {
@@ -261,10 +257,8 @@ describe('SessionForm', () => {
     const accept = await screen.findByRole('checkbox', { name: /Accept Terms of Service/ });
     expect(accept).toBeChecked();
     fireEvent.change(screen.getByLabelText(/Display Name/), { target: { value: 'New session' } });
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Project' })).toHaveTextContent('web-app'));
-    await waitFor(() => expect(document.getElementById('session-model')).toBeEnabled());
-    fireEvent.click(document.getElementById('session-model')!);
-    fireEvent.click(await screen.findByRole('option', { name: 'sonnet' }));
+    await waitFor(() => expect(document.getElementById('project')).toHaveTextContent('web-app'));
+    await pick('session-model', 'sonnet');
 
     fireEvent.click(accept);
     fireEvent.click(screen.getByRole('button', { name: 'Create' }));
@@ -296,7 +290,7 @@ describe('SessionForm', () => {
     await waitFor(() => {
       expect(api.getAgent).toHaveBeenCalled();
     });
-    openAdvanced();
+    openSection('section-engine');
 
     fireEvent.click(screen.getByLabelText('Remote Control'));
     fireEvent.click(screen.getByRole('option', { name: 'Off' }));
@@ -360,7 +354,7 @@ describe('SessionForm', () => {
     await waitFor(() => {
       expect(api.getAgent).toHaveBeenCalled();
     });
-    openAdvanced();
+    openSection('section-engine');
 
     fireEvent.change(screen.getByLabelText('Remote Name'), { target: { value: 'remote-b' } });
 
@@ -383,23 +377,22 @@ describe('SessionForm', () => {
     await waitFor(() => {
       expect(api.getAgent).toHaveBeenCalled();
     });
-    openAdvanced();
+    openSection('section-engine');
 
     fireEvent.change(screen.getByLabelText(/Display Name/), { target: { value: 'New session' } });
-    fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: 'new-sess' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Set Name' }));
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'new-sess' } });
     fireEvent.change(screen.getByLabelText('Remote Name'), { target: { value: 'remote-new' } });
-    fireEvent.change(screen.getByLabelText('Session ID'), {
+    fireEvent.change(screen.getByLabelText('Conversation ID'), {
       target: { value: '11111111-2222-3333-4444-555555555555' },
     });
-    fireEvent.click(within(document.getElementById('section-grants')!).getByRole('button', { name: /Sandbox Grants/ }));
-    fireEvent.click(within(document.getElementById('section-hindsight')!).getByRole('button', { name: /Hindsight Memory/ }));
+    openSection('section-grants');
+    openSection('section-hindsight');
     fireEvent.click(screen.getByLabelText('Memory'));
     fireEvent.click(screen.getByRole('option', { name: 'Off' }));
 
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Project' })).toHaveTextContent('web-app'));
-    await waitFor(() => expect(document.getElementById('session-model')).toBeEnabled());
-    fireEvent.click(document.getElementById('session-model')!);
-    fireEvent.click(await screen.findByRole('option', { name: 'sonnet' }));
+    await waitFor(() => expect(document.getElementById('project')).toHaveTextContent('web-app'));
+    await pick('session-model', 'sonnet');
 
     fireEvent.click(screen.getByRole('button', { name: 'Create' }));
 
@@ -436,7 +429,7 @@ describe('SessionForm', () => {
         onCancel={vi.fn()}
       />,
     );
-    fireEvent.click(within(document.getElementById('section-access')!).getByRole('button', { name: /^Access/ }));
+    openSection('section-access');
     // The role row renders in both the desktop table and the mobile list.
     await waitFor(() => {
       expect(screen.getAllByRole('button', { name: 'Remove' }).length).toBeGreaterThan(0);
@@ -480,7 +473,7 @@ describe('SessionForm', () => {
     await waitFor(() => {
       expect(api.getAgent).toHaveBeenCalled();
     });
-    openAdvanced();
+    openSection('section-engine');
 
     fireEvent.change(screen.getByLabelText('Remote Name'), { target: { value: 'remote-b' } });
 
@@ -518,7 +511,7 @@ describe('SessionForm', () => {
       expect(api.getAgent).toHaveBeenCalled();
     });
 
-    fireEvent.click(within(document.getElementById('section-hindsight')!).getByRole('button', { name: /Hindsight Memory/ }));
+    openSection('section-hindsight');
     fireEvent.click(screen.getByLabelText('Memory'));
     fireEvent.click(await screen.findByRole('option', { name: 'Off' }));
 

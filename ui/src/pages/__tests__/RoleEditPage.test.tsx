@@ -60,7 +60,7 @@ describe('RoleEditPage', () => {
     // change the user typed.
     const toggleAll = screen.queryByRole('button', { name: 'Expand All' });
     if (toggleAll) await user.click(toggleAll);
-    const toggle = screen.getByLabelText('Let sessions, jobs and cron jobs request this role');
+    const toggle = screen.getByLabelText('Sessions, Jobs and Cron Jobs Can Get This Role');
     await user.click(toggle);
     expect(toggle).toBeChecked();
 
@@ -72,7 +72,7 @@ describe('RoleEditPage', () => {
 
     // No refetch happened, so the typed input survived the focus event.
     expect(requests).toBe(1);
-    expect(screen.getByLabelText('Let sessions, jobs and cron jobs request this role')).toBeChecked();
+    expect(screen.getByLabelText('Sessions, Jobs and Cron Jobs Can Get This Role')).toBeChecked();
   });
 
   it('keeps the form and the message on a conflict until a reload succeeds', async () => {
@@ -113,7 +113,7 @@ describe('RoleEditPage', () => {
     const save = await screen.findByRole('button', { name: 'Save Changes' });
     const toggleAll = screen.queryByRole('button', { name: 'Expand All' });
     if (toggleAll) await user.click(toggleAll);
-    const label = 'Let sessions, jobs and cron jobs request this role';
+    const label = 'Sessions, Jobs and Cron Jobs Can Get This Role';
     await user.click(screen.getByLabelText(label));
     await user.click(save);
     expect(await screen.findByText(/This role was changed/)).toBeInTheDocument();

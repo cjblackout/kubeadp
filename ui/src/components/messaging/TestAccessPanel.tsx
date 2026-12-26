@@ -5,7 +5,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { a2aApi, type A2ADirectoryEntry, type A2APolicyAction } from '../../api/client';
-import { inputClass, labelClass } from '../ProjectSpecForm';
+import { inputClass, labelClass } from '../../lib/formStyles';
 import { EffectBadge } from './chips';
 import { ACTIONS, decisionInfo, type DecisionInfo } from './model';
 import { menuClass, menuItemClass } from '../../lib/menuStyles';

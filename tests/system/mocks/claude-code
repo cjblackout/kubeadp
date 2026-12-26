@@ -237,6 +237,15 @@ def cmd_job(flags):
     resume = flags.get("--resume")
     scen_name, sc = common.resolve_scenario(scen_name, resume, scenarios)
     sid = resume or _session_id()
+    if resume and prompt.startswith("/compact"):
+        # The boundary message is what confirms a compaction.
+        common.emit({"type": "system", "subtype": "init", "session_id": sid})
+        common.emit({"type": "system", "subtype": "status", "status": None, "compact_result": "success"})
+        common.emit({"type": "system", "subtype": "compact_boundary",
+                     "compact_metadata": {"trigger": "manual", "pre_tokens": 1200, "post_tokens": 300}})
+        common.emit({"type": "result", "subtype": "success", "is_error": False, "result": ""})
+        common.invocation_log("claude-code", sys.argv[1:], "compact", None, 0)
+        return 0
     common.record_session_scenario(sid, scen_name, sc)
     # echo the session id early so the worker captures the resume key
     common.emit({"type": "system", "subtype": "init", "session_id": sid})

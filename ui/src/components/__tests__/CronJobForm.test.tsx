@@ -7,7 +7,7 @@ import CronJobForm from '../CronJobForm';
 import { ToastProvider } from '../../contexts/ToastContext';
 import { NamespaceProvider } from '../../contexts/NamespaceContext';
 import api, { CronJob } from '../../api/client';
-import { openAdvanced } from '../../test/forms';
+import { openSection, pick } from '../../test/forms';
 
 vi.mock('../../api/client', async () => {
   const actual = await vi.importActual<typeof import('../../api/client')>('../../api/client');
@@ -15,7 +15,7 @@ vi.mock('../../api/client', async () => {
   // some components (AccessFormSection) import the named export.
   const mockApi = {
     ...actual.api,
-    getNamespaces: vi.fn().mockResolvedValue({ namespaces: ['default'], all: false }),
+    listReferences: vi.fn().mockResolvedValue({ items: ['run-cm'] }),
     listAllAgents: vi.fn().mockResolvedValue({
       agents: [{ name: 'worker-1', namespace: 'default', hosts: ['jobs'], engine: 'opencode', projects: [{ name: 'web-app' }] }],
       total: 1,
@@ -158,26 +158,16 @@ describe('CronJob round-trip (stored spec -> form -> patch)', () => {
       <CronJobForm mode="create" onSuccess={vi.fn()} onCancel={vi.fn()} />,
     );
     await waitFor(() => {
-      expect(api.getNamespaces).toHaveBeenCalled();
-    });
-    await waitFor(() => {
       expect(api.listAllAgents).toHaveBeenCalled();
     });
 
     expect(screen.queryByLabelText(/Attach Job/i)).not.toBeInTheDocument();
 
-    fireEvent.click(within(document.getElementById('section-template')!).getByRole('button', { name: /^Job/ }));
-    openAdvanced();
     expect(screen.queryByLabelText(/Attach Job/i)).not.toBeInTheDocument();
-    fireEvent.click(screen.getByLabelText('Namespace'));
-    fireEvent.click(await screen.findByRole('option', { name: 'default' }));
-    fireEvent.change(screen.getByLabelText('Description / Prompt'), { target: { value: 'nightly' } });
-    fireEvent.click(screen.getByLabelText('Agent'));
-    fireEvent.click(await screen.findByRole('option', { name: 'worker-1' }));
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Project' })).toHaveTextContent('web-app'));
-    await waitFor(() => expect(document.getElementById('job-model')).toBeEnabled());
-    fireEvent.click(document.getElementById('job-model')!);
-    fireEvent.click(await screen.findByRole('option', { name: 'mock/mock-model' }));
+    fireEvent.change(screen.getByLabelText(/^Prompt/), { target: { value: 'nightly' } });
+    await pick('agent', 'worker-1');
+    await waitFor(() => expect(document.getElementById('project')).toHaveTextContent('web-app'));
+    await pick('job-model', 'mock/mock-model');
 
     fireEvent.click(screen.getByRole('button', { name: 'Create' }));
 
@@ -195,53 +185,35 @@ describe('CronJob round-trip (stored spec -> form -> patch)', () => {
     vi.mocked(api.createCronJob).mockResolvedValue(SAMPLE_CRONJOB);
     renderWithProviders(<CronJobForm mode="create" onSuccess={vi.fn()} onCancel={vi.fn()} />);
     await waitFor(() => {
-      expect(api.getNamespaces).toHaveBeenCalled();
-    });
-    await waitFor(() => {
       expect(api.listAllAgents).toHaveBeenCalled();
     });
 
-    fireEvent.click(within(document.getElementById('section-template')!).getByRole('button', { name: /^Job/ }));
-    fireEvent.click(
-      within(document.getElementById('section-skills')!).getByRole('button', { name: /Skills/ }),
-    );
+    await pick('agent', 'worker-1');
+    openSection('section-skills');
     fireEvent.click(screen.getByRole('button', { name: /\+ Add Skill/i }));
     fireEvent.change(screen.getByPlaceholderText('team-skills'), { target: { value: 'design' } });
     fireEvent.change(screen.getByPlaceholderText('https://example.org/org/skills.git'), {
       target: { value: 'https://example.org/skills.git' },
     });
-    fireEvent.click(screen.getByRole('button', { name: /Add skill/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add skill' }));
 
-    fireEvent.click(
-      within(document.getElementById('section-mcp-servers')!)
-        .getByRole('button', { name: /MCP Servers/ }),
-    );
+    openSection('section-mcp-servers');
     fireEvent.click(screen.getByRole('button', { name: /\+ Add MCP Server/i }));
-    fireEvent.change(screen.getByPlaceholderText('my-server'), { target: { value: 'fs' } });
-    fireEvent.change(screen.getByPlaceholderText('npm package specifier'), {
+    fireEvent.change(document.getElementById('mcp-name')!, { target: { value: 'fs' } });
+    fireEvent.change(document.getElementById('mcp-package')!, {
       target: { value: 'pkg-fs' },
     });
-    fireEvent.click(screen.getByRole('button', { name: /Add mcp server/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add MCP server' }));
 
-    fireEvent.click(
-      within(document.getElementById('section-instructions')!).getByRole('button', {
-        name: /Instructions/,
-      }),
-    );
-    fireEvent.change(screen.getByPlaceholderText('run-instructions'), { target: { value: 'run-cm' } });
+    openSection('section-instructions');
+    await pick('job-instructions-name', 'run-cm');
     fireEvent.change(screen.getByPlaceholderText('instructions.md'), {
       target: { value: 'instructions.md' },
     });
 
-    fireEvent.click(screen.getByLabelText('Namespace'));
-    fireEvent.click(await screen.findByRole('option', { name: 'default' }));
-    fireEvent.change(screen.getByLabelText('Description / Prompt'), { target: { value: 'nightly' } });
-    fireEvent.click(screen.getByLabelText('Agent'));
-    fireEvent.click(await screen.findByRole('option', { name: 'worker-1' }));
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Project' })).toHaveTextContent('web-app'));
-    await waitFor(() => expect(document.getElementById('job-model')).toBeEnabled());
-    fireEvent.click(document.getElementById('job-model')!);
-    fireEvent.click(await screen.findByRole('option', { name: 'mock/mock-model' }));
+    fireEvent.change(screen.getByLabelText(/^Prompt/), { target: { value: 'nightly' } });
+    await waitFor(() => expect(document.getElementById('project')).toHaveTextContent('web-app'));
+    await pick('job-model', 'mock/mock-model');
 
     fireEvent.click(screen.getByRole('button', { name: 'Create' }));
 
@@ -268,11 +240,7 @@ describe('CronJob round-trip (stored spec -> form -> patch)', () => {
       expect(api.listAllAgents).toHaveBeenCalled();
     });
 
-    fireEvent.click(
-      within(document.getElementById('section-grants')!).getByRole('button', {
-        name: /Sandbox Grants/,
-      }),
-    );
+    openSection('section-grants');
     const roInput = within(document.getElementById('section-grants')!).getByPlaceholderText('/opt/tools');
     fireEvent.change(roInput, { target: { value: '/opt/bin' } });
     fireEvent.keyDown(roInput, { key: 'Enter' });
@@ -285,7 +253,7 @@ describe('CronJob round-trip (stored spec -> form -> patch)', () => {
         'nightly',
         expect.objectContaining({
           generation: 7,
-          spec: { jobTemplate: { spec: { grants: { roPaths: ['/opt/bin'], rwPaths: [], env: [] } } } },
+          spec: { jobTemplate: { spec: { grants: { roPaths: ['/opt/bin'] } } } },
         }),
       );
     });
@@ -305,10 +273,10 @@ describe('CronJob round-trip (stored spec -> form -> patch)', () => {
       renderWithProviders(
         <CronJobForm mode="edit" initial={tokyo} onSuccess={vi.fn()} onCancel={vi.fn()} />,
       );
-      expect(screen.getByText('Next 5 Executions (Asia/Tokyo)')).toBeTruthy();
+      expect(screen.getByText('Next 5 Runs (Asia/Tokyo)')).toBeTruthy();
       // 17:00 JST is 08:00 UTC, so the first run stays on 24 Dec in the zone.
       expect(screen.getAllByText('17:00')).toHaveLength(5);
-      expect(screen.getByText('Thu 24 Dec')).toBeTruthy();
+      expect(screen.getAllByText(/Thu 24 Dec/)[0]).toBeTruthy();
     } finally {
       vi.useRealTimers();
     }
@@ -320,24 +288,44 @@ describe('CronJob round-trip (stored spec -> form -> patch)', () => {
     const schedule = screen.getByPlaceholderText('0 9 * * 1-5');
     fireEvent.change(schedule, { target: { value: '61 * * * *' } });
     expect(screen.getByText('Invalid cron expression.')).toBeTruthy();
-    expect(screen.queryByText(/Next \d+ Executions/)).toBeNull();
+    expect(screen.queryByText(/Next \d+ Runs/)).toBeNull();
     fireEvent.change(schedule, { target: { value: '0 9 * * MON' } });
     expect(screen.queryByText('Invalid cron expression.')).toBeNull();
-    await screen.findByText(/Next 5 Executions/);
+    await screen.findByText(/Next 5 Runs/);
+  });
+
+  it('sends the display name of the jobs and leaves the server defaults unset', async () => {
+    vi.mocked(api.createCronJob).mockResolvedValue(SAMPLE_CRONJOB);
+    renderWithProviders(<CronJobForm mode="create" onSuccess={vi.fn()} onCancel={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText(/^Prompt/), { target: { value: 'nightly' } });
+    fireEvent.change(document.getElementById('displayName')!, { target: { value: 'Nightly review' } });
+    await pick('agent', 'worker-1');
+    await waitFor(() => expect(document.getElementById('project')).toHaveTextContent('web-app'));
+    await pick('job-model', 'mock/mock-model');
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+    await waitFor(() => expect(api.createCronJob).toHaveBeenCalled());
+    const [namespace, payload] = vi.mocked(api.createCronJob).mock.calls[0];
+    expect(namespace).toBe('default');
+    expect(payload.displayName).toBe('Nightly review');
+    expect(payload.maxRetainedJobs).toBeUndefined();
+  });
+
+  it('names the changes in words', async () => {
+    renderWithProviders(
+      <CronJobForm mode="edit" initial={SAMPLE_CRONJOB} onSuccess={vi.fn()} onCancel={vi.fn()} />,
+    );
+    fireEvent.change(document.getElementById('description')!, { target: { value: 'weekly review' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Changes (1)' }));
+    expect(screen.getByText(/Description: nightly review → weekly review/)).toBeInTheDocument();
   });
 
   it('rejects the @daily descriptor the server does not accept', async () => {
     vi.mocked(api.createCronJob).mockResolvedValue(SAMPLE_CRONJOB);
     renderWithProviders(<CronJobForm mode="create" onSuccess={vi.fn()} onCancel={vi.fn()} />);
-    await waitFor(() => expect(api.getNamespaces).toHaveBeenCalled());
     await waitFor(() => expect(api.listAllAgents).toHaveBeenCalled());
-    fireEvent.click(within(document.getElementById('section-template')!).getByRole('button', { name: /^Job/ }));
-    fireEvent.click(screen.getByLabelText('Namespace'));
-    fireEvent.click(await screen.findByRole('option', { name: 'default' }));
-    fireEvent.change(screen.getByLabelText('Description / Prompt'), { target: { value: 'nightly' } });
-    fireEvent.click(screen.getByLabelText('Agent'));
-    fireEvent.click(await screen.findByRole('option', { name: 'worker-1' }));
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Project' })).toHaveTextContent('web-app'));
+    fireEvent.change(screen.getByLabelText(/^Prompt/), { target: { value: 'nightly' } });
+    await pick('agent', 'worker-1');
+    await waitFor(() => expect(document.getElementById('project')).toHaveTextContent('web-app'));
     fireEvent.change(screen.getByPlaceholderText('0 9 * * 1-5'), { target: { value: '@daily' } });
     fireEvent.click(screen.getByRole('button', { name: 'Create' }));
     // The message renders both in the editor and in the validation summary.
@@ -348,19 +336,14 @@ describe('CronJob round-trip (stored spec -> form -> patch)', () => {
   it('rejects a fractional Max Retained Jobs instead of truncating it', async () => {
     vi.mocked(api.createCronJob).mockResolvedValue(SAMPLE_CRONJOB);
     renderWithProviders(<CronJobForm mode="create" onSuccess={vi.fn()} onCancel={vi.fn()} />);
-    await waitFor(() => expect(api.getNamespaces).toHaveBeenCalled());
     await waitFor(() => expect(api.listAllAgents).toHaveBeenCalled());
-    fireEvent.click(within(document.getElementById('section-template')!).getByRole('button', { name: /^Job/ }));
-    fireEvent.click(screen.getByLabelText('Namespace'));
-    fireEvent.click(await screen.findByRole('option', { name: 'default' }));
-    fireEvent.change(screen.getByLabelText('Description / Prompt'), { target: { value: 'nightly' } });
-    fireEvent.click(screen.getByLabelText('Agent'));
-    fireEvent.click(await screen.findByRole('option', { name: 'worker-1' }));
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Project' })).toHaveTextContent('web-app'));
+    fireEvent.change(screen.getByLabelText(/^Prompt/), { target: { value: 'nightly' } });
+    await pick('agent', 'worker-1');
+    await waitFor(() => expect(document.getElementById('project')).toHaveTextContent('web-app'));
     // The input is type="number": a browser will not accept "1x", but it does
     // accept a fraction like "1.5", which parseInt used to silently truncate to 1.
-    openAdvanced();
-    fireEvent.change(screen.getByLabelText('Max Retained Jobs'), { target: { value: '1.5' } });
+    openSection('section-runs');
+    fireEvent.change(document.getElementById('maxRetainedJobs')!, { target: { value: '1.5' } });
     fireEvent.click(screen.getByRole('button', { name: 'Create' }));
     // The message renders both under the field and in the validation summary.
     expect(screen.getAllByText('Must be a whole number of at least 1.').length).toBeGreaterThan(0);
@@ -388,7 +371,7 @@ describe('CronJob round-trip (stored spec -> form -> patch)', () => {
       expect(api.listAllAgents).toHaveBeenCalled();
     });
 
-    fireEvent.click(within(document.getElementById('section-access')!).getByRole('button', { name: /^Access/ }));
+    openSection('section-access');
     // The role row renders in both the desktop table and the mobile list.
     await waitFor(() => {
       expect(screen.getAllByRole('button', { name: 'Remove' }).length).toBeGreaterThan(0);

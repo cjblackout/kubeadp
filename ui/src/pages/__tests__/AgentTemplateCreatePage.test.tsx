@@ -2,7 +2,6 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { screen, fireEvent } from '@testing-library/react';
 import { renderWithProviders } from '../../test/utils';
 import AgentTemplateCreatePage from '../AgentTemplateCreatePage';
-import { openAdvanced } from '../../test/forms';
 
 // Mock TimeAgo to avoid timing issues
 vi.mock('../../components/TimeAgo', () => ({
@@ -27,10 +26,9 @@ describe('AgentTemplateCreatePage', () => {
   it('renders form fields', () => {
     renderWithProviders(<AgentTemplateCreatePage />, { initialEntries: ['/templates/create'] });
 
-    expect(screen.getByText('Name')).toBeInTheDocument();
+    expect(screen.getByLabelText(/^Name( \*)?$/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Expand All/i }));
-    openAdvanced();
-    expect(screen.getByText(/Workspace Directory/)).toBeInTheDocument();
+    expect(screen.getByLabelText('Workspace Directory')).toBeInTheDocument();
   });
 
   it('lists only engine display names without default wording', () => {

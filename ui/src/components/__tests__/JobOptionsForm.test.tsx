@@ -3,7 +3,8 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from '../../test/utils';
-import JobOptionsForm, {
+import {
+  JobSourceFields,
   emptyJobOptions,
   JobOptions,
   jobOptionsFromSpec,
@@ -37,7 +38,7 @@ const STORED_JOB_SPEC: Record<string, unknown> = {
 
 function Wrapper({ agent }: { agent?: { name: string; projects?: Array<{ name: string }> } }) {
   const [opts, setOpts] = useState<JobOptions>(emptyJobOptions);
-  return <JobOptionsForm part="source" value={opts} onChange={setOpts} namespace="default" agent={agent} />;
+  return <JobSourceFields value={opts} onChange={setOpts} namespace="default" agent={agent} />;
 }
 
 const agent = { name: 'claude-dev', projects: [{ name: 'backend' }] };
@@ -50,7 +51,7 @@ function StoredWrapper() {
     project: 'backend',
     repository: 'worker',
   });
-  return <JobOptionsForm part="source" value={opts} onChange={setOpts} namespace="default" agent={agent} />;
+  return <JobSourceFields value={opts} onChange={setOpts} namespace="default" agent={agent} />;
 }
 
 describe('JobOptionsForm', () => {
@@ -58,10 +59,9 @@ describe('JobOptionsForm', () => {
     localStorage.clear();
   });
 
-  it('disables the project picker until an agent is selected', async () => {
-    const user = userEvent.setup();
+  it('disables the project picker until an agent is selected', () => {
     renderWithProviders(<Wrapper />);
-    const projectBtn = screen.getByRole('button', { name: 'Project' });
+    const projectBtn = document.getElementById('project')!;
     expect(projectBtn).toBeDisabled();
     expect(projectBtn).toHaveTextContent('Select an agent first');
     expect(document.getElementById('job-model')).toBeDisabled();
@@ -71,13 +71,13 @@ describe('JobOptionsForm', () => {
     const user = userEvent.setup();
     renderWithProviders(<Wrapper agent={agent} />);
 
-    const projectBtn = screen.getByRole('button', { name: 'Project' });
+    const projectBtn = document.getElementById('project')!;
     await waitFor(() => expect(projectBtn).not.toBeDisabled());
     await user.click(projectBtn);
 
     await user.click(screen.getByRole('option', { name: 'Backend Services' }));
 
-    const repoBtn = screen.getByRole('button', { name: 'Repository' });
+    const repoBtn = await screen.findByRole('button', { name: 'Repository' });
     expect(repoBtn).not.toBeDisabled();
     await user.click(repoBtn);
     await user.click(screen.getByRole('option', { name: 'worker' }));
@@ -90,7 +90,7 @@ describe('JobOptionsForm', () => {
   it('does not preselect the default branch for a stored project', async () => {
     const user = userEvent.setup();
     renderWithProviders(<StoredWrapper />);
-    const branchBtn = screen.getByRole('button', { name: 'Branch' });
+    const branchBtn = await screen.findByRole('button', { name: 'Branch' });
     await waitFor(() => expect(branchBtn).not.toBeDisabled());
     await user.click(branchBtn);
     // The branch list loads with the default branch as an option...

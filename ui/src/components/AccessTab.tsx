@@ -16,9 +16,9 @@ import EmptyState from './EmptyState';
 import { ErrorState } from './ErrorState';
 import {
   AccessEditor,
-  formatPolicyRulesSummary,
   hasHighPrivilegeChanges,
 } from './AccessEditor';
+import { formatPolicyRulesSummary } from './RulesEditor';
 
 export type AccessOwnerKind = 'agentsessions' | 'jobs';
 

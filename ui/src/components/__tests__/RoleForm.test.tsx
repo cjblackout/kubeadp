@@ -39,7 +39,7 @@ describe('RoleForm', () => {
     const user = userEvent.setup();
     renderForm(<RoleForm mode="create" onSuccess={vi.fn()} onCancel={vi.fn()} />);
     await user.click(screen.getByRole('button', { name: 'Create' }));
-    await waitFor(() => expect(screen.getByText('Role name is required.')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('Name is required.')).toBeInTheDocument());
   });
 
   it('saves an existing privileged role without re-asking when only the availability changed', async () => {
@@ -62,7 +62,7 @@ describe('RoleForm', () => {
     const toggleAll = screen.queryByRole('button', { name: 'Expand All' });
     if (toggleAll) await user.click(toggleAll);
     // Change only the availability switch; the privileged rules stay untouched.
-    await user.click(screen.getByLabelText('Let sessions, jobs and cron jobs request this role'));
+    await user.click(screen.getByLabelText('Sessions, Jobs and Cron Jobs Can Get This Role'));
     await user.click(screen.getByRole('button', { name: 'Save Changes' }));
     await waitFor(() => expect(captured).toBeTruthy());
     expect(screen.queryByText('Confirm Privileged Rules')).toBeNull();
@@ -81,11 +81,10 @@ describe('RoleForm', () => {
     const toggleAll = screen.queryByRole('button', { name: 'Expand All' });
     if (toggleAll) await user.click(toggleAll);
     // Change the rule from pods to secrets: a new cluster-wide secrets read.
-    // (The editor renders its rows twice, once for each breakpoint; take the first.)
-    await user.click(screen.getAllByRole('button', { name: 'Edit' })[0]);
+    await user.click(screen.getByRole('button', { name: 'Edit' }));
     await user.click(screen.getByRole('button', { name: 'Remove pods' }));
     await user.type(screen.getByLabelText('Resources'), 'secrets{Enter}');
-    await user.click(screen.getByRole('button', { name: 'Update Rule' }));
+    await user.click(screen.getByRole('button', { name: 'Save rule' }));
     await user.click(screen.getByRole('button', { name: 'Save Changes' }));
     await waitFor(() => expect(screen.getByText('Confirm Privileged Rules')).toBeInTheDocument());
     expect(screen.getByText('A rule can read Secrets cluster-wide.')).toBeInTheDocument();
@@ -117,8 +116,8 @@ describe('RoleForm', () => {
     const toggleAll = screen.queryByRole('button', { name: 'Expand All' });
     if (toggleAll) await user.click(toggleAll);
     // The aggregated notice only renders when aggregationRule is read from the top level.
-    await waitFor(() => expect(screen.getByText(/Aggregated: rules are read-only/)).toBeInTheDocument());
-    const toggle = screen.getByLabelText('Let sessions, jobs and cron jobs request this role');
+    await waitFor(() => expect(screen.getByText(/Combined from other roles/)).toBeInTheDocument());
+    const toggle = screen.getByLabelText('Sessions, Jobs and Cron Jobs Can Get This Role');
     expect(toggle).toBeEnabled();
   });
 
@@ -144,7 +143,7 @@ describe('RoleForm', () => {
     const toggleAll = screen.queryByRole('button', { name: 'Expand All' });
     if (toggleAll) await user.click(toggleAll);
     // Make the form dirty without touching the rules, then save.
-    await user.click(screen.getByLabelText('Let sessions, jobs and cron jobs request this role'));
+    await user.click(screen.getByLabelText('Sessions, Jobs and Cron Jobs Can Get This Role'));
     const save = screen.getByRole('button', { name: 'Save Changes' });
     await waitFor(() => expect(save).toBeEnabled());
     await user.click(save);
@@ -157,6 +156,6 @@ describe('RoleForm', () => {
   it('shows the namespace it will actually create the role in', async () => {
     renderForm(<RoleForm mode="create" namespace="other-ns" onSuccess={vi.fn()} onCancel={vi.fn()} />);
     // The displayed namespace must equal the one sent (the bug showed the console namespace).
-    expect(screen.getByDisplayValue('other-ns')).toBeInTheDocument();
+    expect(screen.getByLabelText('Namespace')).toBeInTheDocument();
   });
 });

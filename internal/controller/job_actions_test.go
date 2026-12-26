@@ -255,6 +255,41 @@ func TestForkActionCreatesChildJob(t *testing.T) {
 	}
 }
 
+// A finished Job is where people fork and review: neither needs the worker.
+func TestForkAndReviewOfAFinishedJob(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
+	for _, action := range []string{"fork", "review"} {
+		t.Run(action, func(t *testing.T) {
+			agent := &kubeadpv1alpha1.Agent{ObjectMeta: metav1.ObjectMeta{Name: "test-agent", Namespace: "default"}}
+			job := &kubeadpv1alpha1.Job{
+				ObjectMeta: metav1.ObjectMeta{Name: "parent-job", Namespace: "default"},
+				Spec: kubeadpv1alpha1.JobSpec{
+					AgentRef:       &kubeadpv1alpha1.AgentReference{Name: "test-agent"},
+					ActionRequests: []kubeadpv1alpha1.JobActionRequest{{ID: "a-1", Type: action}},
+				},
+				Status: kubeadpv1alpha1.JobExecutionStatus{Phase: kubeadpv1alpha1.JobPhaseCompleted, JobID: "parent-w-job"},
+			}
+			cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(agent, job).WithStatusSubresource(job).Build()
+			reconciler := &JobReconciler{Client: cl, Scheme: scheme}
+			if _, err := reconciler.reconcileJobActions(context.Background(), job); err != nil {
+				t.Fatalf("reconcileJobActions failed: %v", err)
+			}
+			if len(job.Status.Actions) != 1 || job.Status.Actions[0].Error != "" {
+				t.Fatalf("actions = %+v, want one without an error", job.Status.Actions)
+			}
+			jobs := &kubeadpv1alpha1.JobList{}
+			if err := cl.List(context.Background(), jobs); err != nil {
+				t.Fatal(err)
+			}
+			if len(jobs.Items) != 2 {
+				t.Fatalf("jobs = %d, want the parent and its child", len(jobs.Items))
+			}
+		})
+	}
+}
+
 func TestActionErrorHasEmptyResult(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = corev1.AddToScheme(scheme)

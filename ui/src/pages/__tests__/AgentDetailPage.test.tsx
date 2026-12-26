@@ -7,7 +7,6 @@ import { renderWithProviders } from '../../test/utils';
 import AgentDetailPage from '../AgentDetailPage';
 import ToastContainer from '../../components/ToastContainer';
 import { Route, Routes } from 'react-router-dom';
-import { openAdvanced } from '../../test/forms';
 
 vi.mock('../../components/YamlViewer', () => ({
   default: () => <div data-testid="yaml-viewer">YamlViewer</div>,
@@ -429,8 +428,7 @@ describe('AgentDetailPage — session sections (orchestrator)', () => {
     await screen.findByRole('heading', { name: 'New Session' });
     // The display name is required; the object name stays optional.
     expect(screen.getByLabelText(/Display Name/)).toBeInTheDocument();
-    openAdvanced();
-    expect(screen.getByRole('textbox', { name: /^Name/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Set Name' })).toBeInTheDocument();
   });
 
   it('creates a session from the inline form', async () => {
@@ -440,7 +438,7 @@ describe('AgentDetailPage — session sections (orchestrator)', () => {
     await userEvent.click(screen.getByRole('button', { name: 'New Session' }));
     const displayInput = await screen.findByRole('textbox', { name: /Display Name/ });
     await userEvent.type(displayInput, 'Third session');
-    openAdvanced();
+    await userEvent.click(screen.getByRole('button', { name: 'Set Name' }));
     const nameInput = screen.getByRole('textbox', { name: /^Name/ });
     await userEvent.type(nameInput, 'sess-3');
     await waitFor(() => expect(document.getElementById('session-model')).toBeEnabled());

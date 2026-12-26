@@ -40,6 +40,7 @@ export default function SecretOrValueField({
       <div className="space-y-2">
         <Select
           id={`${id}-mode`}
+          aria-label={`${label} Source`}
           value={mode}
           onChange={(v) => {
             setMode(v as 'value' | 'secret');
@@ -50,8 +51,8 @@ export default function SecretOrValueField({
             }
           }}
           options={[
-            { value: 'value', label: 'Literal Value' },
-            { value: 'secret', label: 'Secret Reference' },
+            { value: 'value', label: 'Written here' },
+            { value: 'secret', label: 'From a Secret' },
           ]}
         />
         {mode === 'value' ? (
@@ -70,14 +71,16 @@ export default function SecretOrValueField({
                 type="text"
                 value={value?.secretKeyRef?.name ?? ''}
                 onChange={(e) => setSecret({ name: e.target.value })}
-                placeholder="Secret name"
+                aria-label={`${label} Secret`}
+                placeholder="Secret"
                 className={inputClass}
               />
               <input
                 type="text"
                 value={value?.secretKeyRef?.key ?? ''}
                 onChange={(e) => setSecret({ key: e.target.value })}
-                placeholder="Key (optional)"
+                aria-label={`${label} Key`}
+                placeholder="Key"
                 className={inputClass}
               />
             </div>
@@ -85,7 +88,7 @@ export default function SecretOrValueField({
               id={`${id}-optional`}
               checked={value?.secretKeyRef?.optional ?? false}
               onChange={(checked) => setSecret({ optional: checked })}
-              label="Optional"
+              label="Start Without the Secret if It Is Missing"
             />
           </div>
         )}

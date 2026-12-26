@@ -10,14 +10,14 @@ against the dashboard form registry (`ui/src/forms/registry/*.ts`), the not-user
 | --- | ---: | ---: | ---: | ---: | ---: |
 | `A2APolicy` | 18 | 18 | 0 | 0 | 100.0% |
 | `Agent` | 614 | 598 | 14 | 2 | 97.4% |
-| `AgentSession` | 94 | 87 | 0 | 7 | 92.6% |
+| `AgentSession` | 94 | 94 | 0 | 0 | 100.0% |
 | `AgentTemplate` | 604 | 588 | 14 | 2 | 97.4% |
-| `CronJob` | 122 | 98 | 0 | 23 | 80.3% |
-| `Job` | 113 | 91 | 0 | 21 | 80.5% |
+| `CronJob` | 122 | 105 | 0 | 17 | 86.1% |
+| `Job` | 113 | 98 | 0 | 15 | 86.7% |
 | `KubeadpConfig` | 549 | 549 | 0 | 0 | 100.0% |
 | `Project` | 96 | 96 | 0 | 0 | 100.0% |
 | `Team` | 3 | 3 | 0 | 0 | 100.0% |
-| **Total** | **2213** | **2128** | **28** | **55** | **96.2%** |
+| **Total** | **2213** | **2149** | **28** | **36** | **98.4%** |
 
 ## Not User-Configurable (Ignored) Fields
 
@@ -65,22 +65,15 @@ against the dashboard form registry (`ui/src/forms/registry/*.ts`), the not-user
 - `spec.quota.provider.budgets.costUSD` — Quota provider editor exposes per-window budgets, not the aggregate total
 - `spec.quota.provider.windows.fiveHour.pacing` — Pacing applies to the weekly window only
 
-### AgentSession (7 gaps)
+### AgentSession (0 gaps)
 
-- `spec.credentials[]` — Per-run credentials form controls arrive in a later turn
-- `spec.credentials[].env` — Per-run credentials form controls arrive in a later turn
-- `spec.credentials[].fileMode` — Per-run credentials form controls arrive in a later turn
-- `spec.credentials[].mountPath` — Per-run credentials form controls arrive in a later turn
-- `spec.credentials[].name` — Per-run credentials form controls arrive in a later turn
-- `spec.credentials[].secretRef.key` — Per-run credentials form controls arrive in a later turn
-- `spec.credentials[].secretRef.name` — Per-run credentials form controls arrive in a later turn
 
 ### AgentTemplate (2 gaps)
 
 - `spec.quota.provider.budgets.costUSD` — Quota provider editor exposes per-window budgets, not the aggregate total
 - `spec.quota.provider.windows.fiveHour.pacing` — Pacing applies to the weekly window only
 
-### CronJob (24 gaps)
+### CronJob (17 gaps)
 
 - `spec.jobTemplate.metadata.annotations{}` — CronJob form does not yet expose this field
 - `spec.jobTemplate.metadata.labels{}` — CronJob form does not yet expose this field
@@ -99,15 +92,8 @@ against the dashboard form registry (`ui/src/forms/registry/*.ts`), the not-user
 - `spec.jobTemplate.spec.actionRequests[].prompt` — Action requests are triggered via JobActionBar, not create/edit form
 - `spec.jobTemplate.spec.actionRequests[].purgeLog` — Action requests are triggered via JobActionBar, not create/edit form
 - `spec.jobTemplate.spec.actionRequests[].type` — Action requests are triggered via JobActionBar, not create/edit form
-- `spec.jobTemplate.spec.credentials[]` — Per-run credentials form controls arrive in a later turn
-- `spec.jobTemplate.spec.credentials[].env` — Per-run credentials form controls arrive in a later turn
-- `spec.jobTemplate.spec.credentials[].fileMode` — Per-run credentials form controls arrive in a later turn
-- `spec.jobTemplate.spec.credentials[].mountPath` — Per-run credentials form controls arrive in a later turn
-- `spec.jobTemplate.spec.credentials[].name` — Per-run credentials form controls arrive in a later turn
-- `spec.jobTemplate.spec.credentials[].secretRef.key` — Per-run credentials form controls arrive in a later turn
-- `spec.jobTemplate.spec.credentials[].secretRef.name` — Per-run credentials form controls arrive in a later turn
 
-### Job (22 gaps)
+### Job (15 gaps)
 
 - `spec.actionRequests[]` — Action requests are triggered via JobActionBar, not create/edit form
 - `spec.actionRequests[].by` — Action requests are triggered via JobActionBar, not create/edit form
@@ -124,13 +110,6 @@ against the dashboard form registry (`ui/src/forms/registry/*.ts`), the not-user
 - `spec.actionRequests[].prompt` — Action requests are triggered via JobActionBar, not create/edit form
 - `spec.actionRequests[].purgeLog` — Action requests are triggered via JobActionBar, not create/edit form
 - `spec.actionRequests[].type` — Action requests are triggered via JobActionBar, not create/edit form
-- `spec.credentials[]` — Per-run credentials form controls arrive in a later turn
-- `spec.credentials[].env` — Per-run credentials form controls arrive in a later turn
-- `spec.credentials[].fileMode` — Per-run credentials form controls arrive in a later turn
-- `spec.credentials[].mountPath` — Per-run credentials form controls arrive in a later turn
-- `spec.credentials[].name` — Per-run credentials form controls arrive in a later turn
-- `spec.credentials[].secretRef.key` — Per-run credentials form controls arrive in a later turn
-- `spec.credentials[].secretRef.name` — Per-run credentials form controls arrive in a later turn
 
 ### KubeadpConfig (0 gaps)
 

@@ -145,9 +145,9 @@ describe('AgentMessagingPage', () => {
     show();
     fireEvent.click(await screen.findByRole('button', { name: 'New Rule' }));
     const dialog = screen.getByRole('dialog', { name: 'New Rule' });
-    expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument();
+    expect(within(dialog).queryByText('Name is required.')).not.toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Create' }));
-    expect(await within(dialog).findByRole('alert')).toHaveTextContent('Name must be a DNS name');
+    expect(await within(dialog).findByText('Name is required.')).toBeInTheDocument();
     expect(create).not.toHaveBeenCalled();
   });
 

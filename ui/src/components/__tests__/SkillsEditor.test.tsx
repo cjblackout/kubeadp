@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { screen, fireEvent } from '@testing-library/react';
+import { renderWithProviders as render } from '../../test/utils';
 import SkillsEditor, { cleanSkill } from '../SkillsEditor';
 import type { AssemblySkillInput } from '../../api/client';
 
@@ -16,7 +17,6 @@ describe('SkillsEditor', () => {
 
   it('shows the empty state and add label', () => {
     render(<SkillsEditor items={[]} onChange={() => {}} />);
-    expect(screen.getByText(/No skills\./i)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /\+ Add Skill/i })).toBeInTheDocument();
   });
 
@@ -31,7 +31,7 @@ describe('SkillsEditor', () => {
       target: { value: 'https://example.org/org/skills.git' },
     });
     expect(onChange).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: /Add skill/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add skill' }));
     expect(onChange).toHaveBeenCalledWith([
       { name: 'team-skills', git: { repository: 'https://example.org/org/skills.git' } },
     ]);
@@ -41,7 +41,7 @@ describe('SkillsEditor', () => {
     const onChange = vi.fn();
     render(<SkillsEditor items={[]} onChange={onChange} />);
     fireEvent.click(screen.getByRole('button', { name: /\+ Add Skill/i }));
-    fireEvent.click(screen.getByRole('button', { name: /Add skill/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add skill' }));
     expect(onChange).not.toHaveBeenCalled();
     expect(screen.getByText('Name is required.')).toBeInTheDocument();
     expect(screen.getByText('Repository is required.')).toBeInTheDocument();
@@ -75,7 +75,6 @@ describe('SkillsEditor', () => {
     expect(cleaned.name).toBe('design');
     expect(cleaned.git?.repository).toBe('https://example.org/skills.git');
     expect(cleaned.git?.names).toBeUndefined();
-    expect(cleaned.git?.recurseSubmodules).toBeUndefined();
     expect(cleaned.git?.secretRef).toBeUndefined();
   });
 });

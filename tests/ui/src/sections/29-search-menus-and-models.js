@@ -64,11 +64,11 @@ async function runSection(page, h, ctx) {
 
   await h.step('ui_sessions_table', async () => {
     await gotoAndWaitReady(page, `${ctx.baseUrl}/sessions`);
-    const row = page.locator('tr, li').filter({ hasText: 'session-orch-01' }).filter({ visible: true }).first();
+    const row = page.locator('tr, li').filter({ hasText: 'Release retro' }).filter({ visible: true }).first();
     await row.waitFor({ state: 'visible', timeout: 10000 });
     await row.getByRole('button', { name: 'Delete session-orch-01' }).click();
     await page.getByRole('alertdialog').getByRole('button', { name: 'Cancel' }).click();
-    await page.getByRole('link', { name: /session-orch-01|Orch/ }).filter({ visible: true }).first().click();
+    await page.getByRole('link', { name: /Release retro/ }).filter({ visible: true }).first().click();
     // The agent page opens the session and drops the parameter from the address.
     await page.waitForURL(/\/agents\//, { timeout: 10000 });
     await page.getByRole('button', { name: 'Stop session session-orch-01' }).waitFor({ state: 'visible', timeout: 10000 });

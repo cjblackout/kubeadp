@@ -179,7 +179,7 @@ func TestCronJobHandler_Get(t *testing.T) {
 func TestCronJobHandler_Create(t *testing.T) {
 	tests := []struct {
 		name       string
-		body       interface{}
+		body       types.CreateCronJobRequest
 		wantStatus int
 	}{
 		{
@@ -283,6 +283,7 @@ func TestCronJobHandler_Create(t *testing.T) {
 			name: "accepts positive timeout",
 			body: types.CreateCronJobRequest{
 				Name:            "positive-timeout",
+				DisplayName:     "Nightly review",
 				Schedule:        "*/5 * * * *",
 				AgentRef:        &types.AgentReference{Name: "my-agent"},
 				JobStartOptions: types.JobStartOptions{Project: "web", Model: "m"},
@@ -341,6 +342,14 @@ func TestCronJobHandler_Create(t *testing.T) {
 				}
 				if resp.Schedule != "*/5 * * * *" {
 					t.Errorf("expected schedule %q, got %q", "*/5 * * * *", resp.Schedule)
+				}
+				var created kubeadpv1alpha1.CronJob
+				key := client.ObjectKey{Namespace: "default", Name: tt.body.Name}
+				if err := k8sClient.Get(context.Background(), key, &created); err != nil {
+					t.Fatalf("failed to read the created cron job: %v", err)
+				}
+				if got := created.Spec.JobTemplate.Spec.DisplayName; got != tt.body.DisplayName {
+					t.Errorf("expected display name %q in the job template, got %q", tt.body.DisplayName, got)
 				}
 			}
 		})

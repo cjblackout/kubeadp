@@ -1,4 +1,4 @@
-import React, { useContext, useEffect, useId, useMemo, useState } from 'react';
+import React, { useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import CodeMirror from '@uiw/react-codemirror';
 import { yaml as yamlLang } from '@codemirror/lang-yaml';
@@ -91,11 +91,14 @@ export default function StructuredField({
     [text, fieldSchema],
   );
 
+  // A form may hand down a new callback on every render; that is no reason to report again.
+  const report = useRef(setInvalidYaml);
+  report.current = setInvalidYaml;
   useEffect(() => {
-    if (validation.valid || !setInvalidYaml) return;
-    setInvalidYaml((fields) => ({ ...fields, [fieldId]: label }));
-    return () => setInvalidYaml(({ [fieldId]: _fixed, ...others }) => others);
-  }, [validation.valid, fieldId, label, setInvalidYaml]);
+    if (validation.valid) return;
+    report.current?.((fields) => ({ ...fields, [fieldId]: label }));
+    return () => report.current?.(({ [fieldId]: _fixed, ...others }) => others);
+  }, [validation.valid, fieldId, label]);
 
   const handleChange = (nextText: string) => {
     setText(nextText);

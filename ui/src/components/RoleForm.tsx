@@ -9,9 +9,12 @@ import api, {
 } from '../api/client';
 import { useNamespace } from '../contexts/NamespaceContext';
 import { useToast } from '../contexts/ToastContext';
-import FormShell, { type FormSectionConfig } from './FormShell';
+import FormShell, { openFields, type FormSectionConfig } from './FormShell';
 import Select from './Select';
-import { inputClass, labelClass } from './ProjectSpecForm';
+import NamespaceField from './NamespaceField';
+import FormField from './FormField';
+import { nameError } from './NameField';
+import { invalidClass, monoInputClass } from '../lib/formStyles';
 import RulesEditor from './RulesEditor';
 import ConfirmDialog from './ConfirmDialog';
 import { RoleRuleRows } from './RoleRuleRows';
@@ -27,9 +30,6 @@ export interface RoleFormProps {
   /** Called when an edit is rejected because the role changed meanwhile (409). */
   onConflict?: () => void;
 }
-
-const readOnlyClass =
-  'block w-full px-3 py-2 rounded-lg border border-stone-200 bg-stone-50 text-sm text-stone-500 font-mono cursor-not-allowed';
 
 function computePrivilegeWarnings(rules: RolePolicyRule[], isCluster: boolean): string[] {
   const w: string[] = [];
@@ -52,7 +52,7 @@ function computePrivilegeWarnings(rules: RolePolicyRule[], isCluster: boolean): 
 export default function RoleForm({ mode, initial, namespace: propNamespace, onSuccess, onCancel, onConflict }: RoleFormProps) {
   const queryClient = useQueryClient();
   const { addToast } = useToast();
-  const { formNamespace, isAllNamespaces } = useNamespace();
+  const { formNamespace } = useNamespace();
 
   const isEdit = mode === 'edit';
   const isSystem = isEdit && initial?.system === true;
@@ -67,7 +67,7 @@ export default function RoleForm({ mode, initial, namespace: propNamespace, onSu
   // non-resource-URL rules are rendered read-only in place, so saving a freshly
   // opened role sends the rules back in the exact order they were read.
   const [rules, setRules] = useState<RolePolicyRule[]>(() => [...(initial?.rules ?? [])]);
-  const [validationErrors, setValidationErrors] = useState<string[]>([]);
+  const [showValidation, setShowValidation] = useState(false);
   const [pendingWarnings, setPendingWarnings] = useState<string[] | null>(null);
 
   // A ClusterRole's aggregationRule sits at the top level of the raw object
@@ -80,12 +80,6 @@ export default function RoleForm({ mode, initial, namespace: propNamespace, onSu
 
   const rulesReadOnly = isAggregated;
 
-  const { data: namespacesData } = useQuery({
-    queryKey: ['namespaces'],
-    queryFn: () => api.getNamespaces(),
-    enabled: !isEdit,
-  });
-  const namespaces = useMemo(() => namespacesData?.namespaces || [], [namespacesData]);
 
   const discoveryNs = scope === 'namespace' ? selectedNamespace || 'default' : formNamespace;
   const { data: discovery } = useQuery({
@@ -130,8 +124,8 @@ export default function RoleForm({ mode, initial, namespace: propNamespace, onSu
   const changes = useMemo(() => {
     if (!isEdit || !initial) return [];
     const list: string[] = [];
-    if (JSON.stringify(finalRules) !== JSON.stringify(initial.rules)) list.push('Rules changed');
-    if (availableForAccess !== initial.availableForAccess) list.push('Availability changed');
+    if (JSON.stringify(finalRules) !== JSON.stringify(initial.rules)) list.push(`Rules: ${initial.rules.length} → ${finalRules.length} ${finalRules.length === 1 ? 'entry' : 'entries'}`);
+    if (availableForAccess !== initial.availableForAccess) list.push(`Sessions, jobs and cron jobs can get this role: ${initial.availableForAccess ? 'on' : 'off'} → ${availableForAccess ? 'on' : 'off'}`);
     return list;
   }, [isEdit, initial, finalRules, availableForAccess]);
 
@@ -147,16 +141,19 @@ export default function RoleForm({ mode, initial, namespace: propNamespace, onSu
     mutation.mutate(body);
   };
 
+  const errors: Record<string, string> = {};
+  if (!isEdit && !name.trim()) errors.name = 'Name is required.';
+  // A role name may contain dots: "app.reader".
+  else if (!isEdit && name.split('.').some((part) => !part || nameError(part))) {
+    errors.name = 'Lowercase letters, digits, hyphens and dots only.';
+  }
+  if (!isEdit && rules.length === 0) errors.rules = 'At least one rule is required.';
+  const shown: Record<string, string> = showValidation ? errors : {};
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const errs: string[] = [];
-    if (!isEdit && !name.trim()) errs.push('Role name is required.');
-    if (scope === 'namespace' && !selectedNamespace) errs.push('Namespace is required.');
-    if (errs.length > 0) {
-      setValidationErrors(errs);
-      return;
-    }
-    setValidationErrors([]);
+    setShowValidation(true);
+    if (Object.keys(errors).length > 0) return;
     // The confirmation only guards a change to the privileged rules (or a new
     // role): re-saving a role whose rules already granted these privileges
     // (for example after only the availability switch changed) must not
@@ -203,107 +200,94 @@ export default function RoleForm({ mode, initial, namespace: propNamespace, onSu
   const sections: FormSectionConfig[] = [
     {
       id: 'section-identity',
-      title: 'Identity',
-      description: 'Name, scope, and namespace.',
-      hasError: validationErrors.some((e) => e.includes('role name') || e.includes('namespace')),
+      title: 'Role',
+      hasError: !!shown.name,
       render: () => (
         <div className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label htmlFor="role-name" className={labelClass}>
-                Name {!isEdit && <span className="text-red-500">*</span>}
-              </label>
-              {isEdit ? (
-                <input type="text" id="role-name" value={name} readOnly disabled className={readOnlyClass} />
-              ) : (
-                <input
-                  type="text"
-                  id="role-name"
-                  value={name}
-                  onChange={(e) => {
-                    const sanitized = e.target.value
-                      .toLowerCase()
-                      .replace(/\s+/g, '-')
-                      .replace(/[^a-z0-9\-.]/g, '');
-                    setName(sanitized);
-                  }}
-                  required
-                  placeholder="editor"
-                  className={inputClass}
-                />
-              )}
-              {isEdit && <p className="mt-1 text-xs text-stone-400">Immutable after creation.</p>}
-            </div>
-            <div>
-              <label htmlFor="role-scope" className={labelClass}>Scope</label>
+            <FormField
+              id="role-name"
+              label="Name"
+              required={!isEdit}
+              error={shown.name}
+              hint={isEdit ? 'Fixed after creation.' : undefined}
+              className="sm:col-span-2"
+            >
+              <input
+                type="text"
+                id="role-name"
+                value={name}
+                disabled={isEdit}
+                onChange={(e) => setName(e.target.value.toLowerCase().replace(/\s+/g, '-'))}
+                placeholder="log-reader"
+                className={shown.name ? `${monoInputClass} ${invalidClass}` : monoInputClass}
+              />
+            </FormField>
+            <FormField
+              id="role-scope"
+              label="Applies To"
+              hint={
+                isEdit
+                  ? 'Fixed after creation.'
+                  : scope === 'cluster'
+                    ? 'A ClusterRole. Whoever gets it can still be limited to one namespace.'
+                    : 'A Role of this namespace.'
+              }
+            >
               <Select
                 id="role-scope"
                 value={scope}
                 onChange={(v) => setScope(v as typeof scope)}
                 disabled={isEdit}
                 options={[
-                  { value: 'namespace', label: 'Namespace' },
-                  { value: 'cluster', label: 'Cluster' },
+                  { value: 'namespace', label: 'One Namespace' },
+                  { value: 'cluster', label: 'The Whole Cluster' },
                 ]}
               />
-              {isEdit && <p className="mt-1 text-xs text-stone-400">Scope cannot be changed after creation.</p>}
-            </div>
+            </FormField>
+            {scope === 'namespace' && (
+              <NamespaceField id="role-namespace" value={selectedNamespace} onChange={setSelectedNamespace} isEdit={isEdit} />
+            )}
           </div>
-
-          {scope === 'namespace' && (
-            <div>
-              <label htmlFor="role-namespace" className={labelClass}>Namespace</label>
-              {isEdit || !isAllNamespaces || namespaces.length === 0 ? (
-                <input type="text" id="role-namespace" value={isEdit ? initial?.namespace ?? '' : selectedNamespace} readOnly disabled className={readOnlyClass} />
-              ) : (
-                <Select
-                  id="role-namespace"
-                  value={selectedNamespace}
-                  onChange={setSelectedNamespace}
-                  options={namespaces.map((ns) => ({ value: ns, label: ns }))}
-                  placeholder="Select namespace"
-                  required
-                />
-              )}
-            </div>
-          )}
+          <Checkbox
+            checked={availableForAccess}
+            disabled={!canToggleAvailable}
+            onChange={setAvailableForAccess}
+            label="Sessions, Jobs and Cron Jobs Can Get This Role"
+            hint={
+              canToggleAvailable
+                ? 'It is then offered under Access in their forms.'
+                : 'Released outside the console, so it cannot be withdrawn here.'
+            }
+          />
         </div>
       ),
     },
     {
       id: 'section-rules',
       title: 'Rules',
-      hasError: false,
+      description: isAggregated ? undefined : 'What the role allows. Everything else stays forbidden.',
+      defaultOpen: true,
+      hasError: !!shown.rules,
       render: () => (
-        <div className="space-y-4">
+        <div className="space-y-4" id="role-rules" tabIndex={-1}>
           {isAggregated && (
-            <div className="bg-amber-50 border border-amber-200 rounded-lg p-4">
-              <p className="text-sm text-amber-800">Aggregated: rules are read-only</p>
-            </div>
+            <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
+              Combined from other roles: the rules are read-only.
+            </p>
+          )}
+          {shown.rules && (
+            <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+              {shown.rules}
+            </p>
           )}
           <RulesEditor
             idPrefix="role-form-rules"
-            title={isAggregated ? 'Read-Only Rules' : 'Role Rules'}
             rules={rules}
             onChange={(next) => setRules(next)}
             discoveryGroups={discovery?.groups ?? []}
             readOnly={rulesReadOnly}
           />
-        </div>
-      ),
-    },
-    {
-      id: 'section-available',
-      title: 'Available for Access',
-      hasError: false,
-      render: () => (
-        <div className="space-y-2">
-          <Checkbox checked={availableForAccess} disabled={!canToggleAvailable} onChange={(on) => setAvailableForAccess(on)} label="Let sessions, jobs and cron jobs request this role" />
-          {!canToggleAvailable && (
-            <p className="text-xs text-amber-700">
-              This release was created outside the console and cannot be removed here.
-            </p>
-          )}
         </div>
       ),
     },
@@ -332,7 +316,10 @@ export default function RoleForm({ mode, initial, namespace: propNamespace, onSu
         isSubmitting={mutation.isPending}
         isDirty={isDirty}
         changes={changes}
-        validationSummary={validationErrors}
+        subtitle="A set of permissions in Kubernetes."
+        open={openFields(errors, { name: ['role-name', 'Name'], rules: ['role-rules', 'Rules'] })}
+        summary={`${scope === 'cluster' ? 'Whole cluster' : `Namespace ${selectedNamespace}`} · ${rules.length} ${rules.length === 1 ? 'rule' : 'rules'}`}
+        formError={mutation.error && !isConflictError(mutation.error) ? mutation.error.message : null}
       />
       <ConfirmDialog
         open={pendingWarnings !== null}

@@ -208,6 +208,9 @@ func TestProjectHandlerCreateUpdateFullSpec(t *testing.T) {
 		"plugins": [{"name": "example-plugin", "target": "server"}],
 		"credentials": [{"name": "api-token", "secretRef": {"name": "api-secret", "key": "token"}, "env": "API_TOKEN"}],
 		"externalSecrets": [{"name": "ext-creds", "storeRef": {"name": "vault", "kind": "ClusterSecretStore"}, "data": [{"secretKey": "token", "key": "secret/app", "property": "token"}]}],
+		"mcpServers": [{"name": "fs", "package": "server-fs"}],
+		"instructions": {"name": "rules", "key": "rules.md"},
+		"grants": {"roPaths": ["/opt/tools"]},
 		"hindsight": {"bank": "full-bank", "turnSync": true}
 	}`
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/namespaces/default/projects", bytes.NewBufferString(createBody))
@@ -222,6 +225,9 @@ func TestProjectHandlerCreateUpdateFullSpec(t *testing.T) {
 	}
 	if created.Spec == nil || len(created.Spec.Repos) != 1 || len(created.Spec.Contexts) != 1 || len(created.Spec.Skills) != 1 || len(created.Spec.Plugins) != 1 || len(created.Spec.Credentials) != 1 || len(created.Spec.ExternalSecrets) != 1 || created.Spec.Hindsight == nil || created.Spec.Hindsight.Bank != "full-bank" {
 		t.Fatalf("expected full spec in create response, got: %+v", created.Spec)
+	}
+	if s := created.Spec; len(s.MCPServers) != 1 || s.Instructions == nil || s.Grants == nil || len(s.Grants.ROPaths) != 1 {
+		t.Fatalf("MCP servers, instructions or grants were dropped: %+v", s)
 	}
 
 	updateBody := `{
