@@ -95,7 +95,7 @@ spec:
     name: stress-worker
   project: stress-worker
   model: mock/mock-model
-  description: 'RUN: sleep 120'
+  description: 'RUN: sleep 240'
   access:
     roles:
       - kind: Role
@@ -109,8 +109,19 @@ EOF
   # refused with the Roles-page text.
   rest_call roles-admin POST "/api/v1/namespaces/${STRESS_NS}/roles/${role}/available" '{"available":false}'
   assert_http_status "200" "un-release ${role}" || return 1
-  poll_until 60 2 "running run keeps its binding" _check_role_binding_state "$run1" "granted" "Role is no longer available for access" || {
+  # The controller remembers a yes for 30 s and looks at a running job every 30 s.
+  poll_until 90 2 "running run keeps its binding" _check_role_binding_state "$run1" "granted" "Role is no longer available for access" || {
     fail_case "running run keeps its binding after un-release" "$(kctl -n "$STRESS_NS" get jobs.kubeadp.io ${run1} -o jsonpath='{.status.access}' 2>/dev/null)" "$role"; return 1; }
+
+  # A right taken away from the running job is gone at once.
+  kctl -n "$STRESS_NS" patch jobs.kubeadp.io "$run1" --type=merge -p '{"spec":{"access":null}}' >/dev/null || return 1
+  _roles_run1_unbound() {
+    [[ "$(kctl -n "$STRESS_NS" get rolebindings -o json | jq --arg r "$role" --arg sa "kubeadp-job-${run1}" \
+      '[.items[] | select(.roleRef.name == $r and any(.subjects[]?; .name == $sa))] | length')" == "0" ]]
+  }
+  poll_until 60 2 "the running job loses the right that was taken away" _roles_run1_unbound || return 1
+  assert_eq "Running" "$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "$run1" -o jsonpath='{.status.phase}')" \
+    "the job runs on without the right" || return 1
 
   # A new run must be refused. The controller caches an "allowed" answer for up
   # to 30s, so poll with a fresh job each try until the refusal is observed.
