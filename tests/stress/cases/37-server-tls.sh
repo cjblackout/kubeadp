@@ -76,11 +76,18 @@ case_tls_02_clients_reach_tls_and_wrong_ca_refused() {
 
   # 4. A pod of an agent reaches it by its cluster address with the certificate.
   ensure_worker_agent "stress-worker" && wait_agent_ready "stress-worker" 180 || return 1
-  local agent_code
-  agent_code="$(kctl -n "$STRESS_NS" exec -i deploy/stress-worker-server -c kubeadp-agent -- \
-    sh -c 'f=$(mktemp); cat > "$f"; curl -sS --cacert "$f" -o /dev/null -w "%{http_code}" -H "Authorization: Bearer $(cat /var/run/secrets/kubeadp/mesh/token)" "$1/api/v1/a2a/v1/policy"; rm -f "$f"' \
-    sh "$(server_url_in_cluster)" < "$ca_file" 2>/dev/null || true)"
-  assert_eq "200" "$agent_code" "an agent reads its policy over HTTPS" || return 1
+  # The address of the new Service reaches the node of the agent a little later.
+  _tls_agent_reads_policy() {
+    agent_answer="$(kctl -n "$STRESS_NS" exec -i deploy/stress-worker-server -c kubeadp-agent -- \
+      sh -c 'f=$(mktemp); cat > "$f"; curl -sS -m 10 --cacert "$f" -o /dev/null -w "%{http_code}" -H "Authorization: Bearer $(cat /var/run/secrets/kubeadp/mesh/token)" "$1/api/v1/a2a/v1/policy" 2>&1; rm -f "$f"' \
+      sh "$(server_url_in_cluster)" < "$ca_file" 2>/dev/null || true)"
+    [[ "$agent_answer" == "200" ]]
+  }
+  local agent_answer=""
+  poll_until 60 2 "an agent reads its policy over HTTPS" _tls_agent_reads_policy || {
+    fail_case "200" "$agent_answer" "an agent reads its policy over HTTPS"
+    return 1
+  }
 
   # 5. A wrong CA certificate must be refused with a clear TLS/certificate error.
   if ! command -v openssl >/dev/null 2>&1; then
