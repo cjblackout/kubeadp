@@ -165,7 +165,8 @@ EOF
 # Provider enforcement: the first Job of a fresh agent fills the small five-hour
 # budget past minRemainingPercent; under Warn the next Job is held (label +
 # QuotaWarning condition) until the quota override releases it, under Strict the
-# next Job is denied (QuotaDenied condition, phase Failed).
+# next Job is refused: by admission, or by the start gate when the webhook is
+# off or read an older quota (QuotaDenied condition, phase Failed).
 case_quota_03_provider_warn_strict() {
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
   cleanup_init
@@ -222,7 +223,13 @@ case_quota_03_provider_warn_strict() {
   _q_job stress-job-qstrict-1 stress-agent-qstrict "say hello"
   wait_job_phase stress-job-qstrict-1 Completed 120 || return 1
   sleep 12
-  _q_job stress-job-qstrict-2 stress-agent-qstrict "say hello again"
+  local out rc=0
+  out="$(_q_job stress-job-qstrict-2 stress-agent-qstrict "say hello again" 2>&1)" || rc=$?
+  if [[ "$rc" -ne 0 ]]; then
+    assert_contains "$out" 'Agent "stress-agent-qstrict" is below its five-hour minimum' \
+      "the admission refusal names the agent and the window" || return 1
+    return 0
+  fi
   _qstrict_denied() {
     local phase reason
     phase="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-job-qstrict-2 -o jsonpath='{.status.phase}' 2>/dev/null || true)"

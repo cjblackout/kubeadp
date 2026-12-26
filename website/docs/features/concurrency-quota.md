@@ -93,7 +93,7 @@ spec:
 | `Off` | No provider enforcement; usage is not acted on |
 | `Audit` | Jobs start; a would-be denial is recorded for later review |
 | `Warn` (default) | The Job is held (labelled) and will not start until it is overridden or re-applied |
-| `Strict` | The Job is denied and will not start |
+| `Strict` | The Job is refused at creation, or failed before it starts |
 
 Under `Warn`, a held Job can be started anyway by overriding it: `POST /api/v1/namespaces/{ns}/jobs/{name}/quota-override` (or the **Start Anyway** button in the dashboard, which is only shown for a held Job the caller may override), which records `kubeadp.io/quota-override` on the Job. The override works in `Warn` mode only: the annotation has no effect under `Strict`, where a denied Job cannot be started. This requires `update` on the `jobs/quota-override` subresource, which the `operator` and `admin` cluster roles have (the `viewer` and `web-user` roles do not).
 
@@ -190,7 +190,7 @@ is informational only; use the per-window `costUSD` for an actual cost cap.
 | `Off` | No provider quota evaluation. |
 | `Audit` | Schedules and records quota evaluations (like the kubeadp-cli CLI). Nothing is held or failed; decisions are recorded. |
 | `Warn` (default) | A violating start is **held**: the Job CR is created with the label `kubeadp.io/quota-warning` and waits. |
-| `Strict` | A violating start **fails the Job at once** (reason `QuotaDenied`). |
+| `Strict` | A violating Job is **refused at creation**; one that was created already **fails before it starts** (condition `QuotaDenied`). |
 
 ### How Warn and the override work
 
@@ -213,8 +213,10 @@ is informational only; use the per-window `costUSD` for an actual cost cap.
 4. If nothing is done, the Job stays held; `kubectl get jobs.kubeadp.io -l kubeadp.io/quota-warning`
    lists the held Jobs.
 
-In `Strict` mode there is no step 3: a violating start fails immediately with reason
-`QuotaDenied`.
+In `Strict` mode there is no step 3. The admission webhook (`webhook.enabled`, on by default)
+refuses the Job with a message that names the window and its reset time, and no Job is created.
+Without the webhook, or when the quota runs out after the creation, the Job fails before it
+starts with the condition `QuotaDenied`.
 
 ### The calculation
 
