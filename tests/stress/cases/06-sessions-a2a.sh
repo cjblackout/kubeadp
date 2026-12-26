@@ -605,5 +605,12 @@ EOF
   drop_other_agents
   _setup_agent stress-setup-oc opencode true || return 1
   _setup_agent stress-setup-cc claude-code true || return 1
-  _setup_all_run stress-setup-oc stress-setup-cc || return 1
+  _setup_all_run stress-setup-oc || return 1
+  # Claude Code starts only with a sign-in; until then the session says so.
+  _setup_waits_for_sign_in() {
+    kctl -n "$STRESS_NS" get agentsessions.kubeadp.io stress-setup-cc \
+      -o jsonpath='{.status.phase} {.status.conditions[?(@.type=="Supervised")].message}' 2>/dev/null |
+      grep -q '^Pending .*signed in'
+  }
+  wait_until 90 2 "the Claude Code session names the missing sign-in" _setup_waits_for_sign_in || return 1
 }
