@@ -423,11 +423,11 @@ case_cli_06_single_job_under_controller_restart() {
   done
 
   # Wait for controller to come back and assign status.jobId to all 5 Jobs.
-  kctl -n "$STRESS_OPERATOR_NS" rollout status deployment/kubeadp-controller --timeout=120s >/dev/null 2>&1 || true
+  kctl -n "$STRESS_OPERATOR_NS" rollout status deployment/"$STRESS_CONTROLLER_DEPLOY" --timeout=120s >/dev/null 2>&1 || true
   local jname worker_ids=()
   for jname in "${job_names[@]}"; do
-    wait_until 90 2 "job $jname gets status.jobId" \
-      bash -c "test -n \"\$(kctl -n '$STRESS_NS' get jobs.kubeadp.io '$jname' -o jsonpath='{.status.jobId}' 2>/dev/null)\"" || return 1
+    _cli_job_bound() { [[ -n "$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "$jname" -o jsonpath='{.status.jobId}' 2>/dev/null)" ]]; }
+    wait_until 90 2 "job $jname gets status.jobId" _cli_job_bound || return 1
     local wid
     wid=$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "$jname" -o jsonpath='{.status.jobId}')
     worker_ids+=("$wid")

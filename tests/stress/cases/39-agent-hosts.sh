@@ -96,10 +96,10 @@ spec:
 EOF
 
   # Template default and Agent override
-  poll_until 60 2 "hosts-inherit takes template hosts" \
-    bash -c "[[ \"\$(kctl -n '$STRESS_NS' get agents.kubeadp.io stress-host-inherit -o jsonpath='{.status.hosts[0]}')\" == 'sessions' ]]" || return 1
-  poll_until 60 2 "hosts-override keeps own hosts" \
-    bash -c "[[ \"\$(kctl -n '$STRESS_NS' get agents.kubeadp.io stress-host-override -o jsonpath='{.status.hosts[0]}')\" == 'jobs' ]]" || return 1
+  _hosts_check_1() { [[ "$(kctl -n "$STRESS_NS" get agents.kubeadp.io stress-host-inherit -o jsonpath='{.status.hosts[0]}')" == 'sessions' ]]; }
+  poll_until 60 2 "hosts-inherit takes template hosts" _hosts_check_1 || return 1
+  _hosts_check_2() { [[ "$(kctl -n "$STRESS_NS" get agents.kubeadp.io stress-host-override -o jsonpath='{.status.hosts[0]}')" == 'jobs' ]]; }
+  poll_until 60 2 "hosts-override keeps own hosts" _hosts_check_2 || return 1
 
   # Jobs-only refuses a session; sessions-only refuses a job
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
@@ -118,10 +118,10 @@ spec:
   project: stress-host-proj
   description: should be refused
 EOF
-  poll_until 60 2 "jobs-only refuses session" \
-    bash -c "kctl -n '$STRESS_NS' get agentsessions.kubeadp.io stress-host-refused-sess -o jsonpath='{.status.conditions[*].message}' | grep -q 'does not host sessions'" || return 1
-  poll_until 60 2 "sessions-only refuses job" \
-    bash -c "kctl -n '$STRESS_NS' get jobs.kubeadp.io stress-host-refused-job -o jsonpath='{.status.conditions[*].message}' | grep -q 'does not host jobs'" || return 1
+  _hosts_check_3() { kctl -n "$STRESS_NS" get agentsessions.kubeadp.io stress-host-refused-sess -o jsonpath='{.status.conditions[*].message}' | grep -q 'does not host sessions'; }
+  poll_until 60 2 "jobs-only refuses session" _hosts_check_3 || return 1
+  _hosts_check_4() { kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-host-refused-job -o jsonpath='{.status.conditions[*].message}' | grep -q 'does not host jobs'; }
+  poll_until 60 2 "sessions-only refuses job" _hosts_check_4 || return 1
 
   # Both hosts a job and a session simultaneously; removal blocked by each
   wait_agent_ready "stress-host-both" 120 || return 1
@@ -144,13 +144,13 @@ EOF
 
   # Attempt to remove sessions while session exists -> blocked
   kctl -n "$STRESS_NS" patch agents.kubeadp.io stress-host-both --type=merge -p '{"spec":{"hosts":["jobs"]}}' >/dev/null || return 1
-  poll_until 60 2 "HostsChangeBlocked names session" \
-    bash -c "kctl -n '$STRESS_NS' get agents.kubeadp.io stress-host-both -o jsonpath='{.status.conditions[?(@.type==\"HostsChangeBlocked\")].message}' | grep -q 'stress-host-live-sess'" || return 1
+  _hosts_check_5() { kctl -n "$STRESS_NS" get agents.kubeadp.io stress-host-both -o jsonpath='{.status.conditions[?(@.type=="HostsChangeBlocked")].message}' | grep -q 'stress-host-live-sess'; }
+  poll_until 60 2 "HostsChangeBlocked names session" _hosts_check_5 || return 1
 
   # Delete session -> removal now succeeds
   kctl -n "$STRESS_NS" delete agentsessions.kubeadp.io stress-host-live-sess --wait=false >/dev/null 2>&1 || true
-  poll_until 60 2 "hosts-both drops sessions after session removed" \
-    bash -c "[[ \"\$(kctl -n '$STRESS_NS' get agents.kubeadp.io stress-host-both -o jsonpath='{.status.hosts[*]}')\" == 'jobs' ]]" || return 1
+  _hosts_check_6() { [[ "$(kctl -n "$STRESS_NS" get agents.kubeadp.io stress-host-both -o jsonpath='{.status.hosts[*]}')" == 'jobs' ]]; }
+  poll_until 60 2 "hosts-both drops sessions after session removed" _hosts_check_6 || return 1
 
   return 0
 }
@@ -247,21 +247,22 @@ EOF
     done
 
     # Single atomic snapshot showing all 3 jobs Running AND 2 sessions Running at once
-    poll_until 120 3 "${ag} has 3 running jobs and 2 running sessions simultaneously" bash -c "
-      jr=\$(kctl -n '$STRESS_NS' get jobs.kubeadp.io -o json | jq -r '[.items[] | select(.spec.agentRef.name==\"${ag}\" and .status.worker.status==\"running\")] | length')
-      sr=\$(kctl -n '$STRESS_NS' get agentsessions.kubeadp.io -o json | jq -r '[.items[] | select(.spec.agentRef.name==\"${ag}\" and .status.phase==\"Running\")] | length')
-      [[ \"\$jr\" -eq 3 && \"\$sr\" -eq 2 ]]
-    " || return 1
+    _hosts_check_21() {
+      jr=$(kctl -n "$STRESS_NS" get jobs.kubeadp.io -o json | jq -r --arg ag "$ag" '[.items[] | select(.spec.agentRef.name==$ag and .status.worker.status=="running")] | length')
+      sr=$(kctl -n "$STRESS_NS" get agentsessions.kubeadp.io -o json | jq -r --arg ag "$ag" '[.items[] | select(.spec.agentRef.name==$ag and .status.phase=="Running")] | length')
+      [[ "$jr" -eq 3 && "$sr" -eq 2 ]]
+    }
+    poll_until 120 3 "${ag} has 3 running jobs and 2 running sessions simultaneously" _hosts_check_21 || return 1
 
     # Confirm the daemon API reports all 3 jobs and 2 sessions at the same time
-    poll_until 60 3 "${ag} API lists all 3 jobs and 2 sessions" bash -c "
-      set -e
-      pod=\$(kctl -n '$STRESS_NS' get pods -l 'kubeadp.io/agent=${ag}' -o jsonpath='{.items[0].metadata.name}')
-      tok=\$(kctl -n '$STRESS_NS' get secret '${ag}-kubeadp' -o jsonpath='{.data.api-token}' | base64 -d)
-      j=\$(kctl -n '$STRESS_NS' exec \"\$pod\" -- curl -sfS -H \"Authorization: Bearer \$tok\" http://127.0.0.1:8002/api/v1/jobs | jq -r '(.jobs // .data.jobs // .items // .) | length')
-      s=\$(kctl -n '$STRESS_NS' exec \"\$pod\" -- curl -sfS -H \"Authorization: Bearer \$tok\" http://127.0.0.1:8002/api/v1/sessions | jq -r '(.sessions // .data.sessions // .items // .) | length')
-      [[ \"\$j\" -ge 3 && \"\$s\" -ge 2 ]]
-    " || return 1
+    _hosts_check_22() {
+      pod=$(kctl -n "$STRESS_NS" get pods -l "kubeadp.io/agent=${ag}" -o jsonpath='{.items[0].metadata.name}')
+      tok=$(kctl -n "$STRESS_NS" get secret "${ag}-kubeadp" -o jsonpath='{.data.api-token}' | base64 -d)
+      j=$(kctl -n "$STRESS_NS" exec "$pod" -- curl -sfS -H "Authorization: Bearer $tok" http://127.0.0.1:8002/api/v1/jobs | jq -r '(.jobs // .data.jobs // .items // .) | length')
+      s=$(kctl -n "$STRESS_NS" exec "$pod" -- curl -sfS -H "Authorization: Bearer $tok" http://127.0.0.1:8002/api/v1/sessions | jq -r '(.sessions // .data.sessions // .items // .) | length')
+      [[ "$j" -ge 3 && "$s" -ge 2 ]]
+    }
+    poll_until 60 3 "${ag} API lists all 3 jobs and 2 sessions" _hosts_check_22 || return 1
   done
   return 0
 }
@@ -306,11 +307,12 @@ spec:
 EOF
 
   # Confirm the job is actively running (status.worker.status == running) right before deleting the pod
-  poll_until 90 2 "${ag}-j1 running with jobId" bash -c "
-    jid=\$(kctl -n '$STRESS_NS' get jobs.kubeadp.io '${ag}-j1' -o jsonpath='{.status.jobId}')
-    wst=\$(kctl -n '$STRESS_NS' get jobs.kubeadp.io '${ag}-j1' -o jsonpath='{.status.worker.status}')
-    [[ -n \"\$jid\" && \"\$wst\" == 'running' ]]
-  " || return 1
+  _hosts_check_23() {
+    jid=$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "${ag}-j1" -o jsonpath='{.status.jobId}')
+    wst=$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "${ag}-j1" -o jsonpath='{.status.worker.status}')
+    [[ -n "$jid" && "$wst" == 'running' ]]
+  }
+  poll_until 90 2 "${ag}-j1 running with jobId" _hosts_check_23 || return 1
   local job_id_before old_pod new_pod
   job_id_before="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "${ag}-j1" -o jsonpath='{.status.jobId}')"
   old_pod="$(kctl -n "$STRESS_NS" get pods -l "kubeadp.io/agent=${ag}" -o jsonpath='{.items[0].metadata.name}')"
@@ -321,27 +323,29 @@ EOF
   assert_eq "running" "$wst_now" "${ag}-j1 status.worker.status right before pod delete" || return 1
 
   kctl -n "$STRESS_NS" delete pod "$old_pod" --wait=false >/dev/null || return 1
-  poll_until 120 3 "replacement pod ready for ${ag}" bash -c "
-    p=\$(kctl -n '$STRESS_NS' get pods -l 'kubeadp.io/agent=${ag}' -o jsonpath='{.items[0].metadata.name}')
-    [[ -n \"\$p\" && \"\$p\" != '${old_pod}' ]] && kctl -n '$STRESS_NS' get pod \"\$p\" -o jsonpath='{.status.conditions[?(@.type==\"Ready\")].status}' | grep -q True
-  " || return 1
+  _hosts_check_24() {
+    p=$(kctl -n "$STRESS_NS" get pods -l "kubeadp.io/agent=${ag}" -o jsonpath='{.items[0].metadata.name}')
+    [[ -n "$p" && "$p" != "${old_pod}" ]] && kctl -n "$STRESS_NS" get pod "$p" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' | grep -q True
+  }
+  poll_until 120 3 "replacement pod ready for ${ag}" _hosts_check_24 || return 1
   new_pod="$(kctl -n "$STRESS_NS" get pods -l "kubeadp.io/agent=${ag}" -o jsonpath='{.items[0].metadata.name}')"
 
   # Wait for session phase Running (not Pending)
-  poll_until 120 3 "session phase Running after restart" \
-    bash -c "[[ \"\$(kctl -n '$STRESS_NS' get agentsessions.kubeadp.io '${ag}-s1' -o jsonpath='{.status.phase}')\" == 'Running' ]]" || return 1
+  _hosts_check_7() { [[ "$(kctl -n "$STRESS_NS" get agentsessions.kubeadp.io "${ag}-s1" -o jsonpath='{.status.phase}')" == 'Running' ]]; }
+  poll_until 120 3 "session phase Running after restart" _hosts_check_7 || return 1
 
   local job_id_after
   job_id_after="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "${ag}-j1" -o jsonpath='{.status.jobId}')"
   assert_eq "$job_id_before" "$job_id_after" "jobId preserved across pod restart" || return 1
 
   # Exact recovery log line from src/kubeadp-agent/src/worker/recovery.rs:130
-  poll_until 60 2 "new pod logs continued job after restart for ${job_id_before}" bash -c "
-    kctl -n '$STRESS_NS' logs '${new_pod}' -c kubeadp-agent --tail=500 | grep 'continued job after restart' | grep -q '${job_id_before}'
-  " || return 1
+  _hosts_check_25() {
+    kctl -n "$STRESS_NS" logs "${new_pod}" -c kubeadp-agent --tail=500 | grep 'continued job after restart' | grep -q "${job_id_before}"
+  }
+  poll_until 60 2 "new pod logs continued job after restart for ${job_id_before}" _hosts_check_25 || return 1
 
-  poll_until 150 3 "${ag}-j1 ends Completed" \
-    bash -c "[[ \"\$(kctl -n '$STRESS_NS' get jobs.kubeadp.io '${ag}-j1' -o jsonpath='{.status.phase}')\" == 'Completed' ]]" || return 1
+  _hosts_check_8() { [[ "$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "${ag}-j1" -o jsonpath='{.status.phase}')" == 'Completed' ]]; }
+  poll_until 150 3 "${ag}-j1 ends Completed" _hosts_check_8 || return 1
   return 0
 }
 
@@ -396,8 +400,8 @@ EOF
     return 0
   fi
   wait_agent_ready "$ag" 120 || return 1
-  poll_until 90 2 "${ag}-j1 has jobId" \
-    bash -c "[[ -n \"\$(kctl -n '$STRESS_NS' get jobs.kubeadp.io '${ag}-j1' -o jsonpath='{.status.jobId}')\" ]]" || return 1
+  _hosts_check_9() { [[ -n "$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "${ag}-j1" -o jsonpath='{.status.jobId}')" ]]; }
+  poll_until 90 2 "${ag}-j1 has jobId" _hosts_check_9 || return 1
 
   local job_id pod token api_tok p1 p2 out1 out2 st1 st2
   job_id="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "${ag}-j1" -o jsonpath='{.status.jobId}')"
@@ -485,11 +489,12 @@ EOF
     return 0
   fi
   wait_agent_ready "$ag" 120 || return 1
-  poll_until 90 2 "${ag}-j1 running with jobId" bash -c "
-    jid=\$(kctl -n '$STRESS_NS' get jobs.kubeadp.io '${ag}-j1' -o jsonpath='{.status.jobId}')
-    wst=\$(kctl -n '$STRESS_NS' get jobs.kubeadp.io '${ag}-j1' -o jsonpath='{.status.worker.status}')
-    [[ -n \"\$jid\" && \"\$wst\" == 'running' ]]
-  " || return 1
+  _hosts_check_26() {
+    jid=$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "${ag}-j1" -o jsonpath='{.status.jobId}')
+    wst=$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "${ag}-j1" -o jsonpath='{.status.worker.status}')
+    [[ -n "$jid" && "$wst" == 'running' ]]
+  }
+  poll_until 90 2 "${ag}-j1 running with jobId" _hosts_check_26 || return 1
 
   local job_id sess_id pod
   job_id="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "${ag}-j1" -o jsonpath='{.status.jobId}')"
@@ -577,8 +582,8 @@ EOF
 
   # Add sessions -> both active
   kctl -n "$STRESS_NS" patch agents.kubeadp.io "$ag" --type=merge -p '{"spec":{"hosts":["jobs","sessions"]}}' >/dev/null || return 1
-  poll_until 90 2 "${ag} adds sessions" \
-    bash -c "[[ \"\$(kctl -n '$STRESS_NS' get agents.kubeadp.io '${ag}' -o jsonpath='{.status.hosts[*]}')\" == 'jobs sessions' ]]" || return 1
+  _hosts_check_10() { [[ "$(kctl -n "$STRESS_NS" get agents.kubeadp.io "${ag}" -o jsonpath='{.status.hosts[*]}')" == 'jobs sessions' ]]; }
+  poll_until 90 2 "${ag} adds sessions" _hosts_check_10 || return 1
 
   # Start a long job and attempt to remove jobs -> blocked naming the job
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
@@ -591,13 +596,13 @@ spec:
   description: 'RUN: sleep 60'
 EOF
   kctl -n "$STRESS_NS" patch agents.kubeadp.io "$ag" --type=merge -p '{"spec":{"hosts":["sessions"]}}' >/dev/null || return 1
-  poll_until 60 2 "HostsChangeBlocked names busy job" \
-    bash -c "kctl -n '$STRESS_NS' get agents.kubeadp.io '${ag}' -o jsonpath='{.status.conditions[?(@.type==\"HostsChangeBlocked\")].message}' | grep -q '${ag}-busy'" || return 1
+  _hosts_check_11() { kctl -n "$STRESS_NS" get agents.kubeadp.io "${ag}" -o jsonpath='{.status.conditions[?(@.type=="HostsChangeBlocked")].message}' | grep -q "${ag}-busy"; }
+  poll_until 60 2 "HostsChangeBlocked names busy job" _hosts_check_11 || return 1
 
   # Delete busy job -> removal succeeds
   kctl -n "$STRESS_NS" delete jobs.kubeadp.io "${ag}-busy" --wait=false >/dev/null 2>&1 || true
-  poll_until 60 2 "${ag} drops jobs after job removed" \
-    bash -c "[[ \"\$(kctl -n '$STRESS_NS' get agents.kubeadp.io '${ag}' -o jsonpath='{.status.hosts[*]}')\" == 'sessions' ]]" || return 1
+  _hosts_check_12() { [[ "$(kctl -n "$STRESS_NS" get agents.kubeadp.io "${ag}" -o jsonpath='{.status.hosts[*]}')" == 'sessions' ]]; }
+  poll_until 60 2 "${ag} drops jobs after job removed" _hosts_check_12 || return 1
 
   # Create a session and attempt to remove sessions -> blocked naming the session
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
@@ -609,13 +614,13 @@ spec:
   project: hosts-proj
 EOF
   kctl -n "$STRESS_NS" patch agents.kubeadp.io "$ag" --type=merge -p '{"spec":{"hosts":["jobs"]}}' >/dev/null || return 1
-  poll_until 60 2 "HostsChangeBlocked names blocking session" \
-    bash -c "kctl -n '$STRESS_NS' get agents.kubeadp.io '${ag}' -o jsonpath='{.status.conditions[?(@.type==\"HostsChangeBlocked\")].message}' | grep -q '${ag}-s-block'" || return 1
+  _hosts_check_13() { kctl -n "$STRESS_NS" get agents.kubeadp.io "${ag}" -o jsonpath='{.status.conditions[?(@.type=="HostsChangeBlocked")].message}' | grep -q "${ag}-s-block"; }
+  poll_until 60 2 "HostsChangeBlocked names blocking session" _hosts_check_13 || return 1
 
   # Delete blocking session -> removal succeeds
   kctl -n "$STRESS_NS" delete agentsessions.kubeadp.io "${ag}-s-block" --wait=false >/dev/null 2>&1 || true
-  poll_until 60 2 "${ag} drops sessions after session removed" \
-    bash -c "[[ \"\$(kctl -n '$STRESS_NS' get agents.kubeadp.io '${ag}' -o jsonpath='{.status.hosts[*]}')\" == 'jobs' ]]" || return 1
+  _hosts_check_14() { [[ "$(kctl -n "$STRESS_NS" get agents.kubeadp.io "${ag}" -o jsonpath='{.status.hosts[*]}')" == 'jobs' ]]; }
+  poll_until 60 2 "${ag} drops sessions after session removed" _hosts_check_14 || return 1
   return 0
 }
 
@@ -659,8 +664,8 @@ EOF
     if [[ "$STRESS_DRY_RUN" == "1" ]]; then
       continue
     fi
-    poll_until 60 2 "${ag} migrated from KUBEADP_ROLE=${role} to spec.hosts=[${want}]" \
-      bash -c "[[ \"\$(kctl -n '$STRESS_NS' get agents.kubeadp.io '${ag}' -o jsonpath='{.spec.hosts[*]}')\" == '${want}' ]]" || return 1
+    _hosts_check_15() { [[ "$(kctl -n "$STRESS_NS" get agents.kubeadp.io "${ag}" -o jsonpath='{.spec.hosts[*]}')" == "${want}" ]]; }
+    poll_until 60 2 "${ag} migrated from KUBEADP_ROLE=${role} to spec.hosts=[${want}]" _hosts_check_15 || return 1
     assert_eq "$want" "$(kctl -n "$STRESS_NS" get agents.kubeadp.io "$ag" -o jsonpath='{.status.hosts[*]}')" "${ag} status.hosts" || return 1
   done
   return 0
