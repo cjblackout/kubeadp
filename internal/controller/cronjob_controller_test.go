@@ -44,7 +44,6 @@ var _ = Describe("CronJobController", func() {
 				Namespace: cronJobNamespace,
 			},
 			Spec: kubeadpv1alpha1.CronJobSpec{
-				Model:    "mock/mock-model",
 				Schedule: schedule,
 				JobTemplate: kubeadpv1alpha1.JobTemplateSpec{
 					Spec: kubeadpv1alpha1.JobSpec{
