@@ -1,6 +1,6 @@
 use std::io;
 use std::os::raw::c_int;
-use std::os::unix::io::{FromRawFd, RawFd};
+use std::os::unix::io::{FromRawFd, IntoRawFd, RawFd};
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
@@ -23,25 +23,11 @@ impl Pty {
     pub fn open() -> io::Result<Self> {
         #[cfg(test)]
         let _open_guard = OPEN_GUARD.read().unwrap_or_else(|e| e.into_inner());
-        let mut master: c_int = -1;
-        let mut slave: c_int = -1;
-        let ret = unsafe {
-            libc::openpty(
-                &mut master,
-                &mut slave,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-            )
-        };
-        if ret != 0 {
-            return Err(io::Error::last_os_error());
-        }
-        unsafe {
-            libc::fcntl(master, libc::F_SETFD, libc::FD_CLOEXEC);
-            libc::fcntl(slave, libc::F_SETFD, libc::FD_CLOEXEC);
-        }
-        Ok(Self { master, slave })
+        let (master, slave) = crate::core::pty::open_pty()?;
+        Ok(Self {
+            master: master.into_raw_fd(),
+            slave: slave.into_raw_fd(),
+        })
     }
 
     pub fn set_master_nonblocking(&self) -> io::Result<()> {

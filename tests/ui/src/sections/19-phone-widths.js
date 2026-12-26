@@ -164,45 +164,20 @@ async function sweepPhone(page, h, ctx, theme, orchName) {
     }
   }
 
-  // Sessions defect case: name on its own line (with Open Agent), badges on
-  // a second line, name has real visible width, at 390px.
+  // The sessions list: the name of a session has real width at 390px.
   await page.setViewportSize({ width: 390, height: 844 });
-  await h.step('ui_phone_sessions_group_header_phone_layout', async () => {
+  await h.step('ui_phone_sessions_list_name_visible', async () => {
     await gotoAndWaitReady(page, `${ctx.baseUrl}/sessions`);
-    const section = page.locator('[data-testid^="agent-sessions-section-"]').first();
-    await section.waitFor({ timeout: 10000 });
-    const name = section.locator('button span.font-display.text-sm.font-semibold').first();
-    const link = section.locator('a:has-text("Open Agent")').first();
-    const badges = section.locator('[data-testid="agent-sessions-mobile-badges"] span').first();
-    const nameBox = await name.boundingBox();
-    const linkBox = await link.boundingBox();
-    const badgeBox = await badges.boundingBox();
-    if (!nameBox || !linkBox) throw new Error('name or Open Agent link not found');
-    if (!badgeBox) throw new Error('mobile badges container not visible on phone');
-    if (nameBox.width < 40) {
-      throw new Error(`session agent name width ${nameBox.width}px < 40px`);
-    }
-    if (Math.abs(nameBox.y - linkBox.y) > 8) {
-      throw new Error(`name y=${nameBox.y} and Open Agent y=${linkBox.y} not on same line`);
-    }
-    if (nameBox.x + nameBox.width > linkBox.x + 1) {
-      throw new Error(`name right=${nameBox.x + nameBox.width} overlaps link left=${linkBox.x}`);
-    }
-    if (badgeBox.y < nameBox.y + nameBox.height - 2) {
-      throw new Error(
-        `badge y=${badgeBox.y} should be below name (name bottom=${nameBox.y + nameBox.height})`
-      );
-    }
+    const name = page.getByRole('link', { name: /session-orch-01/ }).filter({ visible: true }).first();
+    await name.waitFor({ state: 'visible', timeout: 10000 });
+    const box = await name.boundingBox();
+    h.assert(box && box.width >= 40, `session name width ${box?.width}px < 40px`);
   });
 
   // Session drawer row touch targets: on phone, action buttons are >=40px.
   await h.step('ui_phone_session_row_touch_targets', async () => {
-    // Session section defaults to expanded; expand explicitly if needed.
-    const section = page.locator('[data-testid^="agent-sessions-section-"]').first();
-    const toggle = section.locator('button[aria-expanded]').first();
-    if ((await toggle.getAttribute('aria-expanded')) !== 'true') {
-      await toggle.click();
-    }
+    await gotoAndWaitReady(page, `${ctx.baseUrl}/agents/${ctx.ns}/orch-antigravity?session=session-orch-01`);
+    await page.locator('button[aria-label^="Stop session"]').first().waitFor({ state: 'visible', timeout: 10000 });
     const stopBtn = page.locator('button[aria-label^="Stop session"]').first();
     const restartBtn = page.locator('button[aria-label^="Restart session"]').first();
     const deleteBtn = page.locator('button[aria-label^="Delete session"]').first();

@@ -80,6 +80,13 @@ EOF
     echo "Expected bare session phase Running, got '$phase'"
     return 1
   }
+  # The engine of the session runs with the model the session names.
+  _sess_has_model() {
+    kctl -n "$STRESS_NS" exec deploy/stress-orch-server -c kubeadp-agent -- sh -c \
+      'cat /proc/[0-9]*/environ 2>/dev/null | tr "\0" "\n" | grep "^OPENCODE_CONFIG_CONTENT="' 2>/dev/null \
+      | grep -q '"model":"mock/mock-model"'
+  }
+  wait_until 60 3 "the engine runs with the model of the session" _sess_has_model
 }
 
 # Failed session leaves session log and stop calls reachable (/readyz stays 200)

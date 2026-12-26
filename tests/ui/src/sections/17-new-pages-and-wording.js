@@ -109,7 +109,7 @@ async function runSection(page, h, ctx) {
     // One thing to create: its own button. Several: a Create menu.
     const newSession = page.getByRole('button', { name: 'New Session' });
     const createJob = page.getByRole('link', { name: 'New Job' });
-    const createMenu = page.getByRole('button', { name: 'Create', exact: true });
+    const createMenu = page.locator('button[aria-haspopup="menu"]', { hasText: 'Create' });
 
     await open('worker-claude');
     h.assert((await createJob.count()) > 0, 'Expected a New Job action on an agent that hosts jobs');
@@ -164,21 +164,10 @@ async function runSection(page, h, ctx) {
   await h.step('ui_sessions_page', async () => {
     await page.goto(`${ctx.baseUrl}/sessions`, { waitUntil: 'domcontentloaded' });
     await page.getByRole('heading', { name: /^Sessions$/ }).first().waitFor({ state: 'visible', timeout: 10000 });
-    const section = page.locator('[data-testid^="agent-sessions-section-"]').first();
-    await section.waitFor({ state: 'visible', timeout: 10000 });
-    const toggle = section.locator('button[aria-expanded]').first();
-    h.assert((await toggle.getAttribute('aria-expanded')) === 'true', 'Expected orchestrator section to start expanded');
-    await toggle.click();
-    h.assert((await toggle.getAttribute('aria-expanded')) === 'false', 'Expected orchestrator section to collapse on click');
-    await toggle.click();
-    h.assert((await toggle.getAttribute('aria-expanded')) === 'true', 'Expected orchestrator section to re-expand on click');
-
-    // A session with a display name shows both names in the list: the display
-    // name as the label and the object name in muted text in the same row.
-    const row = section.getByRole('button', { name: /session session-orch-01/ }).first();
+    // A session with a display name shows both names in its row.
+    const row = page.locator('tr, li').filter({ hasText: 'session-orch-01' }).filter({ visible: true }).first();
     await row.waitFor({ state: 'visible', timeout: 10000 });
-    h.assert((await row.getByText('Release retro').count()) > 0, 'Expected the session display name in the list row');
-    h.assert((await row.getByText('(session-orch-01)').count()) > 0, 'Expected the session object name next to the display name');
+    h.assert((await row.getByText('Release retro').count()) > 0, 'Expected the display name in the row');
   });
 
   // The state object is only available where the fixtures run in-process

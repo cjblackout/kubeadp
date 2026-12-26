@@ -83,7 +83,7 @@ const forms = [
     key: 'cluster_config',
     label: 'Cluster Configuration',
     url: '/config#settings',
-    topField: '#cfg-wd-model',
+    topField: '#cfg-wd-max-runtime',
     part: 'section-worker-defaults-advanced',
     partAncestors: ['section-worker-defaults'],
     fill: ['#cfg-wd-gc', '7'],

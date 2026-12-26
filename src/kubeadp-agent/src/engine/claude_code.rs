@@ -30,8 +30,7 @@ use crate::engine::{
 use async_trait::async_trait;
 use std::collections::{HashMap, VecDeque};
 use std::io::Write as _;
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::fd::{AsRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout};
 use std::sync::{Arc, Mutex};
@@ -1247,7 +1246,7 @@ impl Engine for ClaudeCodeEngine {
         // provider/method selectors exist for `claude auth login`, so the
         // request body's fields are ignored here.
         let (pty_master, pty_slave) =
-            open_auth_pty().map_err(|e| EngineError::Internal(format!("{e:#}")))?;
+            crate::core::pty::open_pty().map_err(|e| EngineError::Internal(format!("{e:#}")))?;
         let home = &config.home;
 
         let mut cmd = crate::core::program::engine_program(&program, home, &[])
@@ -1880,46 +1879,6 @@ impl Engine for ClaudeCodeEngine {
 // uses (`core::auth.rs`): claude's interactive browser login is driven over a
 // PTY so the pasted code reaches the child's TTY.
 // ---------------------------------------------------------------------------
-
-/// Allocates a PTY pair (master + slave). The slave is the child's stdin (it
-/// sees a TTY); the master is written by `auth_submit_code` to deliver the
-/// pasted code. Mirrors `core::auth::open_auth_pty`.
-fn open_auth_pty() -> std::io::Result<(OwnedFd, OwnedFd)> {
-    // SAFETY: `posix_openpt` returns a fresh, owned fd or -1.
-    let raw_master = unsafe { libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY) };
-    if raw_master < 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    let master = unsafe { OwnedFd::from_raw_fd(raw_master) };
-    // SAFETY: `master` is a valid, owned fd.
-    if unsafe { libc::grantpt(master.as_raw_fd()) } < 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    // SAFETY: as above.
-    if unsafe { libc::unlockpt(master.as_raw_fd()) } < 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    // SAFETY: `ptsname` returns a pointer to a valid, NUL-terminated C string.
-    let name_ptr = unsafe { libc::ptsname(master.as_raw_fd()) };
-    if name_ptr.is_null() {
-        return Err(std::io::Error::last_os_error());
-    }
-    let slave_name = unsafe { std::ffi::CStr::from_ptr(name_ptr) }
-        .to_str()
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))?;
-    let slave_file = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .custom_flags(libc::O_NOCTTY)
-        .open(slave_name)
-        .map_err(|e| {
-            std::io::Error::new(
-                e.kind(),
-                format!("could not open PTY slave {slave_name}: {e}"),
-            )
-        })?;
-    Ok((master, OwnedFd::from(slave_file)))
-}
 
 /// Maximum lines retained per stream during an auth flow so a misbehaving
 /// child cannot grow the in-memory transcript without bound.

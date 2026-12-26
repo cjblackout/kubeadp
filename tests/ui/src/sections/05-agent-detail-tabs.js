@@ -37,6 +37,8 @@ async function runSection(page, h, ctx) {
     await agentLinks.first().waitFor({ state: 'visible', timeout: 10000 });
     h.assert((await agentLinks.count()) > 0, 'Expected at least one agent detail link on the list page');
     await agentLinks.first().click();
+    // The list has a Sessions column: wait for the page of the agent.
+    await page.waitForURL(/\/agents\/[^/]+\/[^/?#]+/, { timeout: 10000 });
     await waitForBodyReady(page);
     const sessionsTab = page.getByRole('button', { name: 'Sessions', exact: true });
     await sessionsTab.first().waitFor({ state: 'visible', timeout: 10000 });

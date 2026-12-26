@@ -27,9 +27,11 @@ async function runSection(page, h, ctx) {
   });
 
   await h.step('ui_model_dropdown_lists_the_models', async () => {
+    // Under All Namespaces a form starts in the namespace chosen last.
+    await page.evaluate((v) => localStorage.setItem('kubeadp:last-namespace', v), ns);
     for (const [path, id] of [
       [`/jobs/create?agent=${ns}/worker-opencode`, '#job-model'],
-      [`/sessions/create?agent=${ns}/orch-antigravity`, '#session-model'],
+      ['/sessions/create', '#session-model'],
     ]) {
       await gotoAndWaitReady(page, `${ctx.baseUrl}${path}`);
       const trigger = page.locator(id);

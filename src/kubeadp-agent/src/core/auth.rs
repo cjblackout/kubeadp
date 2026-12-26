@@ -59,10 +59,9 @@
 //! `POST /api/v1/auth/code` + `POST /api/v1/auth/cancel`, and the
 //! `kubeadp-cli` worker auth drives it.
 
-use std::ffi::CStr;
 use std::fs;
-use std::io::{BufRead, BufReader, Error as IoError, Read};
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::io::{BufRead, BufReader, Read};
+use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
@@ -353,7 +352,14 @@ impl AuthManager {
         // prints the OAuth URL and blocks reading the code. stdout and
         // stderr stay plain pipes so the transcripts have no terminal
         // rendering (the line reader still strips stray escapes).
-        let (pty_master, pty_slave) = open_auth_pty()?;
+        // antigravity refuses its interactive OAuth flow when stdin is a plain
+        // pipe ("authentication required. Run 'antigravity' to log in, then
+        // retry."). With a terminal on stdin it prints the OAuth URL and blocks
+        // reading the code, which is written to the master.
+        let (pty_master, pty_slave) = crate::core::pty::open_pty().context(
+            "could not allocate a terminal for the antigravity auth flow; \
+             the container must expose /dev/ptmx",
+        )?;
         let mut cmd =
             crate::core::program::engine_program(&config.antigravity_path, &home_path, &[])?;
         cmd.args(["--print", "agent-run auth"])
@@ -766,51 +772,6 @@ pub fn auth_flow_env(
 /// Alias kept for the antigravity flow (which historically called `auth_env`).
 fn auth_env(home: &Path, config: &Config) -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
     auth_flow_env(home, config)
-}
-
-/// Allocates a pseudoterminal and returns `(master, slave)`.
-///
-/// antigravity refuses to run its interactive OAuth flow when stdin is a plain
-/// pipe (it polls stdin, sees no data, and bails with "authentication
-/// required. Run 'antigravity' to log in, then retry."). Giving the child a real
-/// TTY on stdin (the PTY slave) makes it enter the interactive flow: it
-/// prints the OAuth URL and blocks reading the code. The parent keeps the
-/// master to write the code back.
-fn open_auth_pty() -> Result<(OwnedFd, OwnedFd)> {
-    // SAFETY: `posix_openpt` returns a fresh, owned fd or -1.
-    let raw_master = unsafe { libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY) };
-    if raw_master < 0 {
-        bail!(
-            "could not allocate a PTY for the antigravity auth flow (posix_openpt: {}); \
-             the container must expose /dev/ptmx",
-            IoError::last_os_error()
-        );
-    }
-    let master = unsafe { OwnedFd::from_raw_fd(raw_master) };
-    // SAFETY: `master` is a valid, owned fd.
-    if unsafe { libc::grantpt(master.as_raw_fd()) } < 0 {
-        bail!("grantpt failed: {}", IoError::last_os_error());
-    }
-    // SAFETY: as above.
-    if unsafe { libc::unlockpt(master.as_raw_fd()) } < 0 {
-        bail!("unlockpt failed: {}", IoError::last_os_error());
-    }
-    // SAFETY: `ptsname` returns a pointer to a valid, NUL-terminated C
-    // string that we copy out before returning.
-    let name_ptr = unsafe { libc::ptsname(master.as_raw_fd()) };
-    if name_ptr.is_null() {
-        bail!("ptsname failed: {}", IoError::last_os_error());
-    }
-    let slave_name = unsafe { CStr::from_ptr(name_ptr) }
-        .to_str()
-        .map_err(|e| anyhow!("PTY slave path is not valid UTF-8: {e}"))?;
-    let slave_file = fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .custom_flags(libc::O_NOCTTY)
-        .open(slave_name)
-        .with_context(|| format!("could not open PTY slave {slave_name}"))?;
-    Ok((master, OwnedFd::from(slave_file)))
 }
 
 /// Strips terminal escape sequences (CSI color/cursor codes, OSC

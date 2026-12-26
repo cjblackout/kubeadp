@@ -45,6 +45,7 @@ pub mod migrations;
 pub mod output;
 pub mod program;
 pub mod proxy;
+pub mod pty;
 pub mod quota;
 pub mod reaper;
 pub mod redact;
