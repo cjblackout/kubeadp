@@ -494,7 +494,6 @@ case_hosts_05_isolation_job_vs_session() {
   cleanup_k8s role "kubeadp-grant-${ag}" "$STRESS_NS"
   cleanup_k8s rolebinding "kubeadp-grant-bind-${ag}" "$STRESS_NS"
   # Only a run with rights has an access token.
-  local access="access: { roles: [{ kind: Role, name: ${ag}, namespace: ${STRESS_NS} }] }"
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
@@ -522,7 +521,7 @@ metadata: { name: ${ag}-s1 }
 spec:
   agentRef: { name: ${ag} }
   project: hosts-proj
-  ${access}
+  access: { roles: [{ kind: Role, name: "${ag}", namespace: "${STRESS_NS}" }] }
 ---
 apiVersion: kubeadp.io/v1alpha1
 kind: Job
@@ -531,7 +530,7 @@ spec:
   agentRef: { name: ${ag} }
   project: hosts-proj
   description: 'RUN: sleep 120'
-  ${access}
+  access: { roles: [{ kind: Role, name: "${ag}", namespace: "${STRESS_NS}" }] }
 EOF
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then
     return 0
