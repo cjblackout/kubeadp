@@ -662,19 +662,6 @@ pub(crate) fn orchestrator_parts(
     (model, backend, sink)
 }
 
-/// The orchestrator encodes the server-stamped `from` target into the sink's
-/// sender string as `{namespace}/{agent}/{kind}/{name}` (mirrors the worker's
-/// deliver handler).
-fn session_sender_from_target(from: &crate::core::a2a::deliver_message::DeliverTarget) -> String {
-    format!(
-        "{}/{}/{}/{}",
-        from.namespace.as_deref().unwrap_or_default(),
-        from.agent.as_deref().unwrap_or_default(),
-        from.kind,
-        from.name
-    )
-}
-
 /// `POST /api/v1/a2a/deliver` handler on the orchestrator: enqueues a
 /// server-routed message into the addressed SESSION's inbox with the
 /// server-stamped sender. The body is the shared
@@ -703,7 +690,7 @@ async fn session_deliver(
     }
 
     let session = req.to.name.clone();
-    let sender = session_sender_from_target(&req.from);
+    let sender = req.from.address();
     let meta = crate::core::a2a::DeliveryMeta {
         hop: req.hop,
         interrupt: false,
@@ -713,7 +700,7 @@ async fn session_deliver(
         &*sink,
         &session,
         &sender,
-        &req.text,
+        &req.framed(),
         &req.message_id,
         meta,
     ) {
@@ -2129,6 +2116,12 @@ mod tests {
         let pending = inbox.pending();
         assert_eq!(pending.len(), 1);
         assert_eq!(pending[0].sender, "default/ag-1/job/job-1");
+        assert!(pending[0].framed.starts_with(
+            "--- A2A INCOMING MESSAGE (claimed sender: default/ag-1/job/job-1, hop: 0) ---\n"
+        ));
+        assert!(pending[0]
+            .framed
+            .contains(") ---\nhello\n--- END CONTENT ("));
 
         // Idempotency: a repeated message id is still 200 with no duplicate.
         let res = app

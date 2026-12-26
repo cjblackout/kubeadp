@@ -622,6 +622,17 @@ pub fn sanitize_text(raw: &str) -> String {
         .to_string()
 }
 
+/// The block a message of the kubeadp server is stored as: the server names the
+/// verified sender and sends the plain text.
+pub fn frame_delivery(sender: &str, hop: u32, text: &str) -> String {
+    frame_message(
+        &sanitize_sender(Some(sender)),
+        hop,
+        &random_nonce(),
+        &sanitize_text(text),
+    )
+}
+
 /// Processes an incoming message: validates the WHOLE message text (all parts)
 /// against the size cap BEFORE framing (rejecting, never truncating, messages
 /// that would not fit the session PTY), validates hop, sanitizes sender, and

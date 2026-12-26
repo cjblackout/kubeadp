@@ -296,10 +296,11 @@ _a2a_check_received_once_framed() {
   local pod log_text count
   pod="$(kctl -n "$STRESS_NS" get pods -l "kubeadp.io/agent=${agent}" -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)"
   [[ -n "$pod" ]] || return 1
-  log_text="$(kctl -n "$STRESS_NS" exec "$pod" -- sh -c 'cat "${HOME}/a2a-standin.log" 2>/dev/null || true' 2>/dev/null || true)"
+  log_text="$(kctl -n "$STRESS_NS" exec "$pod" -- sh -c 'find /data /home/agent -name a2a-standin.log -exec cat {} + 2>/dev/null || true' 2>/dev/null || true)"
   [[ "$log_text" == *"--- A2A INCOMING MESSAGE"* ]] || return 1
   [[ "$log_text" == *"$sender_name"* ]] || return 1
-  count="$(printf '%s\n' "$log_text" | grep -o "$marker" | wc -l | tr -d ' ')"
+  # The line shown to the user repeats the text; count the framed content only.
+  count="$(printf '%s\n' "$log_text" | grep -o "n${marker}" | wc -l | tr -d ' ')"
   [[ "$count" == "1" ]]
 }
 

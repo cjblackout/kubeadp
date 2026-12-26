@@ -19,7 +19,7 @@
 //!
 //! The receiving side treats `from` as server-stamped verified identity (it
 //! never re-derives a sender from the framed content) and re-encodes it as
-//! `{kind}/{name}` for its sink. Fields the server always sends are still
+//! `{namespace}/{agent}/{kind}/{name}` for its sink. Fields the server always sends are still
 //! `#[serde(default)]` here: a malformed or partially-filled body must never
 //! fail with a 400 for an internal/server failure (the review requires
 //! stability against 400 inside the agent), only the kind/name addressing and
@@ -46,6 +46,19 @@ pub struct DeliverTarget {
     pub name: String,
 }
 
+impl DeliverTarget {
+    /// The full address, `{namespace}/{agent}/{kind}/{name}`.
+    pub fn address(&self) -> String {
+        format!(
+            "{}/{}/{}/{}",
+            self.namespace.as_deref().unwrap_or_default(),
+            self.agent.as_deref().unwrap_or_default(),
+            self.kind,
+            self.name
+        )
+    }
+}
+
 /// The `A2ADelivery` body the kubeadp server POSTs to a receiving agent.
 #[derive(Debug, Deserialize)]
 pub struct DeliverMessage {
@@ -62,10 +75,18 @@ pub struct DeliverMessage {
     /// Optional context id (carried but not used by the sink).
     #[serde(rename = "contextId", default)]
     pub context_id: Option<String>,
-    /// The framed message text to enqueue.
+    /// The plain message text; [`DeliverMessage::framed`] is what a run gets.
     #[serde(default)]
     pub text: String,
     /// Trusted hop count (0 for a direct server route).
     #[serde(default)]
     pub hop: u32,
+}
+
+impl DeliverMessage {
+    /// The text as untrusted data with its sender (SPEC §7.12): the only form
+    /// in which a message reaches a run.
+    pub fn framed(&self) -> String {
+        super::ingress::frame_delivery(&self.from.address(), self.hop, &self.text)
+    }
 }

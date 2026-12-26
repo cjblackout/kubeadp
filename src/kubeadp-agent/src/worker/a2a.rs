@@ -1029,20 +1029,6 @@ impl crate::core::a2a::sink::AgentSink for JobLadder<'_> {
 // holds per-agent credentials. See the mount site in `worker/entry.rs`.
 // ---------------------------------------------------------------------------
 
-/// The worker encodes the server-stamped `from` target into the sink's
-/// sender string as `{namespace}/{agent}/{kind}/{name}`. The kubeadp server
-/// stamps `from` (the verified sender), so this is trusted identity on the
-/// receiving side, never derived from the framed content.
-fn sender_from_target(from: &crate::core::a2a::deliver_message::DeliverTarget) -> String {
-    format!(
-        "{}/{}/{}/{}",
-        from.namespace.as_deref().unwrap_or_default(),
-        from.agent.as_deref().unwrap_or_default(),
-        from.kind,
-        from.name
-    )
-}
-
 /// `POST /api/v1/a2a/deliver` handler: enqueues a server-routed message into
 /// the addressed job's inbox with the server-stamped sender. The body is the
 /// shared [`crate::core::a2a::deliver_message::DeliverMessage`] wire contract.
@@ -1071,7 +1057,7 @@ pub async fn deliver(
     }
 
     let task_id = &req.to.name;
-    let sender = sender_from_target(&req.from);
+    let sender = req.from.address();
     let meta = crate::core::a2a::DeliveryMeta {
         hop: req.hop,
         interrupt: false,
@@ -1084,7 +1070,7 @@ pub async fn deliver(
     // any OTHER failure inside the sink is an internal failure and answers
     // `503 target_unreachable` (the review requires never 400 for a failure
     // inside the agent).
-    match sink.deliver_with_meta(task_id, &sender, &req.text, &req.message_id, meta) {
+    match sink.deliver_with_meta(task_id, &sender, &req.framed(), &req.message_id, meta) {
         Ok(()) => {
             // The worker's `deliver_with_meta` (default path, no interrupt)
             // always ENQUEUES into the job's durable inbox and lets the hook
@@ -1613,6 +1599,12 @@ mod tests {
         let pending = inbox.pending();
         assert_eq!(pending.len(), 1);
         assert_eq!(pending[0].sender, "default/ag-1/session/s-1");
+        assert!(pending[0].framed.starts_with(
+            "--- A2A INCOMING MESSAGE (claimed sender: default/ag-1/session/s-1, hop: 0) ---\n"
+        ));
+        assert!(pending[0]
+            .framed
+            .contains(") ---\nhello\n--- END CONTENT ("));
 
         // A repeated message id is idempotent (single enqueue).
         let res = app
