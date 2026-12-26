@@ -802,7 +802,25 @@ case_security_10_jobs_run_token_path() {
     assert_http_status "403" "unusable mesh credential cannot start a job" || return 1
   fi
 
-  # Allow jobs:start from the orchestrator team to the worker team.
+  # A run starts jobs in its own project only, so the jobs go to an agent of
+  # another team in the project of the sessions.
+  cleanup_k8s agents.kubeadp.io stress-runpath "$STRESS_NS"
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Agent
+metadata:
+  name: stress-runpath
+  namespace: ${STRESS_NS}
+spec:
+  hosts: [jobs]
+  projects: [{ name: stress-orch }]
+  teamRef: { name: default }
+  workspaceDir: /workspace
+  config: $(mock_config)
+EOF
+  [[ "$STRESS_DRY_RUN" == "1" ]] || wait_agent_ready stress-runpath 180 || return 1
+
+  # Allow jobs:start from the team of the sessions to the team of that agent.
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: A2APolicy
@@ -816,7 +834,7 @@ spec:
       from:
         team: stress-team
       to:
-        team: stress-team
+        team: default
       actions:
         - jobs:start
 ---
@@ -915,7 +933,7 @@ EOF
       -H "Authorization: Bearer $(cat "$1/token")" \
       -d "$2" "$3/api/v1/namespaces/$4/jobs"
   ' sh "/run/kubeadp-agent/sessions/${sess_ok}" \
-    '{"name":"stress-job-runok","agentRef":{"name":"stress-worker"},"project":"stress-worker","description":"from session"}' \
+    '{"name":"stress-job-runok","agentRef":{"name":"stress-runpath"},"project":"stress-orch","description":"from session"}' \
     "$(server_url_in_cluster)" "$STRESS_NS" 2>&1)"
   code_ok="$(tail -n1 <<<"$out_ok")"
   if [[ "$code_ok" != "201" ]]; then
@@ -936,7 +954,7 @@ EOF
       -H "Authorization: Bearer $(cat "$1/token")" \
       -d "$2" "$3/api/v1/namespaces/$4/jobs"
   ' sh "/run/kubeadp-agent/sessions/${sess_no}" \
-    '{"name":"stress-job-runno","agentRef":{"name":"stress-worker"},"project":"stress-worker","description":"denied session"}' \
+    '{"name":"stress-job-runno","agentRef":{"name":"stress-runpath"},"project":"stress-orch","description":"denied session"}' \
     "$(server_url_in_cluster)" "$STRESS_NS" 2>&1)"
   code_no="$(tail -n1 <<<"$out_no")"
   if [[ "$code_no" != "403" ]]; then
@@ -954,7 +972,7 @@ EOF
       -H "Authorization: Bearer $(cat "$1/token")" \
       -d "$2" "$3/api/v1/namespaces/$4/jobs"
   ' sh "/run/kubeadp-agent/sessions/${sess_nobind}" \
-    '{"name":"stress-job-nobind","agentRef":{"name":"stress-worker"},"project":"stress-worker","description":"nobind session","access":{"roles":[{"kind":"ClusterRole","name":"view","namespace":"'"${STRESS_NS}"'"}]}}' \
+    '{"name":"stress-job-nobind","agentRef":{"name":"stress-runpath"},"project":"stress-orch","description":"nobind session","access":{"roles":[{"kind":"ClusterRole","name":"view","namespace":"'"${STRESS_NS}"'"}]}}' \
     "$(server_url_in_cluster)" "$STRESS_NS" 2>&1)"
   code_nb="$(tail -n1 <<<"$out_nb")"
   if [[ "$code_nb" != "403" ]]; then

@@ -216,6 +216,15 @@ case_cli_05_server_only_roles() {
   cleanup_init
   trap cleanup_run RETURN
 
+  # The viewer reads the log of a job that has run.
+  ensure_worker_agent "stress-worker" || return 1
+  out=$(KUBEADP_SERVER="$srv" KUBEADP_TOKEN="${ROLE_TOKENS[admin]}" "$KUBEADP_CLI_BIN" --agent stress-worker job start stress-worker "echo viewer-log" -n "$STRESS_NS" -o json 2>&1) || true
+  viewer_job="$(jq -r '.name // .metadata.name // empty' <<<"$out" 2>/dev/null || true)"
+  [[ -n "$viewer_job" ]] || { fail_case "a job for the viewer" "$out" "$KUBEADP_CLI_BIN job start"; return 1; }
+  cleanup_k8s jobs.kubeadp.io "$viewer_job" "$STRESS_NS"
+  _cli_viewer_job_ran() { [[ "$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "$viewer_job" -o jsonpath='{.status.worker.status}' 2>/dev/null || true)" == "done" ]]; }
+  poll_until 120 2 "the job of the viewer has run" _cli_viewer_job_ran || return 1
+
   for role in admin editor viewer none; do
     local tok="${ROLE_TOKENS[$role]:-}"
     [[ "$role" == "editor" ]] && tok="${ROLE_TOKENS[web-user]}"
@@ -269,23 +278,16 @@ case_cli_05_server_only_roles() {
         return 1
       }
       cleanup_k8s jobs.kubeadp.io "$jname" "$STRESS_NS"
-      if [[ -z "$viewer_job" ]]; then
-        viewer_job="$jname"
-      fi
-
       rc=0; out=$(KUBEADP_SERVER="$srv" KUBEADP_TOKEN="$tok" "$KUBEADP_CLI_BIN" job stop "$jname" -n "$STRESS_NS" 2>&1) || rc=$?
       if [[ "$rc" -ne 0 ]]; then
         fail_case "$role allowed on job stop" "rc=$rc: $out" "$KUBEADP_CLI_BIN job stop $jname"
         return 1
       fi
 
-      # Leave the first admin job until viewer finishes reading its logs.
-      if [[ "$jname" != "$viewer_job" || "$role" == "editor" ]]; then
-        rc=0; out=$(KUBEADP_SERVER="$srv" KUBEADP_TOKEN="$tok" "$KUBEADP_CLI_BIN" job delete "$jname" -n "$STRESS_NS" -y 2>&1) || rc=$?
-        if [[ "$rc" -ne 0 ]]; then
-          fail_case "$role allowed on job delete" "rc=$rc: $out" "$KUBEADP_CLI_BIN job delete $jname"
-          return 1
-        fi
+      rc=0; out=$(KUBEADP_SERVER="$srv" KUBEADP_TOKEN="$tok" "$KUBEADP_CLI_BIN" job delete "$jname" -n "$STRESS_NS" -y 2>&1) || rc=$?
+      if [[ "$rc" -ne 0 ]]; then
+        fail_case "$role allowed on job delete" "rc=$rc: $out" "$KUBEADP_CLI_BIN job delete $jname"
+        return 1
       fi
     elif [[ "$role" == "viewer" ]]; then
       # viewer can read logs, and is refused on start, stop, and delete.
