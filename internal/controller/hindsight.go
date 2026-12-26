@@ -51,21 +51,34 @@ func projectBankMap(refs []kubeadpv1alpha1.ProjectReference, loaded map[string]*
 	return banks
 }
 
-// resolveProjectHindsightBank reads the named Project and returns its effective
-// Hindsight memory bank. A read error (including NotFound) is returned verbatim
-// and never falls back to the Project name.
-func resolveProjectHindsightBank(ctx context.Context, c client.Reader, namespace, projectName string) (string, error) {
+// resolveProjectHindsight reads the named Project and returns its effective
+// Hindsight memory bank and its memory settings. A read error (including
+// NotFound) is returned verbatim and never falls back to the Project name.
+func resolveProjectHindsight(ctx context.Context, c client.Reader, namespace, projectName string) (string, kubeadpv1alpha1.ProjectHindsight, error) {
+	var none kubeadpv1alpha1.ProjectHindsight
 	if projectName == "" {
-		return "", fmt.Errorf("project name is required to resolve memory bank")
+		return "", none, fmt.Errorf("project name is required to resolve memory bank")
 	}
 	if c == nil {
-		return "", fmt.Errorf("cannot read project %q: client is nil", projectName)
+		return "", none, fmt.Errorf("cannot read project %q: client is nil", projectName)
 	}
 	var proj kubeadpv1alpha1.Project
 	if err := c.Get(ctx, types.NamespacedName{Namespace: namespace, Name: projectName}, &proj); err != nil {
-		return "", err
+		return "", none, err
 	}
-	return effectiveProjectBank(&proj), nil
+	if proj.Spec.Hindsight != nil {
+		none = *proj.Spec.Hindsight
+	}
+	return effectiveProjectBank(&proj), none, nil
+}
+
+// jobHindsightEnabled is the memory switch of a job: its own, else the one of
+// its Project; nil leaves the choice to the worker.
+func jobHindsightEnabled(job *kubeadpv1alpha1.Job, project kubeadpv1alpha1.ProjectHindsight) *bool {
+	if job.Spec.Hindsight != nil && job.Spec.Hindsight.Enabled != nil {
+		return job.Spec.Hindsight.Enabled
+	}
+	return project.Enabled
 }
 
 // SessionHindsightResolved holds the effective Hindsight settings resolved for an AgentSession.
@@ -165,6 +178,16 @@ func ResolveSessionHindsight(ctx context.Context, c client.Reader, agent *kubead
 		sessHindsight = s.Spec.Hindsight
 	}
 	turnSync := resolveSessionHindsightTurnSync(sessHindsight, projHindsight, mergedWorker.Hindsight)
+
+	// A session with its memory switched off has no bank.
+	switch {
+	case sessHindsight != nil && sessHindsight.Enabled != nil:
+		if !*sessHindsight.Enabled {
+			bank = ""
+		}
+	case projHindsight != nil && projHindsight.Enabled != nil && !*projHindsight.Enabled:
+		bank = ""
+	}
 
 	return SessionHindsightResolved{
 		Bank:     bank,

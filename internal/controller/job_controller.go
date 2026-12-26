@@ -762,13 +762,13 @@ func (r *JobReconciler) initializeJob(ctx context.Context, job *kubeadpv1alpha1.
 	// so the Job page shows what the worker sees without a second round trip.
 	// A Job keeps the bank it started with until it ends or is retried.
 	if job.Status.HindsightBank == "" && job.Spec.Project != "" {
-		bank, err := resolveProjectHindsightBank(ctx, r.Client, job.Namespace, job.Spec.Project)
+		bank, memory, err := resolveProjectHindsight(ctx, r.Client, job.Namespace, job.Spec.Project)
 		if err != nil {
 			if !errors.IsNotFound(err) {
 				return ctrl.Result{}, err
 			}
 			// A missing Project is handled by resolveJobRepository / projectErrorReason below.
-		} else {
+		} else if enabled := jobHindsightEnabled(job, memory); enabled == nil || *enabled {
 			job.Status.HindsightBank = bank
 		}
 	}

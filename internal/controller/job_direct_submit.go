@@ -214,6 +214,23 @@ func buildStartRequest(job *kubeadpv1alpha1.Job, cfg agentConfig, repository str
 	return req
 }
 
+// applyProjectHindsight gives the job the memory settings of its own Project;
+// the worker configuration is shared by all Projects of the Agent.
+func applyProjectHindsight(req *kubeadp.StartRequest, job *kubeadpv1alpha1.Job, project kubeadpv1alpha1.ProjectHindsight) {
+	if enabled := jobHindsightEnabled(job, project); enabled != nil {
+		req.Hindsight = "off"
+		if *enabled {
+			req.Hindsight = "on"
+		} else {
+			// The worker refuses a query for a memory that is off.
+			req.HindsightQuery, req.HindsightBank = "", ""
+		}
+	}
+	if req.HindsightTurnSync == nil {
+		req.HindsightTurnSync = project.TurnSync
+	}
+}
+
 // applyJobDefaults fills what neither the Job nor its Agent sets with the
 // cluster-wide defaults of the KubeadpConfig.
 func applyJobDefaults(req *kubeadp.StartRequest, job *kubeadpv1alpha1.Job, cfg agentConfig, d *kubeadpv1alpha1.JobDefaultsConfig) {
@@ -323,6 +340,13 @@ func (r *JobReconciler) submitJobToWorker(
 	}
 
 	req := buildStartRequest(job, cfg, repository)
+	if job.Spec.Project != "" {
+		_, memory, err := resolveProjectHindsight(ctx, r.Client, job.Namespace, job.Spec.Project)
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		applyProjectHindsight(&req, job, memory)
+	}
 	req.GitRef = resolveJobGitRef(job.Spec.GitRef, repoBaseBranch)
 	if clusterCfg := r.getSystemConfig(ctx).clusterConfig; clusterCfg != nil {
 		applyJobDefaults(&req, job, cfg, clusterCfg.Spec.JobDefaults)

@@ -17,6 +17,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/kubeadp"
 )
 
 func newHindsightTestScheme(t *testing.T) *runtime.Scheme {
@@ -41,7 +42,7 @@ func TestResolveProjectHindsightBankExplicitAndDefault(t *testing.T) {
 	}
 	c := fake.NewClientBuilder().WithScheme(s).WithObjects(projExplicit, projDefault).Build()
 
-	got, err := resolveProjectHindsightBank(context.Background(), c, "ns", "proj-a")
+	got, _, err := resolveProjectHindsight(context.Background(), c, "ns", "proj-a")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -49,7 +50,7 @@ func TestResolveProjectHindsightBankExplicitAndDefault(t *testing.T) {
 		t.Fatalf("got %q, want %q", got, "custom-bank")
 	}
 
-	got, err = resolveProjectHindsightBank(context.Background(), c, "ns", "proj-b")
+	got, _, err = resolveProjectHindsight(context.Background(), c, "ns", "proj-b")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -63,7 +64,7 @@ func TestResolveProjectHindsightBankDoesNotSwallowErrors(t *testing.T) {
 
 	// NotFound error must be returned verbatim, never falling back to project name.
 	cNotFound := fake.NewClientBuilder().WithScheme(s).Build()
-	got, err := resolveProjectHindsightBank(context.Background(), cNotFound, "ns", "missing-proj")
+	got, _, err := resolveProjectHindsight(context.Background(), cNotFound, "ns", "missing-proj")
 	if !apierrors.IsNotFound(err) {
 		t.Fatalf("expected NotFound error, got err=%v bank=%q", err, got)
 	}
@@ -78,7 +79,7 @@ func TestResolveProjectHindsightBankDoesNotSwallowErrors(t *testing.T) {
 			return boom
 		},
 	}).Build()
-	got, err = resolveProjectHindsightBank(context.Background(), cErr, "ns", "proj-a")
+	got, _, err = resolveProjectHindsight(context.Background(), cErr, "ns", "proj-a")
 	if !errors.Is(err, boom) {
 		t.Fatalf("expected transient error %v, got err=%v bank=%q", boom, err, got)
 	}
@@ -288,5 +289,44 @@ func TestResolveSessionHindsightTurnSyncPrecedenceAndHash(t *testing.T) {
 	renderedOff := renderSupervisorSessionWithHindsight(agent, s, "/workspace", "proj-a", false)
 	if _, present := renderedOff.Env["AGENT_RUN_HINDSIGHT_TURN_SYNC"]; present {
 		t.Fatalf("expected AGENT_RUN_HINDSIGHT_TURN_SYNC to be omitted when turnSync is false, got %+v", renderedOff.Env)
+	}
+}
+
+func TestProjectSwitchesTheMemoryOfItsRuns(t *testing.T) {
+	on, off := true, false
+	c := fake.NewClientBuilder().WithScheme(newHindsightTestScheme(t)).WithObjects(&kubeadpv1alpha1.Project{
+		ObjectMeta: metav1.ObjectMeta{Name: "quiet", Namespace: "ns"},
+		Spec:       kubeadpv1alpha1.ProjectSpec{Hindsight: &kubeadpv1alpha1.ProjectHindsight{Enabled: &off}},
+	}).Build()
+	for _, tc := range []struct {
+		name       string
+		own        *bool
+		mode, bank string
+	}{
+		{"the project decides", nil, "off", ""},
+		{"the run wins", &on, "on", "quiet"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			session := &kubeadpv1alpha1.AgentSession{ObjectMeta: metav1.ObjectMeta{Name: "s", Namespace: "ns"}}
+			session.Spec.Project = "quiet"
+			job := &kubeadpv1alpha1.Job{ObjectMeta: metav1.ObjectMeta{Name: "j", Namespace: "ns"}}
+			if tc.own != nil {
+				session.Spec.Hindsight = &kubeadpv1alpha1.SessionHindsight{Enabled: tc.own}
+				job.Spec.Hindsight = &kubeadpv1alpha1.JobHindsight{Enabled: tc.own}
+			}
+			got, err := ResolveSessionHindsight(context.Background(), c, nil, session)
+			if err != nil || got.Bank != tc.bank {
+				t.Fatalf("session bank = %q, %v; want %q", got.Bank, err, tc.bank)
+			}
+			_, memory, err := resolveProjectHindsight(context.Background(), c, "ns", "quiet")
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := kubeadp.StartRequest{HindsightQuery: "q", HindsightBank: "quiet"}
+			applyProjectHindsight(&req, job, memory)
+			if req.Hindsight != tc.mode || req.HindsightBank != tc.bank || (req.HindsightQuery == "") != (tc.mode == "off") {
+				t.Fatalf("request = %q bank %q query %q", req.Hindsight, req.HindsightBank, req.HindsightQuery)
+			}
+		})
 	}
 }

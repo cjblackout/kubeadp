@@ -36,9 +36,9 @@ MOCK_FILES = ["antigravity", "claude-code", "opencode", "common.py", "scenarios.
 MOCK_CONFIGMAP = "sys-mock-engines"
 MOCK_MOUNT = "/mocks"
 # The mock engines are Python and the agent image has none: the interpreter
-# comes from an image volume.
+# comes from an image volume, under /usr so that a job sees it too.
 PYTHON_IMAGE = "docker.io/library/python:3.13-slim-bookworm"
-PYTHON_MOUNT = "/py"
+PYTHON_MOUNT = "/usr/local/mock-python"
 MOCK_SHEBANG = ("#!/usr/bin/env -S LD_LIBRARY_PATH={0}/lib PYTHONHOME={0} PYTHONDONTWRITEBYTECODE=1 {0}/bin/python3"
                 .format(PYTHON_MOUNT + "/usr/local"))
 MOCK_VOLUME_MOUNTS = [{"name": "mocks", "mountPath": MOCK_MOUNT},

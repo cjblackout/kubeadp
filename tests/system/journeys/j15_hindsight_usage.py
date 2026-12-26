@@ -28,25 +28,27 @@ USAGE_IN, USAGE_OUT = 2048, 256
 
 def run_memory_off(ctx, engine) -> None:
     ns = ctx.env.namespace
+    # A deleted project goes only after its last agent: every engine has its own.
+    project, agent, session = ("%s-%s" % (n, engine) for n in (PROJECT, AGENT, SESSION))
     base = f"/api/v1/namespaces/{ns}"
     with CleanupStack() as cleanup:
-        cleanup.add(lambda: ctx.env.rest.delete(f"{base}/projects/{PROJECT}"), "delete project")
-        cleanup.add(lambda: ctx.env.cluster.delete_agent(AGENT, ns), "delete agent")
-        cleanup.add(lambda: ctx.env.rest.delete(f"{base}/agentsessions/{SESSION}"), "delete session")
-        code, _ = ctx.env.rest.post_json(f"{base}/projects", {"name": PROJECT, "hindsight": {"enabled": False}})
+        cleanup.add(lambda: ctx.env.rest.delete(f"{base}/projects/{project}"), "delete project")
+        cleanup.add(lambda: ctx.env.cluster.delete_agent(agent, ns), "delete agent")
+        cleanup.add(lambda: ctx.env.rest.delete(f"{base}/agentsessions/{session}"), "delete session")
+        code, _ = ctx.env.rest.post_json(f"{base}/projects", {"name": project, "hindsight": {"enabled": False}})
         ctx.assert_eq("project.create.code", code, 201)
-        ctx.env.cluster.create_agent(AGENT, ns, {"engine": engine, "hosts": ["sessions"],
-                                                 "projects": [{"name": PROJECT}]})
+        ctx.env.cluster.create_agent(agent, ns, {"engine": engine, "hosts": ["sessions"],
+                                                 "projects": [{"name": project}]})
         code, _ = ctx.env.rest.post_json(f"{base}/agentsessions", {
-            "name": SESSION, "agentName": AGENT, "project": PROJECT, "model": "mock-model-a", "spec": {"acceptTerms": True}})
+            "name": session, "agentName": agent, "project": project, "model": "mock-model-a", "spec": {"acceptTerms": True}})
         ctx.assert_eq("session.create.code", code, 201)
 
         def _status():
-            return (ctx.env.cluster.get("agentsession", SESSION, ns) or {}).get("status") or {}
+            return (ctx.env.cluster.get("agentsession", session, ns) or {}).get("status") or {}
 
         try:
-            poll_until(lambda: _status().get("effective"), timeout=2.0 if ctx.env.mode == "stub" else 90.0,
-                       interval=2.0, desc=f"effective settings of session {SESSION}")
+            poll_until(lambda: _status().get("effective") is not None, timeout=2.0 if ctx.env.mode == "stub" else 90.0,
+                       interval=2.0, desc=f"effective settings of session {session}")
         except TimeoutError:
             ctx.assert_true("session.effective.present", False, "status=%r" % _status())
         ctx.assert_eq("session.bank", _status().get("hindsightBank") or "", "")
