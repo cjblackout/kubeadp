@@ -518,10 +518,10 @@ case_sessions_13_fresh_home_engine_setup() {
   ensure_project "stress-setup" || return 1
   cleanup_k8s projects.kubeadp.io stress-setup "$STRESS_NS"
 
-  local entry name eng accept
-  for entry in stress-setup-none:antigravity:false stress-setup-terms:antigravity:true \
-    stress-setup-oc:opencode:true stress-setup-cc:claude-code:true; do
-    IFS=: read -r name eng accept <<<"$entry"
+  local name
+  # Never more than two of these agents at a time: each holds two volumes.
+  _setup_agent() {
+    local name="$1" eng="$2" accept="$3"
     cleanup_k8s agents.kubeadp.io "$name" "$STRESS_NS"
     cleanup_k8s agentsessions.kubeadp.io "$name" "$STRESS_NS"
     kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF || return 1
@@ -535,6 +535,9 @@ spec:
   workspaceDir: /workspace
   teamRef: { name: stress-team }
   projects: [{ name: stress-setup }]
+  persistence:
+    sessions: { size: 256Mi }
+    workspace: { size: 1Gi }
 EOF
     wait_agent_ready "$name" 120 || return 1
     kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF || return 1
@@ -546,7 +549,9 @@ spec:
   agentRef: { name: ${name} }
   project: stress-setup$([[ "$accept" == "true" ]] || printf '\n  acceptTerms: false')
 EOF
-  done
+  }
+  _setup_agent stress-setup-none antigravity false || return 1
+  _setup_agent stress-setup-terms antigravity true || return 1
   assert_eq "true" "$(kctl -n "$STRESS_NS" get agentsessions.kubeadp.io stress-setup-terms -o jsonpath='{.spec.acceptTerms}')" \
     "acceptTerms defaults to true" || return 1
 
@@ -584,8 +589,15 @@ EOF
   _setup_session_runs() {
     [[ "$(kctl -n "$STRESS_NS" get agentsessions.kubeadp.io "$name" -o jsonpath='{.status.phase}' 2>/dev/null || true)" == "Running" ]]
   }
-  for name in stress-setup-none stress-setup-terms stress-setup-oc stress-setup-cc; do
-    wait_until 90 2 "session ${name} runs" _setup_session_runs || return 1
-    assert_ne "True" "$(_setup_condition "$name")" "${name} needs no engine setup" || return 1
-  done
+  _setup_all_run() {
+    for name in "$@"; do
+      wait_until 90 2 "session ${name} runs" _setup_session_runs || return 1
+      assert_ne "True" "$(_setup_condition "$name")" "${name} needs no engine setup" || return 1
+    done
+  }
+  _setup_all_run stress-setup-none stress-setup-terms || return 1
+  drop_other_agents
+  _setup_agent stress-setup-oc opencode true || return 1
+  _setup_agent stress-setup-cc claude-code true || return 1
+  _setup_all_run stress-setup-oc stress-setup-cc || return 1
 }
