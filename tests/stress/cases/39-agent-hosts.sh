@@ -541,7 +541,7 @@ EOF
     JTOK="$AR/jobs/${JID}/token"
     STOK="$AR/sessions/${SNAME}/token"
     JLOG="$SR/logs/${JID}.log"
-    SSTATE="$SR/sessions/${SNAME}"
+    SSTATE="$SR/session-data/${SNAME}"
     SHOME="${HOME:-/home/agent}"
     JWORK="$(ls -d /workspace/.agent-jobs/*/"${JID}" | head -n1)"
     SWORK="/workspace/sessions/${SNAME}"
