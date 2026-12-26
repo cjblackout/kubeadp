@@ -371,6 +371,13 @@ func (r *JobReconciler) reconcileJob(ctx context.Context, job *kubeadpv1alpha1.J
 		}
 	}
 
+	if err := r.reconcileStartedJobAccess(ctx, job); err != nil {
+		if errors.IsConflict(err) {
+			return ctrl.Result{Requeue: true}, nil
+		}
+		return ctrl.Result{}, err
+	}
+
 	// Keep the run's own access token delivered and renewed (spec.access).
 	if err := r.reconcileJobAccessToken(ctx, job); err != nil {
 		if errors.IsConflict(err) {

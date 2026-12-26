@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -606,6 +607,74 @@ func TestJobReconciler_FinishedJobAndRefusedAccess(t *testing.T) {
 	cond := meta.FindStatusCondition(got.Status.Conditions, kubeadpv1alpha1.AccessGranted)
 	if cond == nil || cond.Reason != "AccessRefused" {
 		t.Fatalf("expected condition AccessRefused to stay, got %+v", cond)
+	}
+}
+
+// A right taken away from a running Job is gone at once, not when the Job ends.
+func TestStartedJobFollowsItsAccess(t *testing.T) {
+	scheme := accessTestScheme()
+	ctx := context.Background()
+	role := func(name string) kubeadpv1alpha1.AccessRole {
+		return kubeadpv1alpha1.AccessRole{Kind: kubeadpv1alpha1.AccessRoleKindRole, Name: name, Namespace: "agents"}
+	}
+	job := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: "job-run", Namespace: "agents", UID: "uid-job-run"},
+		Spec:       kubeadpv1alpha1.JobSpec{Access: &kubeadpv1alpha1.AccessSpec{Roles: []kubeadpv1alpha1.AccessRole{role("viewer"), role("editor")}}},
+		Status:     kubeadpv1alpha1.JobExecutionStatus{Phase: kubeadpv1alpha1.JobPhaseRunning, JobID: "abc123"},
+	}
+	objects := []runtime.Object{job}
+	for _, name := range []string{"viewer", "editor"} {
+		objects = append(objects, &rbacv1.Role{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "agents"}})
+	}
+	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(job).WithRuntimeObjects(objects...).Build()
+	r := &JobReconciler{Client: c, Scheme: scheme, AccessConfig: AccessConfig{GrantAny: true}}
+
+	apply := func(roles ...kubeadpv1alpha1.AccessRole) []string {
+		t.Helper()
+		current := &kubeadpv1alpha1.Job{}
+		if err := c.Get(ctx, client.ObjectKeyFromObject(job), current); err != nil {
+			t.Fatal(err)
+		}
+		current.Spec.Access = &kubeadpv1alpha1.AccessSpec{Roles: roles}
+		if err := c.Update(ctx, current); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.reconcileStartedJobAccess(ctx, current); err != nil {
+			t.Fatalf("reconcileStartedJobAccess: %v", err)
+		}
+		stored := &kubeadpv1alpha1.Job{}
+		if err := c.Get(ctx, client.ObjectKeyFromObject(job), stored); err != nil {
+			t.Fatal(err)
+		}
+		if stored.Status.Phase != kubeadpv1alpha1.JobPhaseRunning {
+			t.Fatalf("phase = %s, want Running", stored.Status.Phase)
+		}
+		var reported int
+		if stored.Status.Access != nil {
+			reported = len(stored.Status.Access.Bindings)
+		}
+		if reported != len(roles) {
+			t.Fatalf("status reports %d roles, want %d", reported, len(roles))
+		}
+		var bindings rbacv1.RoleBindingList
+		if err := c.List(ctx, &bindings); err != nil {
+			t.Fatal(err)
+		}
+		names := []string{}
+		for _, b := range bindings.Items {
+			names = append(names, b.RoleRef.Name)
+		}
+		slices.Sort(names)
+		return names
+	}
+	if got := apply(role("viewer"), role("editor")); !slices.Equal(got, []string{"editor", "viewer"}) {
+		t.Fatalf("bindings = %v", got)
+	}
+	if got := apply(role("viewer")); !slices.Equal(got, []string{"viewer"}) {
+		t.Fatalf("bindings after one role was removed = %v", got)
+	}
+	if got := apply(); len(got) != 0 {
+		t.Fatalf("bindings after every role was removed = %v", got)
 	}
 }
 

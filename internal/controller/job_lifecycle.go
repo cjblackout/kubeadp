@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -65,6 +66,23 @@ func (r *JobReconciler) reconcileJobAccess(ctx context.Context, job *kubeadpv1al
 	job.Status.Access = status
 	setStatusConditionSanitized(&job.Status.Conditions, AccessGrantedCondition(status, job.Generation))
 	return nil
+}
+
+// reconcileStartedJobAccess applies a change of spec.access, and of the roles it
+// names, to a Job that already runs: a right that is taken away must not last
+// until the Job ends. A role that is refused now does not end the Job.
+func (r *JobReconciler) reconcileStartedJobAccess(ctx context.Context, job *kubeadpv1alpha1.Job) error {
+	if job.Status.JobID == "" {
+		return nil
+	}
+	before := job.Status.DeepCopy()
+	if err := r.reconcileJobAccess(ctx, job); err != nil {
+		return err
+	}
+	if equality.Semantic.DeepEqual(before, &job.Status) {
+		return nil
+	}
+	return r.Status().Update(ctx, job)
 }
 
 // failJobForRefusedAccess cleans up any partially created bindings and marks
