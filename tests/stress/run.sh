@@ -30,7 +30,7 @@ STRESS_JUNIT_PATH=""
 usage() {
   cat <<EOF
 Usage: $(basename "$0") [options]
-  --only <area|id>         Run only cases matching area or case id substring
+  --only <area|id>         Run only cases matching area or case id substring (a comma separates several)
   --all                    Run all tiers (equivalent to STRESS_TIER=full)
   --list                   List all cases and exit
   --dry-run                Use recording shims for kubectl/curl (offline check)
@@ -512,10 +512,19 @@ if (( STRESS_WARMUP_OK == 0 )); then
   fetch_cli
 fi
 
+# --only: one or more substrings of case ids, separated by commas.
+only_matches() {
+  [[ -z "$ONLY_FILTER" ]] && return 0
+  local part parts
+  IFS=, read -ra parts <<< "$ONLY_FILTER"
+  for part in "${parts[@]}"; do
+    [[ -n "$part" && "$1" == *"$part"* ]] && return 0
+  done
+  return 1
+}
+
 while IFS=$'\t' read -r cid desc; do
-  if [[ -n "$ONLY_FILTER" && "$cid" != *"$ONLY_FILTER"* ]]; then
-    continue
-  fi
+  only_matches "$cid" || continue
   check_total_timeout || break
   if [[ "$STRESS_WARMUP_OK" != "1" && "$STRESS_DRY_RUN" != "1" ]]; then
     case "$cid" in
