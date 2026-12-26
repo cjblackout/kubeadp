@@ -259,7 +259,7 @@ EOF
 
 # Every job uses the memory bank of its Project (Project.spec.hindsight.bank or
 # the Project name). There are no default banks on Agents and no overrides on Jobs.
-# Removed fields are dropped by the CRD schema, and changing a Project's bank
+# Removed fields are refused, and changing a Project's bank
 # updates the worker's project-banks ConfigMap without restarting the Agent pod.
 case_hindsight_01_bank_resolution() {
   local job_a="stress-hm-bank-proj-a" job_b="stress-hm-bank-proj-b" dropped_job="stress-hm-bank-dropped"
@@ -290,10 +290,11 @@ case_hindsight_01_bank_resolution() {
     return 1
   fi
 
-  # A removed field (Job.spec.hindsight.bank) is dropped by the CRD schema.
+  # A removed field (Job.spec.hindsight.bank) is refused; a client that does not
+  # ask for the strict check gets it dropped by the schema.
   cleanup_k8s jobs.kubeadp.io "$dropped_job" "$STRESS_NS"
-  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
-apiVersion: kubeadp.io/v1alpha1
+  local manifest out
+  manifest="apiVersion: kubeadp.io/v1alpha1
 kind: Job
 metadata:
   name: ${dropped_job}
@@ -305,8 +306,13 @@ spec:
   model: mock/mock-model
   hindsight:
     bank: should-be-dropped
-  description: 'RUN: echo hm-bank-explicit-dropped-32'
-EOF
+  description: 'RUN: echo hm-bank-explicit-dropped-32'"
+  if out="$(kctl -n "$STRESS_NS" apply -f - <<<"$manifest" 2>&1)"; then
+    fail_case "a job with spec.hindsight.bank is refused" "accepted" "kubectl apply"
+    return 1
+  fi
+  assert_contains "$out" 'unknown field "spec.hindsight.bank"' "the refusal names the removed field" || return 1
+  kctl -n "$STRESS_NS" apply --validate=ignore -f - <<<"$manifest" >/dev/null || return 1
   wait_job_phase "$dropped_job" Completed 120 || return 1
   got="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "$dropped_job" -o jsonpath='{.spec.hindsight.bank}')"
   assert_eq "" "$got" "removed spec.hindsight.bank is dropped by schema" || return 1
