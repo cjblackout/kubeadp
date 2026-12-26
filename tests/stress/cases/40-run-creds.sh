@@ -500,6 +500,7 @@ spec:
   contexts:
   - name: pgit
     type: Git
+    mountPath: src/rc
     git:
       repository: https://example.com/repo.git
       secretRef:
@@ -623,6 +624,7 @@ spec:
         name: ${sec}
   - name: pgit
     type: Git
+    mountPath: src/rc
     git:
       repository: https://example.com/repo.git
       secretRef:
