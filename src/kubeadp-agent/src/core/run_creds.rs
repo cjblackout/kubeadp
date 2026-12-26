@@ -389,6 +389,11 @@ fn write_bytes_atomic_mode(dir: &Path, name: &str, content: &[u8], mode: u32) ->
 /// immediately observe renewed content inside a running sandbox.
 fn write_bytes_in_place_mode(dir: &Path, name: &str, content: &[u8], mode: u32) -> io::Result<()> {
     let target = dir.join(name);
+    // The mode of the last delivery may be read-only.
+    match fs::set_permissions(&target, fs::Permissions::from_mode(DEFAULT_FILE_MODE)) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
     let mut file = OpenOptions::new()
         .create(true)
         .write(true)
