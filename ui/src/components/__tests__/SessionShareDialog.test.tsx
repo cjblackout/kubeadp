@@ -72,7 +72,7 @@ describe('SessionShareDialog', () => {
     await user.click(screen.getByRole('button', { name: 'Copy Link' }));
 
     expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/s/tok-copy`);
-    expect(screen.getByRole('button', { name: 'Copied' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Copied' })).toBeInTheDocument();
   });
 
   it('asks for confirmation before allowing typing', async () => {

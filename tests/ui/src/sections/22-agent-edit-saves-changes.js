@@ -18,7 +18,7 @@ async function runSection(page, h, ctx) {
       await expandAllSections(page);
       await page.locator('#maxConcurrentJobs').fill('7');
       await page.getByRole('button', { name: 'Save Changes' }).click();
-      await page.getByText(/The agent was changed elsewhere/).first().waitFor();
+      await page.getByText(/The agent was modified by another user/).first().waitFor();
     });
     await page.unroute(`**/api/v1/namespaces/${ns}/agents/worker-opencode`);
     h.assert(

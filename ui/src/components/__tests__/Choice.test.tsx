@@ -41,7 +41,7 @@ describe('Choice', () => {
   });
 
   it('is a text box when no values are known', () => {
-    render(<Controlled options={[]} />);
+    render(<Choice aria-label="Key" value="" onChange={() => {}} options={[]} />);
     expect(screen.getByRole('textbox', { name: 'Key' })).toBeInTheDocument();
   });
 

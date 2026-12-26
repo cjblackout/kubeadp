@@ -91,11 +91,11 @@ describe('LogFilterBar', () => {
     const user = userEvent.setup();
     const { onApply } = renderBar();
     expect(screen.getByRole('button', { name: 'Apply' })).toBeDisabled();
-    await user.type(screen.getByLabelText('Object'), 'agent-a');
+    await user.type(screen.getByLabelText('Text'), 'agent-a');
     expect(onApply).not.toHaveBeenCalled();
     await user.click(screen.getByRole('button', { name: 'Apply' }));
-    expect(onApply).toHaveBeenLastCalledWith(expect.objectContaining({ object: 'agent-a' }), 1000);
-    await user.type(screen.getByLabelText('Object'), '{Enter}');
+    expect(onApply).toHaveBeenLastCalledWith(expect.objectContaining({ text: 'agent-a' }), 1000);
+    await user.type(screen.getByLabelText('Text'), '{Enter}');
     expect(onApply).toHaveBeenCalledTimes(2);
   });
 });

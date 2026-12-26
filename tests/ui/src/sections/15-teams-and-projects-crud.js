@@ -19,7 +19,7 @@ async function runSection(page, h, ctx) {
     const row = page.locator(`a[href$="/teams/${ns}/core-team"]`);
     await row.first().waitFor({ state: 'visible', timeout: 10000 });
     const body = await page.locator('body').innerText();
-    h.assert(/Teams of agents that collaborate on shared work\./.test(body), 'Expected teams subtitle');
+    h.assert(/Groups of cooperating agents\./.test(body), 'Expected teams subtitle');
     h.assert((await row.count()) > 0, 'Expected a team row linking to the team detail page');
     h.assert(/core-team/.test((await row.first().textContent()) || ''), 'Expected the team group name on the row');
     if ((await page.locator('table').count()) > 0) {
@@ -139,10 +139,10 @@ async function runSection(page, h, ctx) {
       await webAppRow.first().waitFor({ state: 'visible', timeout: 10000 });
       const defaultText = await defaultRow.first().innerText();
       const webAppText = await webAppRow.first().innerText();
-      h.assert(/Valid/.test(defaultText) && /Repos:\s*1/.test(defaultText) && /Agents:\s*1/.test(defaultText),
-        `Expected the Valid state and repo/agent counts on the default project row, got: ${defaultText}`);
-      h.assert(/Valid/.test(webAppText) && /Repos:\s*1/.test(webAppText) && /Agents:\s*2/.test(webAppText),
-        `Expected the Valid state and repo/agent counts on the web-app project row, got: ${webAppText}`);
+      h.assert(/Valid/.test(defaultText) && /Contexts:\s*1/.test(defaultText) && /Agents:\s*1/.test(defaultText),
+        `Expected the Valid state and context and agent counts on the default project row, got: ${defaultText}`);
+      h.assert(/Valid/.test(webAppText) && /Contexts:\s*1/.test(webAppText) && /Agents:\s*2/.test(webAppText),
+        `Expected the Valid state and context and agent counts on the web-app project row, got: ${webAppText}`);
     }
   });
 

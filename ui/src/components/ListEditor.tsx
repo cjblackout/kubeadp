@@ -296,9 +296,10 @@ export default function ListEditor<K extends string = string>(props: ListEditorP
                 </span>
               ))}
         </div>
-      ) : emptyText ? (
-        <p className="text-xs text-stone-400">{emptyText}</p>
-      ) : null}
+      ) : (
+        // As high as a line of entries: the first one must not move the button that is being clicked.
+        <p className="flex min-h-[26px] items-center text-xs text-stone-400">{emptyText ?? 'No entries.'}</p>
+      )}
     </div>
   );
 }

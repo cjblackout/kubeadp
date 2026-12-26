@@ -193,6 +193,7 @@ export const LogFilterBar: React.FC<LogFilterBarProps> = ({
           <div className="w-32">
             <label className={LABEL} htmlFor="log-object">Object</label>
             <Choice
+              key={`object-${filters.object}`}
               id="log-object"
               size="sm"
               inputClassName={INPUT}
@@ -206,6 +207,7 @@ export const LogFilterBar: React.FC<LogFilterBarProps> = ({
           <div className="w-32">
             <label className={LABEL} htmlFor="log-job">Job</label>
             <Choice
+              key={`job-${filters.job}`}
               id="log-job"
               size="sm"
               inputClassName={INPUT}
@@ -219,6 +221,7 @@ export const LogFilterBar: React.FC<LogFilterBarProps> = ({
           <div className="w-32">
             <label className={LABEL} htmlFor="log-session">Session</label>
             <Choice
+              key={`session-${filters.session}`}
               id="log-session"
               size="sm"
               inputClassName={INPUT}

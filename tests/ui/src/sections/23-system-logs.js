@@ -39,6 +39,13 @@ function toggle(page, name) {
   return page.locator('label').filter({ hasText: new RegExp(`^${name}$`) }).first().click();
 }
 
+// A filter dropdown lists what the loaded lines name; Other takes a part of a name.
+async function chooseOther(page, id, text) {
+  await page.locator(`#${id}`).click();
+  await page.getByRole('option', { name: 'Other', exact: true }).click();
+  await page.getByLabel('Other value').fill(text);
+}
+
 async function runSection(page, h, ctx) {
   const { baseUrl } = ctx;
   const isMobile = ctx.projectName.startsWith('mobile');
@@ -133,7 +140,7 @@ async function runSection(page, h, ctx) {
     await apply(page);
 
     // Object filter: the reconciled agents and the event line.
-    await page.locator('#log-object').fill('agent');
+    await chooseOther(page, 'log-object', 'agent');
     await apply(page);
     await waitForCounter(page, '9 of 18 lines');
 
@@ -236,7 +243,8 @@ async function runSection(page, h, ctx) {
 
     // Job filter over the linked job name (clearing it via the chip keeps the
     // All Agents source selection).
-    await page.locator('#log-job').fill('job-running-01');
+    await page.locator('#log-job').click();
+    await page.getByRole('option', { name: 'job-running-01', exact: true }).click();
     await apply(page);
     await waitForCounter(page, '1 of 3 lines');
     await hasChip(page, 'Job: job-running-01').click();

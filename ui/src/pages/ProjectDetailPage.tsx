@@ -254,7 +254,7 @@ export const ProjectDetailPage: React.FC = () => {
         <div className="p-6">
           <div className="space-y-6">
               {/* Summary metrics */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
                 <div className="bg-stone-50 rounded-xl p-4 border border-stone-100">
                   <p className="text-[11px] font-display font-medium text-stone-500">Contexts</p>
                   <p className="font-display text-lg font-semibold text-stone-900 mt-1">
@@ -271,12 +271,6 @@ export const ProjectDetailPage: React.FC = () => {
                   <p className="text-[11px] font-display font-medium text-stone-500">Credentials</p>
                   <p className="font-display text-lg font-semibold text-stone-900 mt-1">
                     {credentials.length}
-                  </p>
-                </div>
-                <div className="bg-stone-50 rounded-xl p-4 border border-stone-100">
-                  <p className="text-[11px] font-display font-medium text-stone-500">Contexts</p>
-                  <p className="font-display text-lg font-semibold text-stone-900 mt-1">
-                    {contexts.length}
                   </p>
                 </div>
               </div>

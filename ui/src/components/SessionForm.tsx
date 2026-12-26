@@ -178,7 +178,7 @@ export default function SessionForm({
   });
   const message = (err: Error & { status?: number }) =>
     isEdit && err.status === 409
-      ? 'The session was changed elsewhere. Reload the page and repeat the change.'
+      ? 'The session was modified by another user. Reload the page and repeat the change.'
       : err.message || 'The session could not be saved.';
 
   const errors: Record<string, string> = {};

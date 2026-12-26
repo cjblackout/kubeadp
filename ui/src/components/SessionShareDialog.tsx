@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import api from '../api/client';
 import { useToast } from '../contexts/ToastContext';
+import { copyToClipboard } from '../utils/clipboard';
 import { formatDateTime } from '../utils/time';
 import ConfirmDialog from './ConfirmDialog';
 import ListEditor from './ListEditor';
@@ -107,12 +108,17 @@ function OpenShareDialog({ namespace, sessionName, onClose }: SessionShareDialog
     }
   };
 
-  const handleCopy = () => {
+  const handleCopy = async () => {
     if (!shareUrl) return;
-    navigator.clipboard.writeText(shareUrl);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    if (await copyToClipboard(shareUrl)) setCopied(true);
+    else addToast('The link could not be copied.', 'error');
   };
+
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 2000);
+    return () => clearTimeout(timer);
+  }, [copied]);
 
   // A new link without a limit simply names none.
   const expiresIn = lifetime === KEEP || (!enabled && lifetime === NEVER) ? undefined : lifetime;

@@ -157,7 +157,7 @@ function SelectorBuilder({
   return (
     <div className="space-y-2">
       {attrs.length === 0 ? (
-        <p className="text-sm text-stone-600">Everyone</p>
+        <p className="text-sm text-stone-600">Any principal</p>
       ) : (
         <div className="space-y-2">
           {attrs.map((a, i) => (
@@ -168,10 +168,10 @@ function SelectorBuilder({
       <button
         type="button"
         onClick={add}
-        aria-label={`Limit ${side}`}
+        aria-label={`Restrict ${side}`}
         className="rounded-lg bg-primary-50 px-3 py-1.5 text-xs font-medium text-primary-700 transition-colors hover:bg-primary-100"
       >
-        + Add Limit
+        + Add Restriction
       </button>
     </div>
   );

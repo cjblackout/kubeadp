@@ -23,7 +23,7 @@ interface ChoiceProps {
 
 /**
  * A dropdown of the known values. "Other" takes a value that is not listed;
- * without known values only the text box is shown.
+ * a required value without known ones is a text box.
  */
 export default function Choice({
   id,
@@ -59,7 +59,7 @@ export default function Choice({
       <Select id={id} aria-label={ariaLabel} size={size} value={value} onChange={() => {}} options={value ? [{ value, label: value }] : []} placeholder="Loading" disabled />
     );
   }
-  if (options.length === 0) return textBox(ariaLabel, id);
+  if (options.length === 0 && emptyLabel === undefined) return textBox(ariaLabel, id);
   return (
     <div className="space-y-1.5">
       <Select
