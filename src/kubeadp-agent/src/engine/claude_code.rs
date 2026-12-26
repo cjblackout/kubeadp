@@ -1817,6 +1817,7 @@ impl Engine for ClaudeCodeEngine {
         poll_interval: std::time::Duration,
         shutdown: &std::sync::atomic::AtomicBool,
         paused: &std::sync::atomic::AtomicBool,
+        on_wait: &dyn Fn(&str),
     ) -> (bool, String) {
         crate::orchestrate::readiness::wait_until_ready_with_pause(
             &session.claude_code_binary,
@@ -1825,6 +1826,7 @@ impl Engine for ClaudeCodeEngine {
             poll_interval,
             shutdown,
             paused,
+            on_wait,
         )
     }
 

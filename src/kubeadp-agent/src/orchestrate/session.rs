@@ -1116,19 +1116,20 @@ fn run_session_iteration(
         sess_st.status = SessionStatus::Starting;
     }
 
+    let set_health = |reason: &str| {
+        let mut st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(sess_st) = st.sessions.get_mut(&session.name) {
+            sess_st.last_health_result = Some(reason.to_string());
+        }
+    };
     let (ready, health_reason) = eng.readiness(
         session,
         Duration::from_secs_f64(session.readiness_poll_secs),
         shutdown,
         paused,
+        &set_health,
     );
-
-    {
-        let mut st = shared_state.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(sess_st) = st.sessions.get_mut(&session.name) {
-            sess_st.last_health_result = Some(health_reason);
-        }
-    }
+    set_health(&health_reason);
 
     if !ready {
         return !shutdown.load(Ordering::SeqCst) && !paused.load(Ordering::SeqCst);

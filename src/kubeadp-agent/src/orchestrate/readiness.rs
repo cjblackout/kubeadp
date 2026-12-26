@@ -223,12 +223,13 @@ pub fn wait_until_ready(
         poll_interval,
         shutdown,
         shutdown,
+        &|_| {},
     )
 }
 
 /// Like [`wait_until_ready`], but also aborts promptly when `paused` is set
 /// (e.g. by `POST /api/v1/sessions/{name}/stop` or `/restart`), returning
-/// `(false, "paused")`.
+/// `(false, "paused")`. `on_wait` gets every new reason for waiting.
 pub fn wait_until_ready_with_pause(
     binary: &Path,
     env_vars: &HashMap<String, String>,
@@ -236,6 +237,7 @@ pub fn wait_until_ready_with_pause(
     poll_interval: Duration,
     shutdown: &AtomicBool,
     paused: &AtomicBool,
+    on_wait: &dyn Fn(&str),
 ) -> (bool, String) {
     let mut last_reason: Option<String> = None;
     let timeout = Duration::from_secs(30);
@@ -254,6 +256,7 @@ pub fn wait_until_ready_with_pause(
         }
 
         if last_reason.as_deref() != Some(&reason) {
+            on_wait(&reason);
             if reason == "not-logged-in" {
                 tracing::info!(
                     component = "supervisor",
@@ -574,6 +577,7 @@ mod tests {
             paused_c.store(true, Ordering::SeqCst);
         });
 
+        let waits = std::cell::RefCell::new(Vec::new());
         let before = std::time::Instant::now();
         let (ready, reason) = wait_until_ready_with_pause(
             Path::new("/nonexistent/binary/path/12345"),
@@ -582,12 +586,14 @@ mod tests {
             Duration::from_secs(30),
             &shutdown,
             &paused,
+            &|reason| waits.borrow_mut().push(reason.to_string()),
         );
         let elapsed = before.elapsed();
         let _ = handle.join();
 
         assert!(!ready);
         assert_eq!(reason, "paused");
+        assert_eq!(*waits.borrow(), ["binary-missing"]);
         assert!(
             elapsed < Duration::from_secs(2),
             "paused abort took too long: {:?}",

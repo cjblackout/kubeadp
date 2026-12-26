@@ -576,11 +576,7 @@ async fn apply_session(
                 crate::core::run_creds::set_session_creds_expected(&core_cfg.state_root, &name);
             }
             if let Err(e) = crate::core::run_creds::install_session_creds(&name, creds) {
-                return api_error(
-                    StatusCode::BAD_REQUEST,
-                    "invalid_credentials",
-                    format!("cannot write the session's credentials: {}", e),
-                );
+                return credentials_error(&e);
             }
         }
     }
@@ -895,14 +891,27 @@ async fn put_session_run_creds(
             crate::core::run_creds::set_session_creds_expected(&core_cfg.state_root, &name);
         }
         if let Err(e) = crate::core::run_creds::install_session_creds(&name, &payload) {
-            return api_error(
-                StatusCode::BAD_REQUEST,
-                "invalid_credentials",
-                format!("cannot write the session's credentials: {}", e),
-            );
+            return credentials_error(&e);
         }
     }
     (StatusCode::OK, Json(json!({ "status": "ok" }))).into_response()
+}
+
+/// The answer for credentials that could not be installed: refused content is
+/// the caller's mistake, a failed write is not.
+fn credentials_error(e: &std::io::Error) -> Response {
+    use std::io::ErrorKind;
+    let (status, code) = match e.kind() {
+        ErrorKind::InvalidInput | ErrorKind::InvalidData => {
+            (StatusCode::BAD_REQUEST, "invalid_credentials")
+        }
+        _ => (StatusCode::INTERNAL_SERVER_ERROR, "internal"),
+    };
+    api_error(
+        status,
+        code,
+        format!("cannot write the session's credentials: {e}"),
+    )
 }
 
 /// `DELETE /api/v1/sessions/{name}/credentials` -- removes per-run credential

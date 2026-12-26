@@ -1244,9 +1244,10 @@ impl Engine for EmulatingEngine {
         poll_interval: std::time::Duration,
         shutdown: &std::sync::atomic::AtomicBool,
         paused: &std::sync::atomic::AtomicBool,
+        on_wait: &dyn Fn(&str),
     ) -> (bool, String) {
         self.inner
-            .readiness(session, poll_interval, shutdown, paused)
+            .readiness(session, poll_interval, shutdown, paused, on_wait)
     }
 
     fn session_file(

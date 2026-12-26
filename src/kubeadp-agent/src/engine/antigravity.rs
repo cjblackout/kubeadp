@@ -1668,6 +1668,7 @@ impl Engine for AntigravityEngine {
         poll_interval: std::time::Duration,
         shutdown: &std::sync::atomic::AtomicBool,
         _paused: &std::sync::atomic::AtomicBool,
+        _on_wait: &dyn Fn(&str),
     ) -> (bool, String) {
         crate::orchestrate::readiness::binary_ready(
             &session.antigravity_binary,

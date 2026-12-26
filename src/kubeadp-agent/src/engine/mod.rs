@@ -598,13 +598,15 @@ pub trait Engine: Send + Sync {
         Ok(())
     }
 
-    /// Performs engine-specific readiness checks for a session.
+    /// Performs engine-specific readiness checks for a session. `on_wait` gets
+    /// the reason whenever the session has to wait for a new one.
     fn readiness(
         &self,
         session: &SessionDef,
         poll_interval: std::time::Duration,
         shutdown: &std::sync::atomic::AtomicBool,
         _paused: &std::sync::atomic::AtomicBool,
+        _on_wait: &dyn Fn(&str),
     ) -> (bool, String) {
         crate::orchestrate::readiness::binary_ready(
             &session.antigravity_binary,
