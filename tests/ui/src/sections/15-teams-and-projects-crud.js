@@ -65,8 +65,8 @@ async function runSection(page, h, ctx) {
     h.assert(/Healthy/.test(body), 'Expected the team health to be Healthy');
     h.assert(/Running jobs/i.test(body) && /Queued jobs/i.test(body), 'Expected the job stat cards');
     const rowTexts = await page.locator('table tbody tr').allInnerTexts();
-    const hasReadyActiveMember = rowTexts.some((t) => /\bReady\b/.test(t) && /\b1\s*$/.test(t));
-    h.assert(hasReadyActiveMember, `Expected a Ready member row with 1 active job, got rows: ${JSON.stringify(rowTexts)}`);
+    const hasLiveActiveMember = rowTexts.some((t) => /\bLive\b/.test(t) && /\b1\s*$/.test(t));
+    h.assert(hasLiveActiveMember, `Expected a Live member row with 1 active job, got rows: ${JSON.stringify(rowTexts)}`);
   });
 
   // The same agent must look the same on every page that names it.
