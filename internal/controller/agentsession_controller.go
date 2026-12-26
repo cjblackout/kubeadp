@@ -341,6 +341,10 @@ func (r *AgentSessionReconciler) reportSessionOfSuspendedAgent(ctx context.Conte
 	return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
 }
 
+// sessionHealthNotSignedIn is the health result of a session that waits for the
+// sign-in of its engine.
+const sessionHealthNotSignedIn = "not-logged-in"
+
 func (r *AgentSessionReconciler) mirrorSessionStatus(session *kubeadpv1alpha1.AgentSession, wSession *kubeadp.Session) {
 	if wSession == nil {
 		return
@@ -401,11 +405,15 @@ func (r *AgentSessionReconciler) mirrorSessionStatus(session *kubeadpv1alpha1.Ag
 		session.Status.Phase = kubeadpv1alpha1.AgentSessionPhasePending
 	}
 
+	message := fmt.Sprintf("Session status mirrored: %s", wSession.Status)
+	if wSession.Status == "starting" && wSession.LastHealthResult == sessionHealthNotSignedIn {
+		message = "The session starts when the engine is signed in on the Agent"
+	}
 	meta.SetStatusCondition(&session.Status.Conditions, metav1.Condition{
 		Type:               SessionConditionSupervised,
 		Status:             metav1.ConditionTrue,
 		Reason:             "Synchronized",
-		Message:            fmt.Sprintf("Session status mirrored: %s", wSession.Status),
+		Message:            message,
 		ObservedGeneration: session.Generation,
 	})
 }

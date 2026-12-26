@@ -5,6 +5,8 @@ package controller
 import (
 	"testing"
 
+	"k8s.io/apimachinery/pkg/api/meta"
+
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	"github.com/cjblackout/kubeadp/internal/kubeadp"
 )
@@ -61,6 +63,22 @@ func TestMirrorSessionStatusRemoteControl(t *testing.T) {
 		r.mirrorSessionStatus(s, &kubeadp.Session{Name: "rc", Status: "running"})
 		if s.Status.RemoteControl.State != state || s.Status.RemoteControl.Message != "" {
 			t.Fatalf("%s must stay untouched, got %+v", state, s.Status.RemoteControl)
+		}
+	}
+}
+
+func TestMirrorSessionStatusNamesTheMissingSignIn(t *testing.T) {
+	r := &AgentSessionReconciler{}
+	for _, tc := range []struct{ status, health, want string }{
+		{"starting", "not-logged-in", "The session starts when the engine is signed in on the Agent"},
+		{"starting", "", "Session status mirrored: starting"},
+		{"running", "ok", "Session status mirrored: running"},
+	} {
+		s := &kubeadpv1alpha1.AgentSession{}
+		r.mirrorSessionStatus(s, &kubeadp.Session{Name: "s", Status: tc.status, LastHealthResult: tc.health})
+		cond := meta.FindStatusCondition(s.Status.Conditions, SessionConditionSupervised)
+		if cond == nil || cond.Message != tc.want {
+			t.Errorf("%s/%s: Supervised = %+v, want %q", tc.status, tc.health, cond, tc.want)
 		}
 	}
 }
