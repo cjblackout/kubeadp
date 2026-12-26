@@ -73,7 +73,10 @@ fn sandboxed_program(
 ) -> Result<Command> {
     let mut names: Vec<String> = env.keys().cloned().collect();
     names.sort();
-    let policy = program_policy(config, program, home, readable).with_extra_env_allow(&names);
+    let mut policy = program_policy(config, program, home, readable).with_extra_env_allow(&names);
+    // A server that does not get its password makes one up and refuses every
+    // request of the agent.
+    policy.serve_password = env.contains_key("OPENCODE_SERVER_PASSWORD");
     let policy_path = store_policy(&config.state_root, &policy)?;
     let mut cmd = Command::new(crate::sandbox::find_launcher_exe());
     cmd.arg("sandbox-exec")
@@ -182,6 +185,30 @@ mod tests {
         assert!(policy
             .hide
             .contains(&config.workspace_root.join(".agent-jobs")));
+    }
+
+    #[test]
+    fn only_a_program_started_with_a_server_password_gets_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = config(dir.path());
+        let home = dir.path().join("home");
+        let name = "OPENCODE_SERVER_PASSWORD";
+        for (env, allowed) in [
+            (vec![(name.to_string(), "pw".to_string())], true),
+            (vec![], false),
+        ] {
+            let cmd = sandboxed_program(
+                &config,
+                Path::new("/usr/bin/opencode"),
+                &home,
+                &[],
+                &env.into_iter().collect(),
+            )
+            .unwrap();
+            let policy = std::fs::read_to_string(cmd.get_args().nth(2).unwrap()).unwrap();
+            let policy = SandboxPolicy::parse_json(&policy).unwrap();
+            assert_eq!(policy.is_env_allowed(name), allowed);
+        }
     }
 
     #[test]

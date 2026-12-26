@@ -460,8 +460,8 @@ impl SandboxPolicy {
         // Exception: supervised session processes (`PolicyRole::Session`) may receive
         // `OPENCODE_PASSWORD` / `OPENCODE_SERVER_PASSWORD` when explicitly granted so
         // `opencode serve` starts with the supervisor's per-session password; jobs
-        // (`PolicyRole::Worker`) hard-deny both. The server the worker starts to
-        // compact a job always gets its password.
+        // (`PolicyRole::Worker`) hard-deny both. A server the agent starts for
+        // itself (compaction, sign-in) always gets its password.
         let opencode_pw = var_name == "OPENCODE_PASSWORD" || var_name == "OPENCODE_SERVER_PASSWORD";
         if opencode_pw && self.serve_password {
             return true;
