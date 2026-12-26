@@ -1621,17 +1621,14 @@ func (r *JobReconciler) heldJobMayRelease(ctx context.Context, job *kubeadpv1alp
 	account := engine + "/" + accountKey
 
 	snap := heldQuotaSnapshotFromStatus(agent, engine, accountKey)
-	if snap == nil {
-		// No mirrored snapshot yet; nothing to evaluate.
-		return false, now.Add(heldQuotaRefreshInterval), nil
-	}
-
 	// Re-evaluate the stored snapshot (windows past their reset are skipped).
 	// This also changes the answer when only time has passed: the pace grows
 	// daily and windows reset.
 	// A snapshot without windows means the engine has no provider quota:
 	// nothing can be violated, so its age does not keep the Job held.
-	staleByAge := len(snap.Windows) > 0 && snapshotFetchedStale(snap, quotaStaleAfter(provider), now)
+	// Without any snapshot the quota was never readable: only a new reading
+	// can release the Job, and nothing else asks for one.
+	staleByAge := snap == nil || len(snap.Windows) > 0 && snapshotFetchedStale(snap, quotaStaleAfter(provider), now)
 	// A stale stored snapshot must not release the Job: its numbers may be
 	// out of date, and only a fresh reading can allow the start.
 	evals, _, violations := EvaluateQuota(provider, snap, now)

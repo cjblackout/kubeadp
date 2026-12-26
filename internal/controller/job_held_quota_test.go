@@ -397,6 +397,38 @@ func TestHeldJob_StaleSnapshotReleasesOnSuccessfulRefresh(t *testing.T) {
 	}
 }
 
+// A quota that was never readable leaves no snapshot on the Agent: the held Job
+// asks for a reading itself and starts once the provider answers.
+func TestHeldJob_WithoutAnySnapshotReleasesOnSuccessfulRefresh(t *testing.T) {
+	healthy := heldSnapshot(time.Date(2026, 12, 24, 0, 0, 0, 0, time.UTC), 50, "")
+	f := newHeldFixture(t, 1, healthy, time.Date(2026, 12, 23, 11, 45, 0, 0, time.UTC), heldQuotaProvider(30*time.Second))
+	ctx := context.Background()
+	agents := &kubeadpv1alpha1.AgentList{}
+	if err := f.cl.List(ctx, agents); err != nil {
+		t.Fatalf("list agents: %v", err)
+	}
+	for i := range agents.Items {
+		agents.Items[i].Status.Quota = nil
+		if err := f.cl.Status().Update(ctx, &agents.Items[i]); err != nil {
+			t.Fatalf("clear the mirrored quota: %v", err)
+		}
+	}
+	job := &kubeadpv1alpha1.Job{}
+	if err := f.cl.Get(ctx, client.ObjectKey{Namespace: "default", Name: "held-a-00"}, job); err != nil {
+		t.Fatalf("get job: %v", err)
+	}
+	f.clk.Set(f.t0)
+	if _, err := f.r.reconcileHeldJob(ctx, job); err != nil {
+		t.Fatalf("reconcileHeldJob: %v", err)
+	}
+	if err := f.cl.Get(ctx, client.ObjectKeyFromObject(job), job); err != nil {
+		t.Fatalf("get job: %v", err)
+	}
+	if f.isHeld(job) {
+		t.Fatalf("expected the first successful reading to release the Job")
+	}
+}
+
 // TestHeldJob_KeptHeldBeforeRefreshInterval asserts that a stale violating
 // snapshot does not release the Job while the per-account refresh interval
 // has not elapsed (the floor comes from the mirrored fetch time).
