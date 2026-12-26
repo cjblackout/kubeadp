@@ -23,7 +23,7 @@ if _SYSTEM_DIR not in sys.path:
     sys.path.insert(0, _SYSTEM_DIR)
 
 from framework import CaseSpec
-from truth import DEFAULT_PROJECT
+from truth import DEFAULT_MODEL, DEFAULT_PROJECT
 from lib.wait import poll_until
 
 
@@ -52,7 +52,7 @@ def _shared_session(ctx, engine: str) -> None:
     ctx.env.cluster.create_agent(SHARED, _ns(ctx), {"engine": engine, "hosts": ["sessions"]})
     _as(ctx, ADMIN)
     code, body = ctx.env.rest.post_json(_sessions(ctx), {
-        "name": SHARED, "agentName": SHARED, "project": DEFAULT_PROJECT, "acceptTerms": True})
+        "name": SHARED, "agentName": SHARED, "project": DEFAULT_PROJECT, "model": DEFAULT_MODEL, "acceptTerms": True})
     ctx.assert_eq("admin POST session (allowed)", code, 201)
 
 

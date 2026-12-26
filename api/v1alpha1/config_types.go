@@ -133,10 +133,6 @@ type A2AAuditConfig struct {
 
 // JobDefaultsConfig defines cluster-wide default settings for jobs.
 type JobDefaultsConfig struct {
-	// Model default for jobs.
-	// +optional
-	Model string `json:"model,omitempty"`
-
 	// Effort default for jobs.
 	// +optional
 	Effort string `json:"effort,omitempty"`

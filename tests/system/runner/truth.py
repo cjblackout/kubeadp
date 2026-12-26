@@ -112,6 +112,8 @@ def mock_agent_resources() -> Dict[str, Any]:
 
 # The Project of Agents and Jobs of cases that do not care about projects.
 DEFAULT_PROJECT = "mock-project"
+# Every job and session names its model; the mock programs accept any.
+DEFAULT_MODEL = "mock-model-a"
 
 
 class Cluster:

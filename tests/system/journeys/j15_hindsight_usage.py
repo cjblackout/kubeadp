@@ -38,7 +38,7 @@ def run_memory_off(ctx, engine) -> None:
         ctx.env.cluster.create_agent(AGENT, ns, {"engine": engine, "hosts": ["sessions"],
                                                  "projects": [{"name": PROJECT}]})
         code, _ = ctx.env.rest.post_json(f"{base}/agentsessions", {
-            "name": SESSION, "agentName": AGENT, "project": PROJECT, "acceptTerms": True})
+            "name": SESSION, "agentName": AGENT, "project": PROJECT, "model": "mock-model-a", "acceptTerms": True})
         ctx.assert_eq("session.create.code", code, 201)
 
         def _status():

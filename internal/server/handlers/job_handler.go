@@ -284,6 +284,10 @@ func (h *JobHandler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !requireModel(w, req.Model) {
+		return
+	}
+
 	// Set timeout if provided
 	if req.Timeout != "" {
 		d, err := time.ParseDuration(req.Timeout)

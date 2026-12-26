@@ -35,7 +35,7 @@ if _SYSTEM_DIR not in sys.path:
     sys.path.insert(0, _SYSTEM_DIR)
 
 from framework import CaseSpec
-from truth import DEFAULT_PROJECT
+from truth import DEFAULT_MODEL, DEFAULT_PROJECT
 from lib.wait import poll_until
 
 AGENT = "j7-orchestrator"
@@ -82,7 +82,8 @@ def _wait_phase(ctx, name: str, want: str, timeout_s: float = None) -> str:
 
 def _create(ctx, agent: str, **extra):
     """POST a session with its mandatory fields."""
-    body = {"name": NAME, "agentName": agent, "project": DEFAULT_PROJECT, "acceptTerms": True}
+    body = {"name": NAME, "agentName": agent, "project": DEFAULT_PROJECT,
+            "model": DEFAULT_MODEL, "acceptTerms": True}
     body.update(extra)
     return ctx.env.rest.post_json(_base(ctx), body)
 

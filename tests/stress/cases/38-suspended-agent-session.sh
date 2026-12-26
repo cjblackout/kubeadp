@@ -35,6 +35,7 @@ spec:
   agentRef:
     name: ${orch}
   project: ${orch}
+  model: mock/mock-model
 EOF
 
   _susp_sess_running() {

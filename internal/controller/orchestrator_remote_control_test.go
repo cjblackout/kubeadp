@@ -245,3 +245,14 @@ func TestSessionRemoteControlStatus(t *testing.T) {
 		t.Fatalf("claude via status: want Pending, got %q", got.State)
 	}
 }
+
+func TestRenderSupervisorSession_Model(t *testing.T) {
+	s := rcSession(nil)
+	s.Spec.Model = "sonnet"
+	if got := renderSupervisorSession(rcAgent(claudeEnginePtr(), sessionModelFeature), s, "/workspace"); got.Model != "sonnet" {
+		t.Fatalf("model = %q, want sonnet", got.Model)
+	}
+	if got := renderSupervisorSession(rcAgent(claudeEnginePtr()), s, "/workspace"); got.Model != "" {
+		t.Fatalf("a daemon without the feature got the model %q", got.Model)
+	}
+}

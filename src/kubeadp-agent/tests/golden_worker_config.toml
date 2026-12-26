@@ -29,7 +29,6 @@ a2a_live_stdin = true
 a2a_mcp_enabled = true
 default_effort = "high"
 default_engine = "opencode"
-default_model = "claude-sonnet-4-20250514"
 gc_max_age_days = 14
 hindsight_auto_recall = true
 hindsight_auto_retain = true

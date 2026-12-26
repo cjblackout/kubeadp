@@ -916,6 +916,17 @@ impl Engine for ClaudeCodeEngine {
             }
         }
 
+        // An option given in the arguments wins over the model of the session.
+        if let Some(model) = session.model.as_deref().filter(|m| !m.is_empty()) {
+            if !args
+                .iter()
+                .any(|a| a == "--model" || a.starts_with("--model="))
+            {
+                args.push("--model".to_string());
+                args.push(model.to_string());
+            }
+        }
+
         // Add the remote-control option when enabled and not already present.
         if remote_control && !has_remote_control {
             args.push("--remote-control".to_string());
@@ -2841,6 +2852,7 @@ mod tests {
             remote_control: None,
             remote_name: None,
             accept_terms: None,
+            model: None,
             base_backoff_secs: 1.0,
             max_backoff_secs: 10.0,
             healthy_run_secs: 30.0,
@@ -4065,6 +4077,7 @@ exit 0
             remote_control: Some(false),
             remote_name: None,
             accept_terms: None,
+            model: None,
             base_backoff_secs: 2.0,
             max_backoff_secs: 60.0,
             healthy_run_secs: 30.0,
@@ -4159,6 +4172,7 @@ exit 0
             remote_control,
             remote_name,
             accept_terms: None,
+            model: None,
             base_backoff_secs: 2.0,
             max_backoff_secs: 60.0,
             healthy_run_secs: 30.0,
@@ -4208,6 +4222,21 @@ exit 0
                 "rc-name",
             ]
         );
+
+        // The model of the session joins the arguments; a given option wins.
+        let mut with_model = rc_test_session(Some(false), None, dsp.clone());
+        with_model.model = Some("sonnet".to_string());
+        let p = engine
+            .session_command(&with_model, ResumeMode::Start)
+            .unwrap();
+        assert!(p
+            .args
+            .ends_with(&["--model".to_string(), "sonnet".to_string()]));
+        with_model.claude_args.push("--model=opus".to_string());
+        let p = engine
+            .session_command(&with_model, ResumeMode::Start)
+            .unwrap();
+        assert!(!p.args.contains(&"sonnet".to_string()));
 
         // Enabled, claude_args already carry the option: kept once, user form
         // wins (no duplicate appended).

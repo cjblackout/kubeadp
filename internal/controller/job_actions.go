@@ -580,6 +580,13 @@ func (r *JobReconciler) createChildJob(ctx context.Context, parent *kubeadpv1alp
 		}
 		project = mainProject(agent)
 	}
+	if model == "" {
+		model = parent.Spec.Model
+	}
+	if model == "" && parent.Status.Worker != nil {
+		// A parent stored before spec.model was required.
+		model = parent.Status.Worker.Model
+	}
 	name := parent.Name + "-" + suffix + "-" + strings.ToLower(seed)
 	if len(name) > 63 {
 		name = name[len(name)-63:]

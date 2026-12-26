@@ -105,6 +105,12 @@ type AgentSessionSpec struct {
 	// +kubebuilder:default=true
 	AcceptTerms *bool `json:"acceptTerms,omitempty"`
 
+	// Model is the model of the session. A changed model restarts the session.
+	// +required
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=256
+	Model string `json:"model,omitempty"`
+
 	// Repo is cloned (a real clone, not a repo-sync link) to /workspace/sessions/<name>
 	// by an init step of the orchestrator pod and used as the session workdir.
 	// +optional

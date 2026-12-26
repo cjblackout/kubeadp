@@ -95,6 +95,7 @@ metadata:
 spec:
   agentRef: { name: stress-rc-agent }
   project: stress-rc-proj-a
+  model: mock/mock-model
   description: "EXEC: printf '%s' \"\$ALPHA_API_KEY\" | sha256sum > .rc-env.sha && sha256sum /etc/kubeadp-run/alpha-token > .rc-file.sha"
 EOF
   wait_job_phase "stress-rc-iso-a" "Completed" 180 || return 1
@@ -108,6 +109,7 @@ metadata:
 spec:
   agentRef: { name: stress-rc-agent }
   project: stress-rc-proj-b
+  model: mock/mock-model
   description: "EXEC: test -z \"\${ALPHA_API_KEY:-}\" && test ! -e /etc/kubeadp-run/alpha-token"
 EOF
   wait_job_phase "stress-rc-iso-b" "Completed" 180 || return 1
@@ -143,6 +145,7 @@ metadata:
 spec:
   agentRef: { name: stress-rc-agent }
   project: stress-rc-proj-b
+  model: mock/mock-model
   description: "Wait until delayed secret exists"
   credentials:
     - name: delayed
@@ -171,6 +174,7 @@ metadata:
 spec:
   agentRef: { name: stress-rc-agent }
   project: stress-rc-proj-a
+  model: mock/mock-model
   description: "First attempt with project credentials"
 EOF
   wait_job_phase "stress-rc-retry" "Completed" 180 || return 1
@@ -237,6 +241,7 @@ metadata:
 spec:
   agentRef: { name: stress-rc-agent }
   project: stress-rc-proj-b
+  model: mock/mock-model
   description: "Existing job for non-credential update"
 EOF
   if kctl -n "$STRESS_NS" --as="system:serviceaccount:${STRESS_NS}:stress-rc-no-sec" apply -f - >/dev/null 2>&1 <<EOF
@@ -248,6 +253,7 @@ metadata:
 spec:
   agentRef: { name: stress-rc-agent }
   project: stress-rc-proj-b
+  model: mock/mock-model
   description: "Should be denied"
   credentials:
     - name: denied
@@ -283,6 +289,7 @@ metadata:
 spec:
   agentRef: { name: stress-rc-agent }
   project: stress-rc-proj-a
+  model: mock/mock-model
 EOF
   poll_until 120 2 "session credentials delivered" _runcreds_cond_matches agentsessions.kubeadp.io stress-rc-sess Credentials True Delivered || return 1
   hash_before="$(kctl -n "$STRESS_NS" get agentsessions.kubeadp.io stress-rc-sess -o jsonpath='{.metadata.annotations.kubeadp\.io/credentials-hash}' 2>/dev/null || true)"
@@ -318,6 +325,7 @@ metadata:
 spec:
   agentRef: { name: stress-rc-agent }
   project: stress-rc-proj-a
+  model: mock/mock-model
   description: "Check no secret leaks"
 EOF
   wait_job_phase "stress-rc-leak" "Completed" 180 || return 1
@@ -348,6 +356,7 @@ metadata:
 spec:
   agentRef: { name: stress-rc-agent }
   project: stress-rc-proj-a
+  model: mock/mock-model
   description: "Check cleanup after completion"
 EOF
   wait_job_phase "stress-rc-clean" "Completed" 180 || return 1

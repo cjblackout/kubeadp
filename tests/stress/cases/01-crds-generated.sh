@@ -444,59 +444,59 @@ case_crds_050_agent_cel_exactly_one_of_value_or_secret_3() {
 # CRD AgentSession enum field spec.access.roles[].kind: all values valid, bogus value rejected
 case_crds_051_agentsession_enum_access_roles_kind() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch", "access": {"roles": [{"kind": "Role", "name": "stress-access-role", "namespace": "${STRESS_NS}"}]}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch", "model": "mock/mock-model", "access": {"roles": [{"kind": "Role", "name": "stress-access-role", "namespace": "${STRESS_NS}"}]}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value Role accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch", "access": {"roles": [{"kind": "ClusterRole", "name": "stress-access-role", "namespace": "${STRESS_NS}"}]}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch", "model": "mock/mock-model", "access": {"roles": [{"kind": "ClusterRole", "name": "stress-access-role", "namespace": "${STRESS_NS}"}]}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value ClusterRole accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch", "access": {"roles": [{"kind": "NotAValue", "name": "stress-access-role", "namespace": "${STRESS_NS}"}]}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch", "model": "mock/mock-model", "access": {"roles": [{"kind": "NotAValue", "name": "stress-access-role", "namespace": "${STRESS_NS}"}]}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_reject "enum value NotAValue rejected" NotAValue || return 1
 }
 
 # CRD AgentSession enum field spec.contexts[].git.sync.policy: all values valid, bogus value rejected
 case_crds_052_agentsession_enum_contexts_git_sync_policy() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch", "contexts": [{"name": "gen-ctx", "type": "Git", "mountPath": "gen-ctx", "git": {"repository": "https://example.com/gen/repo.git", "sync": {"policy": "HotReload"}}}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch", "model": "mock/mock-model", "contexts": [{"name": "gen-ctx", "type": "Git", "mountPath": "gen-ctx", "git": {"repository": "https://example.com/gen/repo.git", "sync": {"policy": "HotReload"}}}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value HotReload accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch", "contexts": [{"name": "gen-ctx", "type": "Git", "mountPath": "gen-ctx", "git": {"repository": "https://example.com/gen/repo.git", "sync": {"policy": "Rollout"}}}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch", "model": "mock/mock-model", "contexts": [{"name": "gen-ctx", "type": "Git", "mountPath": "gen-ctx", "git": {"repository": "https://example.com/gen/repo.git", "sync": {"policy": "Rollout"}}}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value Rollout accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch", "contexts": [{"name": "gen-ctx", "type": "Git", "mountPath": "gen-ctx", "git": {"repository": "https://example.com/gen/repo.git", "sync": {"policy": "NotAValue"}}}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch", "model": "mock/mock-model", "contexts": [{"name": "gen-ctx", "type": "Git", "mountPath": "gen-ctx", "git": {"repository": "https://example.com/gen/repo.git", "sync": {"policy": "NotAValue"}}}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_reject "enum value NotAValue rejected" NotAValue || return 1
 }
 
 # CRD AgentSession enum field spec.contexts[].type: all values valid, bogus value rejected
 case_crds_053_agentsession_enum_contexts_type() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch", "contexts": [{"name": "gen-ctx", "type": "Text", "text": "gen text"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch", "model": "mock/mock-model", "contexts": [{"name": "gen-ctx", "type": "Text", "text": "gen text"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value Text accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch", "contexts": [{"name": "gen-ctx", "type": "ConfigMap", "configMap": {"name": "gen-cm"}}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch", "model": "mock/mock-model", "contexts": [{"name": "gen-ctx", "type": "ConfigMap", "configMap": {"name": "gen-cm"}}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value ConfigMap accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch", "contexts": [{"name": "gen-ctx", "type": "Git", "mountPath": "gen-ctx", "git": {"repository": "https://example.com/gen/repo.git"}}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch", "model": "mock/mock-model", "contexts": [{"name": "gen-ctx", "type": "Git", "mountPath": "gen-ctx", "git": {"repository": "https://example.com/gen/repo.git"}}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value Git accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch", "contexts": [{"name": "gen-ctx", "type": "Runtime"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch", "model": "mock/mock-model", "contexts": [{"name": "gen-ctx", "type": "Runtime"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value Runtime accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch", "contexts": [{"name": "gen-ctx", "type": "URL", "url": {"source": "https://example.com/gen/doc"}}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch", "model": "mock/mock-model", "contexts": [{"name": "gen-ctx", "type": "URL", "url": {"source": "https://example.com/gen/doc"}}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value URL accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch", "contexts": [{"name": "gen-ctx", "type": "Skill", "skill": {"repository": "https://example.com/gen/repo.git"}}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch", "model": "mock/mock-model", "contexts": [{"name": "gen-ctx", "type": "Skill", "skill": {"repository": "https://example.com/gen/repo.git"}}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value Skill accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch", "contexts": [{"name": "gen-ctx", "type": "NotAValue"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch", "model": "mock/mock-model", "contexts": [{"name": "gen-ctx", "type": "NotAValue"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_reject "enum value NotAValue rejected" NotAValue || return 1
 }
 
 # CRD AgentSession CEL rule: session names must not look like a job id (8 hex characters)
 case_crds_054_agentsession_cel_session_names_must_not_look_li() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch", "model": "mock/mock-model"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule session names must not look like a job id (8 hex characters)" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "12345678"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch", "model": "mock/mock-model"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "12345678"}}'
   _gen_reject "CEL rule violated: session names must not look like a job id (8 hex characters)" 'session names must not look like a job id (8 hex characters)' || return 1
 }
 
 # CRD AgentSession CEL rule: grants require sandbox=true
 case_crds_055_agentsession_cel_grants_require_sandbox_true() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch", "model": "mock/mock-model"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule grants require sandbox=true" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch", "sandbox": false, "grants": {}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch", "model": "mock/mock-model", "sandbox": false, "grants": {}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_reject "CEL rule violated: grants require sandbox=true" 'grants require sandbox=true' || return 1
 }
 
@@ -506,7 +506,7 @@ case_crds_056_agentsession_immut_agentref_is_immutable() {
   cleanup_init
   trap cleanup_run RETURN
   cleanup_k8s agentsessions.kubeadp.io stress-gen-imm-agentsession $STRESS_NS
-  local out obj='{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "stress-gen-imm-agentsession"}}'
+  local out obj='{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch", "model": "mock/mock-model"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "stress-gen-imm-agentsession"}}'
   obj="${obj//\$\{STRESS_NS\}/$STRESS_NS}"
   if ! out=$(kctl -n "$STRESS_NS" apply -f - --dry-run=server <<<"$obj" 2>&1); then
     fail_case "immutable rule base object accepted" "$out" "kubectl apply --dry-run=server"; return 1
@@ -527,81 +527,81 @@ case_crds_056_agentsession_immut_agentref_is_immutable() {
 # CRD AgentSession CEL rule: text is required when type is Text
 case_crds_057_agentsession_cel_text_is_required_when_type_is() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch", "model": "mock/mock-model"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule text is required when type is Text" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch", "contexts": [{"name": "gen-ctx", "type": "Text"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch", "model": "mock/mock-model", "contexts": [{"name": "gen-ctx", "type": "Text"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_reject "CEL rule violated: text is required when type is Text" 'text is required when type is Text' || return 1
 }
 
 # CRD AgentSession CEL rule: configMap is required when type is ConfigMap
 case_crds_058_agentsession_cel_configmap_is_required_when_typ() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch", "model": "mock/mock-model"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule configMap is required when type is ConfigMap" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch", "contexts": [{"name": "gen-ctx", "type": "ConfigMap"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch", "model": "mock/mock-model", "contexts": [{"name": "gen-ctx", "type": "ConfigMap"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_reject "CEL rule violated: configMap is required when type is ConfigMap" 'configMap is required when type is ConfigMap' || return 1
 }
 
 # CRD AgentSession CEL rule: git is required when type is Git
 case_crds_059_agentsession_cel_git_is_required_when_type_is_g() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch", "model": "mock/mock-model"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule git is required when type is Git" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch", "contexts": [{"name": "gen-ctx", "type": "Git"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch", "model": "mock/mock-model", "contexts": [{"name": "gen-ctx", "type": "Git"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_reject "CEL rule violated: git is required when type is Git" 'git is required when type is Git' || return 1
 }
 
 # CRD AgentSession CEL rule: url is required when type is URL
 case_crds_060_agentsession_cel_url_is_required_when_type_is_u() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch", "model": "mock/mock-model"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule url is required when type is URL" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch", "contexts": [{"name": "gen-ctx", "type": "URL"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch", "model": "mock/mock-model", "contexts": [{"name": "gen-ctx", "type": "URL"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_reject "CEL rule violated: url is required when type is URL" 'url is required when type is URL' || return 1
 }
 
 # CRD AgentSession CEL rule: skill is required when type is Skill
 case_crds_061_agentsession_cel_skill_is_required_when_type_is() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch", "model": "mock/mock-model"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule skill is required when type is Skill" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch", "contexts": [{"name": "gen-ctx", "type": "Skill"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch", "model": "mock/mock-model", "contexts": [{"name": "gen-ctx", "type": "Skill"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_reject "CEL rule violated: skill is required when type is Skill" 'skill is required when type is Skill' || return 1
 }
 
 # CRD AgentSession CEL rule: mountPath is required for Git context type
 case_crds_062_agentsession_cel_mountpath_is_required_for_git() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch", "model": "mock/mock-model"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule mountPath is required for Git context type" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch", "contexts": [{"name": "gen-ctx", "type": "Git", "git": {"repository": "https://example.com/gen/repo.git"}}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch", "model": "mock/mock-model", "contexts": [{"name": "gen-ctx", "type": "Git", "git": {"repository": "https://example.com/gen/repo.git"}}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_reject "CEL rule violated: mountPath is required for Git context type" 'mountPath is required for Git context type' || return 1
 }
 
 # CRD AgentSession CEL rule: env can only be set when secretRef.key is specified
 case_crds_063_agentsession_cel_env_can_only_be_set_when_secre() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch", "model": "mock/mock-model"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule env can only be set when secretRef.key is specified" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch", "credentials": [{"name": "gen-cred", "secretRef": {"name": "gen-secret"}, "env": "GEN_VAR"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch", "model": "mock/mock-model", "credentials": [{"name": "gen-cred", "secretRef": {"name": "gen-secret"}, "env": "GEN_VAR"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_reject "CEL rule violated: env can only be set when secretRef.key is specified" 'env can only be set when secretRef.key is specified' || return 1
 }
 
 # CRD AgentSession CEL rule: paths must be absolute and must not be /, /proc, /dev or contain ..
 case_crds_064_agentsession_cel_paths_must_be_absolute_and_mus() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch", "model": "mock/mock-model"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule paths must be absolute and must not be /, /proc, /dev or contain .." || return 1
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch", "sandbox": true, "grants": {"roPaths": ["/gen-ok", "/proc"]}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch", "model": "mock/mock-model", "sandbox": true, "grants": {"roPaths": ["/gen-ok", "/proc"]}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_reject "CEL rule violated: paths must be absolute and must not be /, /proc, /dev or contain .." 'paths must be absolute and must not be /, /proc, /dev or contain ..' || return 1
 }
 
 # CRD AgentSession CEL rule: paths must be absolute and must not be /, /proc, /dev or contain ..
 case_crds_065_agentsession_cel_paths_must_be_absolute_and_mus_2() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch", "model": "mock/mock-model"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule paths must be absolute and must not be /, /proc, /dev or contain .." || return 1
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch", "sandbox": true, "grants": {"rwPaths": ["/gen-ok", "/proc"]}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch", "model": "mock/mock-model", "sandbox": true, "grants": {"rwPaths": ["/gen-ok", "/proc"]}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_reject "CEL rule violated: paths must be absolute and must not be /, /proc, /dev or contain .." 'paths must be absolute and must not be /, /proc, /dev or contain ..' || return 1
 }
 
@@ -611,7 +611,7 @@ case_crds_066_agentsession_immut_project_is_immutable() {
   cleanup_init
   trap cleanup_run RETURN
   cleanup_k8s agentsessions.kubeadp.io stress-gen-imm-agentsession $STRESS_NS
-  local out obj='{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "stress-gen-imm-agentsession"}}'
+  local out obj='{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch", "model": "mock/mock-model"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "stress-gen-imm-agentsession"}}'
   obj="${obj//\$\{STRESS_NS\}/$STRESS_NS}"
   if ! out=$(kctl -n "$STRESS_NS" apply -f - --dry-run=server <<<"$obj" 2>&1); then
     fail_case "immutable rule base object accepted" "$out" "kubectl apply --dry-run=server"; return 1
@@ -632,9 +632,9 @@ case_crds_066_agentsession_immut_project_is_immutable() {
 # CRD AgentSession CEL rule: git source is required
 case_crds_067_agentsession_cel_git_source_is_required() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch", "model": "mock/mock-model"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule git source is required" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch", "skills": [{"name": "gen-skill"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch", "model": "mock/mock-model", "skills": [{"name": "gen-skill"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "AgentSession", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_reject "CEL rule violated: git source is required" 'git source is required' || return 1
 }
 
@@ -965,371 +965,380 @@ case_crds_101_agenttemplate_cel_exactly_one_of_value_or_secret_3() {
 # CRD CronJob enum field spec.concurrencyPolicy: all values valid, bogus value rejected
 case_crds_102_cronjob_enum_concurrencypolicy() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min"}}, "concurrencyPolicy": "Allow"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model"}}, "concurrencyPolicy": "Allow"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value Allow accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min"}}, "concurrencyPolicy": "Forbid"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model"}}, "concurrencyPolicy": "Forbid"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value Forbid accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min"}}, "concurrencyPolicy": "Replace"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model"}}, "concurrencyPolicy": "Replace"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value Replace accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min"}}, "concurrencyPolicy": "NotAValue"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model"}}, "concurrencyPolicy": "NotAValue"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_reject "enum value NotAValue rejected" NotAValue || return 1
 }
 
 # CRD CronJob enum field spec.jobTemplate.spec.access.roles[].kind: all values valid, bogus value rejected
 case_crds_103_cronjob_enum_jobtemplate_access_roles_kind() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "access": {"roles": [{"kind": "Role", "name": "stress-access-role", "namespace": "${STRESS_NS}"}]}}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "access": {"roles": [{"kind": "Role", "name": "stress-access-role", "namespace": "${STRESS_NS}"}]}}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value Role accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "access": {"roles": [{"kind": "ClusterRole", "name": "stress-access-role", "namespace": "${STRESS_NS}"}]}}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "access": {"roles": [{"kind": "ClusterRole", "name": "stress-access-role", "namespace": "${STRESS_NS}"}]}}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value ClusterRole accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "access": {"roles": [{"kind": "NotAValue", "name": "stress-access-role", "namespace": "${STRESS_NS}"}]}}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "access": {"roles": [{"kind": "NotAValue", "name": "stress-access-role", "namespace": "${STRESS_NS}"}]}}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_reject "enum value NotAValue rejected" NotAValue || return 1
 }
 
 # CRD CronJob enum field spec.jobTemplate.spec.actionRequests[].hindsight: all values valid, bogus value rejected
 case_crds_104_cronjob_enum_jobtemplate_actionrequests_hin() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "actionRequests": [{"id": "gen-act", "type": "retry", "hindsight": "on"}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "actionRequests": [{"id": "gen-act", "type": "retry", "hindsight": "on"}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value on accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "actionRequests": [{"id": "gen-act", "type": "retry", "hindsight": "off"}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "actionRequests": [{"id": "gen-act", "type": "retry", "hindsight": "off"}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value off accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "actionRequests": [{"id": "gen-act", "type": "retry", "hindsight": "NotAValue"}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "actionRequests": [{"id": "gen-act", "type": "retry", "hindsight": "NotAValue"}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_reject "enum value NotAValue rejected" NotAValue || return 1
 }
 
 # CRD CronJob enum field spec.jobTemplate.spec.actionRequests[].type: all values valid, bogus value rejected
 case_crds_105_cronjob_enum_jobtemplate_actionrequests_typ() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "actionRequests": [{"id": "gen-act", "type": "retry"}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "actionRequests": [{"id": "gen-act", "type": "retry"}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value retry accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "actionRequests": [{"id": "gen-act", "type": "kill"}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "actionRequests": [{"id": "gen-act", "type": "kill"}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value kill accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "actionRequests": [{"id": "gen-act", "type": "interrupt"}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "actionRequests": [{"id": "gen-act", "type": "interrupt"}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value interrupt accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "actionRequests": [{"id": "gen-act", "type": "pause"}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "actionRequests": [{"id": "gen-act", "type": "pause"}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value pause accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "actionRequests": [{"id": "gen-act", "type": "resume"}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "actionRequests": [{"id": "gen-act", "type": "resume"}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value resume accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "actionRequests": [{"id": "gen-act", "type": "message"}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "actionRequests": [{"id": "gen-act", "type": "message"}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value message accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "actionRequests": [{"id": "gen-act", "type": "compact"}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "actionRequests": [{"id": "gen-act", "type": "compact"}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value compact accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "actionRequests": [{"id": "gen-act", "type": "fork"}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "actionRequests": [{"id": "gen-act", "type": "fork"}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value fork accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "actionRequests": [{"id": "gen-act", "type": "revert"}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "actionRequests": [{"id": "gen-act", "type": "revert"}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value revert accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "actionRequests": [{"id": "gen-act", "type": "unrevert"}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "actionRequests": [{"id": "gen-act", "type": "unrevert"}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value unrevert accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "actionRequests": [{"id": "gen-act", "type": "commit"}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "actionRequests": [{"id": "gen-act", "type": "commit"}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value commit accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "actionRequests": [{"id": "gen-act", "type": "discard"}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "actionRequests": [{"id": "gen-act", "type": "discard"}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value discard accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "actionRequests": [{"id": "gen-act", "type": "review"}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "actionRequests": [{"id": "gen-act", "type": "review"}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value review accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "actionRequests": [{"id": "gen-act", "type": "clean"}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "actionRequests": [{"id": "gen-act", "type": "clean"}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value clean accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "actionRequests": [{"id": "gen-act", "type": "NotAValue"}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "actionRequests": [{"id": "gen-act", "type": "NotAValue"}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_reject "enum value NotAValue rejected" NotAValue || return 1
 }
 
 # CRD CronJob enum field spec.jobTemplate.spec.contexts[].git.sync.policy: all values valid, bogus value rejected
 case_crds_106_cronjob_enum_jobtemplate_contexts_git_sync() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "contexts": [{"name": "gen-ctx", "type": "Git", "mountPath": "gen-ctx", "git": {"repository": "https://example.com/gen/repo.git", "sync": {"policy": "HotReload"}}}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "contexts": [{"name": "gen-ctx", "type": "Git", "mountPath": "gen-ctx", "git": {"repository": "https://example.com/gen/repo.git", "sync": {"policy": "HotReload"}}}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value HotReload accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "contexts": [{"name": "gen-ctx", "type": "Git", "mountPath": "gen-ctx", "git": {"repository": "https://example.com/gen/repo.git", "sync": {"policy": "Rollout"}}}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "contexts": [{"name": "gen-ctx", "type": "Git", "mountPath": "gen-ctx", "git": {"repository": "https://example.com/gen/repo.git", "sync": {"policy": "Rollout"}}}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value Rollout accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "contexts": [{"name": "gen-ctx", "type": "Git", "mountPath": "gen-ctx", "git": {"repository": "https://example.com/gen/repo.git", "sync": {"policy": "NotAValue"}}}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "contexts": [{"name": "gen-ctx", "type": "Git", "mountPath": "gen-ctx", "git": {"repository": "https://example.com/gen/repo.git", "sync": {"policy": "NotAValue"}}}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_reject "enum value NotAValue rejected" NotAValue || return 1
 }
 
 # CRD CronJob enum field spec.jobTemplate.spec.contexts[].type: all values valid, bogus value rejected
 case_crds_107_cronjob_enum_jobtemplate_contexts_type() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "contexts": [{"name": "gen-ctx", "type": "Text", "text": "gen text"}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "contexts": [{"name": "gen-ctx", "type": "Text", "text": "gen text"}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value Text accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "contexts": [{"name": "gen-ctx", "type": "ConfigMap", "configMap": {"name": "gen-cm"}}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "contexts": [{"name": "gen-ctx", "type": "ConfigMap", "configMap": {"name": "gen-cm"}}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value ConfigMap accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "contexts": [{"name": "gen-ctx", "type": "Git", "mountPath": "gen-ctx", "git": {"repository": "https://example.com/gen/repo.git"}}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "contexts": [{"name": "gen-ctx", "type": "Git", "mountPath": "gen-ctx", "git": {"repository": "https://example.com/gen/repo.git"}}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value Git accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "contexts": [{"name": "gen-ctx", "type": "Runtime"}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "contexts": [{"name": "gen-ctx", "type": "Runtime"}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value Runtime accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "contexts": [{"name": "gen-ctx", "type": "URL", "url": {"source": "https://example.com/gen/doc"}}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "contexts": [{"name": "gen-ctx", "type": "URL", "url": {"source": "https://example.com/gen/doc"}}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value URL accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "contexts": [{"name": "gen-ctx", "type": "Skill", "skill": {"repository": "https://example.com/gen/repo.git"}}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "contexts": [{"name": "gen-ctx", "type": "Skill", "skill": {"repository": "https://example.com/gen/repo.git"}}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value Skill accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "contexts": [{"name": "gen-ctx", "type": "NotAValue"}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "contexts": [{"name": "gen-ctx", "type": "NotAValue"}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_reject "enum value NotAValue rejected" NotAValue || return 1
 }
 
 # CRD CronJob enum field spec.jobTemplate.spec.effort: all values valid, bogus value rejected
 case_crds_108_cronjob_enum_jobtemplate_effort() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "effort": "low"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "effort": "low"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value low accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "effort": "medium"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "effort": "medium"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value medium accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "effort": "high"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "effort": "high"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value high accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "effort": "max"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "effort": "max"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value max accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "effort": "NotAValue"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "effort": "NotAValue"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_reject "enum value NotAValue rejected" NotAValue || return 1
 }
 
 # CRD CronJob duration field spec.jobTemplate.spec.timeout valid/invalid
 case_crds_109_cronjob_dur_jobtemplate_timeout() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "timeout": "20s"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-dur"}}'
+  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "timeout": "20s"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-dur"}}'
   _gen_ok "duration field spec.jobTemplate.spec.timeout accepts valid value" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "timeout": "forever"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-dur"}}'
+  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "timeout": "forever"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-dur"}}'
   _gen_reject "duration field spec.jobTemplate.spec.timeout rejects invalid value" timeout || return 1
 }
 
 # CRD CronJob CEL rule: agentRef is required: a job runs on an Agent
 case_crds_110_cronjob_cel_agentref_is_required_a_job_run() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule agentRef is required: a job runs on an Agent" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"project": "stress-agent-min"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"project": "stress-agent-min", "model": "mock/mock-model"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_reject "CEL rule violated: agentRef is required: a job runs on an Agent" 'agentRef is required: a job runs on an Agent' || return 1
 }
 
 # CRD CronJob CEL rule: project is required: a job runs in a Project
 case_crds_111_cronjob_cel_project_is_required_a_job_runs() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule project is required: a job runs in a Project" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "model": "mock/mock-model"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_reject "CEL rule violated: project is required: a job runs in a Project" 'project is required: a job runs in a Project' || return 1
 }
 
-# CRD CronJob CEL rule: text is required when type is Text
-case_crds_112_cronjob_cel_text_is_required_when_type_is() {
+# CRD CronJob CEL rule: model is required: a job names its model
+case_crds_112_cronjob_cel_model_is_required_a_job_names() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
+  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_ok "valid base accepted for rule model is required: a job names its model" || return 1
   _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_reject "CEL rule violated: model is required: a job names its model" 'model is required: a job names its model' || return 1
+}
+
+# CRD CronJob CEL rule: text is required when type is Text
+case_crds_113_cronjob_cel_text_is_required_when_type_is() {
+  [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
+  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule text is required when type is Text" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "contexts": [{"name": "gen-ctx", "type": "Text"}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "contexts": [{"name": "gen-ctx", "type": "Text"}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_reject "CEL rule violated: text is required when type is Text" 'text is required when type is Text' || return 1
 }
 
 # CRD CronJob CEL rule: configMap is required when type is ConfigMap
-case_crds_113_cronjob_cel_configmap_is_required_when_typ() {
+case_crds_114_cronjob_cel_configmap_is_required_when_typ() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule configMap is required when type is ConfigMap" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "contexts": [{"name": "gen-ctx", "type": "ConfigMap"}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "contexts": [{"name": "gen-ctx", "type": "ConfigMap"}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_reject "CEL rule violated: configMap is required when type is ConfigMap" 'configMap is required when type is ConfigMap' || return 1
 }
 
 # CRD CronJob CEL rule: git is required when type is Git
-case_crds_114_cronjob_cel_git_is_required_when_type_is_g() {
+case_crds_115_cronjob_cel_git_is_required_when_type_is_g() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule git is required when type is Git" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "contexts": [{"name": "gen-ctx", "type": "Git"}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "contexts": [{"name": "gen-ctx", "type": "Git"}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_reject "CEL rule violated: git is required when type is Git" 'git is required when type is Git' || return 1
 }
 
 # CRD CronJob CEL rule: url is required when type is URL
-case_crds_115_cronjob_cel_url_is_required_when_type_is_u() {
+case_crds_116_cronjob_cel_url_is_required_when_type_is_u() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule url is required when type is URL" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "contexts": [{"name": "gen-ctx", "type": "URL"}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "contexts": [{"name": "gen-ctx", "type": "URL"}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_reject "CEL rule violated: url is required when type is URL" 'url is required when type is URL' || return 1
 }
 
 # CRD CronJob CEL rule: skill is required when type is Skill
-case_crds_116_cronjob_cel_skill_is_required_when_type_is() {
+case_crds_117_cronjob_cel_skill_is_required_when_type_is() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule skill is required when type is Skill" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "contexts": [{"name": "gen-ctx", "type": "Skill"}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "contexts": [{"name": "gen-ctx", "type": "Skill"}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_reject "CEL rule violated: skill is required when type is Skill" 'skill is required when type is Skill' || return 1
 }
 
 # CRD CronJob CEL rule: mountPath is required for Git context type
-case_crds_117_cronjob_cel_mountpath_is_required_for_git() {
+case_crds_118_cronjob_cel_mountpath_is_required_for_git() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule mountPath is required for Git context type" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "contexts": [{"name": "gen-ctx", "type": "Git", "git": {"repository": "https://example.com/gen/repo.git"}}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "contexts": [{"name": "gen-ctx", "type": "Git", "git": {"repository": "https://example.com/gen/repo.git"}}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_reject "CEL rule violated: mountPath is required for Git context type" 'mountPath is required for Git context type' || return 1
 }
 
 # CRD CronJob CEL rule: env can only be set when secretRef.key is specified
-case_crds_118_cronjob_cel_env_can_only_be_set_when_secre() {
+case_crds_119_cronjob_cel_env_can_only_be_set_when_secre() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule env can only be set when secretRef.key is specified" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "credentials": [{"name": "gen-cred", "secretRef": {"name": "gen-secret"}, "env": "GEN_VAR"}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "credentials": [{"name": "gen-cred", "secretRef": {"name": "gen-secret"}, "env": "GEN_VAR"}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_reject "CEL rule violated: env can only be set when secretRef.key is specified" 'env can only be set when secretRef.key is specified' || return 1
 }
 
 # CRD CronJob CEL rule: exactly one of configMapKeyRef or non-empty text must be specified
-case_crds_119_cronjob_cel_exactly_one_of_configmapkeyref() {
+case_crds_120_cronjob_cel_exactly_one_of_configmapkeyref() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule exactly one of configMapKeyRef or non-empty text must be specified" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "fromPatch": {"text": "gen text", "configMapKeyRef": {"name": "gen-cm", "key": "gen-key"}}}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "fromPatch": {"text": "gen text", "configMapKeyRef": {"name": "gen-cm", "key": "gen-key"}}}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_reject "CEL rule violated: exactly one of configMapKeyRef or non-empty text must be specified" 'exactly one of configMapKeyRef or non-empty text must be specified' || return 1
 }
 
 # CRD CronJob CEL rule: paths must be absolute and must not be /, /proc, /dev or contain ..
-case_crds_120_cronjob_cel_paths_must_be_absolute_and_mus() {
+case_crds_121_cronjob_cel_paths_must_be_absolute_and_mus() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule paths must be absolute and must not be /, /proc, /dev or contain .." || return 1
-  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "sandbox": true, "grants": {"roPaths": ["/gen-ok", "/proc"]}}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "sandbox": true, "grants": {"roPaths": ["/gen-ok", "/proc"]}}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_reject "CEL rule violated: paths must be absolute and must not be /, /proc, /dev or contain .." 'paths must be absolute and must not be /, /proc, /dev or contain ..' || return 1
 }
 
 # CRD CronJob CEL rule: paths must be absolute and must not be /, /proc, /dev or contain ..
-case_crds_121_cronjob_cel_paths_must_be_absolute_and_mus_2() {
+case_crds_122_cronjob_cel_paths_must_be_absolute_and_mus_2() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule paths must be absolute and must not be /, /proc, /dev or contain .." || return 1
-  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "sandbox": true, "grants": {"rwPaths": ["/gen-ok", "/proc"]}}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "sandbox": true, "grants": {"rwPaths": ["/gen-ok", "/proc"]}}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_reject "CEL rule violated: paths must be absolute and must not be /, /proc, /dev or contain .." 'paths must be absolute and must not be /, /proc, /dev or contain ..' || return 1
 }
 
 # CRD CronJob CEL rule: git source is required
-case_crds_122_cronjob_cel_git_source_is_required() {
+case_crds_123_cronjob_cel_git_source_is_required() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule git source is required" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "skills": [{"name": "gen-skill"}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"schedule": "0 0 1 1 *", "jobTemplate": {"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "skills": [{"name": "gen-skill"}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "CronJob", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_reject "CEL rule violated: git source is required" 'git source is required' || return 1
 }
 
 # CRD Job enum field spec.access.roles[].kind: all values valid, bogus value rejected
-case_crds_123_job_enum_access_roles_kind() {
+case_crds_124_job_enum_access_roles_kind() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "access": {"roles": [{"kind": "Role", "name": "stress-access-role", "namespace": "${STRESS_NS}"}]}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "access": {"roles": [{"kind": "Role", "name": "stress-access-role", "namespace": "${STRESS_NS}"}]}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value Role accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "access": {"roles": [{"kind": "ClusterRole", "name": "stress-access-role", "namespace": "${STRESS_NS}"}]}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "access": {"roles": [{"kind": "ClusterRole", "name": "stress-access-role", "namespace": "${STRESS_NS}"}]}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value ClusterRole accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "access": {"roles": [{"kind": "NotAValue", "name": "stress-access-role", "namespace": "${STRESS_NS}"}]}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "access": {"roles": [{"kind": "NotAValue", "name": "stress-access-role", "namespace": "${STRESS_NS}"}]}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_reject "enum value NotAValue rejected" NotAValue || return 1
 }
 
 # CRD Job enum field spec.actionRequests[].hindsight: all values valid, bogus value rejected
-case_crds_124_job_enum_actionrequests_hindsight() {
+case_crds_125_job_enum_actionrequests_hindsight() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "actionRequests": [{"id": "gen-act", "type": "retry", "hindsight": "on"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "actionRequests": [{"id": "gen-act", "type": "retry", "hindsight": "on"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value on accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "actionRequests": [{"id": "gen-act", "type": "retry", "hindsight": "off"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "actionRequests": [{"id": "gen-act", "type": "retry", "hindsight": "off"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value off accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "actionRequests": [{"id": "gen-act", "type": "retry", "hindsight": "NotAValue"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "actionRequests": [{"id": "gen-act", "type": "retry", "hindsight": "NotAValue"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_reject "enum value NotAValue rejected" NotAValue || return 1
 }
 
 # CRD Job enum field spec.actionRequests[].type: all values valid, bogus value rejected
-case_crds_125_job_enum_actionrequests_type() {
+case_crds_126_job_enum_actionrequests_type() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "actionRequests": [{"id": "gen-act", "type": "retry"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "actionRequests": [{"id": "gen-act", "type": "retry"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value retry accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "actionRequests": [{"id": "gen-act", "type": "kill"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "actionRequests": [{"id": "gen-act", "type": "kill"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value kill accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "actionRequests": [{"id": "gen-act", "type": "interrupt"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "actionRequests": [{"id": "gen-act", "type": "interrupt"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value interrupt accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "actionRequests": [{"id": "gen-act", "type": "pause"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "actionRequests": [{"id": "gen-act", "type": "pause"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value pause accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "actionRequests": [{"id": "gen-act", "type": "resume"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "actionRequests": [{"id": "gen-act", "type": "resume"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value resume accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "actionRequests": [{"id": "gen-act", "type": "message"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "actionRequests": [{"id": "gen-act", "type": "message"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value message accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "actionRequests": [{"id": "gen-act", "type": "compact"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "actionRequests": [{"id": "gen-act", "type": "compact"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value compact accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "actionRequests": [{"id": "gen-act", "type": "fork"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "actionRequests": [{"id": "gen-act", "type": "fork"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value fork accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "actionRequests": [{"id": "gen-act", "type": "revert"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "actionRequests": [{"id": "gen-act", "type": "revert"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value revert accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "actionRequests": [{"id": "gen-act", "type": "unrevert"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "actionRequests": [{"id": "gen-act", "type": "unrevert"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value unrevert accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "actionRequests": [{"id": "gen-act", "type": "commit"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "actionRequests": [{"id": "gen-act", "type": "commit"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value commit accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "actionRequests": [{"id": "gen-act", "type": "discard"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "actionRequests": [{"id": "gen-act", "type": "discard"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value discard accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "actionRequests": [{"id": "gen-act", "type": "review"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "actionRequests": [{"id": "gen-act", "type": "review"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value review accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "actionRequests": [{"id": "gen-act", "type": "clean"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "actionRequests": [{"id": "gen-act", "type": "clean"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value clean accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "actionRequests": [{"id": "gen-act", "type": "NotAValue"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "actionRequests": [{"id": "gen-act", "type": "NotAValue"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_reject "enum value NotAValue rejected" NotAValue || return 1
 }
 
 # CRD Job enum field spec.contexts[].git.sync.policy: all values valid, bogus value rejected
-case_crds_126_job_enum_contexts_git_sync_policy() {
+case_crds_127_job_enum_contexts_git_sync_policy() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "contexts": [{"name": "gen-ctx", "type": "Git", "mountPath": "gen-ctx", "git": {"repository": "https://example.com/gen/repo.git", "sync": {"policy": "HotReload"}}}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "contexts": [{"name": "gen-ctx", "type": "Git", "mountPath": "gen-ctx", "git": {"repository": "https://example.com/gen/repo.git", "sync": {"policy": "HotReload"}}}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value HotReload accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "contexts": [{"name": "gen-ctx", "type": "Git", "mountPath": "gen-ctx", "git": {"repository": "https://example.com/gen/repo.git", "sync": {"policy": "Rollout"}}}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "contexts": [{"name": "gen-ctx", "type": "Git", "mountPath": "gen-ctx", "git": {"repository": "https://example.com/gen/repo.git", "sync": {"policy": "Rollout"}}}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value Rollout accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "contexts": [{"name": "gen-ctx", "type": "Git", "mountPath": "gen-ctx", "git": {"repository": "https://example.com/gen/repo.git", "sync": {"policy": "NotAValue"}}}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "contexts": [{"name": "gen-ctx", "type": "Git", "mountPath": "gen-ctx", "git": {"repository": "https://example.com/gen/repo.git", "sync": {"policy": "NotAValue"}}}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_reject "enum value NotAValue rejected" NotAValue || return 1
 }
 
 # CRD Job enum field spec.contexts[].type: all values valid, bogus value rejected
-case_crds_127_job_enum_contexts_type() {
+case_crds_128_job_enum_contexts_type() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "contexts": [{"name": "gen-ctx", "type": "Text", "text": "gen text"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "contexts": [{"name": "gen-ctx", "type": "Text", "text": "gen text"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value Text accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "contexts": [{"name": "gen-ctx", "type": "ConfigMap", "configMap": {"name": "gen-cm"}}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "contexts": [{"name": "gen-ctx", "type": "ConfigMap", "configMap": {"name": "gen-cm"}}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value ConfigMap accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "contexts": [{"name": "gen-ctx", "type": "Git", "mountPath": "gen-ctx", "git": {"repository": "https://example.com/gen/repo.git"}}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "contexts": [{"name": "gen-ctx", "type": "Git", "mountPath": "gen-ctx", "git": {"repository": "https://example.com/gen/repo.git"}}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value Git accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "contexts": [{"name": "gen-ctx", "type": "Runtime"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "contexts": [{"name": "gen-ctx", "type": "Runtime"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value Runtime accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "contexts": [{"name": "gen-ctx", "type": "URL", "url": {"source": "https://example.com/gen/doc"}}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "contexts": [{"name": "gen-ctx", "type": "URL", "url": {"source": "https://example.com/gen/doc"}}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value URL accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "contexts": [{"name": "gen-ctx", "type": "Skill", "skill": {"repository": "https://example.com/gen/repo.git"}}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "contexts": [{"name": "gen-ctx", "type": "Skill", "skill": {"repository": "https://example.com/gen/repo.git"}}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value Skill accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "contexts": [{"name": "gen-ctx", "type": "NotAValue"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "contexts": [{"name": "gen-ctx", "type": "NotAValue"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_reject "enum value NotAValue rejected" NotAValue || return 1
 }
 
 # CRD Job enum field spec.effort: all values valid, bogus value rejected
-case_crds_128_job_enum_effort() {
+case_crds_129_job_enum_effort() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "effort": "low"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "effort": "low"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value low accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "effort": "medium"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "effort": "medium"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value medium accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "effort": "high"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "effort": "high"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value high accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "effort": "max"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "effort": "max"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value max accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "effort": "NotAValue"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "effort": "NotAValue"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_reject "enum value NotAValue rejected" NotAValue || return 1
 }
 
 # CRD Job duration field spec.timeout valid/invalid
-case_crds_129_job_dur_timeout() {
+case_crds_130_job_dur_timeout() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "timeout": "20s"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-dur"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "timeout": "20s"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-dur"}}'
   _gen_ok "duration field spec.timeout accepts valid value" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "timeout": "forever"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-dur"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "timeout": "forever"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-dur"}}'
   _gen_reject "duration field spec.timeout rejects invalid value" timeout || return 1
 }
 
 # CRD Job CEL rule: agentRef is required: a job runs on an Agent
-case_crds_130_job_cel_agentref_is_required_a_job_run() {
+case_crds_131_job_cel_agentref_is_required_a_job_run() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule agentRef is required: a job runs on an Agent" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"project": "stress-agent-min"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"project": "stress-agent-min", "model": "mock/mock-model"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_reject "CEL rule violated: agentRef is required: a job runs on an Agent" 'agentRef is required: a job runs on an Agent' || return 1
 }
 
 # CRD Job immutable rule: agentRef cannot be added or removed on an existing job
-case_crds_131_job_immut_agentref_cannot_be_added_or_re() {
+case_crds_132_job_immut_agentref_cannot_be_added_or_re() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   cleanup_init
   trap cleanup_run RETURN
   cleanup_k8s jobs.kubeadp.io stress-gen-imm-job $STRESS_NS
-  local out obj='{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "stress-gen-imm-job"}}'
+  local out obj='{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "stress-gen-imm-job"}}'
   obj="${obj//\$\{STRESS_NS\}/$STRESS_NS}"
   if ! out=$(kctl -n "$STRESS_NS" apply -f - --dry-run=server <<<"$obj" 2>&1); then
     fail_case "immutable rule base object accepted" "$out" "kubectl apply --dry-run=server"; return 1
@@ -1348,12 +1357,12 @@ case_crds_131_job_immut_agentref_cannot_be_added_or_re() {
 }
 
 # CRD Job immutable rule: agentRef is immutable
-case_crds_132_job_immut_agentref_is_immutable() {
+case_crds_133_job_immut_agentref_is_immutable() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   cleanup_init
   trap cleanup_run RETURN
   cleanup_k8s jobs.kubeadp.io stress-gen-imm-job $STRESS_NS
-  local out obj='{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "stress-gen-imm-job"}}'
+  local out obj='{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "stress-gen-imm-job"}}'
   obj="${obj//\$\{STRESS_NS\}/$STRESS_NS}"
   if ! out=$(kctl -n "$STRESS_NS" apply -f - --dry-run=server <<<"$obj" 2>&1); then
     fail_case "immutable rule base object accepted" "$out" "kubectl apply --dry-run=server"; return 1
@@ -1372,21 +1381,21 @@ case_crds_132_job_immut_agentref_is_immutable() {
 }
 
 # CRD Job CEL rule: project is required: a job runs in a Project
-case_crds_133_job_cel_project_is_required_a_job_runs() {
+case_crds_134_job_cel_project_is_required_a_job_runs() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule project is required: a job runs in a Project" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "model": "mock/mock-model"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_reject "CEL rule violated: project is required: a job runs in a Project" 'project is required: a job runs in a Project' || return 1
 }
 
 # CRD Job immutable rule: project cannot be added or removed on an existing job
-case_crds_134_job_immut_project_cannot_be_added_or_rem() {
+case_crds_135_job_immut_project_cannot_be_added_or_rem() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   cleanup_init
   trap cleanup_run RETURN
   cleanup_k8s jobs.kubeadp.io stress-gen-imm-job $STRESS_NS
-  local out obj='{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "stress-gen-imm-job"}}'
+  local out obj='{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "stress-gen-imm-job"}}'
   obj="${obj//\$\{STRESS_NS\}/$STRESS_NS}"
   if ! out=$(kctl -n "$STRESS_NS" apply -f - --dry-run=server <<<"$obj" 2>&1); then
     fail_case "immutable rule base object accepted" "$out" "kubectl apply --dry-run=server"; return 1
@@ -1405,12 +1414,12 @@ case_crds_134_job_immut_project_cannot_be_added_or_rem() {
 }
 
 # CRD Job immutable rule: project is immutable
-case_crds_135_job_immut_project_is_immutable() {
+case_crds_136_job_immut_project_is_immutable() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   cleanup_init
   trap cleanup_run RETURN
   cleanup_k8s jobs.kubeadp.io stress-gen-imm-job $STRESS_NS
-  local out obj='{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "stress-gen-imm-job"}}'
+  local out obj='{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "stress-gen-imm-job"}}'
   obj="${obj//\$\{STRESS_NS\}/$STRESS_NS}"
   if ! out=$(kctl -n "$STRESS_NS" apply -f - --dry-run=server <<<"$obj" 2>&1); then
     fail_case "immutable rule base object accepted" "$out" "kubectl apply --dry-run=server"; return 1
@@ -1428,107 +1437,116 @@ case_crds_135_job_immut_project_is_immutable() {
   assert_eq "ok" "ok" "immutable rule verified live: project is immutable"
 }
 
-# CRD Job CEL rule: text is required when type is Text
-case_crds_136_job_cel_text_is_required_when_type_is() {
+# CRD Job CEL rule: model is required: a job names its model
+case_crds_137_job_cel_model_is_required_a_job_names() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_ok "valid base accepted for rule model is required: a job names its model" || return 1
   _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_reject "CEL rule violated: model is required: a job names its model" 'model is required: a job names its model' || return 1
+}
+
+# CRD Job CEL rule: text is required when type is Text
+case_crds_138_job_cel_text_is_required_when_type_is() {
+  [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule text is required when type is Text" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "contexts": [{"name": "gen-ctx", "type": "Text"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "contexts": [{"name": "gen-ctx", "type": "Text"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_reject "CEL rule violated: text is required when type is Text" 'text is required when type is Text' || return 1
 }
 
 # CRD Job CEL rule: configMap is required when type is ConfigMap
-case_crds_137_job_cel_configmap_is_required_when_typ() {
+case_crds_139_job_cel_configmap_is_required_when_typ() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule configMap is required when type is ConfigMap" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "contexts": [{"name": "gen-ctx", "type": "ConfigMap"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "contexts": [{"name": "gen-ctx", "type": "ConfigMap"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_reject "CEL rule violated: configMap is required when type is ConfigMap" 'configMap is required when type is ConfigMap' || return 1
 }
 
 # CRD Job CEL rule: git is required when type is Git
-case_crds_138_job_cel_git_is_required_when_type_is_g() {
+case_crds_140_job_cel_git_is_required_when_type_is_g() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule git is required when type is Git" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "contexts": [{"name": "gen-ctx", "type": "Git"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "contexts": [{"name": "gen-ctx", "type": "Git"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_reject "CEL rule violated: git is required when type is Git" 'git is required when type is Git' || return 1
 }
 
 # CRD Job CEL rule: url is required when type is URL
-case_crds_139_job_cel_url_is_required_when_type_is_u() {
+case_crds_141_job_cel_url_is_required_when_type_is_u() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule url is required when type is URL" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "contexts": [{"name": "gen-ctx", "type": "URL"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "contexts": [{"name": "gen-ctx", "type": "URL"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_reject "CEL rule violated: url is required when type is URL" 'url is required when type is URL' || return 1
 }
 
 # CRD Job CEL rule: skill is required when type is Skill
-case_crds_140_job_cel_skill_is_required_when_type_is() {
+case_crds_142_job_cel_skill_is_required_when_type_is() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule skill is required when type is Skill" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "contexts": [{"name": "gen-ctx", "type": "Skill"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "contexts": [{"name": "gen-ctx", "type": "Skill"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_reject "CEL rule violated: skill is required when type is Skill" 'skill is required when type is Skill' || return 1
 }
 
 # CRD Job CEL rule: mountPath is required for Git context type
-case_crds_141_job_cel_mountpath_is_required_for_git() {
+case_crds_143_job_cel_mountpath_is_required_for_git() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule mountPath is required for Git context type" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "contexts": [{"name": "gen-ctx", "type": "Git", "git": {"repository": "https://example.com/gen/repo.git"}}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "contexts": [{"name": "gen-ctx", "type": "Git", "git": {"repository": "https://example.com/gen/repo.git"}}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_reject "CEL rule violated: mountPath is required for Git context type" 'mountPath is required for Git context type' || return 1
 }
 
 # CRD Job CEL rule: env can only be set when secretRef.key is specified
-case_crds_142_job_cel_env_can_only_be_set_when_secre() {
+case_crds_144_job_cel_env_can_only_be_set_when_secre() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule env can only be set when secretRef.key is specified" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "credentials": [{"name": "gen-cred", "secretRef": {"name": "gen-secret"}, "env": "GEN_VAR"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "credentials": [{"name": "gen-cred", "secretRef": {"name": "gen-secret"}, "env": "GEN_VAR"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_reject "CEL rule violated: env can only be set when secretRef.key is specified" 'env can only be set when secretRef.key is specified' || return 1
 }
 
 # CRD Job CEL rule: exactly one of configMapKeyRef or non-empty text must be specified
-case_crds_143_job_cel_exactly_one_of_configmapkeyref() {
+case_crds_145_job_cel_exactly_one_of_configmapkeyref() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule exactly one of configMapKeyRef or non-empty text must be specified" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "fromPatch": {"text": "gen text", "configMapKeyRef": {"name": "gen-cm", "key": "gen-key"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "fromPatch": {"text": "gen text", "configMapKeyRef": {"name": "gen-cm", "key": "gen-key"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_reject "CEL rule violated: exactly one of configMapKeyRef or non-empty text must be specified" 'exactly one of configMapKeyRef or non-empty text must be specified' || return 1
 }
 
 # CRD Job CEL rule: paths must be absolute and must not be /, /proc, /dev or contain ..
-case_crds_144_job_cel_paths_must_be_absolute_and_mus() {
+case_crds_146_job_cel_paths_must_be_absolute_and_mus() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule paths must be absolute and must not be /, /proc, /dev or contain .." || return 1
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "sandbox": true, "grants": {"roPaths": ["/gen-ok", "/proc"]}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "sandbox": true, "grants": {"roPaths": ["/gen-ok", "/proc"]}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_reject "CEL rule violated: paths must be absolute and must not be /, /proc, /dev or contain .." 'paths must be absolute and must not be /, /proc, /dev or contain ..' || return 1
 }
 
 # CRD Job CEL rule: paths must be absolute and must not be /, /proc, /dev or contain ..
-case_crds_145_job_cel_paths_must_be_absolute_and_mus_2() {
+case_crds_147_job_cel_paths_must_be_absolute_and_mus_2() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule paths must be absolute and must not be /, /proc, /dev or contain .." || return 1
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "sandbox": true, "grants": {"rwPaths": ["/gen-ok", "/proc"]}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "sandbox": true, "grants": {"rwPaths": ["/gen-ok", "/proc"]}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_reject "CEL rule violated: paths must be absolute and must not be /, /proc, /dev or contain .." 'paths must be absolute and must not be /, /proc, /dev or contain ..' || return 1
 }
 
 # CRD Job CEL rule: git source is required
-case_crds_146_job_cel_git_source_is_required() {
+case_crds_148_job_cel_git_source_is_required() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule git source is required" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "skills": [{"name": "gen-skill"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"agentRef": {"name": "stress-agent-min"}, "project": "stress-agent-min", "model": "mock/mock-model", "skills": [{"name": "gen-skill"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Job", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_reject "CEL rule violated: git source is required" 'git source is required' || return 1
 }
 
 # CRD KubeadpConfig enum field spec.systemImage.imagePullPolicy: all values valid, bogus value rejected
-case_crds_147_kubeadpconfig_enum_systemimage_imagepullpolicy() {
+case_crds_149_kubeadpconfig_enum_systemimage_imagepullpolicy() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   _gen_apply - '{"spec": {"systemImage": {"image": "registry.example.com/gen/sys:1", "imagePullPolicy": "Always"}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "KubeadpConfig", "metadata": {"name": "cluster"}}'
   _gen_ok "enum value Always accepted" || return 1
@@ -1541,7 +1559,7 @@ case_crds_147_kubeadpconfig_enum_systemimage_imagepullpolicy() {
 }
 
 # CRD KubeadpConfig duration field spec.agentDefaults.podSpec.extraVolumes[].projected.sources[].serviceAccountToken.expirationSeconds valid/invalid
-case_crds_148_kubeadpconfig_dur_agentdefaults_podspec_extravol() {
+case_crds_150_kubeadpconfig_dur_agentdefaults_podspec_extravol() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   _gen_apply - '{"spec": {"agentDefaults": {"podSpec": {"extraVolumes": [{"name": "gen-vol", "projected": {"sources": [{"serviceAccountToken": {"path": "token", "expirationSeconds": 3600}}]}}]}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "KubeadpConfig", "metadata": {"name": "cluster"}}'
   _gen_ok "duration field spec.agentDefaults.podSpec.extraVolumes[].projected.sources[].serviceAccountToken.expirationSeconds accepts valid value" || return 1
@@ -1550,7 +1568,7 @@ case_crds_148_kubeadpconfig_dur_agentdefaults_podspec_extravol() {
 }
 
 # CRD KubeadpConfig duration field spec.agentDefaults.podSpec.lifecycle.postStart.sleep valid/invalid
-case_crds_149_kubeadpconfig_dur_agentdefaults_podspec_lifecycl() {
+case_crds_151_kubeadpconfig_dur_agentdefaults_podspec_lifecycl() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   _gen_apply - '{"spec": {"agentDefaults": {"podSpec": {"lifecycle": {"postStart": {"sleep": {"seconds": 5}}}}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "KubeadpConfig", "metadata": {"name": "cluster"}}'
   _gen_ok "duration field spec.agentDefaults.podSpec.lifecycle.postStart.sleep accepts valid value" || return 1
@@ -1559,7 +1577,7 @@ case_crds_149_kubeadpconfig_dur_agentdefaults_podspec_lifecycl() {
 }
 
 # CRD KubeadpConfig duration field spec.agentDefaults.podSpec.lifecycle.preStop.sleep valid/invalid
-case_crds_150_kubeadpconfig_dur_agentdefaults_podspec_lifecycl_2() {
+case_crds_152_kubeadpconfig_dur_agentdefaults_podspec_lifecycl_2() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   _gen_apply - '{"spec": {"agentDefaults": {"podSpec": {"lifecycle": {"preStop": {"sleep": {"seconds": 5}}}}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "KubeadpConfig", "metadata": {"name": "cluster"}}'
   _gen_ok "duration field spec.agentDefaults.podSpec.lifecycle.preStop.sleep accepts valid value" || return 1
@@ -1568,7 +1586,7 @@ case_crds_150_kubeadpconfig_dur_agentdefaults_podspec_lifecycl_2() {
 }
 
 # CRD KubeadpConfig duration field spec.cleanup.ttlSecondsAfterFinished valid/invalid
-case_crds_151_kubeadpconfig_dur_cleanup_ttlsecondsafterfinishe() {
+case_crds_153_kubeadpconfig_dur_cleanup_ttlsecondsafterfinishe() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   _gen_apply - '{"spec": {"cleanup": {"ttlSecondsAfterFinished": 86400}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "KubeadpConfig", "metadata": {"name": "cluster"}}'
   _gen_ok "duration field spec.cleanup.ttlSecondsAfterFinished accepts valid value" || return 1
@@ -1577,7 +1595,7 @@ case_crds_151_kubeadpconfig_dur_cleanup_ttlsecondsafterfinishe() {
 }
 
 # CRD KubeadpConfig duration field spec.workerDefaults.a2a.inboxTtlSecs valid/invalid
-case_crds_152_kubeadpconfig_dur_workerdefaults_a2a_inboxttlsec() {
+case_crds_154_kubeadpconfig_dur_workerdefaults_a2a_inboxttlsec() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   _gen_apply - '{"spec": {"workerDefaults": {"a2a": {"inboxTtlSecs": 600}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "KubeadpConfig", "metadata": {"name": "cluster"}}'
   _gen_ok "duration field spec.workerDefaults.a2a.inboxTtlSecs accepts valid value" || return 1
@@ -1586,7 +1604,7 @@ case_crds_152_kubeadpconfig_dur_workerdefaults_a2a_inboxttlsec() {
 }
 
 # CRD KubeadpConfig duration field spec.workerDefaults.maxRuntime valid/invalid
-case_crds_153_kubeadpconfig_dur_workerdefaults_maxruntime() {
+case_crds_155_kubeadpconfig_dur_workerdefaults_maxruntime() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   _gen_apply - '{"spec": {"workerDefaults": {"maxRuntime": "30m"}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "KubeadpConfig", "metadata": {"name": "cluster"}}'
   _gen_ok "duration field spec.workerDefaults.maxRuntime accepts valid value" || return 1
@@ -1595,7 +1613,7 @@ case_crds_153_kubeadpconfig_dur_workerdefaults_maxruntime() {
 }
 
 # CRD KubeadpConfig CEL rule: KubeadpConfig must be named 'cluster'
-case_crds_154_kubeadpconfig_cel_kubeadpconfig_must_be_named_cl() {
+case_crds_156_kubeadpconfig_cel_kubeadpconfig_must_be_named_cl() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   _gen_apply - '{"spec": {}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "KubeadpConfig", "metadata": {"name": "cluster"}}'
   _gen_ok "valid base accepted for rule KubeadpConfig must be named 'cluster'" || return 1
@@ -1604,7 +1622,7 @@ case_crds_154_kubeadpconfig_cel_kubeadpconfig_must_be_named_cl() {
 }
 
 # CRD KubeadpConfig CEL rule: either configMapRef or secretRef must be specified
-case_crds_155_kubeadpconfig_cel_either_configmapref_or_secretr() {
+case_crds_157_kubeadpconfig_cel_either_configmapref_or_secretr() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   _gen_apply - '{"spec": {}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "KubeadpConfig", "metadata": {"name": "cluster"}}'
   _gen_ok "valid base accepted for rule either configMapRef or secretRef must be specified" || return 1
@@ -1613,7 +1631,7 @@ case_crds_155_kubeadpconfig_cel_either_configmapref_or_secretr() {
 }
 
 # CRD KubeadpConfig CEL rule: only one of configMapRef or secretRef can be specified
-case_crds_156_kubeadpconfig_cel_only_one_of_configmapref_or_se() {
+case_crds_158_kubeadpconfig_cel_only_one_of_configmapref_or_se() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   _gen_apply - '{"spec": {}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "KubeadpConfig", "metadata": {"name": "cluster"}}'
   _gen_ok "valid base accepted for rule only one of configMapRef or secretRef can be specified" || return 1
@@ -1622,7 +1640,7 @@ case_crds_156_kubeadpconfig_cel_only_one_of_configmapref_or_se() {
 }
 
 # CRD KubeadpConfig CEL rule: keepTokens must be smaller than thresholdTokens
-case_crds_157_kubeadpconfig_cel_keeptokens_must_be_smaller_tha() {
+case_crds_159_kubeadpconfig_cel_keeptokens_must_be_smaller_tha() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   _gen_apply - '{"spec": {}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "KubeadpConfig", "metadata": {"name": "cluster"}}'
   _gen_ok "valid base accepted for rule keepTokens must be smaller than thresholdTokens" || return 1
@@ -1631,7 +1649,7 @@ case_crds_157_kubeadpconfig_cel_keeptokens_must_be_smaller_tha() {
 }
 
 # CRD KubeadpConfig CEL rule: endpoint is required when enabled is true
-case_crds_158_kubeadpconfig_cel_endpoint_is_required_when_enab() {
+case_crds_160_kubeadpconfig_cel_endpoint_is_required_when_enab() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   _gen_apply - '{"spec": {}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "KubeadpConfig", "metadata": {"name": "cluster"}}'
   _gen_ok "valid base accepted for rule endpoint is required when enabled is true" || return 1
@@ -1640,7 +1658,7 @@ case_crds_158_kubeadpconfig_cel_endpoint_is_required_when_enab() {
 }
 
 # CRD KubeadpConfig CEL rule: either a non-empty value or valueFrom.secretKeyRef must be specified
-case_crds_159_kubeadpconfig_cel_either_a_non_empty_value_or_va() {
+case_crds_161_kubeadpconfig_cel_either_a_non_empty_value_or_va() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   _gen_apply - '{"spec": {}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "KubeadpConfig", "metadata": {"name": "cluster"}}'
   _gen_ok "valid base accepted for rule either a non-empty value or valueFrom.secretKeyRef must be specified" || return 1
@@ -1649,7 +1667,7 @@ case_crds_159_kubeadpconfig_cel_either_a_non_empty_value_or_va() {
 }
 
 # CRD KubeadpConfig CEL rule: exactly one of value or secretKeyRef must be specified
-case_crds_160_kubeadpconfig_cel_exactly_one_of_value_or_secret() {
+case_crds_162_kubeadpconfig_cel_exactly_one_of_value_or_secret() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   _gen_apply - '{"spec": {}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "KubeadpConfig", "metadata": {"name": "cluster"}}'
   _gen_ok "valid base accepted for rule exactly one of value or secretKeyRef must be specified" || return 1
@@ -1658,7 +1676,7 @@ case_crds_160_kubeadpconfig_cel_exactly_one_of_value_or_secret() {
 }
 
 # CRD KubeadpConfig CEL rule: exactly one of value or secretKeyRef must be specified
-case_crds_161_kubeadpconfig_cel_exactly_one_of_value_or_secret_2() {
+case_crds_163_kubeadpconfig_cel_exactly_one_of_value_or_secret_2() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   _gen_apply - '{"spec": {}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "KubeadpConfig", "metadata": {"name": "cluster"}}'
   _gen_ok "valid base accepted for rule exactly one of value or secretKeyRef must be specified" || return 1
@@ -1667,7 +1685,7 @@ case_crds_161_kubeadpconfig_cel_exactly_one_of_value_or_secret_2() {
 }
 
 # CRD KubeadpConfig CEL rule: exactly one of value or secretKeyRef must be specified
-case_crds_162_kubeadpconfig_cel_exactly_one_of_value_or_secret_3() {
+case_crds_164_kubeadpconfig_cel_exactly_one_of_value_or_secret_3() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   _gen_apply - '{"spec": {}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "KubeadpConfig", "metadata": {"name": "cluster"}}'
   _gen_ok "valid base accepted for rule exactly one of value or secretKeyRef must be specified" || return 1
@@ -1676,7 +1694,7 @@ case_crds_162_kubeadpconfig_cel_exactly_one_of_value_or_secret_3() {
 }
 
 # CRD Project enum field spec.contexts[].git.sync.policy: all values valid, bogus value rejected
-case_crds_163_project_enum_contexts_git_sync_policy() {
+case_crds_165_project_enum_contexts_git_sync_policy() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   _gen_apply $STRESS_NS '{"spec": {"displayName": "Stress Gen Project", "contexts": [{"name": "gen-ctx", "type": "Git", "mountPath": "gen-ctx", "git": {"repository": "https://example.com/gen/repo.git", "sync": {"policy": "HotReload"}}}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Project", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value HotReload accepted" || return 1
@@ -1687,7 +1705,7 @@ case_crds_163_project_enum_contexts_git_sync_policy() {
 }
 
 # CRD Project enum field spec.contexts[].type: all values valid, bogus value rejected
-case_crds_164_project_enum_contexts_type() {
+case_crds_166_project_enum_contexts_type() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   _gen_apply $STRESS_NS '{"spec": {"displayName": "Stress Gen Project", "contexts": [{"name": "gen-ctx", "type": "Text", "text": "gen text"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Project", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value Text accepted" || return 1
@@ -1706,7 +1724,7 @@ case_crds_164_project_enum_contexts_type() {
 }
 
 # CRD Project enum field spec.externalSecrets[].storeRef.kind: all values valid, bogus value rejected
-case_crds_165_project_enum_externalsecrets_storeref_kind() {
+case_crds_167_project_enum_externalsecrets_storeref_kind() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   _gen_apply $STRESS_NS '{"spec": {"displayName": "Stress Gen Project", "externalSecrets": [{"name": "gen-es", "storeRef": {"name": "gen-store", "kind": "SecretStore"}, "data": [{"key": "gen/key", "secretKey": "gen-key"}]}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Project", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value SecretStore accepted" || return 1
@@ -1717,7 +1735,7 @@ case_crds_165_project_enum_externalsecrets_storeref_kind() {
 }
 
 # CRD Project enum field spec.plugins[].target: all values valid, bogus value rejected
-case_crds_166_project_enum_plugins_target() {
+case_crds_168_project_enum_plugins_target() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   _gen_apply $STRESS_NS '{"spec": {"displayName": "Stress Gen Project", "plugins": [{"name": "gen-plugin", "target": "server"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Project", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value server accepted" || return 1
@@ -1728,7 +1746,7 @@ case_crds_166_project_enum_plugins_target() {
 }
 
 # CRD Project enum field spec.repos[].git.sync.policy: all values valid, bogus value rejected
-case_crds_167_project_enum_repos_git_sync_policy() {
+case_crds_169_project_enum_repos_git_sync_policy() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   _gen_apply $STRESS_NS '{"spec": {"displayName": "Stress Gen Project", "repos": [{"name": "gen-repo", "git": {"repository": "https://example.com/gen/repo.git", "sync": {"policy": "HotReload"}}}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Project", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value HotReload accepted" || return 1
@@ -1739,7 +1757,7 @@ case_crds_167_project_enum_repos_git_sync_policy() {
 }
 
 # CRD Project CEL rule: text is required when type is Text
-case_crds_168_project_cel_text_is_required_when_type_is() {
+case_crds_170_project_cel_text_is_required_when_type_is() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   _gen_apply $STRESS_NS '{"spec": {"displayName": "Stress Gen Project"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Project", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule text is required when type is Text" || return 1
@@ -1748,7 +1766,7 @@ case_crds_168_project_cel_text_is_required_when_type_is() {
 }
 
 # CRD Project CEL rule: configMap is required when type is ConfigMap
-case_crds_169_project_cel_configmap_is_required_when_typ() {
+case_crds_171_project_cel_configmap_is_required_when_typ() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   _gen_apply $STRESS_NS '{"spec": {"displayName": "Stress Gen Project"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Project", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule configMap is required when type is ConfigMap" || return 1
@@ -1757,7 +1775,7 @@ case_crds_169_project_cel_configmap_is_required_when_typ() {
 }
 
 # CRD Project CEL rule: git is required when type is Git
-case_crds_170_project_cel_git_is_required_when_type_is_g() {
+case_crds_172_project_cel_git_is_required_when_type_is_g() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   _gen_apply $STRESS_NS '{"spec": {"displayName": "Stress Gen Project"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Project", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule git is required when type is Git" || return 1
@@ -1766,7 +1784,7 @@ case_crds_170_project_cel_git_is_required_when_type_is_g() {
 }
 
 # CRD Project CEL rule: url is required when type is URL
-case_crds_171_project_cel_url_is_required_when_type_is_u() {
+case_crds_173_project_cel_url_is_required_when_type_is_u() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   _gen_apply $STRESS_NS '{"spec": {"displayName": "Stress Gen Project"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Project", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule url is required when type is URL" || return 1
@@ -1775,7 +1793,7 @@ case_crds_171_project_cel_url_is_required_when_type_is_u() {
 }
 
 # CRD Project CEL rule: skill is required when type is Skill
-case_crds_172_project_cel_skill_is_required_when_type_is() {
+case_crds_174_project_cel_skill_is_required_when_type_is() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   _gen_apply $STRESS_NS '{"spec": {"displayName": "Stress Gen Project"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Project", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule skill is required when type is Skill" || return 1
@@ -1784,7 +1802,7 @@ case_crds_172_project_cel_skill_is_required_when_type_is() {
 }
 
 # CRD Project CEL rule: mountPath is required for Git context type
-case_crds_173_project_cel_mountpath_is_required_for_git() {
+case_crds_175_project_cel_mountpath_is_required_for_git() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   _gen_apply $STRESS_NS '{"spec": {"displayName": "Stress Gen Project"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Project", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule mountPath is required for Git context type" || return 1
@@ -1793,7 +1811,7 @@ case_crds_173_project_cel_mountpath_is_required_for_git() {
 }
 
 # CRD Project CEL rule: env can only be set when secretRef.key is specified
-case_crds_174_project_cel_env_can_only_be_set_when_secre() {
+case_crds_176_project_cel_env_can_only_be_set_when_secre() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   _gen_apply $STRESS_NS '{"spec": {"displayName": "Stress Gen Project"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Project", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule env can only be set when secretRef.key is specified" || return 1
@@ -1802,7 +1820,7 @@ case_crds_174_project_cel_env_can_only_be_set_when_secre() {
 }
 
 # CRD Project CEL rule: at least one of data or dataFrom is required
-case_crds_175_project_cel_at_least_one_of_data_or_datafr() {
+case_crds_177_project_cel_at_least_one_of_data_or_datafr() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   _gen_apply $STRESS_NS '{"spec": {"displayName": "Stress Gen Project"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Project", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule at least one of data or dataFrom is required" || return 1
@@ -1811,7 +1829,7 @@ case_crds_175_project_cel_at_least_one_of_data_or_datafr() {
 }
 
 # CRD Project CEL rule: paths must be absolute and must not be /, /proc, /dev or contain ..
-case_crds_176_project_cel_paths_must_be_absolute_and_mus() {
+case_crds_178_project_cel_paths_must_be_absolute_and_mus() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   _gen_apply $STRESS_NS '{"spec": {"displayName": "Stress Gen Project"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Project", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule paths must be absolute and must not be /, /proc, /dev or contain .." || return 1
@@ -1820,7 +1838,7 @@ case_crds_176_project_cel_paths_must_be_absolute_and_mus() {
 }
 
 # CRD Project CEL rule: paths must be absolute and must not be /, /proc, /dev or contain ..
-case_crds_177_project_cel_paths_must_be_absolute_and_mus_2() {
+case_crds_179_project_cel_paths_must_be_absolute_and_mus_2() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   _gen_apply $STRESS_NS '{"spec": {"displayName": "Stress Gen Project"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Project", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule paths must be absolute and must not be /, /proc, /dev or contain .." || return 1
@@ -1829,7 +1847,7 @@ case_crds_177_project_cel_paths_must_be_absolute_and_mus_2() {
 }
 
 # CRD Project CEL rule: git source is required
-case_crds_178_project_cel_git_source_is_required() {
+case_crds_180_project_cel_git_source_is_required() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
   _gen_apply $STRESS_NS '{"spec": {"displayName": "Stress Gen Project"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Project", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule git source is required" || return 1

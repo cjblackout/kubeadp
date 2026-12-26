@@ -5081,9 +5081,6 @@ spec:
                           recall/retain is enabled (off by default).
                         type: boolean
                     type: object
-                  model:
-                    description: Model default for jobs.
-                    type: string
                   proxy:
                     description: Proxy default for jobs.
                     type: string
@@ -5327,11 +5324,6 @@ spec:
                     description: |-
                       DefaultEffort specifies default reasoning effort.
                       Maps to [worker] default_effort / AGENT_RUN_DEFAULT_EFFORT.
-                    type: string
-                  defaultModel:
-                    description: |-
-                      DefaultModel specifies default model name passed to jobs.
-                      Maps to [worker] default_model / AGENT_RUN_DEFAULT_MODEL.
                     type: string
                   gcMaxAgeDays:
                     description: |-

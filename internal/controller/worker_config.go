@@ -178,9 +178,6 @@ func RenderWorkerConfig(
 	if merged.ShutdownGraceSecs != nil {
 		workerKeys["shutdown_grace_secs"] = strconv.FormatInt(int64(*merged.ShutdownGraceSecs), 10)
 	}
-	if merged.DefaultModel != "" {
-		workerKeys["default_model"] = quoteTOML(merged.DefaultModel)
-	}
 	if merged.DefaultEffort != "" {
 		workerKeys["default_effort"] = quoteTOML(merged.DefaultEffort)
 	}
@@ -521,9 +518,6 @@ func MergeWorkerConfigs(
 		}
 		if c.ShutdownGraceSecs != nil {
 			merged.ShutdownGraceSecs = c.ShutdownGraceSecs
-		}
-		if c.DefaultModel != "" {
-			merged.DefaultModel = c.DefaultModel
 		}
 		if c.DefaultEffort != "" {
 			merged.DefaultEffort = c.DefaultEffort

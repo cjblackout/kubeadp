@@ -1851,6 +1851,7 @@ mod tests {
                 remote_control: None,
                 remote_name: None,
                 accept_terms: None,
+                model: None,
                 base_backoff_secs: 1.0,
                 max_backoff_secs: 10.0,
                 healthy_run_secs: 30.0,

@@ -152,11 +152,6 @@ func buildStartRequest(job *kubeadpv1alpha1.Job, cfg agentConfig, repository str
 		engine = string(*cfg.engine)
 	}
 
-	model := job.Spec.Model
-	if model == "" {
-		model = strings.TrimSpace(job.Annotations[JobModelAnnotation])
-	}
-
 	var prompt string
 	if job.Spec.Description != nil {
 		prompt = *job.Spec.Description
@@ -167,7 +162,7 @@ func buildStartRequest(job *kubeadpv1alpha1.Job, cfg agentConfig, repository str
 		Prompt:         prompt,
 		IdempotencyKey: string(job.UID),
 		GitRef:         job.Spec.GitRef,
-		Model:          model,
+		Model:          job.Spec.Model,
 		Effort:         job.Spec.Effort,
 		AddDirs:        job.Spec.AddDirs,
 		Proxy:          job.Spec.Proxy,
@@ -217,6 +212,39 @@ func buildStartRequest(job *kubeadpv1alpha1.Job, cfg agentConfig, repository str
 	}
 
 	return req
+}
+
+// applyJobDefaults fills what neither the Job nor its Agent sets with the
+// cluster-wide defaults of the KubeadpConfig.
+func applyJobDefaults(req *kubeadp.StartRequest, job *kubeadpv1alpha1.Job, cfg agentConfig, d *kubeadpv1alpha1.JobDefaultsConfig) {
+	if d == nil {
+		return
+	}
+	worker := cfg.worker
+	if worker == nil {
+		worker = &kubeadpv1alpha1.WorkerConfig{}
+	}
+	if req.Effort == "" && worker.DefaultEffort == "" {
+		req.Effort = d.Effort
+	}
+	if req.Proxy == "" && cfg.proxy == nil && worker.Proxy == nil {
+		req.Proxy = d.Proxy
+	}
+	if job.Spec.Sandbox == nil && d.Sandbox != nil {
+		req.Sandbox = *d.Sandbox
+	}
+	if h := d.Hindsight; h != nil {
+		agentDecides := worker.Hindsight != nil && worker.Hindsight.Enabled != nil
+		if req.Hindsight == "" && h.Enabled != nil && !agentDecides {
+			req.Hindsight = map[bool]string{true: "on", false: "off"}[*h.Enabled]
+		}
+		if req.HindsightQuery == "" {
+			req.HindsightQuery = h.Query
+		}
+		if req.HindsightTurnSync == nil {
+			req.HindsightTurnSync = h.TurnSync
+		}
+	}
 }
 
 // submitJobToWorker submits the Job to the worker API of its Agent.
@@ -296,6 +324,9 @@ func (r *JobReconciler) submitJobToWorker(
 
 	req := buildStartRequest(job, cfg, repository)
 	req.GitRef = resolveJobGitRef(job.Spec.GitRef, repoBaseBranch)
+	if clusterCfg := r.getSystemConfig(ctx).clusterConfig; clusterCfg != nil {
+		applyJobDefaults(&req, job, cfg, clusterCfg.Spec.JobDefaults)
+	}
 	withProjects := cfg
 	if len(job.Spec.Contexts) > 0 {
 		if err := applyProjects(ctx, r.Client, agent, &withProjects); err != nil {

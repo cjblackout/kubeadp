@@ -399,6 +399,7 @@ spec:
   agentRef:
     name: ci-agent
   project: web-app
+  model: opencode/big-pickle
   description: "Run kubectl against the CI cluster."
   grants:
     roPaths:

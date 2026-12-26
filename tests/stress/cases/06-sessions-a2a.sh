@@ -17,6 +17,7 @@ spec:
   agentRef:
     name: stress-orch
   project: stress-orch
+  model: mock/mock-model
 EOF
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agentsessions/stress-sess-1"
   assert_http_status "200" "GET agentsession" || return 1
@@ -42,7 +43,7 @@ spec:
   projects: [{ name: stress-jobs-only }]
 EOF
   rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/agentsessions" \
-    '{"name":"stress-sess-on-worker","agentName":"stress-jobs-only","project":"stress-jobs-only"}'
+    '{"name":"stress-sess-on-worker","agentName":"stress-jobs-only","project":"stress-jobs-only","model":"mock/mock-model"}'
   assert_http_status "422" "Session on an agent that hosts only jobs must be rejected with 422" || return 1
 }
 
@@ -65,6 +66,7 @@ spec:
   agentRef:
     name: stress-orch
   project: stress-orch
+  model: mock/mock-model
 EOF
   cleanup_init
   trap cleanup_run RETURN
@@ -142,6 +144,7 @@ spec:
   agentRef:
     name: ${orch_name}
   project: ${orch_name}
+  model: mock/mock-model
   maxCrashes: 1
 EOF
     # An engine program that always exits 1: a session on opencode and
@@ -225,6 +228,7 @@ spec:
   agentRef:
     name: stress-orch
   project: stress-orch
+  model: mock/mock-model
 EOF
   _sess_engine_ready() {
     [[ "$(kctl -n "$STRESS_NS" get agentsessions.kubeadp.io "$sess_name" -o jsonpath='{.status.engineReady}' 2>/dev/null || true)" == "true" ]]
@@ -275,6 +279,7 @@ spec:
   agentRef:
     name: stress-orch
   project: stress-orch
+  model: mock/mock-model
 EOF
   # Note: command substitutions use backticks (not the dollar-paren form)
   # because the unpushed diff of this file is passed to the build gate as a
@@ -437,6 +442,7 @@ spec:
   agentRef:
     name: stress-orch
   project: stress-orch
+  model: mock/mock-model
 EOF
   _rc_oc_state() {
     [[ "`kctl -n "$STRESS_NS" get agentsessions.kubeadp.io "$oc_sess" -o jsonpath='{.status.remoteControl.state}' 2>/dev/null || true`" == "NotSupported" ]]
@@ -490,6 +496,7 @@ spec:
   agentRef:
     name: ${cc_orch}
   project: ${cc_orch}
+  model: mock/mock-model
   remoteControl: false
 EOF
     _rc_cc_state() {
@@ -548,6 +555,7 @@ metadata:
 spec:
   agentRef: { name: ${name} }
   project: stress-setup$([[ "$accept" == "true" ]] || printf '\n  acceptTerms: false')
+  model: mock/mock-model
 EOF
   }
   _setup_agent stress-setup-none antigravity false || return 1
@@ -576,6 +584,7 @@ metadata:
 spec:
   agentRef: { name: stress-setup-none }
   project: stress-setup
+  model: mock/mock-model
   description: "hello"
 EOF
   # The job fails for the missing sign-in, not for the terms.

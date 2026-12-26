@@ -62,6 +62,7 @@ spec:
   agentRef:
     name: ${an}
   project: ${an}
+  model: mock/mock-model
 EOF
   done
 

@@ -226,6 +226,7 @@ spec:
   agentRef:
     name: stress-orch
   project: stress-orch
+  model: mock/mock-model
   share:
     enabled: true
 ---
@@ -238,6 +239,7 @@ spec:
   agentRef:
     name: stress-orch
   project: stress-orch
+  model: mock/mock-model
   share:
     enabled: true
 EOF
@@ -698,6 +700,7 @@ spec:
   agentRef:
     name: $2
   project: $2
+  model: mock/mock-model
   description: "$3"
 EOF
 }

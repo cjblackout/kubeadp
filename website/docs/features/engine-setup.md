@@ -50,6 +50,7 @@ spec:
   agentRef:
     name: antigravity
   project: web-app
+  model: opencode/big-pickle
   acceptTerms: true
 ```
 

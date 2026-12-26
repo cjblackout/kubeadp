@@ -175,6 +175,9 @@ func (h *CronJobHandler) Create(w http.ResponseWriter, r *http.Request) {
 	if !resolveRequestedProject(r.Context(), k8sClient, w, &agent, namespace, req.Project, req.Repository) {
 		return
 	}
+	if !requireModel(w, req.Model) {
+		return
+	}
 
 	cronJob := &kubeadpv1alpha1.CronJob{}
 	cronJob.Namespace = namespace

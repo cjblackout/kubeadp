@@ -126,7 +126,7 @@ class FakeSessionBackend:
             return {"code": 409, "obj": {"error": "Session already exists",
                                          "message": "", "code": 409}}
         spec: Dict[str, Any] = {"agentRef": {"name": agent_name}}
-        for key in ("project", "acceptTerms"):
+        for key in ("project", "model", "acceptTerms"):
             if key in body:
                 spec[key] = body[key]
         if body.get("sandbox") is not None:

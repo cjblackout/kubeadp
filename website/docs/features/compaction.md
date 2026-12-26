@@ -72,6 +72,7 @@ spec:
   agentRef:
     name: compacting-agent
   project: web-app
+  model: opencode/big-pickle
   compaction:
     beforeRetry: false
 ```

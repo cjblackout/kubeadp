@@ -58,6 +58,7 @@ type AgentSessionResponse struct {
 type AgentSessionSpecResponse struct {
 	AgentRef           string   `json:"agentRef"`
 	Project            string   `json:"project,omitempty"`
+	Model              string   `json:"model,omitempty"`
 	RepoURL            string   `json:"repoURL,omitempty"`
 	RepoRef            string   `json:"repoRef,omitempty"`
 	SessionID          string   `json:"sessionID,omitempty"`
@@ -170,7 +171,10 @@ type CreateAgentSessionRequest struct {
 	// Project names the Project this session belongs to. It must be attached
 	// to the Agent named in agentName, otherwise the create answers 400 with
 	// code `project_not_attached`.
-	Project          string                      `json:"project,omitempty"`
+	Project string `json:"project,omitempty"`
+	// Model is the model of the session; a create without one answers 400 with
+	// code `model_required`.
+	Model            string                      `json:"model,omitempty"`
 	Sandbox          *bool                       `json:"sandbox,omitempty"`
 	Access           *kubeadpv1alpha1.AccessSpec `json:"access,omitempty"`
 	RepoURL          string                      `json:"repoURL,omitempty"`

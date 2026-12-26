@@ -97,6 +97,16 @@ func projectRepoNames(p *kubeadpv1alpha1.Project) string {
 	return strings.Join(names, ", ")
 }
 
+// requireModel answers 400 with the code model_required and returns false when
+// a job or session names no model.
+func requireModel(w http.ResponseWriter, model string) bool {
+	if model != "" {
+		return true
+	}
+	writeProjectError(w, "model_required", "model is required: a job or session names its model")
+	return false
+}
+
 // resolveRequestedProject validates the Project (and optional repository) a
 // request names against the Agent it must be attached to. It writes the error
 // response and returns false when the request is invalid, true otherwise. A

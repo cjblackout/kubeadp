@@ -109,6 +109,7 @@ metadata: { name: stress-host-refused-sess }
 spec:
   agentRef: { name: stress-host-jobs-only }
   project: stress-host-proj
+  model: mock/mock-model
 ---
 apiVersion: kubeadp.io/v1alpha1
 kind: Job
@@ -116,6 +117,7 @@ metadata: { name: stress-host-refused-job }
 spec:
   agentRef: { name: stress-host-sessions-only }
   project: stress-host-proj
+  model: mock/mock-model
   description: should be refused
 EOF
   _hosts_check_3() { kctl -n "$STRESS_NS" get agentsessions.kubeadp.io stress-host-refused-sess -o jsonpath='{.status.conditions[*].message}' | grep -q 'does not host sessions'; }
@@ -132,6 +134,7 @@ metadata: { name: stress-host-live-sess }
 spec:
   agentRef: { name: stress-host-both }
   project: stress-host-proj
+  model: mock/mock-model
 ---
 apiVersion: kubeadp.io/v1alpha1
 kind: Job
@@ -139,6 +142,7 @@ metadata: { name: stress-host-live-job }
 spec:
   agentRef: { name: stress-host-both }
   project: stress-host-proj
+  model: mock/mock-model
   description: 'RUN: sleep 60'
 EOF
 
@@ -245,6 +249,7 @@ metadata: { name: ${ag}-j${i} }
 spec:
   agentRef: { name: ${ag} }
   project: hosts-proj
+  model: mock/mock-model
   description: 'RUN: sleep 60'
 EOF
     done
@@ -256,6 +261,7 @@ metadata: { name: ${ag}-s${i} }
 spec:
   agentRef: { name: ${ag} }
   project: hosts-proj
+  model: mock/mock-model
 EOF
     done
 
@@ -313,6 +319,7 @@ metadata: { name: ${ag}-s1 }
 spec:
   agentRef: { name: ${ag} }
   project: hosts-proj
+  model: mock/mock-model
 ---
 apiVersion: kubeadp.io/v1alpha1
 kind: Job
@@ -320,6 +327,7 @@ metadata: { name: ${ag}-j1 }
 spec:
   agentRef: { name: ${ag} }
   project: hosts-proj
+  model: mock/mock-model
   description: 'RUN: sleep 60'
 EOF
 
@@ -408,6 +416,7 @@ metadata: { name: ${ag}-s1 }
 spec:
   agentRef: { name: ${ag} }
   project: hosts-proj
+  model: mock/mock-model
 ---
 apiVersion: kubeadp.io/v1alpha1
 kind: Job
@@ -415,6 +424,7 @@ metadata: { name: ${ag}-j1 }
 spec:
   agentRef: { name: ${ag} }
   project: hosts-proj
+  model: mock/mock-model
   description: 'RUN: sleep 60'
 EOF
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then
@@ -521,6 +531,7 @@ metadata: { name: ${ag}-s1 }
 spec:
   agentRef: { name: ${ag} }
   project: hosts-proj
+  model: mock/mock-model
   access: { roles: [{ kind: Role, name: "${ag}", namespace: "${STRESS_NS}" }] }
 ---
 apiVersion: kubeadp.io/v1alpha1
@@ -529,6 +540,7 @@ metadata: { name: ${ag}-j1 }
 spec:
   agentRef: { name: ${ag} }
   project: hosts-proj
+  model: mock/mock-model
   description: 'RUN: sleep 120'
   access: { roles: [{ kind: Role, name: "${ag}", namespace: "${STRESS_NS}" }] }
 EOF
@@ -622,6 +634,7 @@ metadata: { name: ${ag}-busy }
 spec:
   agentRef: { name: ${ag} }
   project: hosts-proj
+  model: mock/mock-model
   description: 'RUN: sleep 60'
 EOF
   kctl -n "$STRESS_NS" patch agents.kubeadp.io "$ag" --type=merge -p '{"spec":{"hosts":["sessions"]}}' >/dev/null || return 1
@@ -641,6 +654,7 @@ metadata: { name: ${ag}-s-block }
 spec:
   agentRef: { name: ${ag} }
   project: hosts-proj
+  model: mock/mock-model
 EOF
   kctl -n "$STRESS_NS" patch agents.kubeadp.io "$ag" --type=merge -p '{"spec":{"hosts":["jobs"]}}' >/dev/null || return 1
   _hosts_check_13() { kctl -n "$STRESS_NS" get agents.kubeadp.io "${ag}" -o jsonpath='{.status.conditions[?(@.type=="HostsChangeBlocked")].message}' | grep -q "${ag}-s-block"; }

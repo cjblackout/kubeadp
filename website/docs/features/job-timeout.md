@@ -13,6 +13,7 @@ spec:
   agentRef:
     name: my-agent
   project: web-app
+  model: opencode/big-pickle
   description: "Fix the null pointer exception in auth module"
   timeout: 30m
 ```
@@ -59,6 +60,7 @@ spec:
       agentRef:
         name: code-reviewer
       project: web-app
+      model: opencode/big-pickle
       description: "Review yesterday's PRs"
       timeout: 1h
 ```

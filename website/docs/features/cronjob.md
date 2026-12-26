@@ -19,6 +19,7 @@ spec:
       agentRef:
         name: security-agent
       project: web-app
+      model: opencode/big-pickle
       description: |
         Scan all Go dependencies for CVEs.
         If critical/high found, create a PR with the fix.

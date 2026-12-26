@@ -96,6 +96,7 @@ spec:
   agentRef:
     name: ${orch}
   project: ${proj}
+  model: mock/mock-model
   hindsight:
     enabled: true
     turnSync: true
@@ -174,6 +175,7 @@ spec:
   agentRef:
     name: ${orch}
   project: ${proj}
+  model: mock/mock-model
   hindsight:
     enabled: true
     turnSync: true
@@ -254,6 +256,7 @@ spec:
   agentRef:
     name: ${orch}
   project: ${proj}
+  model: mock/mock-model
   hindsight:
     enabled: true
     turnSync: true
@@ -292,6 +295,7 @@ spec:
   agentRef:
     name: ${orch}
   project: ${proj}
+  model: mock/mock-model
   hindsight:
     enabled: true
     turnSync: true

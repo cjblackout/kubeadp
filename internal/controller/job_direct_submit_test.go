@@ -665,3 +665,31 @@ func TestBuildStartRequest_ReviewJobSetsReviewOfAndPlan(t *testing.T) {
 		t.Fatalf("expected Plan=true for review job")
 	}
 }
+
+func TestApplyJobDefaults(t *testing.T) {
+	on, off := true, false
+	defaults := &kubeadpv1alpha1.JobDefaultsConfig{
+		Effort:    "high",
+		Sandbox:   &on,
+		Proxy:     "http://proxy:3128",
+		Hindsight: &kubeadpv1alpha1.JobHindsight{Enabled: &off, Query: "q"},
+	}
+
+	var req kubeadp.StartRequest
+	applyJobDefaults(&req, &kubeadpv1alpha1.Job{}, agentConfig{}, defaults)
+	if req.Effort != "high" || !req.Sandbox || req.Proxy != "http://proxy:3128" || req.Hindsight != "off" || req.HindsightQuery != "q" {
+		t.Fatalf("defaults not applied: %+v", req)
+	}
+
+	// The Job and then its Agent win over the defaults.
+	job := &kubeadpv1alpha1.Job{Spec: kubeadpv1alpha1.JobSpec{Sandbox: &off}}
+	agent := agentConfig{worker: &kubeadpv1alpha1.WorkerConfig{
+		DefaultEffort: "low",
+		Hindsight:     &kubeadpv1alpha1.WorkerHindsightConfig{Enabled: &on},
+	}}
+	req = kubeadp.StartRequest{Proxy: "http://own:3128"}
+	applyJobDefaults(&req, job, agent, defaults)
+	if req.Effort != "" || req.Sandbox || req.Proxy != "http://own:3128" || req.Hindsight != "" {
+		t.Fatalf("defaults replaced own settings: %+v", req)
+	}
+}

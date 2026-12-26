@@ -34,6 +34,7 @@ type AgentConfig struct {
 	Namespace string `json:"namespace"`
 	Agent     string `json:"agent"`
 	Project   string `json:"project,omitempty"`
+	Model     string `json:"model"`
 	TokenFile string `json:"tokenFile"`
 
 	token string
@@ -122,7 +123,11 @@ func (c *Config) Validate() error {
 		a.Namespace = strings.TrimSpace(a.Namespace)
 		a.Agent = strings.TrimSpace(a.Agent)
 		a.Project = strings.TrimSpace(a.Project)
+		a.Model = strings.TrimSpace(a.Model)
 		a.TokenFile = strings.TrimSpace(a.TokenFile)
+		if a.Model == "" {
+			return fmt.Errorf("agents[%d].model is required", i)
+		}
 		if a.User == "" {
 			return fmt.Errorf("agents[%d].user is required", i)
 		}

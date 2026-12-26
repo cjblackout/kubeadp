@@ -184,6 +184,7 @@ spec:
   agentRef:
     name: stress-orch
   project: stress-orch
+  model: mock/mock-model
 EOF
 }
 out="$(STRESS_AGENT_IMAGE="quay.example/agent:1" \

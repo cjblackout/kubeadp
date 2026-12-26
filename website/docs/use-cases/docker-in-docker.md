@@ -191,6 +191,7 @@ spec:
   agentRef:
     name: dind-agent
   project: web-app
+  model: opencode/big-pickle
   description: |
     Run the following commands and report the output:
     1. docker info

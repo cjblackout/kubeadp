@@ -73,7 +73,7 @@ For configuration, contexts, authentication, and in-pod automatic discovery (`KU
 
 - `session ls` — list sessions in the namespace
 - `session get <name>` — get a session by name
-- `session apply [name] [--display-name <D>] --project <P>` — create a session on `--agent <NAME>`
+- `session apply [name] [--display-name <D>] --project <P> --model <M>` — create a session on `--agent <NAME>`
 - `session delete <name>` — delete a session
 - `session start <name>` — start a session
 - `session stop <name>` — stop a session

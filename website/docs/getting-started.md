@@ -151,6 +151,7 @@ spec:
   agentRef:
     name: dev-agent
   project: web-app
+  model: opencode/big-pickle
   description: "Say hello and tell me what tools you have available"
 EOF
 

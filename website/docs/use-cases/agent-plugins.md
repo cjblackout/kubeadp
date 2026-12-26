@@ -193,6 +193,7 @@ spec:
   agentRef:
     name: safe-agent
   project: web-app
+  model: opencode/big-pickle
   description: "Run git reset --hard in the workspace"
 ```
 

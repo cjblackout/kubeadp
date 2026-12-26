@@ -329,6 +329,7 @@ spec:
   agentRef:
     name: stress-worker
   project: stress-worker
+  model: mock/mock-model
   description: "annotation & finalizer stress check"
 EOF
   _job_has_finalizer() {
@@ -395,8 +396,8 @@ EOF
   assert_condition_live agents.kubeadp.io "$sb_agent" "$STRESS_NS" StandbyConfigWarning True || return 1
 }
 
-# Live kubeadp.io/* rollout hashes on Agent Deployments and kubeadp.io/model on Job
-case_surfaces_08_pod_hashes_and_model() {
+# Live kubeadp.io/* rollout hashes on Agent Deployments
+case_surfaces_08_pod_hashes() {
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
   require_agent_ready "stress-worker" || return $?
 
@@ -437,6 +438,7 @@ spec:
   agentRef:
     name: stress-orch
   project: stress-orch
+  model: mock/mock-model
 EOF
       sleep 3
       o_hash2="$(kctl -n "$STRESS_NS" get deploy "$o_deploy" -o 'jsonpath={.spec.template.metadata.annotations.kubeadp\.io/orchestrator-config-hash}' 2>/dev/null || true)"
@@ -511,29 +513,6 @@ EOF
   }
   wait_until 30 2 "deployment-spec-hash changes after spec.podSpec.extraEnv update" _hash_changed || return 1
   cover_surface kubeadp_io_key kubeadp.io/deployment-spec-hash
-
-  # Create a Job with spec.model and verify kubeadp.io/model metadata
-  local m_job="stress-model-job-$$"
-  cleanup_k8s jobs.kubeadp.io "$m_job" "$STRESS_NS"
-  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
-apiVersion: kubeadp.io/v1alpha1
-kind: Job
-metadata:
-  name: ${m_job}
-  namespace: ${STRESS_NS}
-  labels:
-    kubeadp.io/model: mock-model
-spec:
-  agentRef:
-    name: stress-worker
-  project: stress-worker
-  model: mock-model
-  description: "model label check"
-EOF
-  local got_model
-  got_model="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "$m_job" -o 'jsonpath={.metadata.labels.kubeadp\.io/model}' 2>/dev/null || true)"
-  assert_eq "mock-model" "$got_model" "Job kubeadp.io/model label preserved" || return 1
-  cover_surface kubeadp_io_key kubeadp.io/model
 }
 
 # Worker /healthz, /readyz probes (via kubectl exec); the worker

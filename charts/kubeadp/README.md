@@ -265,6 +265,7 @@ spec:
   agentRef:
     name: default
   project: web-app
+  model: opencode/big-pickle
   description: |
     Update go.mod to Go 1.25 and run go mod tidy.
     Ensure all tests pass after the upgrade.
@@ -304,6 +305,7 @@ spec:
   agentRef:
     name: default
   project: web-app
+  model: opencode/big-pickle
   description: "Update dependencies for {{ .repo }}"
 {{- end }}
 ```

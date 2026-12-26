@@ -161,6 +161,7 @@ func (b *Bridge) handleAssignment(ctx context.Context, event *Event) error {
 		Spec: kubeadpv1alpha1.JobSpec{
 			AgentRef:    &kubeadpv1alpha1.AgentReference{Name: agentCfg.Agent},
 			Project:     agentCfg.Project,
+			Model:       agentCfg.Model,
 			Description: &desc,
 		},
 	}

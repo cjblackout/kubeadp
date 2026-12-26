@@ -766,6 +766,12 @@ spec:
                 x-kubernetes-list-map-keys:
                 - name
                 x-kubernetes-list-type: map
+              model:
+                description: Model is the model of the session. A changed model restarts
+                  the session.
+                maxLength: 256
+                minLength: 1
+                type: string
               project:
                 description: |-
                   Project names the Project this session belongs to. The Project must be attached to the
@@ -984,6 +990,7 @@ spec:
             required:
             - acceptTerms
             - agentRef
+            - model
             - project
             type: object
             x-kubernetes-validations:

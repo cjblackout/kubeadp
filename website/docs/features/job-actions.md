@@ -55,6 +55,7 @@ spec:
   agentRef:
     name: kubeadp-agent
   project: web-app
+  model: opencode/big-pickle
   actionRequests:
     - id: act-1
       type: message

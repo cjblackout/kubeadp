@@ -574,6 +574,7 @@ spec:
   agentRef:
     name: stress-orch
   project: stress-orch
+  model: mock/mock-model
   access:
     roles:
       - kind: ClusterRole
@@ -642,6 +643,7 @@ spec:
   agentRef:
     name: stress-orch
   project: stress-orch
+  model: mock/mock-model
   access:
     roles:
       - kind: ClusterRole
@@ -779,7 +781,7 @@ case_security_10_jobs_run_token_path() {
 
   # A user with the create-jobs right is still served by the endpoint.
   rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/jobs" \
-    '{"name":"stress-job-runpath","agentRef":{"name":"stress-worker"},"project":"stress-worker","description":"run path"}'
+    '{"name":"stress-job-runpath","agentRef":{"name":"stress-worker"},"project":"stress-worker","model":"mock/mock-model","description":"run path"}'
   assert_http_status "201" "user with create-jobs starts a job" || return 1
 
   # A user-started job records no starter in the origin labels.
@@ -797,7 +799,7 @@ case_security_10_jobs_run_token_path() {
   mesh_token="$(kctl -n "$STRESS_NS" create token stress-viewer --audience=kubeadp-mesh --duration=10m 2>/dev/null || true)"
   if [[ -n "$mesh_token" && "$STRESS_DRY_RUN" != "1" ]]; then
     rest_call none POST "/api/v1/namespaces/${STRESS_NS}/jobs" \
-      '{"name":"stress-job-mesh-bad","agentRef":{"name":"stress-worker"},"project":"stress-worker","description":"mesh path"}' \
+      '{"name":"stress-job-mesh-bad","agentRef":{"name":"stress-worker"},"project":"stress-worker","model":"mock/mock-model","description":"mesh path"}' \
       "Authorization: Bearer ${mesh_token}"
     assert_http_status "403" "unusable mesh credential cannot start a job" || return 1
   fi
@@ -885,6 +887,7 @@ spec:
   agentRef:
     name: stress-orch
   project: stress-orch
+  model: mock/mock-model
   access:
     roles:
       - { kind: ClusterRole, name: view, namespace: "${STRESS_NS}" }
@@ -898,6 +901,7 @@ spec:
   agentRef:
     name: stress-orch
   project: stress-orch
+  model: mock/mock-model
   access:
     roles:
       - { kind: ClusterRole, name: view, namespace: "${STRESS_NS}" }
@@ -911,6 +915,7 @@ spec:
   agentRef:
     name: stress-orch
   project: stress-orch
+  model: mock/mock-model
   access:
     roles:
       - { kind: ClusterRole, name: view, namespace: "${STRESS_NS}" }
@@ -933,7 +938,7 @@ EOF
       -H "Authorization: Bearer $(cat "$1/token")" \
       -d "$2" "$3/api/v1/namespaces/$4/jobs"
   ' sh "/run/kubeadp-agent/sessions/${sess_ok}" \
-    '{"name":"stress-job-runok","agentRef":{"name":"stress-runpath"},"project":"stress-orch","description":"from session"}' \
+    '{"name":"stress-job-runok","agentRef":{"name":"stress-runpath"},"project":"stress-orch","model":"mock/mock-model","description":"from session"}' \
     "$(server_url_in_cluster)" "$STRESS_NS" 2>&1)"
   code_ok="$(tail -n1 <<<"$out_ok")"
   if [[ "$code_ok" != "201" ]]; then
@@ -954,7 +959,7 @@ EOF
       -H "Authorization: Bearer $(cat "$1/token")" \
       -d "$2" "$3/api/v1/namespaces/$4/jobs"
   ' sh "/run/kubeadp-agent/sessions/${sess_no}" \
-    '{"name":"stress-job-runno","agentRef":{"name":"stress-runpath"},"project":"stress-orch","description":"denied session"}' \
+    '{"name":"stress-job-runno","agentRef":{"name":"stress-runpath"},"project":"stress-orch","model":"mock/mock-model","description":"denied session"}' \
     "$(server_url_in_cluster)" "$STRESS_NS" 2>&1)"
   code_no="$(tail -n1 <<<"$out_no")"
   if [[ "$code_no" != "403" ]]; then
@@ -972,7 +977,7 @@ EOF
       -H "Authorization: Bearer $(cat "$1/token")" \
       -d "$2" "$3/api/v1/namespaces/$4/jobs"
   ' sh "/run/kubeadp-agent/sessions/${sess_nobind}" \
-    '{"name":"stress-job-nobind","agentRef":{"name":"stress-runpath"},"project":"stress-orch","description":"nobind session","access":{"roles":[{"kind":"ClusterRole","name":"view","namespace":"'"${STRESS_NS}"'"}]}}' \
+    '{"name":"stress-job-nobind","agentRef":{"name":"stress-runpath"},"project":"stress-orch","model":"mock/mock-model","description":"nobind session","access":{"roles":[{"kind":"ClusterRole","name":"view","namespace":"'"${STRESS_NS}"'"}]}}' \
     "$(server_url_in_cluster)" "$STRESS_NS" 2>&1)"
   code_nb="$(tail -n1 <<<"$out_nb")"
   if [[ "$code_nb" != "403" ]]; then
@@ -1003,6 +1008,7 @@ spec:
   agentRef:
     name: stress-orch
   project: stress-orch
+  model: mock/mock-model
   access:
     roles:
       - kind: ClusterRole
@@ -1730,6 +1736,7 @@ spec:
   agentRef:
     name: ${name}
   project: ${name}
+  model: mock/mock-model
   maxCrashes: 3
 EOF
   _rh_sess_home_ready() {

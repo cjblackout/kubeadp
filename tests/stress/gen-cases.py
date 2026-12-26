@@ -62,7 +62,7 @@ BASE_MANIFESTS = {
         }
     },
     "AgentSession": {
-        "spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch"}
+        "spec": {"agentRef": {"name": "stress-orch"}, "project": "stress-orch", "model": "mock/mock-model"}
     },
     "AgentTemplate": {"spec": {"workspaceDir": "/workspace"}},
     "CronJob": {
@@ -72,6 +72,7 @@ BASE_MANIFESTS = {
                 "spec": {
                     "agentRef": {"name": "stress-agent-min"},
                     "project": "stress-agent-min",
+                    "model": "mock/mock-model",
                 }
             },
         }
@@ -80,6 +81,7 @@ BASE_MANIFESTS = {
         "spec": {
             "agentRef": {"name": "stress-agent-min"},
             "project": "stress-agent-min",
+            "model": "mock/mock-model",
         }
     },
     "KubeadpConfig": {"spec": {}},
@@ -339,6 +341,8 @@ def _cel_patch(kind, path, message):
         return [("del", "spec.jobTemplate.spec.agentRef" if kind == "CronJob" else "spec.agentRef", None)], message
     if message == "project is required: a job runs in a Project":
         return [("del", "spec.jobTemplate.spec.project" if kind == "CronJob" else "spec.project", None)], message
+    if message == "model is required: a job names its model":
+        return [("del", "spec.jobTemplate.spec.model" if kind == "CronJob" else "spec.model", None)], message
     if message == "exactly one of configMapKeyRef or non-empty text must be specified":
         p = "spec.jobTemplate.spec.fromPatch" if kind == "CronJob" else "spec.fromPatch"
         return [setp(p, {"text": "gen text",

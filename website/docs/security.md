@@ -129,6 +129,7 @@ metadata:
 spec:
   agentRef: {name: dev-agent}
   project: web-app
+  model: opencode/big-pickle
   access:
     # Bind existing roles to the run's ServiceAccount.
     roles:

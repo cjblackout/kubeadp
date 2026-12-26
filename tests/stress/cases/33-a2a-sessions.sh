@@ -262,6 +262,7 @@ spec:
   agentRef:
     name: ${agent}
   project: ${A2A_PROJECT}
+  model: mock/mock-model
 EOF
   _a2a_sess_running() {
     [[ "$(kctl -n "$STRESS_NS" get agentsessions.kubeadp.io "$sess" -o jsonpath='{.status.phase}' 2>/dev/null || true)" == "Running" ]]

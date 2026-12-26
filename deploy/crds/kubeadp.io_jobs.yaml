@@ -917,9 +917,8 @@ spec:
                 x-kubernetes-list-type: map
               model:
                 description: |-
-                  Model specifies the LLM model to use for this job execution.
+                  Model specifies the LLM model to use for this job execution. A Job must name one.
                   Maps to POST /api/v1/jobs model.
-                  Fallback annotation: kubeadp.io/model.
                 type: string
               plan:
                 description: |-
@@ -1135,6 +1134,8 @@ spec:
             - message: project is immutable
               rule: '!has(self.project) || !has(oldSelf.project) || self.project ==
                 oldSelf.project'
+            - message: 'model is required: a job names its model'
+              rule: has(self.model) && size(self.model) > 0
           status:
             description: Status represents the current status of the Job
             properties:

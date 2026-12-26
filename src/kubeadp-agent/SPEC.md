@@ -482,6 +482,9 @@ processes run at nice 10, so a busy job does not starve the worker.
   session (id persisted, so it survives restarts; a lost session is recreated)
   and posts the text to `POST /api/session/{id}/prompt` (204 = accepted).
   `opencode run -i` is not used: it exits after its first message.
+  - **Model of a session**: `model` of the session config (feature
+    `session.model`). Claude Code and Antigravity get `--model`; `opencode
+    serve` has no such option, so the model joins `OPENCODE_CONFIG_CONTENT`.
   - **Cold start / warm-up**: a first `opencode serve` can take minutes to
     answer its first request (a first-start install into
     `~/.config/opencode/node_modules` and similar). When the supervisor spawns

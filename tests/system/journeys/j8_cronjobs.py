@@ -23,7 +23,7 @@ if _SYSTEM_DIR not in sys.path:
     sys.path.insert(0, _SYSTEM_DIR)
 
 from framework import CaseSpec
-from truth import DEFAULT_PROJECT
+from truth import DEFAULT_MODEL, DEFAULT_PROJECT
 from lib.wait import poll_until
 
 CRON_LABEL = "kubeadp.io/cronjob"
@@ -101,7 +101,8 @@ def _wait_total(ctx, name: str, want: int, timeout_s: Optional[float] = None) ->
 
 def _mk(ctx, name: str, **over) -> None:
     body = {"name": name, "schedule": "*/5 * * * *",
-            "agentRef": {"name": AGENT}, "project": DEFAULT_PROJECT, "description": DESCRIPTION}
+            "agentRef": {"name": AGENT}, "project": DEFAULT_PROJECT, "model": DEFAULT_MODEL,
+            "description": DESCRIPTION}
     body.update(over)
     ctx.env.cluster.create_agent(AGENT, ctx.env.namespace, {"engine": "opencode"})
     code, _ = ctx.env.rest.post_json(_base(ctx), body)

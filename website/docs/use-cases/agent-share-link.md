@@ -49,6 +49,7 @@ spec:
   agentRef:
     name: qa-review-agent
   project: web-app
+  model: opencode/big-pickle
   share:
     enabled: true
     expiresAt: "2026-04-20T00:00:00Z"   # Expire after the sprint
@@ -104,6 +105,7 @@ spec:
   agentRef:
     name: team-agent
   project: web-app
+  model: opencode/big-pickle
   share:
     enabled: true
     # No expiry — always available

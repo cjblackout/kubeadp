@@ -205,6 +205,9 @@ func (h *AgentSessionHandler) Create(w http.ResponseWriter, r *http.Request) {
 	if !resolveRequestedProject(ctx, k8sClient, w, &agent, namespace, spec.Project, "") {
 		return
 	}
+	if !requireModel(w, spec.Model) {
+		return
+	}
 
 	// The engine is always the Agent's resolved engine; it is not settable on
 	// a session and is refused in the request body (strict decode).
@@ -293,6 +296,12 @@ func buildSessionSpec(req *types.CreateAgentSessionRequest) (*kubeadpv1alpha1.Ag
 			return nil, conflict("project", "project")
 		}
 		spec.Project = req.Project
+	}
+	if req.Model != "" {
+		if spec.Model != "" && spec.Model != req.Model {
+			return nil, conflict("model", "model")
+		}
+		spec.Model = req.Model
 	}
 	if req.Sandbox != nil && spec.Sandbox != nil && *req.Sandbox != *spec.Sandbox {
 		return nil, conflict("sandbox", "sandbox")
@@ -685,6 +694,7 @@ func specToResponse(spec kubeadpv1alpha1.AgentSessionSpec) *types.AgentSessionSp
 	resp := &types.AgentSessionSpecResponse{
 		AgentRef:           spec.AgentRef.Name,
 		Project:            spec.Project,
+		Model:              spec.Model,
 		SessionID:          spec.SessionID,
 		RemoteName:         spec.RemoteName,
 		ClaudeArgs:         spec.ClaudeArgs,

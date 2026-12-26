@@ -397,6 +397,7 @@ spec:
   agentRef:
     name: stress-agent-qstrict6
   project: stress-agent-qstrict6
+  model: mock/mock-model
   description: "say hello"
 EOF
 `" || rc=$?

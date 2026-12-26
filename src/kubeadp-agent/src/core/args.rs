@@ -121,8 +121,8 @@ pub struct StartArgs {
     #[arg(long = "ref")]
     pub git_ref: Option<String>,
 
-    /// Override the model used for this job
-    #[arg(long)]
+    /// Model of the job (`agent models` lists the ones the agent knows)
+    #[arg(long, required = true)]
     pub model: Option<String>,
 
     /// Reasoning effort (low|medium|high)

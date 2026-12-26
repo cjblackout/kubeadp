@@ -222,11 +222,6 @@ type WorkerConfig struct {
 	// +kubebuilder:validation:Minimum=1
 	ShutdownGraceSecs *int32 `json:"shutdownGraceSecs,omitempty"`
 
-	// DefaultModel specifies default model name passed to jobs.
-	// Maps to [worker] default_model / AGENT_RUN_DEFAULT_MODEL.
-	// +optional
-	DefaultModel string `json:"defaultModel,omitempty"`
-
 	// DefaultEffort specifies default reasoning effort.
 	// Maps to [worker] default_effort / AGENT_RUN_DEFAULT_EFFORT.
 	// +optional

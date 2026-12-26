@@ -878,6 +878,21 @@ impl Engine for OpenCodeEngine {
         if !env.iter().any(|(k, _)| k == "OPENCODE_DISABLE_AUTOUPDATE") {
             env.push(("OPENCODE_DISABLE_AUTOUPDATE".to_string(), "1".to_string()));
         }
+        // `opencode serve` has no model option: the model goes into the inline
+        // config, which opencode merges over its config file.
+        if let Some(model) = session.model.as_deref().filter(|m| !m.is_empty()) {
+            const INLINE: &str = "OPENCODE_CONFIG_CONTENT";
+            let base = env
+                .iter()
+                .find(|(k, _)| k == INLINE)
+                .map(|(_, v)| v.clone())
+                .or_else(|| std::env::var(INLINE).ok());
+            env.retain(|(k, _)| k != INLINE);
+            env.push((
+                INLINE.to_string(),
+                config_with_model(base.as_deref(), model),
+            ));
+        }
         // A serve-backed session delivers A2A messages as synthetic messages
         // over the `serve` API (the ladder), not through the plugin's
         // `a2a-hook transform` channel: mark it so the harness hook does not
@@ -2260,9 +2275,35 @@ fn kill_child_tree(child: &mut std::process::Child) {
     let _ = child.wait();
 }
 
+/// The inline opencode config `base` with `model` as its model.
+fn config_with_model(base: Option<&str>, model: &str) -> String {
+    let mut config = base
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok())
+        .filter(serde_json::Value::is_object)
+        .unwrap_or_else(|| serde_json::json!({}));
+    config["model"] = serde_json::json!(model);
+    config.to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn session_model_joins_the_inline_config() {
+        let parse = |s: String| serde_json::from_str::<serde_json::Value>(&s).unwrap();
+        assert_eq!(
+            parse(config_with_model(None, "a/b")),
+            serde_json::json!({"model": "a/b"})
+        );
+        assert_eq!(
+            parse(config_with_model(
+                Some(r#"{"model":"x","mcp":{"m":1}}"#),
+                "a/b"
+            )),
+            serde_json::json!({"model": "a/b", "mcp": {"m": 1}})
+        );
+    }
     use crate::core::auth::AuthStart;
     use crate::engine::capability::Capability;
     use crate::orchestrate::session_control::SessionControlRegistry;
@@ -2540,6 +2581,7 @@ mod tests {
             remote_control: None,
             remote_name: None,
             accept_terms: None,
+            model: None,
             base_backoff_secs: 2.0,
             max_backoff_secs: 60.0,
             healthy_run_secs: 30.0,

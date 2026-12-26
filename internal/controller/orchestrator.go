@@ -50,6 +50,8 @@ const (
 	// control as its own session fields (remote_control/remote_name); an older
 	// daemon that predates it still receives --remote-control in the args.
 	sessionRemoteControlFeature = "session.remote_control"
+	// sessionModelFeature is the daemon capability that reads the model of a session.
+	sessionModelFeature = "session.model"
 )
 
 // IsOrchestrator reports whether the Agent hosts sessions.
@@ -210,6 +212,7 @@ type supervisorSession struct {
 	RemoteControl      *bool             `json:"remote_control,omitempty"`
 	RemoteName         string            `json:"remote_name,omitempty"`
 	AcceptTerms        *bool             `json:"accept_terms,omitempty"`
+	Model              string            `json:"model,omitempty"`
 	Env                map[string]string `json:"env,omitempty"`
 }
 
@@ -274,6 +277,11 @@ func renderSupervisorSessionWithHindsight(agent *kubeadpv1alpha1.Agent, s *kubea
 	// of every other session stays the same.
 	if s.Spec.AcceptTerms != nil && !*s.Spec.AcceptTerms {
 		out.AcceptTerms = s.Spec.AcceptTerms
+	}
+	// Rendered only for a daemon that knows the field: another one would drop it
+	// and never report the config hash the controller expects.
+	if AgentHasFeature(agent, sessionModelFeature) {
+		out.Model = s.Spec.Model
 	}
 	// Access is only advertised when the daemon understands per-run access
 	// tokens (feature `access.token`): an older daemon would otherwise parse

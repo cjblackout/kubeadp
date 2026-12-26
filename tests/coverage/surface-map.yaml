@@ -122,14 +122,13 @@ kubeadp_io_keys:
   kubeadp.io/quota-audit: { cases: [case_quota_03_provider_warn_strict] }
   kubeadp.io/quota-override: { cases: [case_quota_03_provider_warn_strict] }
   kubeadp.io/quota-warning: { cases: [case_quota_03_provider_warn_strict] }
-  kubeadp.io/context-hash: { cases: [case_surfaces_08_pod_hashes_and_model] }
-  kubeadp.io/deployment-spec-hash: { cases: [case_surfaces_08_pod_hashes_and_model] }
-  kubeadp.io/kubeadp-secret-hash: { cases: [case_surfaces_08_pod_hashes_and_model] }
-  kubeadp.io/model: { cases: [case_surfaces_08_pod_hashes_and_model] }
-  kubeadp.io/orchestrator-config-hash: { cases: [case_surfaces_08_pod_hashes_and_model] }
-  kubeadp.io/worker-config-hash: { cases: [case_surfaces_08_pod_hashes_and_model] }
-  kubeadp.io/pod-template-hash: { cases: [case_surfaces_08_pod_hashes_and_model] }
-  kubeadp.io/empty-projects-hash: { cases: [case_surfaces_08_pod_hashes_and_model] }
+  kubeadp.io/context-hash: { cases: [case_surfaces_08_pod_hashes] }
+  kubeadp.io/deployment-spec-hash: { cases: [case_surfaces_08_pod_hashes] }
+  kubeadp.io/kubeadp-secret-hash: { cases: [case_surfaces_08_pod_hashes] }
+  kubeadp.io/orchestrator-config-hash: { cases: [case_surfaces_08_pod_hashes] }
+  kubeadp.io/worker-config-hash: { cases: [case_surfaces_08_pod_hashes] }
+  kubeadp.io/pod-template-hash: { cases: [case_surfaces_08_pod_hashes] }
+  kubeadp.io/empty-projects-hash: { cases: [case_surfaces_08_pod_hashes] }
   kubeadp.io/server-ca-hash: { not_exercisable: "Pod-template checksum annotation set only when the operator server CA is configured (kubeadp server TLS); the stress suite runs against a plain-HTTP operator, so it is never set live and cannot be exercised without deploying TLS" }
   kubeadp.io/update-now: { cases: [case_agents_15_update_waits_for_running_jobs] }
   kubeadp.io/access: { not_exercisable: "Finalizer added to the access owner only for bindings created outside the owner's namespace (cluster-wide or cross-namespace); the stress suite grants roles within its own namespace only" }

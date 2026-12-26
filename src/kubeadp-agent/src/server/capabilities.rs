@@ -80,6 +80,7 @@ pub async fn capabilities_handler(
             "session.attach",
             "a2a.deliver",
             "session.remote_control",
+            "session.model",
         ]
     } else {
         &["a2a.deliver"]

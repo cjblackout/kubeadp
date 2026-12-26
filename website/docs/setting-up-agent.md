@@ -567,6 +567,7 @@ spec:
   agentRef:
     name: team-agent
   project: web-app
+  model: opencode/big-pickle
   description: "Fix the login timeout bug in src/auth/handler.go"
 EOF
 

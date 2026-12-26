@@ -81,6 +81,7 @@ spec:
   agentRef:
     name: lc-agent
   project: lc-project
+  model: mock/mock-model
   description: "lifecycle test"
 EOF
 helm uninstall "${RELEASE}" -n "${NS}" --wait --timeout 180s

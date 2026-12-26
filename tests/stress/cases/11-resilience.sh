@@ -28,6 +28,7 @@ spec:
   agentRef:
     name: stress-worker
   project: stress-worker
+  model: mock/mock-model
   description: SLOW
 EOF
   wait_job_phase "$job" Running 120 || return 1

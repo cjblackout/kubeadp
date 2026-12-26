@@ -44,8 +44,8 @@ case_cli_02_session_apply_delete() {
   trap cleanup_run RETURN
   cleanup_k8s agentsessions.kubeadp.io "$name" "$STRESS_NS"
   ensure_orchestrator "stress-orch" "stress-team" || return $?
-  "$KUBEADP_CLI_BIN" session apply "$name" --agent stress-orch --project stress-orch -n "$STRESS_NS" >/dev/null 2>&1 || {
-    fail_case "exit 0" "non-zero" "$KUBEADP_CLI_BIN session apply $name --agent stress-orch --project stress-orch -n $STRESS_NS"
+  "$KUBEADP_CLI_BIN" session apply "$name" --agent stress-orch --project stress-orch --model mock/mock-model -n "$STRESS_NS" >/dev/null 2>&1 || {
+    fail_case "exit 0" "non-zero" "$KUBEADP_CLI_BIN session apply $name --agent stress-orch --project stress-orch --model mock/mock-model -n $STRESS_NS"
     return 1
   }
   "$KUBEADP_CLI_BIN" session delete "$name" -n "$STRESS_NS" >/dev/null 2>&1 || {
@@ -136,8 +136,8 @@ case_cli_04_deletion_confirmation() {
   local name="stress-sess-confirm"
   cleanup_k8s agentsessions.kubeadp.io "$name" "$STRESS_NS"
   apply_session() {
-    "$KUBEADP_CLI_BIN" session apply "$name" --agent stress-orch --project stress-orch -n "$STRESS_NS" >/dev/null 2>&1 || {
-      fail_case "session apply exit 0" "non-zero" "$KUBEADP_CLI_BIN session apply $name --agent stress-orch --project stress-orch -n $STRESS_NS"
+    "$KUBEADP_CLI_BIN" session apply "$name" --agent stress-orch --project stress-orch --model mock/mock-model -n "$STRESS_NS" >/dev/null 2>&1 || {
+      fail_case "session apply exit 0" "non-zero" "$KUBEADP_CLI_BIN session apply $name --agent stress-orch --project stress-orch --model mock/mock-model -n $STRESS_NS"
       return 1
     }
   }
@@ -218,7 +218,7 @@ case_cli_05_server_only_roles() {
 
   # The viewer reads the log of a job that has run.
   ensure_worker_agent "stress-worker" || return 1
-  out=$(KUBEADP_SERVER="$srv" KUBEADP_TOKEN="${ROLE_TOKENS[admin]}" "$KUBEADP_CLI_BIN" --agent stress-worker job start stress-worker "echo viewer-log" -n "$STRESS_NS" -o json 2>&1) || true
+  out=$(KUBEADP_SERVER="$srv" KUBEADP_TOKEN="${ROLE_TOKENS[admin]}" "$KUBEADP_CLI_BIN" --agent stress-worker job start stress-worker "echo viewer-log" --model mock/mock-model -n "$STRESS_NS" -o json 2>&1) || true
   viewer_job="$(jq -r '.name // .metadata.name // empty' <<<"$out" 2>/dev/null || true)"
   [[ -n "$viewer_job" ]] || { fail_case "a job for the viewer" "$out" "$KUBEADP_CLI_BIN job start"; return 1; }
   cleanup_k8s jobs.kubeadp.io "$viewer_job" "$STRESS_NS"
@@ -266,7 +266,7 @@ case_cli_05_server_only_roles() {
 
     # Mutating lifecycle: admin and editor start, stop, and delete a real job.
     if [[ "$role" == "admin" || "$role" == "editor" ]]; then
-      rc=0; out=$(KUBEADP_SERVER="$srv" KUBEADP_TOKEN="$tok" "$KUBEADP_CLI_BIN" --agent stress-worker job start stress-worker "echo role-$role" -n "$STRESS_NS" -o json 2>&1) || rc=$?
+      rc=0; out=$(KUBEADP_SERVER="$srv" KUBEADP_TOKEN="$tok" "$KUBEADP_CLI_BIN" --agent stress-worker job start stress-worker "echo role-$role" --model mock/mock-model -n "$STRESS_NS" -o json 2>&1) || rc=$?
       if [[ "$rc" -ne 0 ]]; then
         fail_case "$role allowed on job start" "rc=$rc: $out" "$KUBEADP_CLI_BIN job start"
         return 1
@@ -316,7 +316,7 @@ case_cli_05_server_only_roles() {
           return 1
         }
       fi
-      rc=0; out=$(KUBEADP_SERVER="$srv" KUBEADP_TOKEN="$tok" "$KUBEADP_CLI_BIN" --agent stress-worker job start stress-worker "should be refused" -n "$STRESS_NS" 2>&1) || rc=$?
+      rc=0; out=$(KUBEADP_SERVER="$srv" KUBEADP_TOKEN="$tok" "$KUBEADP_CLI_BIN" --agent stress-worker job start stress-worker "should be refused" --model mock/mock-model -n "$STRESS_NS" 2>&1) || rc=$?
       if [[ "$rc" -eq 0 ]]; then
         fail_case "viewer refused on job start" "exit 0" "$KUBEADP_CLI_BIN job start"
         return 1
@@ -327,7 +327,7 @@ case_cli_05_server_only_roles() {
       }
     else
       # none is refused on start, stop, delete, and logs.
-      rc=0; out=$(KUBEADP_SERVER="$srv" KUBEADP_TOKEN="$tok" "$KUBEADP_CLI_BIN" --agent stress-worker job start stress-worker "should be refused" -n "$STRESS_NS" 2>&1) || rc=$?
+      rc=0; out=$(KUBEADP_SERVER="$srv" KUBEADP_TOKEN="$tok" "$KUBEADP_CLI_BIN" --agent stress-worker job start stress-worker "should be refused" --model mock/mock-model -n "$STRESS_NS" 2>&1) || rc=$?
       if [[ "$rc" -eq 0 ]]; then
         fail_case "none refused on job start" "exit 0" "$KUBEADP_CLI_BIN job start"
         return 1
@@ -398,7 +398,7 @@ case_cli_06_single_job_under_controller_restart() {
   for i in 1 2 3 4 5; do
     (
       KUBEADP_SERVER="$srv" KUBEADP_TOKEN="${ROLE_TOKENS[admin]}" \
-        "$KUBEADP_CLI_BIN" --agent stress-worker job start stress-worker "echo ${marker}-${i}" -n "$STRESS_NS" -o json \
+        "$KUBEADP_CLI_BIN" --agent stress-worker job start stress-worker "echo ${marker}-${i}" --model mock/mock-model -n "$STRESS_NS" -o json \
         >"$out_dir/job-${i}.json" 2>"$out_dir/job-${i}.err"
     ) &
     pids+=("$!")

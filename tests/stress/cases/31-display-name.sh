@@ -31,7 +31,7 @@ case_displayname_01_session_derived_name() {
   trap cleanup_run RETURN
   ensure_orchestrator "stress-orch" "stress-team" || return $?
   rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/agentsessions" \
-    '{"displayName":"Release retro","agentName":"stress-orch","project":"stress-orch"}'
+    '{"displayName":"Release retro","agentName":"stress-orch","project":"stress-orch","model":"mock/mock-model"}'
   assert_http_status "201" "session created from display name" || return 1
   assert_jq "$REST_BODY" '.name == "release-retro-stress-orch"' "the derived object name lowercases and joins agent" || return 1
   assert_jq "$REST_BODY" '.displayName == "Release retro"' "the response carries the display name" || return 1
@@ -48,13 +48,13 @@ case_displayname_02_two_agents_same_display() {
   ensure_orchestrator "stress-orch" "stress-team" || return $?
   ensure_orchestrator "stress-orch2" "stress-team" || return $?
   rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/agentsessions" \
-    '{"displayName":"Release retro","agentName":"stress-orch","project":"stress-orch"}'
+    '{"displayName":"Release retro","agentName":"stress-orch","project":"stress-orch","model":"mock/mock-model"}'
   assert_http_status "201" "session on the first agent" || return 1
   n1="$(_dn_rest_name)"
   [[ -n "$n1" ]] && cleanup_k8s agentsessions.kubeadp.io "$n1" "$STRESS_NS"
   assert_jq "$REST_BODY" '.name == "release-retro-stress-orch"' "first agent derives its own name" || return 1
   rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/agentsessions" \
-    '{"displayName":"Release retro","agentName":"stress-orch2","project":"stress-orch2"}'
+    '{"displayName":"Release retro","agentName":"stress-orch2","project":"stress-orch2","model":"mock/mock-model"}'
   assert_http_status "201" "session on the second agent" || return 1
   n2="$(_dn_rest_name)"
   [[ -n "$n2" ]] && cleanup_k8s agentsessions.kubeadp.io "$n2" "$STRESS_NS"
@@ -62,7 +62,7 @@ case_displayname_02_two_agents_same_display() {
   assert_ne "$n1" "$n2" "derived names differ across agents"
   # Same agent + same display name already exists -> 409.
   rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/agentsessions" \
-    '{"displayName":"Release retro","agentName":"stress-orch","project":"stress-orch"}'
+    '{"displayName":"Release retro","agentName":"stress-orch","project":"stress-orch","model":"mock/mock-model"}'
   assert_http_status "409" "duplicate display name on the same agent is a conflict" || return 1
 }
 
@@ -74,7 +74,7 @@ case_displayname_03_long_name_bounded() {
   ensure_orchestrator "stress-orch" "stress-team" || return $?
   long="this-is-a-very-long-display-name-that-would-easily-exceed-the-kubernetes-dns-label-limit-of-63-characters"
   rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/agentsessions" \
-    "{\"displayName\":\"${long}\",\"agentName\":\"stress-orch\",\"project\":\"stress-orch\"}"
+    "{\"displayName\":\"${long}\",\"agentName\":\"stress-orch\",\"project\":\"stress-orch\",\"model\":\"mock/mock-model\"}"
   assert_http_status "201" "long display name accepted" || return 1
   assert_jq "$REST_BODY" '.name | length <= 63' "the derived name stays within 63 chars" || return 1
   assert_jq "$REST_BODY" '.name | test("^[a-z0-9]([a-z0-9-]*[a-z0-9])?$")' "the derived name is a DNS label" || return 1
@@ -90,12 +90,12 @@ case_displayname_04_invalid_display_refused() {
   trap cleanup_run RETURN
   ensure_orchestrator "stress-orch" "stress-team" || return $?
   rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/agentsessions" \
-    '{"displayName":"!!!","agentName":"stress-orch","project":"stress-orch"}'
+    '{"displayName":"!!!","agentName":"stress-orch","project":"stress-orch","model":"mock/mock-model"}'
   assert_http_status "400" "unusable display name refused" || return 1
   assert_contains "$REST_BODY" "Invalid displayName" "the refusal names the invalid field" || return 1
   long="$(printf 'a%.0s' $(seq 1 129))"
   rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/agentsessions" \
-    "{\"displayName\":\"${long}\",\"agentName\":\"stress-orch\",\"project\":\"stress-orch\"}"
+    "{\"displayName\":\"${long}\",\"agentName\":\"stress-orch\",\"project\":\"stress-orch\",\"model\":\"mock/mock-model\"}"
   assert_http_status "400" "over-long display name refused" || return 1
   assert_contains "$REST_BODY" "128 characters" "the refusal names the limit" || return 1
 }
@@ -118,6 +118,7 @@ spec:
   agentRef:
     name: stress-orch
   project: stress-orch
+  model: mock/mock-model
   displayName: Before
 EOF
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then
@@ -148,7 +149,7 @@ case_displayname_06_job_derived_name() {
   trap cleanup_run RETURN
   ensure_mock_llm && ensure_worker_agent "stress-worker" || return $?
   rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/jobs" \
-    '{"displayName":"Refactor auth","agentRef":{"name":"stress-worker"},"project":"stress-worker","description":"RUN: echo hi > dn.txt"}'
+    '{"displayName":"Refactor auth","agentRef":{"name":"stress-worker"},"project":"stress-worker","model":"mock/mock-model","description":"RUN: echo hi > dn.txt"}'
   assert_http_status "201" "job created from display name" || return 1
   assert_jq "$REST_BODY" '.name == "refactor-auth-stress-worker"' "the job object name is derived" || return 1
   assert_jq "$REST_BODY" '.displayName == "Refactor auth"' "the job response carries the display name" || return 1
@@ -163,7 +164,7 @@ case_displayname_07_job_generated_without_display() {
   trap cleanup_run RETURN
   ensure_mock_llm && ensure_worker_agent "stress-worker" || return $?
   rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/jobs" \
-    '{"agentRef":{"name":"stress-worker"},"project":"stress-worker","description":"RUN: echo hi > g.txt"}'
+    '{"agentRef":{"name":"stress-worker"},"project":"stress-worker","model":"mock/mock-model","description":"RUN: echo hi > g.txt"}'
   assert_http_status "201" "job without name or display name created" || return 1
   assert_jq "$REST_BODY" '.displayName == "" or .displayName == null' "no display name without one" || return 1
   assert_jq "$REST_BODY" '.name | startswith("job-")' "the generated name is kept" || return 1
@@ -204,12 +205,12 @@ case_displayname_09_job_collision_conflict() {
   trap cleanup_run RETURN
   ensure_mock_llm && ensure_worker_agent "stress-worker" || return $?
   rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/jobs" \
-    '{"displayName":"Same display","agentRef":{"name":"stress-worker"},"project":"stress-worker","description":"RUN: echo hi > c1.txt"}'
+    '{"displayName":"Same display","agentRef":{"name":"stress-worker"},"project":"stress-worker","model":"mock/mock-model","description":"RUN: echo hi > c1.txt"}'
   assert_http_status "201" "first job created" || return 1
   j1="$(_dn_rest_name)"
   [[ -n "$j1" ]] && cleanup_k8s jobs.kubeadp.io "$j1" "$STRESS_NS"
   rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/jobs" \
-    '{"displayName":"Same display","agentRef":{"name":"stress-worker"},"project":"stress-worker","description":"RUN: echo hi > c2.txt"}'
+    '{"displayName":"Same display","agentRef":{"name":"stress-worker"},"project":"stress-worker","model":"mock/mock-model","description":"RUN: echo hi > c2.txt"}'
   assert_http_status "409" "second job with the same derived name conflicts" || return 1
 }
 
@@ -221,7 +222,7 @@ case_displayname_10_job_display_name_edit() {
   trap cleanup_run RETURN
   ensure_mock_llm && ensure_worker_agent "stress-worker" || return $?
   rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/jobs" \
-    '{"displayName":"Original","agentRef":{"name":"stress-worker"},"project":"stress-worker","description":"RUN: sleep 30"}'
+    '{"displayName":"Original","agentRef":{"name":"stress-worker"},"project":"stress-worker","model":"mock/mock-model","description":"RUN: sleep 30"}'
   assert_http_status "201" "job created" || return 1
   jn="$(_dn_rest_name)"
   [[ -n "$jn" ]] && cleanup_k8s jobs.kubeadp.io "$jn" "$STRESS_NS"

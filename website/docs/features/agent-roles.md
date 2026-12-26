@@ -67,6 +67,7 @@ metadata: {name: homepage, namespace: agents}
 spec:
   agentRef: {name: orchestrator}      # immutable
   project: web-app                    # immutable, attached to the Agent
+  model: opencode/big-pickle
   repo: {url: https://github.com/org/repo.git, ref: main}   # a real clone used as the session's workdir
   sandbox: true
   grants:                             # what a sandboxed session may still use

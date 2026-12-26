@@ -19,12 +19,6 @@ import (
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 )
 
-const (
-	// JobModelAnnotation selects the model (provider/model) a Job uses
-	// instead of the engine default from the Agent configuration.
-	JobModelAnnotation = "kubeadp.io/model"
-)
-
 // hashStringList computes a deterministic SHA-256 hash of a sorted list of
 // strings, used to roll the Pod when the set of Projects without repositories
 // changes. Returns a 16-character hex string, sufficient for change detection.

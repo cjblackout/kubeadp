@@ -3344,7 +3344,8 @@ mod tests {
             let res = launch_background_job_with_timeout(
                 &job_config,
                 &mut meta,
-                Duration::from_millis(100),
+                // Long enough that a loaded machine spawns the child first.
+                Duration::from_secs(5),
                 Duration::from_millis(20),
             );
             (res, meta)

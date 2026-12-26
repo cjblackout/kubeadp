@@ -181,6 +181,7 @@ spec:
   agentRef:
     name: my-agent
   project: web-app
+  model: opencode/big-pickle
   sandbox: true
 ```
 

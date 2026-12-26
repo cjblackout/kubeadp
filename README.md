@@ -88,6 +88,7 @@ metadata: {name: update-dependencies, namespace: default}
 spec:
   agentRef: {name: backend}
   project: web-app
+  model: opencode/big-pickle
   description: Update all dependencies, run the tests and fix failures.
 ```
 

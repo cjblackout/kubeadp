@@ -27,6 +27,7 @@ spec:
   agentRef:
     name: team-agent
   project: web-app
+  model: opencode/big-pickle
   share:
     enabled: true
 ```
@@ -53,6 +54,7 @@ spec:
   agentRef:
     name: team-agent
   project: web-app
+  model: opencode/big-pickle
   share:
     enabled: true
     expiresAt: "2026-05-01T00:00:00Z"   # Link expires at this time

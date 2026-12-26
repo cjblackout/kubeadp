@@ -356,6 +356,9 @@ pub struct SessionApplyArgs {
     /// Project the session works in; must be attached to the agent
     #[arg(long)]
     pub project: String,
+    /// Model of the session (`agent models` lists the ones the agent knows)
+    #[arg(long)]
+    pub model: String,
 }
 
 #[derive(Debug, Subcommand)]
@@ -877,6 +880,7 @@ fn run_session_command(
                 "displayName": args.display_name,
                 "agentName": agent_name,
                 "project": args.project,
+                "model": args.model,
             });
             if let Some(n) = &args.name {
                 body["name"] = Value::String(n.clone());
@@ -2498,6 +2502,8 @@ mod tests {
                 "start",
                 "proj",
                 "prompt",
+                "--model",
+                "m1",
                 "--wait",
                 "--dry-run",
                 "-o",

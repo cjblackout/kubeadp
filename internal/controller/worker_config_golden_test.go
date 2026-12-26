@@ -38,7 +38,6 @@ func TestRenderWorkerConfigMatchesGolden(t *testing.T) {
 				StallMinutes:      int32Ptr(15),
 				LaunchTimeoutSecs: int32Ptr(90),
 				ShutdownGraceSecs: int32Ptr(30),
-				DefaultModel:      "claude-sonnet-4-20250514",
 				DefaultEffort:     "high",
 				MaxRuntime:        "2h",
 				Proxy: &kubeadpv1alpha1.WorkerProxyConfig{

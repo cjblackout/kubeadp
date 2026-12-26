@@ -1118,7 +1118,7 @@ impl Engine for AntigravityEngine {
         let use_interactive = crate::server::attach::antigravity_interactive_enabled()
             && crate::server::attach::probe_antigravity_interactive(&session.antigravity_binary);
 
-        let args = if use_interactive {
+        let mut args = if use_interactive {
             if !env.iter().any(|(k, _)| k == "TERM") {
                 env.push(("TERM".to_string(), "xterm-256color".to_string()));
             }
@@ -1166,6 +1166,11 @@ impl Engine for AntigravityEngine {
             }
             a
         };
+
+        if let Some(model) = session.model.as_deref().filter(|m| !m.is_empty()) {
+            args.push("--model".to_string());
+            args.push(model.to_string());
+        }
 
         // The live compaction settings join the session env; an explicitly
         // set session variable always wins (no duplicate keys).
@@ -2786,6 +2791,7 @@ some non-json noise line
             remote_control: None,
             remote_name: None,
             accept_terms: None,
+            model: None,
             base_backoff_secs: 2.0,
             max_backoff_secs: 60.0,
             healthy_run_secs: 30.0,
@@ -3073,6 +3079,7 @@ exit 99
             remote_control: None,
             remote_name: None,
             accept_terms: None,
+            model: None,
             base_backoff_secs: 2.0,
             max_backoff_secs: 60.0,
             healthy_run_secs: 30.0,

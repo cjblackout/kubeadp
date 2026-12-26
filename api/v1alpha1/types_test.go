@@ -121,7 +121,6 @@ func TestAgentWorkerConfigJSONRoundTrip(t *testing.T) {
 				StallMinutes:      ptrInt32(15),
 				LaunchTimeoutSecs: ptrInt32(30),
 				ShutdownGraceSecs: ptrInt32(25),
-				DefaultModel:      "claude-3-7-sonnet",
 				DefaultEffort:     "medium",
 				MaxRuntime:        "2h",
 				Proxy: &WorkerProxyConfig{

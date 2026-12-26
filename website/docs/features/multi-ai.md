@@ -26,6 +26,7 @@ spec:
   agentRef:
     name: opencode-kubeadp-agent
   project: web-app
+  model: opencode/big-pickle
   description: "Update dependencies and create a PR"
 ```
 
@@ -40,6 +41,7 @@ spec:
   agentRef:
     name: opencode-kubeadp-agent
   project: web-app
+  model: opencode/big-pickle
   description: "Run linting and formatting checks"
 ```
 

@@ -212,8 +212,6 @@ const (
 	// ReasonMemorySavesFailing is the reason when memory saves have been
 	// failing for more than 10 minutes.
 	ReasonMemorySavesFailing = "SavesFailing"
-	// AnnotationModelFallback is the annotation fallback key for model
-	AnnotationModelFallback = "kubeadp.io/model"
 	// AnnotationProjectFallback is the annotation fallback key for project
 	AnnotationProjectFallback = "kubeadp.io/project"
 	// WorkerJobFinalizer keeps the Job until its worker job has been cleaned up.
@@ -294,6 +292,7 @@ type Job struct {
 	// +kubebuilder:validation:XValidation:rule="has(self.project)",message="project is required: a job runs in a Project"
 	// +kubebuilder:validation:XValidation:rule="has(oldSelf.project) == has(self.project)",message="project cannot be added or removed on an existing job"
 	// +kubebuilder:validation:XValidation:rule="!has(self.project) || !has(oldSelf.project) || self.project == oldSelf.project",message="project is immutable"
+	// +kubebuilder:validation:XValidation:rule="has(self.model) && size(self.model) > 0",message="model is required: a job names its model"
 	Spec JobSpec `json:"spec"`
 
 	// Status represents the current status of the Job
@@ -416,9 +415,8 @@ type JobSpec struct {
 	// +optional
 	GitRef string `json:"gitRef,omitempty"`
 
-	// Model specifies the LLM model to use for this job execution.
+	// Model specifies the LLM model to use for this job execution. A Job must name one.
 	// Maps to POST /api/v1/jobs model.
-	// Fallback annotation: kubeadp.io/model.
 	// +optional
 	Model string `json:"model,omitempty"`
 

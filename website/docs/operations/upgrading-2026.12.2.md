@@ -196,6 +196,7 @@ spec:
   agentRef:
     name: my-agent
   project: web-app
+  model: opencode/big-pickle
   access:
     roles:
       - kind: Role

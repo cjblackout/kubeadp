@@ -504,6 +504,10 @@ pub struct SessionConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accept_terms: Option<bool>,
 
+    /// The model of the session. `None` (absent) means the default of the engine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+
     #[serde(default = "default_base_backoff")]
     pub base_backoff_secs: f64,
 
@@ -1160,6 +1164,7 @@ session_id = "id-b"
             remote_control: None,
             remote_name: None,
             accept_terms: None,
+            model: None,
             base_backoff_secs: 2.0,
             max_backoff_secs: 60.0,
             healthy_run_secs: 30.0,
@@ -1224,6 +1229,7 @@ session_id = "id-b"
             remote_control: None,
             remote_name: None,
             accept_terms: None,
+            model: None,
             base_backoff_secs: 2.0,
             max_backoff_secs: 60.0,
             healthy_run_secs: 30.0,

@@ -23,7 +23,6 @@ func TestRenderWorkerConfigGolden(t *testing.T) {
 		Spec: kubeadpv1alpha1.KubeadpConfigSpec{
 			WorkerDefaults: &kubeadpv1alpha1.WorkerConfig{
 				GCMaxAgeDays:      ptrInt32(14),
-				DefaultModel:      "default-cluster-model",
 				ShutdownGraceSecs: ptrInt32(30),
 			},
 		},
@@ -34,7 +33,6 @@ func TestRenderWorkerConfigGolden(t *testing.T) {
 			Engine:            &engAntigravity,
 			MaxConcurrentJobs: ptrInt32(8),
 			Worker: &kubeadpv1alpha1.WorkerConfig{
-				DefaultModel: "template-model",
 				StallMinutes: ptrInt32(20),
 				A2A: &kubeadpv1alpha1.WorkerA2AConfig{
 					InterruptMinSecs: ptrInt32(15),
@@ -95,7 +93,6 @@ func TestRenderWorkerConfigGolden(t *testing.T) {
 		`a2a_interrupt_min_secs = 15`,
 		`a2a_live_stdin = true`,
 		`default_engine = "antigravity"`,
-		`default_model = "template-model"`,
 		`gc_max_age_days = 14`,
 		`hindsight_auto_recall = true`,
 		`hindsight_enabled = true`,

@@ -35,7 +35,7 @@ sys.path.insert(0, os.path.join(ROOT, "tests", "system", "mocks"))
 import framework  # noqa: E402
 from framework import CaseSpec, CaseResult, discover_cases, run_case  # noqa: E402
 from rest import RestClient, make_real_rest  # noqa: E402
-from truth import Cluster, ClusterError, DEFAULT_PROJECT, PodFS, real_agent_name  # noqa: E402
+from truth import Cluster, ClusterError, DEFAULT_MODEL, DEFAULT_PROJECT, PodFS, real_agent_name  # noqa: E402
 
 JOURNEYS_DIR = os.path.join(HERE, "..", "journeys")
 MOCKS_DIR = os.path.join(HERE, "..", "mocks")
@@ -139,6 +139,7 @@ class Environment:
                 # string is rejected: "spec.agentRef in body must be of type object")
                 "agentRef": {"name": agent},
                 "description": description or ("scenario:%s" % scenario),
+                "model": DEFAULT_MODEL,
             }
             if spec:
                 s.update(spec)

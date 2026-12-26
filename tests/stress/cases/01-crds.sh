@@ -51,6 +51,7 @@ spec:
       agentRef:
         name: stress-agent-min
       project: stress-agent-min
+      model: mock/mock-model
       description: "hello"
 EOF
 )
@@ -158,6 +159,7 @@ spec:
   agentRef:
     name: stress-agent-min
   project: stress-agent-min
+  model: mock/mock-model
   description: "test"
   timeout: "forever"
 EOF
@@ -177,6 +179,7 @@ spec:
   agentRef:
     name: stress-agent-min
   project: stress-agent-min
+  model: mock/mock-model
   description: "canary"
 EOF2
     poll_until 30 2 "canary job gets status after bad duration" \
@@ -382,6 +385,7 @@ spec:
   agentRef:
     name: stress-orch
   project: stress-orch
+  model: mock/mock-model
 " "session names must not look like a job id (8 hex characters)" || return 1
 
   crd_expect_reject "AgentSession sandbox=false with grants CEL" "$ns_args" "--dry-run=server" "
@@ -441,6 +445,7 @@ spec:
   agentRef:
     name: other-orch
   project: other-orch
+  model: mock/mock-model
 " "agentRef is immutable" || return 1
 }
 
@@ -515,6 +520,7 @@ metadata:
   namespace: ${STRESS_NS}
 spec:
   project: stress-worker
+  model: mock/mock-model
   description: "transition test"
 " "agentRef cannot be added or removed on an existing job" || return 1
 }

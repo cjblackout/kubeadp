@@ -245,7 +245,7 @@ EOF
 case_jobs_12_wrong_role_rejected() {
   ensure_orchestrator "stress-orch" "stress-team" || return $?
   rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/jobs" \
-    '{"name":"stress-job-on-orch","agentRef":{"name":"stress-orch"},"project":"stress-orch","description":"hi"}'
+    '{"name":"stress-job-on-orch","agentRef":{"name":"stress-orch"},"project":"stress-orch","model":"mock/mock-model","description":"hi"}'
   assert_http_status "422" "Job on orchestrator must be rejected with 422" || return 1
 }
 
@@ -499,6 +499,7 @@ metadata:
   name: stress-job-no-agent
 spec:
   project: stress-worker
+  model: mock/mock-model
   description: "nobody runs this"
 EOF
   )" && [[ "$STRESS_DRY_RUN" != "1" ]]; then
@@ -579,7 +580,7 @@ case_jobs_32_contexts_refused() {
   trap cleanup_run RETURN
   ensure_mock_llm && ensure_worker_agent "stress-worker" || return $?
   local url="/api/v1/namespaces/${STRESS_NS}/jobs" reason
-  local job='{"name":"%s","agentRef":{"name":"stress-worker"},"project":"stress-worker","description":"hi","contexts":[%s]}'
+  local job='{"name":"%s","agentRef":{"name":"stress-worker"},"project":"stress-worker","model":"mock/mock-model","description":"hi","contexts":[%s]}'
   cleanup_k8s jobs.kubeadp.io stress-job-ctx-path "$STRESS_NS"
   cleanup_k8s jobs.kubeadp.io stress-job-ctx-secret "$STRESS_NS"
 
@@ -859,6 +860,26 @@ case_jobs_40_project_required_rejected() {
   [[ "$STRESS_DRY_RUN" == "1" ]] || assert_contains "$REST_BODY" "project_required" "body carries project_required" || return 1
 }
 
+# Jobs, cron jobs and sessions name their model; without one the create is
+# refused with the machine-readable code model_required.
+case_jobs_48_model_required_rejected() {
+  cleanup_init
+  trap cleanup_run RETURN
+  ensure_worker_agent "stress-worker"
+  ensure_orchestrator "stress-orch"
+  local base="/api/v1/namespaces/${STRESS_NS}" kind body
+  for kind in jobs cronjobs agentsessions; do
+    case "$kind" in
+      jobs) body='{"name":"stress-nomodel","agentRef":{"name":"stress-worker"},"project":"stress-worker","description":"no model"}' ;;
+      cronjobs) body='{"name":"stress-nomodel","schedule":"0 0 1 1 *","agentRef":{"name":"stress-worker"},"project":"stress-worker","description":"no model"}' ;;
+      agentsessions) body='{"name":"stress-nomodel","agentName":"stress-orch","project":"stress-orch"}' ;;
+    esac
+    rest_call admin POST "$base/$kind" "$body"
+    assert_http_status "400" "POST $kind without a model must be refused" || return 1
+    [[ "$STRESS_DRY_RUN" == "1" ]] || assert_contains "$REST_BODY" "model_required" "$kind: body carries model_required" || return 1
+  done
+}
+
 # A Job naming a Project that is not attached to its Agent is refused with
 # project_not_attached (on a real, existing agent).
 case_jobs_41_project_not_attached_rejected() {
@@ -866,7 +887,7 @@ case_jobs_41_project_not_attached_rejected() {
   trap cleanup_run RETURN
   ensure_worker_agent "stress-worker"
   rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/jobs" \
-    '{"name":"stress-job-notattached","agentRef":{"name":"stress-worker"},"project":"stress-not-attached","description":"not attached"}'
+    '{"name":"stress-job-notattached","agentRef":{"name":"stress-worker"},"project":"stress-not-attached","model":"mock/mock-model","description":"not attached"}'
   assert_http_status "400" "POST job with a project not attached to the agent must be refused" || return 1
   [[ "$STRESS_DRY_RUN" == "1" ]] || assert_contains "$REST_BODY" "project_not_attached" "body carries project_not_attached" || return 1
 }
@@ -918,7 +939,7 @@ case_jobs_42_repository_required_rejected() {
   trap cleanup_run RETURN
   _repo_agent stress-multi repo-a repo-b || return 1
   rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/jobs" \
-    "{\"name\":\"stress-job-multi\",\"agentRef\":{\"name\":\"stress-multi\"},\"project\":\"stress-multi\",\"description\":\"no repository\"}"
+    "{\"name\":\"stress-job-multi\",\"agentRef\":{\"name\":\"stress-multi\"},\"project\":\"stress-multi\",\"model\":\"mock/mock-model\",\"description\":\"no repository\"}"
   assert_http_status "400" "POST job on a multi-repo project without repository must be refused" || return 1
   [[ "$STRESS_DRY_RUN" == "1" ]] || assert_contains "$REST_BODY" "repository_required" "body carries repository_required" || return 1
 }
@@ -932,12 +953,12 @@ case_jobs_43_repository_unknown_rejected() {
   _repo_agent stress-owned repo-a || return 1
   # an unknown repository of the project
   rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/jobs" \
-    "{\"name\":\"stress-job-unk\",\"agentRef\":{\"name\":\"stress-owned\"},\"project\":\"stress-owned\",\"repository\":\"repo-zzz\",\"description\":\"unknown repository\"}"
+    "{\"name\":\"stress-job-unk\",\"agentRef\":{\"name\":\"stress-owned\"},\"project\":\"stress-owned\",\"model\":\"mock/mock-model\",\"repository\":\"repo-zzz\",\"description\":\"unknown repository\"}"
   assert_http_status "400" "POST job naming an unknown repository must be refused" || return 1
   [[ "$STRESS_DRY_RUN" == "1" ]] || assert_contains "$REST_BODY" "repository_unknown" "body carries repository_unknown" || return 1
   # the Project name is no repository once the Project has repositories
   rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/jobs" \
-    "{\"name\":\"stress-job-self\",\"agentRef\":{\"name\":\"stress-owned\"},\"project\":\"stress-owned\",\"repository\":\"stress-owned\",\"description\":\"project name as repository\"}"
+    "{\"name\":\"stress-job-self\",\"agentRef\":{\"name\":\"stress-owned\"},\"project\":\"stress-owned\",\"model\":\"mock/mock-model\",\"repository\":\"stress-owned\",\"description\":\"project name as repository\"}"
   assert_http_status "400" "POST job naming the Project name as repository with repos present must be refused" || return 1
   [[ "$STRESS_DRY_RUN" == "1" ]] || assert_contains "$REST_BODY" "repository_unknown" "body carries repository_unknown" || return 1
 }
@@ -979,7 +1000,7 @@ case_jobs_45_project_name_collides_with_repository() {
   _repo_agent stress-collide || return 1
   # a project without repositories: its own name is its (empty) repository
   rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/jobs" \
-    "{\"name\":\"stress-job-collide\",\"agentRef\":{\"name\":\"stress-collide\"},\"project\":\"stress-collide\",\"repository\":\"stress-collide\",\"description\":\"project own name as repository\"}"
+    "{\"name\":\"stress-job-collide\",\"agentRef\":{\"name\":\"stress-collide\"},\"project\":\"stress-collide\",\"model\":\"mock/mock-model\",\"repository\":\"stress-collide\",\"description\":\"project own name as repository\"}"
   assert_http_status "201" "naming the empty Project's own name as the repository is accepted" || return 1
 }
 
