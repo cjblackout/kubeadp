@@ -324,21 +324,19 @@ PY
       return 1
     }
 
-    # Verify the real kubeadp-cli session share/unshare commands (and old command hint)
-    if command -v kubeadp-cli >/dev/null 2>&1; then
-      local old_out cli_out
-      old_out="$(kubeadp-cli --namespace "$STRESS_NS" agent share stress-worker 2>&1 || true)"
-      echo "$old_out" | grep -q "session share" || {
-        fail_case "old agent share hint" "$old_out" "expected hint naming session share"
-        return 1
-      }
-      cli_out="$(kubeadp-cli --namespace "$STRESS_NS" session share stress-share-a --expires-in 1h --allowed-ip 10.0.0.0/8 -o json)"
-      echo "$cli_out" | jq -e '.enabled == true and .readOnly == true' >/dev/null || {
-        fail_case "kubeadp-cli session share" "$cli_out" "expected enabled=true readOnly=true"
-        return 1
-      }
-      kubeadp-cli --namespace "$STRESS_NS" session unshare stress-share-b --yes >/dev/null || return 1
+    # The CLI under test (KUBEADP_CLI_BIN): sessions are shared, agents are not.
+    local cli="${KUBEADP_CLI_BIN:-kubeadp-cli}" cli_out
+    if cli_out="$("$cli" --namespace "$STRESS_NS" agent share stress-worker 2>&1)"; then
+      fail_case "kubeadp-cli agent share" "$cli_out" "expected an unknown command"
+      return 1
     fi
+    assert_contains "$cli_out" "unrecognized subcommand" "an agent has no share command" || return 1
+    cli_out="$("$cli" --namespace "$STRESS_NS" session share stress-share-a --expires-in 1h --allowed-ip 10.0.0.0/8 -o json)"
+    echo "$cli_out" | jq -e '.enabled == true and .readOnly == true' >/dev/null || {
+      fail_case "kubeadp-cli session share" "$cli_out" "expected enabled=true readOnly=true"
+      return 1
+    }
+    "$cli" --namespace "$STRESS_NS" session unshare stress-share-b --yes >/dev/null || return 1
   fi
 
   kctl -n "$STRESS_NS" patch agentsessions.kubeadp.io stress-share-a --type=merge -p '{"spec":{"share":{"enabled":false}}}' >/dev/null
