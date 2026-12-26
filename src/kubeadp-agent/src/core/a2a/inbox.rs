@@ -1121,24 +1121,23 @@ impl InboxStore {
             // committed. Only the metadata of the acknowledged message: the
             // audit row carries the channel and timestamps, never the text.
             if let Some(audit) = self.audit() {
-                let size = self
+                let (sender, framed) = self
                     .with_conn(|conn| {
-                        conn.query_row::<Option<String>, _, _>(
-                            "SELECT framed FROM a2a_message WHERE run_id=?1 AND message_id=?2 AND fake=?3",
+                        conn.query_row::<(String, Option<String>), _, _>(
+                            "SELECT sender, framed FROM a2a_message WHERE run_id=?1 AND message_id=?2 AND fake=?3",
                             rusqlite::params![run_id, mid, i64::from(self.fake)],
-                            |row| row.get(0),
+                            |row| Ok((row.get(0)?, row.get(1)?)),
                         )
                         .map_err(|e| e.to_string())
-                        .map(|s| s.map(|t| t.len() as i64).unwrap_or(0))
                     })
-                    .unwrap_or(0);
+                    .unwrap_or_default();
                 let _ = audit.record(AuditRow {
                     run_id: self.run_id(),
                     message_id: message_id.to_string(),
-                    from_agent_id: String::new(),
+                    from_agent_id: sender,
                     to_agent_id: self.run_id(),
                     jobset_id: None,
-                    message_size: size,
+                    message_size: framed.map_or(0, |text| text.len() as i64),
                     channel: Some(channel.to_string()),
                     delivered_at: None,
                     injected_at: Some(now),
@@ -2014,6 +2013,8 @@ mod tests {
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[1].outcome, outcome::INJECTED);
         assert_eq!(rows[1].channel.as_deref(), Some("hook"));
+        assert_eq!(rows[1].from_agent_id, rows[0].from_agent_id);
+        assert!(!rows[1].from_agent_id.is_empty());
         assert!(
             rows[1].injected_at.is_some(),
             "injection records the injected-at timestamp"
