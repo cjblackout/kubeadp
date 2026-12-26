@@ -412,7 +412,8 @@ export function agentSettingSections({
         <div className="space-y-4">
           <div className={grid}>
             {f.onOff({ path: 'sessions.supervisor.defaultSandbox', label: 'Run in Sandbox', hint: 'For sessions that do not set it.', default: 'On' })}
-            {f.code({ path: 'sessions.supervisor.claudeSessionArgs', label: 'Start Options', hint: 'Added to every Claude Code session.', placeholder: '--verbose' })}
+            {(engine === 'claude-code' || f.count('sessions.supervisor.claudeSessionArgs') > 0) &&
+              f.code({ path: 'sessions.supervisor.claudeSessionArgs', label: 'Start Options', hint: 'Added to every Claude Code session.', placeholder: '--verbose' })}
             {f.number({ path: 'sessions.preview.portStart', label: 'First Preview Port', hint: 'A session shows a web app on these ports.', placeholder: 18060, min: 1024, max: 65535, error: errors.preview })}
             {f.number({ path: 'sessions.preview.portEnd', label: 'Last Preview Port', placeholder: 18079, min: 1024, max: 65535 })}
           </div>

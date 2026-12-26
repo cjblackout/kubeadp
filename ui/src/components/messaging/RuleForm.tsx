@@ -175,9 +175,9 @@ function SelectorBuilder({
         type="button"
         onClick={add}
         aria-label={`Limit ${side}`}
-        className="text-sm font-medium text-primary-600 dark:text-primary-400 hover:underline"
+        className="rounded-lg bg-primary-50 px-3 py-1.5 text-xs font-medium text-primary-700 transition-colors hover:bg-primary-100"
       >
-        {attrs.length === 0 ? 'Limit' : 'Limit Further'}
+        + Add Limit
       </button>
     </div>
   );

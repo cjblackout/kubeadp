@@ -201,7 +201,7 @@ export function jobSpecSections({
         title: 'Limits and Retries',
         description: 'Time limits, and what happens to a stalled job.',
         setCount: counts.limits,
-        render: () => <JobLimitFields {...part} />,
+        render: () => <JobLimitFields {...part} engine={agent?.engine} />,
       },
       inputs.sandbox,
       {

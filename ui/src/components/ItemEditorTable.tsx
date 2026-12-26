@@ -53,6 +53,7 @@ export function ItemEditorTable<T>({
   isFixed,
   readOnly = false,
 }: ItemEditorTableProps<T>) {
+  const itemTitle = itemLabel.replace(/\b[a-z]/g, (c) => c.toUpperCase());
   const [draftMode, setDraftMode] = useState<'add' | 'edit' | null>(null);
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
   const [draft, setDraft] = useState<T | null>(null);
@@ -205,13 +206,13 @@ export function ItemEditorTable<T>({
           role="region"
           data-open-draft={itemLabel}
           tabIndex={-1}
-          aria-label={draftMode === 'add' ? `New ${itemLabel}` : `Edit ${itemLabel}`}
+          aria-label={`${draftMode === 'add' ? 'New' : 'Edit'} ${itemTitle}`}
           onKeyDown={handleEditorKeyDown}
           className="rounded-xl border border-stone-200 bg-stone-50 p-4 space-y-4"
         >
           <div className="flex items-center justify-between">
-            <span className="text-xs font-display font-semibold text-stone-700">
-              {draftMode === 'add' ? `New ${itemLabel}` : `Edit ${itemLabel} #${(editingIndex ?? 0) + 1}`}
+            <span className="text-sm font-semibold text-stone-700">
+              {draftMode === 'add' ? `New ${itemTitle}` : `Edit ${itemTitle} ${(editingIndex ?? 0) + 1}`}
             </span>
           </div>
 
@@ -240,7 +241,7 @@ export function ItemEditorTable<T>({
               onClick={confirmDraft}
               className="px-3.5 py-1.5 text-xs font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 transition-colors"
             >
-              {draftMode === 'add' ? `Add ${itemLabel}` : `Save ${itemLabel}`}
+              {draftMode === 'add' ? `Add ${itemTitle}` : `Save ${itemTitle}`}
             </button>
           </div>
         </div>

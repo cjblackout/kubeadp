@@ -1,6 +1,8 @@
 import React, { useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api/client';
+import { Link } from 'react-router-dom';
+import { linkClass } from '../lib/formStyles';
 import Select from './Select';
 import FormField from './FormField';
 
@@ -48,6 +50,7 @@ export default function ProjectPicker({
   const attachedNames = agent?.projects?.map((p) => p.name) || [];
   const projects = allProjects.filter((p) => attachedNames.includes(p.name));
 
+  const noProjects = hasAgent && !projectsLoading && projects.length === 0;
   const selectedProject = projects.find((p) => p.name === project);
   const repos = selectedProject?.repos || [];
   const showRepository = Boolean(onRepositoryChange && project && repos.length > 1);
@@ -66,7 +69,22 @@ export default function ProjectPicker({
 
   return (
     <div className="contents">
-      <FormField id="project" label="Project" required error={projectError}>
+      <FormField
+        id="project"
+        label="Project"
+        required
+        error={noProjects ? undefined : projectError}
+        hint={
+          noProjects ? (
+            <>
+              This agent has no project.{' '}
+              <Link to={`/agents/${namespace}/${agent!.name}/edit`} className={linkClass}>
+                Edit Agent
+              </Link>
+            </>
+          ) : undefined
+        }
+      >
         <Select
           id="project"
           value={project}

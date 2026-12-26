@@ -184,7 +184,7 @@ export default function ConfigForm({ initial, onSuccess, onCancel }: ConfigFormP
             })}
             {f.code({ path: 'agentDefaults.workspaceDir', label: 'Workspace Directory', placeholder: '/workspace', error: shown.workspaceDir })}
           </div>
-          {f.keyRef({ path: 'agentDefaults.caBundle', label: 'Certificate Authority', hint: 'In the namespace of the agent.', kind: 'either', keyPlaceholder: 'ca-bundle.crt' })}
+          {f.keyRef({ path: 'agentDefaults.caBundle', label: 'Certificate Authority', kind: 'either', keyPlaceholder: 'ca-bundle.crt' })}
           <FormField id="config-pull-secrets" label="Image Pull Secrets">
             <ListEditor
               id="config-pull-secrets"
@@ -422,7 +422,7 @@ export default function ConfigForm({ initial, onSuccess, onCancel }: ConfigFormP
     <FormShell
       kind="config"
       mode="edit"
-      title="Edit Cluster Configuration"
+      title="Settings"
       subtitle="Defaults for the whole cluster. Agents, projects and jobs can set their own."
       sections={sections}
       onSubmit={handleSubmit}

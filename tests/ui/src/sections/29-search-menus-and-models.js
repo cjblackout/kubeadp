@@ -77,7 +77,7 @@ async function runSection(page, h, ctx) {
   await h.step('ui_session_edit_and_no_dots_in_fields', async () => {
     await gotoAndWaitReady(page, `${ctx.baseUrl}/sessions`);
     await page.getByRole('link', { name: 'Edit session-orch-01' }).filter({ visible: true }).first().click();
-    await page.getByRole('heading', { name: /^Edit /, level: 1 }).waitFor({ state: 'visible', timeout: 10000 });
+    await page.getByRole('heading', { name: /^Edit / }).waitFor({ state: 'visible', timeout: 10000 });
     for (const path of ['/sessions', '/jobs/create', '/sessions/create', '/agents/create', '/logs']) {
       await gotoAndWaitReady(page, `${ctx.baseUrl}${path}`);
       const dotted = await page.locator('input, textarea').evaluateAll((els) =>

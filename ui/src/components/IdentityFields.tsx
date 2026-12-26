@@ -70,11 +70,12 @@ export default function IdentityFields(props: IdentityFieldsProps) {
         />
       </FormField>
       <NamespaceField id="namespace" value={namespace} onChange={props.onNamespaceChange} isEdit={isEdit} hint={props.namespaceHint} />
-      <FormField id={props.descriptionId} label="Description" hint="Optional." className="sm:col-span-2">
+      <FormField id={props.descriptionId} label="Description" className="sm:col-span-2">
         <textarea
           id={props.descriptionId}
           rows={2}
           value={props.description}
+          placeholder="What it is for"
           onChange={(e) => props.onDescriptionChange(e.target.value)}
           className={inputClass}
         />

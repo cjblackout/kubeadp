@@ -109,7 +109,7 @@ function ConfirmDialog({
       aria-modal="true"
       aria-labelledby={titleId}
       aria-describedby={messageId}
-      className="fixed inset-0 z-50 m-auto max-w-md w-[calc(100%-2rem)] rounded-2xl p-6 bg-white shadow-modal border-0 animate-fade-in"
+      className="fixed inset-0 z-50 !m-auto max-w-md w-[calc(100%-2rem)] rounded-2xl p-6 bg-white shadow-modal border-0 animate-fade-in"
     >
       <h3
         id={titleId}

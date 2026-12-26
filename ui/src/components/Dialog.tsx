@@ -9,6 +9,7 @@ interface DialogProps {
   cancelLabel?: string;
   danger?: boolean;
   busy?: boolean;
+  submitDisabled?: boolean;
   error?: string | null;
   onSubmit: () => void;
   onClose: () => void;
@@ -28,6 +29,7 @@ export default function Dialog({
   cancelLabel = 'Cancel',
   danger = false,
   busy = false,
+  submitDisabled = false,
   error,
   onSubmit,
   onClose,
@@ -58,7 +60,7 @@ export default function Dialog({
         e.preventDefault();
         if (!busy) onClose();
       }}
-      className="fixed inset-0 z-50 m-auto w-[calc(100%-2rem)] max-w-lg rounded-2xl border-0 bg-white p-6 shadow-modal"
+      className="fixed inset-0 z-50 !m-auto w-[calc(100%-2rem)] max-w-lg rounded-2xl border-0 bg-white p-6 shadow-modal"
     >
       <form
         onSubmit={(e) => {
@@ -98,7 +100,7 @@ export default function Dialog({
           </button>
           <button
             type="submit"
-            disabled={busy}
+            disabled={busy || submitDisabled}
             className={`rounded-lg px-4 py-2 text-sm font-medium text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 disabled:opacity-50 ${
               danger ? 'bg-red-600 hover:bg-red-700 focus-visible:ring-red-500' : 'bg-primary-600 hover:bg-primary-700 focus-visible:ring-primary-500'
             }`}

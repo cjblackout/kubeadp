@@ -93,7 +93,7 @@ describe('AgentTemplateForm (edit mode)', () => {
     fireEvent.click(screen.getByRole('button', { name: '+ Add Port' }));
     type('extraport-name', 'metrics');
     type('extraport-port', '3000');
-    fireEvent.click(screen.getByRole('button', { name: 'Add port' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add Port' }));
     type('imagePullSecrets', 'regcred');
     fireEvent.keyDown(document.getElementById('imagePullSecrets')!, { key: 'Enter' });
 

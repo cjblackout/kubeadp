@@ -84,7 +84,7 @@ describe('RoleForm', () => {
     await user.click(screen.getByRole('button', { name: 'Edit' }));
     await user.click(screen.getByRole('button', { name: 'Remove pods' }));
     await user.type(screen.getByLabelText('Resources'), 'secrets{Enter}');
-    await user.click(screen.getByRole('button', { name: 'Save rule' }));
+    await user.click(screen.getByRole('button', { name: 'Save Rule' }));
     await user.click(screen.getByRole('button', { name: 'Save Changes' }));
     await waitFor(() => expect(screen.getByText('Confirm Privileged Rules')).toBeInTheDocument());
     expect(screen.getByText('A rule can read Secrets cluster-wide.')).toBeInTheDocument();

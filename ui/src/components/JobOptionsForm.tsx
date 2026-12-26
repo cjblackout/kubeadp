@@ -399,7 +399,7 @@ export function JobStartFields({ value, onChange, namespace }: PartProps) {
 }
 
 /** Time limits, and what happens to a job that makes no progress. */
-export function JobLimitFields({ value, onChange }: PartProps) {
+export function JobLimitFields({ value, onChange, engine }: PartProps & { engine?: string }) {
   const duration = (
     key: 'timeout' | 'maxRuntime' | 'printTimeout' | 'stallPolicyThreshold' | 'stallPolicyBackoff' | 'stallPolicyBackoffMax',
     label: string,
@@ -423,7 +423,8 @@ export function JobLimitFields({ value, onChange }: PartProps) {
       <div className={gridClass}>
         {duration('timeout', 'Time Limit', 'Stops the job. Time in the queue does not count. Empty: no limit.', undefined, 'h')}
         {duration('maxRuntime', 'Run Limit', 'Limit of the agent for one run. Empty: the time limit.', undefined, 'h')}
-        {duration('printTimeout', 'Answer Limit', 'Longest wait for the answer of the engine. Antigravity only.')}
+        {(!engine || engine === 'antigravity' || value.printTimeout) &&
+          duration('printTimeout', 'Answer Limit', 'Longest wait for the answer of the engine. Antigravity only.')}
       </div>
       <div className={gridClass}>
         <TriSelect

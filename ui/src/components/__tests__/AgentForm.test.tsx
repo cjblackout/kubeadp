@@ -332,7 +332,7 @@ describe('AgentForm', () => {
     });
 
     // The invalid JSON is reported and the entry is not added.
-    fireEvent.click(screen.getByRole('button', { name: 'Add plugin' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add Plugin' }));
     expect(screen.getByText('Options must be valid JSON.')).toBeInTheDocument();
 
     // The form cannot be sent while the entry is open, it would be lost.
@@ -352,7 +352,7 @@ describe('AgentForm', () => {
     fireEvent.change(screen.getByPlaceholderText('{"key": "value"}'), {
       target: { value: '{"flag": true}' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Add plugin' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add Plugin' }));
     fireEvent.click(screen.getByRole('button', { name: 'Create' }));
 
     await waitFor(() => {

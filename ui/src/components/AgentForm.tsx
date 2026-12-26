@@ -6,7 +6,7 @@ import { useNamespace } from '../contexts/NamespaceContext';
 import { useToast } from '../contexts/ToastContext';
 import { specChanges, specPatch, text } from '../forms/spec';
 import { namedRef } from '../forms/specFields';
-import { inputClass, invalidClass, labelClass, monoInputClass } from '../lib/formStyles';
+import { linkClass, inputClass, invalidClass, labelClass, monoInputClass } from '../lib/formStyles';
 import { templateMismatch, templateScope } from '../utils/templates';
 import {
   AGENT_SETTINGS_FIELDS,
@@ -47,7 +47,6 @@ export const HOSTS: { value: AgentHost; label: string; hint: string }[] = [
   { value: 'sessions', label: 'Sessions', hint: 'A live terminal that stays open.' },
 ];
 
-const linkClass = 'font-medium text-primary-600 dark:text-primary-400 underline';
 
 export default function AgentForm({
   mode,
@@ -237,7 +236,18 @@ export default function AgentForm({
               isEdit={isEdit}
               hint="Projects, teams and secrets come from it."
             />
-            <FormField id="agent-projects" label="Projects" required error={shown.projects} hint="Jobs and sessions run in one of them.">
+            <FormField id="agent-projects" label="Projects" required error={shown.projects} hint={
+                projectsData && projectsData.projects.length === 0 && projects.length === 0 ? (
+                  <>
+                    No projects in {namespace}.{' '}
+                    <Link to={`/projects/create?namespace=${encodeURIComponent(namespace)}`} className={linkClass}>
+                      New Project
+                    </Link>
+                  </>
+                ) : (
+                  'Jobs and sessions run in one of them.'
+                )
+              }>
               <MultiSelect
                 id="agent-projects"
                 variant="field"

@@ -22,7 +22,7 @@ describe('MCPServersEditor', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add Argument' }));
     type('Variables', 'LEVEL=a=b');
     fireEvent.blur(screen.getByLabelText('Variables'));
-    fireEvent.click(screen.getByRole('button', { name: 'Add MCP server' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add MCP Server' }));
     expect(onChange).toHaveBeenCalledWith([
       { name: 'fs', package: 'server-fs', args: ['--allow=a,b'], env: { LEVEL: 'a=b' } },
     ]);
@@ -35,7 +35,7 @@ describe('MCPServersEditor', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     type('Variables', 'LEVEL');
     fireEvent.blur(screen.getByLabelText('Variables'));
-    fireEvent.click(screen.getByRole('button', { name: 'Add MCP server' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add MCP Server' }));
     const alert = screen.getByRole('alert');
     expect(alert).toHaveTextContent('Name is required.');
     expect(alert).toHaveTextContent('"LEVEL": write it as NAME=value.');

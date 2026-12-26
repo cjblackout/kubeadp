@@ -24,7 +24,7 @@ describe('RulesEditor', () => {
     await user.click(screen.getByRole('button', { name: '+ Add Rule' }));
     await user.type(screen.getByLabelText('Resources'), 'deployments{Enter}');
     await user.click(screen.getByLabelText('patch'));
-    await user.click(screen.getByRole('button', { name: 'Add rule' }));
+    await user.click(screen.getByRole('button', { name: 'Add Rule' }));
     expect(onChange).toHaveBeenCalledWith([{ apiGroups: ['apps'], resources: ['deployments'], verbs: ['get', 'list', 'patch'] }]);
   });
 
@@ -34,7 +34,7 @@ describe('RulesEditor', () => {
     await user.click(screen.getByRole('button', { name: '+ Add Rule' }));
     await user.click(screen.getByLabelText('get'));
     await user.click(screen.getByLabelText('list'));
-    await user.click(screen.getByRole('button', { name: 'Add rule' }));
+    await user.click(screen.getByRole('button', { name: 'Add Rule' }));
     expect(screen.getByRole('alert')).toHaveTextContent('Choose at least one resource.');
     expect(screen.getByRole('alert')).toHaveTextContent('Choose at least one action.');
     expect(onChange).not.toHaveBeenCalled();
@@ -61,11 +61,11 @@ describe('RulesEditor', () => {
     const onChange = show({ scope: { ownerNamespace: 'team-a', allowCluster: true, allowNamespaces: false } });
     await user.click(screen.getByRole('button', { name: '+ Add Rule' }));
     await user.type(screen.getByLabelText('Resources'), 'pods{Enter}');
-    await user.click(screen.getByRole('button', { name: 'Add rule' }));
+    await user.click(screen.getByRole('button', { name: 'Add Rule' }));
     expect(screen.getByRole('alert')).toHaveTextContent('You cannot create rules in a namespace.');
     await user.click(screen.getByLabelText('Applies In'));
     await user.click(screen.getByRole('option', { name: 'Whole Cluster' }));
-    await user.click(screen.getByRole('button', { name: 'Add rule' }));
+    await user.click(screen.getByRole('button', { name: 'Add Rule' }));
     expect(onChange).toHaveBeenCalledWith([{ apiGroups: [''], resources: ['pods'], verbs: ['get', 'list'] }]);
   });
 });

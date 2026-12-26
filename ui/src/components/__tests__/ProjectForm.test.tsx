@@ -55,13 +55,13 @@ describe('ProjectForm', () => {
 
     click('+ Add Repository');
     type(/^Repository/, 'https://example.org/org/Web_App.git');
-    click('Add repository');
+    click('Add Repository');
 
     openSection('section-mcp-servers');
     click('+ Add MCP Server');
     fireEvent.change(document.getElementById('mcp-name')!, { target: { value: 'fs' } });
     fireEvent.change(document.getElementById('mcp-package')!, { target: { value: 'server-fs' } });
-    click('Add MCP server');
+    click('Add MCP Server');
 
     openSection('section-grants');
     type('Paths to Read', '/opt/tools');

@@ -196,7 +196,6 @@ export default function FormShell({
     const groups = [undefined, ...new Set(shown.flatMap((s) => s.group ?? []))];
     return groups.flatMap((g) => shown.filter((s) => s.group === g));
   }, [sections]);
-  const grouped = visibleSections.some((s) => s.group);
   const groups = useMemo(() => {
     const out: { name?: string; sections: FormSectionConfig[] }[] = [];
     for (const s of visibleSections) {
@@ -446,7 +445,7 @@ export default function FormShell({
     setOpenMap((prev) => ({ ...prev, [id]: nextOpen }));
   }, []);
 
-  const isFixed = (sec: FormSectionConfig) => grouped && !sec.group;
+  const isFixed = (sec: FormSectionConfig) => !sec.group;
   const collapsible = visibleSections.filter((s) => !isFixed(s));
   const allExpanded = collapsible.length > 0 && collapsible.every((s) => !!openMap[s.id]);
 

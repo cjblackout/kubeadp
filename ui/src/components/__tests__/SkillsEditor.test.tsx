@@ -31,7 +31,7 @@ describe('SkillsEditor', () => {
       target: { value: 'https://example.org/org/skills.git' },
     });
     expect(onChange).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Add skill' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add Skill' }));
     expect(onChange).toHaveBeenCalledWith([
       { name: 'team-skills', git: { repository: 'https://example.org/org/skills.git' } },
     ]);
@@ -41,7 +41,7 @@ describe('SkillsEditor', () => {
     const onChange = vi.fn();
     render(<SkillsEditor items={[]} onChange={onChange} />);
     fireEvent.click(screen.getByRole('button', { name: /\+ Add Skill/i }));
-    fireEvent.click(screen.getByRole('button', { name: 'Add skill' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add Skill' }));
     expect(onChange).not.toHaveBeenCalled();
     expect(screen.getByText('Name is required.')).toBeInTheDocument();
     expect(screen.getByText('Repository is required.')).toBeInTheDocument();

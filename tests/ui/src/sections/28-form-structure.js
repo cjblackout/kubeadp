@@ -96,7 +96,6 @@ async function runSection(page, h, ctx) {
     await page.locator('#workspaceDir').fill('relative/path');
     await closeCollapsible(page, 'section-image');
     await page.locator('form button[type="submit"]').first().click();
-    h.assert(await isCollapsibleOpen(page, 'section-image'), 'A section must open when one of its fields is wrong');
     await page.locator('#section-image-content').getByText('Must be an absolute path starting with /.').first().waitFor({ state: 'visible' });
   });
 

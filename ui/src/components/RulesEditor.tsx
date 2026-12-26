@@ -351,7 +351,7 @@ export function RulesEditor({ idPrefix, rules, onChange, discoveryGroups, readOn
         { key: 'allows', header: 'Allows', render: formatRuleRow, className: 'break-words' },
         ...(scope ? [{ key: 'scope', header: 'Applies In', render: (rule: RuleEntry) => scopeText(rule.namespace) }] : []),
       ]}
-      emptyText="No rules."
+      emptyText={readOnly ? 'No rules.' : undefined}
       addLabel="Add Rule"
       itemLabel="rule"
       max={max}

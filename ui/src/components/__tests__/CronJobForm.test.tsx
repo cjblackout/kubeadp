@@ -195,7 +195,7 @@ describe('CronJob round-trip (stored spec -> form -> patch)', () => {
     fireEvent.change(screen.getByPlaceholderText('https://example.org/org/skills.git'), {
       target: { value: 'https://example.org/skills.git' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Add skill' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add Skill' }));
 
     openSection('section-mcp-servers');
     fireEvent.click(screen.getByRole('button', { name: /\+ Add MCP Server/i }));
@@ -203,7 +203,7 @@ describe('CronJob round-trip (stored spec -> form -> patch)', () => {
     fireEvent.change(document.getElementById('mcp-package')!, {
       target: { value: 'pkg-fs' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Add MCP server' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add MCP Server' }));
 
     openSection('section-instructions');
     await pick('job-instructions-name', 'run-cm');

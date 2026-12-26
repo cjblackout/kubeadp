@@ -222,7 +222,7 @@ describe('AccessTab', () => {
     expect(rolesSection.getByLabelText('Applies In')).toHaveTextContent('Namespace team-a');
     await user.click(rolesSection.getByLabelText('Applies In'));
     await user.click(screen.getByRole('option', { name: 'Whole Cluster' }));
-    await user.click(rolesSection.getByRole('button', { name: 'Add role' }));
+    await user.click(rolesSection.getByRole('button', { name: 'Add Role' }));
     await user.click(screen.getByRole('button', { name: 'Save Access' }));
 
     expect(screen.getByText('Grant Cluster Administrator Role')).toBeInTheDocument();
@@ -257,7 +257,7 @@ describe('AccessTab', () => {
     await user.click(screen.getByRole('button', { name: '+ Add Role' }));
     await user.click(document.querySelector<HTMLElement>('[id$="-role"]')!);
     await user.click(screen.getByRole('option', { name: /^configmap-reader \(/ }));
-    await user.click(screen.getByRole('button', { name: 'Add role' }));
+    await user.click(screen.getByRole('button', { name: 'Add Role' }));
 
     expect(screen.getByText('This role is in the list already.')).toBeInTheDocument();
   });
@@ -274,7 +274,7 @@ describe('AccessTab', () => {
     await user.click(screen.getByRole('button', { name: '+ Add Role' }));
     await user.click(document.querySelector<HTMLElement>('[id$="-role"]')!);
     await user.click(screen.getByRole('option', { name: /^configmap-reader \(/ }));
-    await user.click(screen.getByRole('button', { name: 'Add role' }));
+    await user.click(screen.getByRole('button', { name: 'Add Role' }));
     await user.click(screen.getByRole('button', { name: 'Save Access' }));
 
     expect(await screen.findByText(/This job was changed by someone else/i)).toBeInTheDocument();

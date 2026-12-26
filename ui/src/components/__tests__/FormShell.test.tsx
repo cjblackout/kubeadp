@@ -17,9 +17,11 @@ describe('FormShell', () => {
     {
       id: 'sec-two',
       title: 'Section Two',
+      group: 'Optional',
       hasError: secondHasError,
       render: () => <div>Body Two</div>,
     },
+    { id: 'sec-three', title: 'Section Three', group: 'Optional', render: () => <div>Body Three</div> },
   ];
 
   const withAdvanced = (setCount: number, hasError = false): FormSectionConfig[] => [
@@ -27,9 +29,11 @@ describe('FormShell', () => {
     {
       id: 'sec-two',
       title: 'Section Two',
+      group: 'Optional',
       render: () => <div>Body Two</div>,
       advanced: { setCount, hasError, render: () => <div>Fine Settings</div> },
     },
+    makeSections()[2],
   ];
   const shell = (sections: FormSectionConfig[], kind = 'test-advanced') => (
     <FormShell kind={kind} mode="create" title="New Item" sections={sections} onSubmit={vi.fn()} onCancel={vi.fn()} />
@@ -83,7 +87,7 @@ describe('FormShell', () => {
     expect(countSet('a', 0, ['x'], { a: { b: 1 } }, true, 'false')).toBe(6);
   });
 
-  it('opens the first section by default and keeps others collapsed', () => {
+  it('keeps the main sections open and the optional ones closed', () => {
     render(
       <FormShell
         kind="test-kind"
@@ -99,7 +103,7 @@ describe('FormShell', () => {
     expect(screen.queryByText('Body Two')).not.toBeInTheDocument();
   });
 
-  it('expands and collapses all sections via Expand All / Collapse All', () => {
+  it('expands and collapses the optional sections via Expand All / Collapse All', () => {
     render(
       <FormShell
         kind="test-expand"
@@ -116,7 +120,7 @@ describe('FormShell', () => {
     expect(screen.getByText('Body Two')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Collapse All' }));
-    expect(screen.getByText('Body One')).not.toBeVisible();
+    expect(screen.getByText('Body One')).toBeVisible();
     expect(screen.getByText('Body Two')).not.toBeVisible();
   });
 

@@ -16,3 +16,6 @@ export const monoInputClass = `${inputClass} font-mono placeholder:font-body`;
 /** The one style of the main button of a page, form or empty state. */
 export const primaryButtonClass =
   'inline-flex items-center justify-center gap-2 px-4 py-2 text-sm font-medium rounded-lg bg-primary-600 text-white hover:bg-primary-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors shadow-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500';
+
+/** A link in a hint. */
+export const linkClass = 'font-medium text-primary-600 dark:text-primary-400 underline';

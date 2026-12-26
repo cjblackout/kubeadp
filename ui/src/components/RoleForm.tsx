@@ -201,6 +201,7 @@ export default function RoleForm({ mode, initial, namespace: propNamespace, onSu
     {
       id: 'section-identity',
       title: 'Role',
+      description: 'Its name, and where it applies.',
       hasError: !!shown.name,
       render: () => (
         <div className="space-y-4">
@@ -210,7 +211,7 @@ export default function RoleForm({ mode, initial, namespace: propNamespace, onSu
               label="Name"
               required={!isEdit}
               error={shown.name}
-              hint={isEdit ? 'Fixed after creation.' : undefined}
+              hint={isEdit ? 'Fixed after creation.' : 'Lowercase letters, digits and hyphens. Cannot be changed later.'}
               className="sm:col-span-2"
             >
               <input

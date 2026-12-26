@@ -259,7 +259,7 @@ describe('Phase 2 Unified Forms', () => {
         onCancel={vi.fn()}
       />,
     );
-    expect(screen.getByRole('heading', { name: 'Edit Cluster Configuration' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Settings' })).toBeTruthy();
     expect(screen.getByRole('button', { name: /Save Changes/i })).toBeTruthy();
   });
 });

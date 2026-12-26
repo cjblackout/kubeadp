@@ -300,6 +300,7 @@ export default function JobActionBar({ namespace, name, agentName, jobId, engine
           description="Files the job created and did not commit. They cannot be recovered."
           submitLabel={files.length > 0 ? `Delete ${files.length} ${files.length === 1 ? 'File' : 'Files'}` : 'Delete Files'}
           danger
+          submitDisabled={(created ?? []).length === 0}
           busy={run.isPending}
           error={problem ?? (filesError ? `The files could not be loaded: ${filesError.message}` : null)}
           onSubmit={submit}
