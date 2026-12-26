@@ -120,19 +120,30 @@ case_tls_03_renewed_cert_used_without_restart() {
   trap cleanup_run RETURN
   cleanup_register "rm -rf '${side_dir}'"
   use_side_server "$side_dir" || return 1
-  local hostport serial_before uid_before
-  hostport="${STRESS_BASE_URL#https://}"
-  hostport="${hostport%%/*}"
+  local serial_before uid_before
+  # A tunnel of its own for every look: the way openssl ends a connection can
+  # end the port-forward with it.
+  _tls_served_serial() {
+    local port pid
+    port="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')"
+    kubectl -n "$STRESS_NS" port-forward "svc/${SIDE_SERVER}" "${port}:2746" >/dev/null 2>&1 &
+    pid=$!
+    sleep 2
+    echo | timeout 10 openssl s_client -connect "127.0.0.1:${port}" -servername localhost 2>/dev/null |
+      openssl x509 -noout -serial 2>/dev/null || true
+    kill "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+  }
   uid_before="$(kctl -n "$STRESS_OPERATOR_NS" get pods -l "app=${SIDE_SERVER}" \
     -o jsonpath='{.items[0].metadata.uid}' 2>/dev/null || true)"
-  serial_before="$(echo | openssl s_client -connect "$hostport" -servername "${hostport%%:*}" 2>/dev/null | openssl x509 -noout -serial 2>/dev/null || true)"
-  [[ -n "$serial_before" ]] || { fail_case "read current TLS cert serial" "(empty)" "openssl s_client ${hostport}"; return 1; }
+  serial_before="$(_tls_served_serial)"
+  [[ -n "$serial_before" ]] || { fail_case "read current TLS cert serial" "(empty)" "openssl s_client to ${SIDE_SERVER}"; return 1; }
 
   side_issue_cert "$side_dir" || return 1
 
   _tls_serial_changed() {
     local now
-    now="$(echo | openssl s_client -connect "$hostport" -servername "${hostport%%:*}" 2>/dev/null | openssl x509 -noout -serial 2>/dev/null || true)"
+    now="$(_tls_served_serial)"
     [[ -n "$now" && "$now" != "$serial_before" ]]
   }
   poll_until 240 3 "kubeadp-server serves renewed TLS certificate" _tls_serial_changed || return 1
