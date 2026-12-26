@@ -1017,3 +1017,42 @@ case_jobs_46_phase_totals() {
     return 1
   fi
 }
+
+# A Job deleted right after its start may not know its worker job yet. The worker
+# job must end with it: left alone it would hold a slot of the agent.
+case_jobs_47_delete_right_after_start_frees_slot() {
+  if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+  local agent="stress-worker" i job pause uids=()
+  for i in 1 2 3 4 5 6; do
+    job="stress-delete-early-${i}"
+    kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: kubeadp.io/v1alpha1
+kind: Job
+metadata:
+  name: stress-delete-early-${i}
+  namespace: ${STRESS_NS}
+spec:
+  agentRef:
+    name: stress-worker
+  project: stress-worker
+  model: mock/mock-model
+  description: 'RUN: sleep 60'
+EOF
+    uids+=("$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "$job" -o jsonpath='{.metadata.uid}')")
+    pause="$(awk -v i="$i" 'BEGIN { print i * 0.3 }')"
+    sleep "$pause"
+    kctl -n "$STRESS_NS" delete jobs.kubeadp.io "$job" --timeout=60s >/dev/null || {
+      CASE_FAIL_REASON="Job ${job} could not be deleted"
+      return 1
+    }
+  done
+  local known
+  known="$(printf '%s\n' "${uids[@]}" | jq -R . | jq -s .)"
+  _no_early_worker_job_runs() {
+    rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/agents/${agent}/worker/jobs"
+    [[ "$REST_STATUS" == "200" ]] && jq -e --argjson u "$known" \
+      '[.[] | select(.idempotency_key as $k | $u | index($k)) | select(.status == "running")] | length == 0' \
+      <<<"$REST_BODY" >/dev/null
+  }
+  poll_until 20 2 "no worker job of a deleted Job keeps running" _no_early_worker_job_runs || return 1
+}

@@ -93,6 +93,39 @@ func TestDeletingJobCleansWorkerJob(t *testing.T) {
 	}
 }
 
+// A Job deleted before status.jobId was written still owns the worker job it
+// started: it is found by the Job UID, and other worker jobs are left alone.
+func TestDeletingJobWithoutJobIDCleansItsWorkerJob(t *testing.T) {
+	fw, scheme, objs := lifecycleFixture(t)
+	fw.AddJob(&kubeadp.Job{JobID: "w-own", Status: "running", IdempotencyKey: "uid-own"})
+	fw.AddJob(&kubeadp.Job{JobID: "w-other", Status: "running", IdempotencyKey: "uid-other"})
+	now := metav1.Now()
+	job := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "gone", Namespace: "default", UID: "uid-own",
+			Finalizers:        []string{kubeadpv1alpha1.WorkerJobFinalizer},
+			DeletionTimestamp: &now,
+		},
+		Spec: kubeadpv1alpha1.JobSpec{AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}},
+	}
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&kubeadpv1alpha1.Job{}).WithObjects(append(objs, job)...).Build()
+	r := &JobReconciler{Client: cl, Scheme: scheme}
+	if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Name: "gone", Namespace: "default"}}); err != nil {
+		t.Fatal(err)
+	}
+	killed, cleaned := false, false
+	for _, rec := range fw.Requests() {
+		if strings.Contains(rec.Path, "/jobs/w-other/") {
+			t.Fatalf("the worker job of another Job was touched: %s %s", rec.Method, rec.Path)
+		}
+		killed = killed || strings.Contains(rec.Path, "/jobs/w-own/kill")
+		cleaned = cleaned || strings.Contains(rec.Path, "/jobs/w-own/clean")
+	}
+	if !killed || !cleaned {
+		t.Fatalf("kill=%v clean=%v, want both", killed, cleaned)
+	}
+}
+
 func TestForkCreatesBoundJob(t *testing.T) {
 	_, scheme, objs := lifecycleFixture(t)
 	parent := &kubeadpv1alpha1.Job{

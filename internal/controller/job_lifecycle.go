@@ -214,14 +214,13 @@ func (r *JobReconciler) handleJobDeletion(ctx context.Context, job *kubeadpv1alp
 		return ctrl.Result{}, nil
 	}
 
-	if id := job.Status.JobID; id != "" && job.Annotations[kubeadpv1alpha1.AnnotationRetainWorkerJob] != "true" &&
-		job.Labels[legacyAdoptedLabel] != "true" {
+	if job.Annotations[kubeadpv1alpha1.AnnotationRetainWorkerJob] != "true" && job.Labels[legacyAdoptedLabel] != "true" {
 		client, err := r.workerClientForJob(ctx, job)
 		if err != nil {
 			// The Agent is gone or has no URL: there is nothing left to clean.
-			logger.Info("worker job not cleaned: worker unavailable", "jobId", id, "error", err.Error())
-		} else {
-			if job.Status.Worker != nil && job.Status.Worker.Status == "running" {
+			logger.Info("worker job not cleaned: worker unavailable", "jobId", job.Status.JobID, "error", err.Error())
+		} else if id, running := r.boundWorkerJob(ctx, client, job); id != "" {
+			if running {
 				if err := client.Kill(ctx, id); err != nil && !isWorkerNotFound(err) {
 					logger.Info("killing worker job failed", "jobId", id, "error", err.Error())
 				}
@@ -243,19 +242,44 @@ func (r *JobReconciler) handleJobDeletion(ctx context.Context, job *kubeadpv1alp
 	return ctrl.Result{}, nil
 }
 
+// boundWorkerJob returns the id of the worker job of a Job and whether it still
+// runs. A Job that is deleted or stopped right after its start may not have
+// status.jobId yet; its worker job is then found by the Job UID, which the
+// worker stores as the idempotency key. Without this the worker job would keep
+// running and hold a slot of the Agent.
+func (r *JobReconciler) boundWorkerJob(ctx context.Context, worker *kubeadp.Client, job *kubeadpv1alpha1.Job) (string, bool) {
+	if id := job.Status.JobID; id != "" {
+		return id, job.Status.Worker != nil && job.Status.Worker.Status == "running"
+	}
+	listCtx, cancel := context.WithTimeout(ctx, directSubmitTimeout)
+	defer cancel()
+	started, err := worker.List(listCtx, kubeadp.ListFilter{})
+	if err != nil {
+		log.FromContext(ctx).Info("worker jobs not listed: a worker job of this Job may keep running", "error", err.Error())
+		return "", false
+	}
+	for i := range started {
+		if started[i].IdempotencyKey == string(job.UID) && job.UID != "" {
+			return started[i].JobID, !isTerminalJobStatus(started[i].Status)
+		}
+	}
+	return "", false
+}
+
 // killWorkerJob stops the worker job bound to the Job, best effort: a stopped or timed-out Job must not
 // leave its worker job running. A worker that is down or no longer knows the job is not an error.
 func (r *JobReconciler) killWorkerJob(ctx context.Context, job *kubeadpv1alpha1.Job) {
-	id := job.Status.JobID
-	if id == "" {
-		return
-	}
 	logger := log.FromContext(ctx)
 	client, err := r.workerClientForJob(ctx, job)
 	if err != nil {
-		logger.Info("worker job not killed: worker unavailable", "jobId", id, "error", err.Error())
+		logger.Info("worker job not killed: worker unavailable", "jobId", job.Status.JobID, "error", err.Error())
 		return
 	}
+	id, _ := r.boundWorkerJob(ctx, client, job)
+	if id == "" {
+		return
+	}
+	job.Status.JobID = id
 	if err := client.Kill(ctx, id); err != nil {
 		if !isWorkerNotFound(err) {
 			logger.Info("killing worker job failed", "jobId", id, "error", err.Error())
