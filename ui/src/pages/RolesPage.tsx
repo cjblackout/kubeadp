@@ -199,7 +199,7 @@ export default function RolesPage() {
             className="flex items-center justify-end gap-1"
             title={
               item.usedByIncomplete
-                ? 'The list of users is incomplete; more may reference this role.'
+                ? 'The list of references is incomplete.'
                 : undefined
             }
           >
@@ -247,14 +247,13 @@ export default function RolesPage() {
     }
   };
 
-  const emptyAction = { label: 'New Role', to: '/roles/create' };
 
   return (
     <div className="space-y-6">
       <header className="flex items-center justify-between">
         <div>
           <h2 className="font-display text-2xl font-bold text-stone-900">Roles</h2>
-          <p className="mt-1 text-sm text-stone-500">Kubernetes roles that sessions and jobs can use.</p>
+          <p className="mt-1 text-sm text-stone-500">Kubernetes roles for sessions, jobs and cron jobs.</p>
         </div>
         <CreateButton items={[{ label: 'Role', to: '/roles/create' }]} />
       </header>
@@ -310,8 +309,7 @@ export default function RolesPage() {
           <EmptyState
             icon={<ShieldIcon />}
             title="No Roles"
-            description="Create a role so sessions and jobs can request access to it."
-            action={emptyAction}
+            description="Kubernetes roles for sessions and jobs."
           />
         }
         rowActions={(item) => (

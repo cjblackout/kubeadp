@@ -35,7 +35,7 @@ export function useAccessConfirm() {
       setState({
         open: true,
         title: 'Grant Cluster Administrator Role',
-        message: 'cluster-admin gives full control over every resource in the cluster.',
+        message: 'cluster-admin grants full control over all resources in the cluster.',
         variant: 'danger',
         onProceed,
       });
@@ -111,7 +111,7 @@ export function AccessFormSection({
   if (!namespace) {
     return (
       <p className="text-sm text-stone-500">
-        Choose the agent first: the roles come from its namespace.
+        Select an agent first. Roles are read from its namespace.
       </p>
     );
   }
@@ -140,7 +140,7 @@ export function AccessFormSection({
   return (
     <div className="space-y-3">
       <p className="text-xs text-stone-500">
-        For the service account of this run only.
+        Applies to the service account of this run only.
       </p>
       <AccessEditor
         namespace={namespace}

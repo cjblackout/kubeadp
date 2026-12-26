@@ -45,7 +45,7 @@ const SAMPLE_AGENT: Agent = {
 
 const EXPECTED_SECTIONS = [
   'Agent',
-  'Engine and Work',
+  'Engine and Workloads',
   'Jobs',
   'Quota',
   'Compaction',
@@ -55,7 +55,7 @@ const EXPECTED_SECTIONS = [
   'Plugins',
   'Image and Workspace',
   'Storage',
-  'Resources and Pod',
+  'Pod and Resources',
   'Network',
 ];
 
@@ -337,7 +337,7 @@ describe('AgentForm', () => {
 
     // The form cannot be sent while the entry is open, it would be lost.
     fireEvent.click(screen.getByRole('button', { name: 'Create' }));
-    expect(screen.getByText(/The plugin is not added yet/)).toBeInTheDocument();
+    expect(screen.getByText(/The plugin has not been added/)).toBeInTheDocument();
     expect(api.createAgent).not.toHaveBeenCalled();
 
     // A non-object JSON value is refused as well.
@@ -456,8 +456,8 @@ describe('AgentForm', () => {
     fireEvent.click(screen.getByRole('option', { name: /retain-tmpl/i }));
 
     await waitFor(() => {
-      expect(document.getElementById('storage-sessions-deletion-policy')).toHaveTextContent('Keep the volume');
-      expect(document.getElementById('storage-workspace-deletion-policy')).toHaveTextContent('Keep the volume');
+      expect(document.getElementById('storage-sessions-deletion-policy')).toHaveTextContent('Retain volume');
+      expect(document.getElementById('storage-workspace-deletion-policy')).toHaveTextContent('Retain volume');
       expect(document.getElementById('storage-sessions-size')).toHaveValue('2Gi');
       expect(screen.getAllByText('From the template.').length).toBeGreaterThanOrEqual(2);
     });
@@ -505,14 +505,14 @@ describe('AgentForm', () => {
     fireEvent.click(document.getElementById('agent-template')!);
     fireEvent.click(await screen.findByRole('option', { name: /tmpl-retain/i }));
     await waitFor(() => {
-      expect(document.getElementById('storage-sessions-deletion-policy')).toHaveTextContent('Keep the volume');
+      expect(document.getElementById('storage-sessions-deletion-policy')).toHaveTextContent('Retain volume');
     });
 
     fireEvent.click(document.getElementById('agent-template')!);
     fireEvent.click(await screen.findByRole('option', { name: /tmpl-delete/i }));
     await waitFor(() => {
-      expect(document.getElementById('storage-sessions-deletion-policy')).toHaveTextContent('Delete the volume');
-      expect(document.getElementById('storage-workspace-deletion-policy')).toHaveTextContent('Keep the volume');
+      expect(document.getElementById('storage-sessions-deletion-policy')).toHaveTextContent('Delete volume');
+      expect(document.getElementById('storage-workspace-deletion-policy')).toHaveTextContent('Retain volume');
     });
   });
 
@@ -545,7 +545,7 @@ describe('AgentForm', () => {
     fireEvent.click(screen.getByRole('button', { name: /Expand All/i }));
 
     await waitFor(() => {
-      expect(document.getElementById('storage-workspace-deletion-policy')).toHaveTextContent('Keep the volume');
+      expect(document.getElementById('storage-workspace-deletion-policy')).toHaveTextContent('Retain volume');
       expect(document.getElementById('storage-workspace-size')).toHaveValue('20Gi');
       expect(screen.getAllByText('From the template.').length).toBeGreaterThanOrEqual(1);
     });
@@ -594,10 +594,10 @@ describe('AgentForm', () => {
     fireEvent.click(await screen.findByRole('option', { name: /retain-tmpl/i }));
 
     await waitFor(() => {
-      expect(document.getElementById('storage-sessions-deletion-policy')).toHaveTextContent('Keep the volume');
+      expect(document.getElementById('storage-sessions-deletion-policy')).toHaveTextContent('Retain volume');
     });
     fireEvent.click(document.getElementById('storage-sessions-deletion-policy')!);
-    fireEvent.click(await screen.findByRole('option', { name: 'Delete the volume' }));
+    fireEvent.click(await screen.findByRole('option', { name: 'Delete volume' }));
 
     fireEvent.click(document.getElementById('agent-projects')!);
     fireEvent.click(screen.getByRole('button', { name: /^web$/i }));

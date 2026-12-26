@@ -77,7 +77,7 @@ describe('JobOptionsForm', () => {
 
     await user.click(screen.getByRole('option', { name: 'Backend Services' }));
 
-    const repoBtn = await screen.findByRole('button', { name: 'Repository' });
+    const repoBtn = await screen.findByRole('button', { name: 'Context' });
     expect(repoBtn).not.toBeDisabled();
     await user.click(repoBtn);
     await user.click(screen.getByRole('option', { name: 'worker' }));
@@ -99,7 +99,7 @@ describe('JobOptionsForm', () => {
     expect(branchBtn).not.toHaveTextContent('develop');
     await user.click(branchBtn);
     // Picking the repository still fills the default branch in.
-    await user.click(screen.getByRole('button', { name: 'Repository' }));
+    await user.click(screen.getByRole('button', { name: 'Context' }));
     await user.click(screen.getByRole('option', { name: 'worker' }));
     await waitFor(() => expect(branchBtn).toHaveTextContent('develop'));
   });

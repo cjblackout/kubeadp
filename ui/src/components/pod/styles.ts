@@ -17,8 +17,6 @@ export const podMonoInputClass = `${podInputClass} font-mono placeholder:font-bo
 export const podButtonSecondaryClass =
   'inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-stone-200 bg-white text-xs font-medium text-stone-700 hover:bg-stone-50 transition-colors';
 
-export const podButtonDangerClass =
-  'inline-flex items-center px-2 py-1 rounded-lg text-xs font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors';
 
 export const podCardClass =
   'rounded-lg border border-stone-200 bg-stone-50/50 p-3 space-y-3';

@@ -92,9 +92,9 @@ export function AccessEditor({
   const known = new Map(roles.map((role) => [roleKey(role), role]));
   const rules = value.rules ?? [];
   const ownRulesBlocked = !operatorGrantAny
-    ? 'Only the listed roles can be granted here. A cluster administrator can add a role or allow own rules.'
+    ? 'Only listed roles can be granted. Additional roles and custom rules require a cluster administrator.'
     : !canEscalateRole && !canEscalateClusterRole
-      ? 'Your account may not create own rules. Choose a role.'
+      ? 'Your account is not permitted to create custom rules. Select a role.'
       : null;
   return (
     <div className="space-y-6">
@@ -106,8 +106,8 @@ export function AccessEditor({
           items={value.roles ?? []}
           columns={[
             { key: 'name', header: 'Role', render: (role) => <span className="font-mono break-all">{role.name}</span> },
-            { key: 'scope', header: 'Applies In', render: (role) => scopeText(role.namespace) },
-            { key: 'allows', header: 'Allows', render: (role) => formatPolicyRulesSummary(known.get(roleKey(role))?.rules) },
+            { key: 'scope', header: 'Scope', render: (role) => scopeText(role.namespace) },
+            { key: 'allows', header: 'Permissions', render: (role) => formatPolicyRulesSummary(known.get(roleKey(role))?.rules) },
           ]}
           emptyText={roles.length === 0 ? 'No role is available to grant in this namespace.' : undefined}
           addLabel="Add Role"
@@ -119,7 +119,7 @@ export function AccessEditor({
             const where = scopeError(draft.namespace);
             if (where) return [where];
             return all.some((role, i) => i !== index && canonicalRoleKey(role) === canonicalRoleKey(draft))
-              ? ['This role is in the list already.']
+              ? ['This role has already been added.']
               : [];
           }}
           onChange={(next) => onChange({ ...value, roles: next })}
@@ -169,7 +169,7 @@ export function AccessEditor({
 
       <section aria-labelledby={`${idPrefix}-rules`} className="space-y-3">
         <h4 id={`${idPrefix}-rules`} className="text-sm font-medium text-stone-800">
-          Own Rules
+          Custom Rules
         </h4>
         {ownRulesBlocked && <p className={hintClass}>{ownRulesBlocked}</p>}
         {(!ownRulesBlocked || rules.length > 0) && (

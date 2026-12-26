@@ -110,7 +110,7 @@ describe('AgentDetailPage', () => {
     renderAgentDetailPage('default', 'opencode-agent');
 
     await waitFor(() => {
-      expect(screen.getByText('Max Concurrent Jobs')).toBeInTheDocument();
+      expect(screen.getByText('Maximum Concurrent Jobs')).toBeInTheDocument();
       expect(screen.getByText('5')).toBeInTheDocument();
     });
   });
@@ -252,7 +252,7 @@ describe('AgentDetailPage', () => {
     });
 
     expect(screen.getByText('Deployment Ready: Yes')).toBeInTheDocument();
-    expect(screen.getByText('Repo-Sync Sidecar Ready: Yes')).toBeInTheDocument();
+    expect(screen.getByText('Synchronization Sidecar Ready: Yes')).toBeInTheDocument();
     expect(screen.getByText('Services: orchestrator-agent')).toBeInTheDocument();
   });
 
@@ -264,7 +264,7 @@ describe('AgentDetailPage', () => {
     });
 
     expect(screen.getByText('Deployment Ready: unknown')).toBeInTheDocument();
-    expect(screen.getByText('Repo-Sync Sidecar Ready: unknown')).toBeInTheDocument();
+    expect(screen.getByText('Synchronization Sidecar Ready: unknown')).toBeInTheDocument();
     expect(screen.getByText('Services: unknown')).toBeInTheDocument();
   });
 
@@ -547,7 +547,7 @@ describe('AgentDetailPage — session sections (orchestrator)', () => {
     expect(notice).toHaveTextContent('An update waits for running jobs (2)');
     fireEvent.click(within(notice).getByRole('button', { name: 'Update Now' }));
     expect(forced).toBe(0);
-    expect(screen.getByText(/Running jobs are interrupted and continue afterwards/)).toBeInTheDocument();
+    expect(screen.getByText(/Running jobs are interrupted and resumed afterwards/)).toBeInTheDocument();
     fireEvent.click(screen.getAllByRole('button', { name: 'Update Now' }).slice(-1)[0]);
     await waitFor(() => expect(forced).toBe(1));
   });

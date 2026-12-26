@@ -111,7 +111,7 @@ function LogsPage() {
         <Breadcrumbs items={[{ label: 'Logs' }]} />
         <div className="bg-amber-50 border border-amber-200 rounded-xl p-6">
           <h3 className="font-display text-base font-semibold text-amber-800 mb-2">Not Permitted</h3>
-          <p className="text-sm text-amber-600">Your account cannot read the control-plane logs.</p>
+          <p className="text-sm text-amber-600">Your account is not permitted to read the control-plane logs.</p>
         </div>
       </div>
     );

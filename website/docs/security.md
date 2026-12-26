@@ -663,6 +663,7 @@ The system control-plane log endpoints (`GET /api/v1/system/logs`, `GET /api/v1/
 | `POST /api/v1/namespaces/{namespace}/teams/{group}/members/{agent}/move` | `teams` | `update` | — |
 | `GET /api/v1/schemas/{kind}` | `agents` | `list` | — |
 | `GET /api/v1/namespaces/{namespace}/references/{kind}` | `agents` | `list` | — |
+| `GET /api/v1/namespaces/{namespace}/references/{kind}/{name}/keys` | `agents` | `list` | the caller also needs `get` on the Secret or ConfigMap; only key names are returned |
 | `GET /api/v1/namespaces/{namespace}/storageclasses` | `agents` | `create` | — |
 | `GET /api/v1/a2a/v1/directory` | `agents` | `list` | — |
 | `GET /api/v1/a2a/v1/audit` | `agents` | `get` | `a2a/audit` |

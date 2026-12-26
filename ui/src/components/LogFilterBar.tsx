@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { FilterButtons } from './ResourceFilter';
 import Select from './Select';
+import Choice, { choices } from './Choice';
 import MultiSelect from './MultiSelect';
 import Checkbox from './Checkbox';
 import type { LogSourceOption } from '../utils/logTypes';
@@ -51,6 +52,8 @@ export interface LogFilterBarProps {
   containers: string[];
   container: string;
   onContainerChange: (c: string) => void;
+  /** The objects, jobs and sessions that the loaded lines name. */
+  present: { objects: string[]; jobs: string[]; sessions: string[] };
   /** Number of lines shown after filtering. */
   shown: number;
   /** Number of lines loaded. */
@@ -68,6 +71,7 @@ export const LogFilterBar: React.FC<LogFilterBarProps> = ({
   containers,
   container,
   onContainerChange,
+  present,
   shown,
   loaded,
 }) => {
@@ -188,32 +192,41 @@ export const LogFilterBar: React.FC<LogFilterBarProps> = ({
           )}
           <div className="w-32">
             <label className={LABEL} htmlFor="log-object">Object</label>
-            <input
+            <Choice
               id="log-object"
-              className={INPUT}
-              placeholder="Filter by object"
+              size="sm"
+              inputClassName={INPUT}
+              emptyLabel="All"
+              options={choices(present.objects)}
+              example="Part of the name"
               value={draft.object}
-              onChange={(e) => set({ object: e.target.value })}
+              onChange={(object) => set({ object })}
             />
           </div>
           <div className="w-32">
             <label className={LABEL} htmlFor="log-job">Job</label>
-            <input
+            <Choice
               id="log-job"
-              className={INPUT}
-              placeholder="Filter by job"
+              size="sm"
+              inputClassName={INPUT}
+              emptyLabel="All"
+              options={choices(present.jobs)}
+              example="Part of the name"
               value={draft.job}
-              onChange={(e) => set({ job: e.target.value })}
+              onChange={(job) => set({ job })}
             />
           </div>
           <div className="w-32">
             <label className={LABEL} htmlFor="log-session">Session</label>
-            <input
+            <Choice
               id="log-session"
-              className={INPUT}
-              placeholder="Filter by session"
+              size="sm"
+              inputClassName={INPUT}
+              emptyLabel="All"
+              options={choices(present.sessions)}
+              example="Part of the name"
               value={draft.session}
-              onChange={(e) => set({ session: e.target.value })}
+              onChange={(session) => set({ session })}
             />
           </div>
           <div className="w-44">

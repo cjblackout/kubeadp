@@ -106,16 +106,19 @@ export const LogScreenView: React.FC<LogScreenViewProps> = ({
 
   // Link job/session objects, then apply the filters.
   const jobsMap = useMemo(() => jobsById(jobs), [jobs]);
+  const lines = useMemo(() => feed.lines.map((l) => linkRun(l, jobsMap, sessions)), [feed.lines, jobsMap, sessions]);
+  const present = useMemo(() => {
+    const names = (of: (l: (typeof lines)[number]) => string | undefined) =>
+      [...new Set(lines.map(of).filter((n): n is string => !!n))].sort();
+    return { objects: names((l) => l.object), jobs: names((l) => l.job?.name), sessions: names((l) => l.session?.name) };
+  }, [lines]);
   const matching = useMemo(
     () =>
-      filterLogLines(
-        feed.lines.map((l) => linkRun(l, jobsMap, sessions)),
-        filters,
-      )
+      filterLogLines(lines, filters)
         .slice(-maxLines)
         // A view of one agent needs no agent name in every line.
         .map((l) => (sources.length > 1 ? l : { ...l, agent: undefined })),
-    [feed.lines, jobsMap, sessions, filters, maxLines, sources.length],
+    [lines, filters, maxLines, sources.length],
   );
 
   const applyFilters = useCallback((f: LogFilters, n: number) => setView((v) => ({ ...v, filters: f, maxLines: n })), []);
@@ -135,6 +138,7 @@ export const LogScreenView: React.FC<LogScreenViewProps> = ({
         containers={containers}
         container={container}
         onContainerChange={setContainer}
+        present={present}
         shown={matching.length}
         loaded={feed.lines.length}
       />

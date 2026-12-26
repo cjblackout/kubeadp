@@ -30,7 +30,7 @@ export default function LifecycleSection({
   return (
     <div className="space-y-5">
       <p className={podHelpClass}>
-        Configure container lifecycle hooks that run on start and before termination.
+        Container lifecycle hooks after start and before termination.
       </p>
 
       <StructuredField

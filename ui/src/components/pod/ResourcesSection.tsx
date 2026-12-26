@@ -96,7 +96,7 @@ export default function ResourcesSection({
   return (
     <div className="space-y-4">
       <p className={podHelpClass}>
-        Compute requests and limits for the agent container. Leave empty to use cluster defaults.
+        Requests and limits of the agent container. Default: the defaults of the cluster.
       </p>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <QuantityInput

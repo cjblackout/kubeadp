@@ -43,6 +43,8 @@ kubeadp runs AI coding agents as Kubernetes workloads. The Kubernetes API is the
 
 - The console uses established technical terms, labels, values and tables. It never paraphrases configuration as prose.
 - Help text is at most one short line and states a fact the label does not. No paragraphs, no explanation of how the product works; that belongs into the documentation.
+- The tone is formal. Labels are nouns or established terms, never a question or a half sentence: Scope, Cluster-Wide, Maximum Runtime, Idle Timeout, Retry Backoff, Termination Grace Period, Retention, Refresh Interval, Deletion Policy, Concurrency Policy, Optional Reference. Help texts use the same words for the same thing: `Immutable after creation.`, `Default: ...` for an empty field, `Select` for a choice, `Unlimited` or `Disabled` for zero.
+- The repositories and all other inputs of a project are called Contexts and stand in one list. The API keeps them apart (`spec.repos`, `spec.contexts`).
 - Empty states: a title and at most one short line.
 - An agent hosts jobs, sessions or both; the console shows what the agent hosts without a "worker" or "orchestrator" prefix. A page shows only what applies to what the agent hosts.
 
@@ -56,6 +58,9 @@ kubeadp runs AI coding agents as Kubernetes workloads. The Kubernetes API is the
 - **Names.** A job and a session show only their display name (without one, the object name) and their state in lists and headers. Object name, job ID, origin and the rest stand in the overview or the settings.
 - **Filters.** Every filter has the buttons Apply and Clear, always visible; text, dropdowns and switches take effect together with Apply (or Enter) and are kept in the link. Text boxes and dropdowns never end in dots.
 - **Controls.** Dropdowns, multiple choices, suggestions, menus and checkboxes are the components of the console (`Select`, `MultiSelect`, `ChipMultiSelect`, `DropdownMenu`, `Checkbox`) with one style for the open list (`lib/menuStyles.ts`); controls of the browser are not used.
+- **Choice or text.** A value that the cluster or a fixed set determines is a dropdown: namespaces, agents, projects, teams, Secrets and ConfigMaps and their keys, secret stores, volumes, classes and drivers, models, branches, worktrees of jobs, capabilities, file modes. "Other" takes a value that is not listed, for example without the permission to read the list. A text box is for a value only the user knows: names, addresses, paths, commands, free text. Secrets and ConfigMaps that kubeadp, Helm or Kubernetes create for themselves are not offered.
+- **One place to create.** The + in the page header creates; an empty list says what belongs there and has no second button.
+- **Phone rows.** The state is at the end of the first line, or on the last line of its own; it never moves with the length of the other values.
 - **Buttons.** Primary buttons have one colour. A page creates objects with one red button that is only a plus, the first of the actions; its tooltip says `New <Object>`, or `Create` when a menu offers several kinds. Delete (red), Suspend (yellow), Resume (green), Stop, Refresh, Raw and Edit are icon buttons with a tooltip. The run actions of a job are one `Actions` menu. Stop, Kill, Clean and every deletion ask first.
 - **Namespace of a form.** A form starts in the namespace of the filter and does not ask for it; under All Namespaces it asks and starts with the last one that was selected. A missing value reads `<Field> is required.` in every form. Cancel in a changed form asks before the input is lost.
 - **Search.** `Ctrl+K` or the button in the header searches agents, jobs, cron jobs, sessions, templates, projects and teams of all namespaces the caller may list.

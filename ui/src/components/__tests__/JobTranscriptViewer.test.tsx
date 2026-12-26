@@ -42,7 +42,7 @@ describe('JobTranscriptViewer', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Show Raw' }));
     expect(await screen.findByText('{"event":"init"}')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Load Earlier' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Load Previous' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Show Formatted' }));
     expect(screen.getByText('the repository')).toBeInTheDocument();
   });
@@ -87,11 +87,11 @@ describe('JobTranscriptViewer', () => {
     expect(read.mock.calls[0]?.[2]).toBe(2 ** 32);
     expect(read.mock.calls[1]?.[2]).toBe(RAW_PORTION_BYTES);
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Load Earlier' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Load Previous' }));
     // The response covers the earlier portion AND the tail again; only the
     // requested window is kept.
     await vi.waitFor(() => expect(pre.textContent).toBe(first + last));
-    expect(screen.queryByRole('button', { name: 'Load Earlier' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Load Previous' })).not.toBeInTheDocument();
     expect(read.mock.calls[2]?.[2]).toBe(0);
     expect(read.mock.calls[2]?.[3]).toBe(RAW_PORTION_BYTES);
   });

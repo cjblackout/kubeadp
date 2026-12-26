@@ -28,7 +28,7 @@ async function runSection(page, h, ctx) {
     await page.goto(`${ctx.baseUrl}/jobs/${ns}/job-completed-02`, { waitUntil: 'domcontentloaded' });
     const nav = page.locator('nav[aria-label="Tabs"]');
     await nav.first().waitFor({ state: 'visible', timeout: 10000 });
-    for (const tab of ['Overview', 'Diff', 'Files', 'Todo', 'Transcript', 'Logs']) {
+    for (const tab of ['Overview', 'Diff', 'Files', 'To-Do List', 'Transcript', 'Logs']) {
       h.assert((await nav.getByRole('button', { name: tab, exact: true }).count()) > 0, `Expected the ${tab} tab on a completed job`);
     }
     h.assert((await page.getByRole('button', { name: 'Raw', exact: true }).count()) > 0, 'Expected the Raw button on a completed job');
@@ -39,7 +39,7 @@ async function runSection(page, h, ctx) {
       h.assert((await nav.getByRole('button', { name: tab, exact: true }).count()) > 0, `Expected the ${tab} tab on a lost job`);
     }
     h.assert((await page.getByRole('button', { name: 'Raw', exact: true }).count()) > 0, 'Expected the Raw button on a lost job');
-    for (const tab of ['Diff', 'Files', 'Todo', 'Transcript', 'Logs']) {
+    for (const tab of ['Diff', 'Files', 'To-Do List', 'Transcript', 'Logs']) {
       h.assert((await nav.getByRole('button', { name: tab, exact: true }).count()) === 0, `Expected the ${tab} tab to be hidden on a lost job`);
     }
   });

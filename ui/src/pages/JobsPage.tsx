@@ -209,7 +209,7 @@ function JobsPage() {
       cols.push({
         key: 'namespace',
         label: 'Namespace',
-        mobileLabel: 'NS',
+        mobileLabel: 'Namespace',
         sortValue: (job) => job.namespace,
         render: (job) => <span className="text-sm text-stone-400 font-mono text-xs">{job.namespace}</span>,
       });
@@ -357,7 +357,7 @@ function JobsPage() {
         <div>
           <h2 className="font-display text-2xl font-bold text-stone-900 tracking-tight">Jobs</h2>
           <p className="mt-1 text-sm text-stone-500">
-            Manage and monitor AI agent jobs.
+            Non-interactive runs on agents.
           </p>
         </div>
         <div className="mt-4 sm:mt-0">
@@ -435,9 +435,8 @@ function JobsPage() {
           <EmptyState
             icon={<JobIcon />}
             title="No Jobs Found"
-            description="Units of work sent to an AI agent."
-            action={{ label: 'New Job', to: '/jobs/create' }}
-            secondaryAction={{ label: 'View Agents', to: '/agents' }}
+            description="Non-interactive runs of an agent."
+            link={{ label: 'View Agents', to: '/agents' }}
           />
         }
         rowActions={(job) => (

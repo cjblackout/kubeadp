@@ -21,6 +21,7 @@ function renderBar(overrides: Partial<React.ComponentProps<typeof LogFilterBar>>
       maxLines={1000}
       previous={false}
       onPreviousChange={vi.fn()}
+      present={{ objects: [], jobs: [], sessions: [] }}
       canPrevious={false}
       containers={[]}
       container=""

@@ -135,7 +135,7 @@ export default function AgentTemplateForm({
     {
       id: 'section-identity',
       title: 'Template',
-      description: 'Its name, and which agents can use it.',
+      description: 'Name and availability.',
       hasError: !!shown.name || !!shown.scope,
       render: () => (
         <div className={grid}>
@@ -144,7 +144,7 @@ export default function AgentTemplateForm({
             label="Name"
             required={!isEdit}
             error={shown.name}
-            hint={isEdit ? 'Fixed after creation.' : 'Lowercase letters, digits and hyphens.'}
+            hint={isEdit ? 'Immutable after creation.' : 'Lowercase letters, digits and hyphens.'}
           >
             <input
               type="text"
@@ -164,15 +164,15 @@ export default function AgentTemplateForm({
               patch({ teamRef: undefined, projectRef: undefined });
             }}
             isEdit={isEdit}
-            hint="Only agents of this namespace can use it."
+            hint="Only available to agents of this namespace."
           />
-          <FormField id="template-scope" label="Can Be Used By">
+          <FormField id="template-scope" label="Available To">
             <Select
               id="template-scope"
               value={scope}
               onChange={(v) => setScope(v as Scope)}
               options={[
-                { value: 'all', label: 'Every Agent of the Namespace' },
+                { value: 'all', label: 'All Agents of the Namespace' },
                 { value: 'team', label: 'One Team' },
                 { value: 'project', label: 'One Project' },
               ]}
@@ -227,12 +227,12 @@ export default function AgentTemplateForm({
     },
     {
       id: 'section-engine',
-      title: 'Engine and Work',
-      description: 'What runs in the agents of this template.',
+      title: 'Engine and Workloads',
+      description: 'Engine and hosted workloads of the agents.',
       render: () => (
         <div className="space-y-4">
           <div className={grid}>
-            <FormField id="engine" label="Engine" hint="Agents with another engine cannot use the template.">
+            <FormField id="engine" label="Engine" hint="Only agents with this engine can use the template.">
               <Select
                 id="engine"
                 value={engine}
@@ -246,7 +246,7 @@ export default function AgentTemplateForm({
             </FormField>
           </div>
           <fieldset>
-            <legend className={labelClass}>Runs</legend>
+            <legend className={labelClass}>Hosted Workloads</legend>
             <div className="flex flex-wrap gap-x-8 gap-y-3">
               {HOSTS.map((h) => (
                 <Checkbox
@@ -292,8 +292,8 @@ export default function AgentTemplateForm({
       title={initial ? `Edit ${initial.name}` : 'New Template'}
       subtitle={
         isEdit
-          ? 'Agents take a change over unless they set the value themselves.'
-          : 'Settings that several agents share. An agent can replace each of them.'
+          ? 'Changes apply to all agents that do not override the value.'
+          : 'Shared settings for agents. An agent can override each value.'
       }
       breadcrumbs={
         initial

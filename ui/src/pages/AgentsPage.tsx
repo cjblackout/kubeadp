@@ -121,7 +121,7 @@ function AgentsPage() {
       cols.push({
         key: 'namespace',
         label: 'Namespace',
-        mobileLabel: 'NS',
+        mobileLabel: 'Namespace',
         sortValue: (a) => a.namespace,
         render: (a) => <span className="text-stone-500 text-xs font-mono">{a.namespace}</span>,
       });
@@ -251,7 +251,7 @@ function AgentsPage() {
         <div>
           <h2 className="font-display text-2xl font-bold text-stone-900 tracking-tight">Agents</h2>
           <p className="mt-1 text-sm text-stone-500">
-            Agents and the jobs and sessions they host.
+            Agents with their jobs and sessions.
           </p>
         </div>
         <CreateButton items={[{ label: 'Agent', to: '/agents/create' }]} className="mt-4 sm:mt-0" />
@@ -283,9 +283,8 @@ function AgentsPage() {
           <EmptyState
             icon={<AgentIcon />}
             title="No Agents Found"
-            description="Create an agent to run jobs or sessions."
-            action={{ label: 'New Agent', to: '/agents/create' }}
-            secondaryAction={{ label: 'View Templates', to: '/templates' }}
+            description="Agents run jobs and host sessions."
+            link={{ label: 'View Templates', to: '/templates' }}
           />
         }
         rowActions={(a) => (

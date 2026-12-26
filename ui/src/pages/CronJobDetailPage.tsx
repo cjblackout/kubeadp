@@ -204,7 +204,7 @@ function CronJobDetailPage() {
               <button
                 onClick={() => triggerMutation.mutate()}
                 disabled={triggerMutation.isPending || !!isAtRetainedLimit}
-                title={isAtRetainedLimit ? `Cannot trigger: max retained jobs (${cronJob.maxRetainedJobs}) reached. Delete old jobs first.` : 'Trigger a new job now'}
+                title={isAtRetainedLimit ? `Cannot be triggered: the limit of ${cronJob.maxRetainedJobs} retained jobs is reached.` : 'Trigger a new job'}
                 className={`px-3 py-1.5 text-xs font-medium border rounded-lg transition-colors ${
                   isAtRetainedLimit
                     ? 'text-stone-400 bg-stone-50 border-stone-200 cursor-not-allowed'
@@ -305,7 +305,7 @@ function CronJobDetailPage() {
                   )}
                 </div>
                 <div>
-                  <dt className="text-xs text-stone-400">Timezone</dt>
+                  <dt className="text-xs text-stone-400">Time Zone</dt>
                   <dd className="mt-1 text-sm text-stone-800 font-mono">{cronJob.timeZone || 'UTC'}</dd>
                 </div>
                 <div>
@@ -314,7 +314,7 @@ function CronJobDetailPage() {
                 </div>
                 {cronJob.startingDeadlineSeconds !== undefined && (
                   <div>
-                    <dt className="text-xs text-stone-400">Starting Deadline</dt>
+                    <dt className="text-xs text-stone-400">Start Deadline</dt>
                     <dd className="mt-1 text-sm text-stone-800 font-mono">{cronJob.startingDeadlineSeconds}s</dd>
                   </div>
                 )}
@@ -353,13 +353,13 @@ function CronJobDetailPage() {
                 </div>
                 {cronJob.maxRetainedJobs !== undefined && cronJob.maxRetainedJobs > 0 && (
                   <div>
-                    <dt className="text-xs text-stone-400">Max Retained Jobs</dt>
+                    <dt className="text-xs text-stone-400">Retained Jobs</dt>
                     <dd className="mt-1 text-sm text-stone-800 font-mono">
                       {historyData?.total ?? historyData?.pagination?.totalCount ?? 0}/{cronJob.maxRetainedJobs}
                     </dd>
                     {isAtRetainedLimit && (
                       <p className="mt-1 text-xs text-amber-600">
-                        Limit reached — delete old jobs or configure cleanup to free space
+                        Limit reached. Delete finished jobs or configure cleanup.
                       </p>
                     )}
                   </div>
@@ -420,17 +420,17 @@ function CronJobDetailPage() {
                 </svg>
                 <div>
                   <p className="text-sm font-medium text-amber-800">
-                    Max retained jobs limit reached ({cronJob.maxRetainedJobs})
+                    Limit of retained jobs reached ({cronJob.maxRetainedJobs})
                   </p>
                   <p className="text-xs text-amber-600 mt-0.5">
-                    New jobs cannot be created. Delete old jobs or configure global cleanup (KubeadpConfig) to free space.
+                    New jobs are blocked. Delete finished jobs or configure cleanup under Configuration.
                   </p>
                 </div>
               </div>
             )}
             {history.length === 0 ? (
               <div className="px-6 py-12 text-center text-stone-400 text-sm">
-                No executions yet.
+                No executions.
               </div>
             ) : (
               <div className="overflow-x-auto">

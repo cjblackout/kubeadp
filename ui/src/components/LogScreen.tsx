@@ -444,8 +444,8 @@ export const LogScreen: React.FC<LogScreenProps> = ({
                     searchRef.current?.clearDecorations();
                   }
                 }}
-                placeholder="Search in the screen"
-                aria-label="Search in the screen"
+                placeholder="Search log output"
+                aria-label="Search log output"
                 className="w-40 rounded-md border border-stone-700 bg-stone-950 px-2 py-1 text-xs text-stone-200 placeholder:text-stone-500 focus:outline-none focus:ring-1 focus:ring-emerald-500/50"
               />
               <button type="button" onClick={() => doSearch(-1)} className="rounded-md border border-stone-700 px-2 py-1 text-xs text-stone-300 hover:bg-stone-800">
@@ -481,7 +481,7 @@ export const LogScreen: React.FC<LogScreenProps> = ({
               onClick={jumpToEnd}
               className="rounded-md border border-emerald-700 bg-emerald-900/40 px-2 py-1 text-xs text-emerald-300 hover:bg-emerald-900/60"
             >
-              Jump to End
+              Scroll to End
             </button>
           )}
           <button

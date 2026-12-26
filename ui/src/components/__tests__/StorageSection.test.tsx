@@ -53,7 +53,7 @@ describe('StorageSection', () => {
     fireEvent.change(byId('storage-workspace-size'), { target: { value: '20Gi' } });
     expect(onChange).toHaveBeenLastCalledWith({ sessions: { size: '1Gi' }, workspace: { size: '20Gi' } });
     fireEvent.click(byId('storage-workspace-deletion-policy'));
-    fireEvent.click(screen.getByRole('option', { name: 'Keep the volume' }));
+    fireEvent.click(screen.getByRole('option', { name: 'Retain volume' }));
     expect(onChange).toHaveBeenLastCalledWith({
       sessions: { size: '1Gi' },
       workspace: { size: '20Gi', deletionPolicy: 'Retain' },
@@ -63,7 +63,7 @@ describe('StorageSection', () => {
   it('shows the values of the template and says so', () => {
     const onChange = show({ inherited: { workspace: { size: '50Gi', deletionPolicy: 'Retain' } } });
     expect(byId('storage-workspace-size').value).toBe('50Gi');
-    expect(byId('storage-workspace-deletion-policy')).toHaveTextContent('Keep the volume');
+    expect(byId('storage-workspace-deletion-policy')).toHaveTextContent('Retain volume');
     expect(screen.getAllByText('From the template.')).toHaveLength(2);
     expect(onChange).not.toHaveBeenCalled();
   });

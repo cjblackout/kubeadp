@@ -90,7 +90,7 @@ describe('AgentEditPage', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Save Changes' })).toBeInTheDocument());
     fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
 
-    await waitFor(() => expect(screen.getByText(/The agent was changed elsewhere/)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(/The agent was modified by another user/)).toBeInTheDocument());
   });
 
   it('shows section navigator, projects picker, and changes summary', async () => {

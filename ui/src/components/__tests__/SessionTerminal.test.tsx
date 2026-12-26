@@ -133,12 +133,12 @@ describe('SessionTerminal', () => {
     act(() => { lastOnDataCallback()('ls\r\n'); });
     expect(wsRo.send.mock.calls.filter((c) => isBytes(c[0]))).toHaveLength(0);
 
-    fireEvent.click(screen.getByTitle('Take write control of this session terminal'));
+    fireEvent.click(screen.getByTitle('Acquire write access to this session terminal'));
     expect(MockWebSocket.instances.length).toBe(2);
     const wsRw = MockWebSocket.instances[1];
     expect(wsRw.url).toContain('mode=rw');
     expect(wsRo.close).toHaveBeenCalled();
-    expect(screen.getByText('Writer')).toBeInTheDocument();
+    expect(screen.getByText('Write Access')).toBeInTheDocument();
     openSocket(wsRw);
 
     act(() => { lastOnDataCallback()('ls\r\n'); });
@@ -146,7 +146,7 @@ describe('SessionTerminal', () => {
     expect(sent).toBeDefined();
     expect(new TextDecoder().decode(sent as Uint8Array)).toBe('ls\r\n');
 
-    fireEvent.click(screen.getByTitle('Release write control back to read-only'));
+    fireEvent.click(screen.getByTitle('Release write access'));
     expect(MockWebSocket.instances.length).toBe(3);
     expect(MockWebSocket.instances[2].url).toContain('mode=ro');
   });
@@ -156,7 +156,7 @@ describe('SessionTerminal', () => {
     const wsRo = MockWebSocket.instances[0];
     openSocket(wsRo);
 
-    fireEvent.click(screen.getByTitle('Another client holds write control — take over'));
+    fireEvent.click(screen.getByTitle('Transfer write access from the other client'));
     const wsRw = MockWebSocket.instances[1];
     expect(wsRw.url).toContain('mode=rw');
 
@@ -165,7 +165,7 @@ describe('SessionTerminal', () => {
       wsRw.onclose?.({ code: 1006 });
     });
 
-    expect(screen.getByText(/Another client already holds write control — viewing read-only/)).toBeInTheDocument();
+    expect(screen.getByText(/Another client has write access/)).toBeInTheDocument();
     expect(screen.getByText('Read-only')).toBeInTheDocument();
     // The failed rw dial dropped the connection and the mode reverted to ro,
     // so a fresh read-only socket is dialed (the 3rd instance).
@@ -173,10 +173,10 @@ describe('SessionTerminal', () => {
     expect(MockWebSocket.instances[2].url).toContain('mode=ro');
 
     // The next take over / release round trips read-only again.
-    fireEvent.click(screen.getByTitle('Another client holds write control — take over'));
+    fireEvent.click(screen.getByTitle('Transfer write access from the other client'));
     expect(MockWebSocket.instances.length).toBe(4);
     expect(MockWebSocket.instances[3].url).toContain('mode=rw');
-    fireEvent.click(screen.getByTitle('Release write control back to read-only'));
+    fireEvent.click(screen.getByTitle('Release write access'));
     expect(MockWebSocket.instances.length).toBe(5);
     expect(MockWebSocket.instances[4].url).toContain('mode=ro');
   });

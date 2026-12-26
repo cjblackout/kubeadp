@@ -15,7 +15,7 @@ export interface PluginRow {
 
 const TARGETS = [
   { value: 'server', label: 'Jobs and sessions' },
-  { value: 'tui', label: 'Terminal of a session' },
+  { value: 'tui', label: 'Session terminal' },
 ];
 
 export const pluginRows = (plugins: AssemblyPluginInput[] = []): PluginRow[] =>
@@ -44,7 +44,7 @@ export default function PluginsEditor({ items, onChange }: { items: PluginRow[];
       onChange={onChange}
       columns={[
         { key: 'name', header: 'Package', render: (p) => <span className="font-mono">{p.name}</span> },
-        { key: 'target', header: 'Loaded In', render: (p) => TARGETS.find((t) => t.value === p.target)?.label },
+        { key: 'target', header: 'Scope', render: (p) => TARGETS.find((t) => t.value === p.target)?.label },
       ]}
       createDraft={() => ({ name: '', target: 'server', options: '' })}
       validateDraft={(d) => {
@@ -55,7 +55,7 @@ export default function PluginsEditor({ items, onChange }: { items: PluginRow[];
       itemLabel="plugin"
       renderEditor={(draft, setDraft) => (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <FormField id="plugin-name" label="Package" required hint="npm package, with a version if it has to stay the same.">
+          <FormField id="plugin-name" label="Package" required hint="npm package, optionally with a pinned version.">
             <input
               id="plugin-name"
               type="text"
@@ -65,7 +65,7 @@ export default function PluginsEditor({ items, onChange }: { items: PluginRow[];
               className={monoInputClass}
             />
           </FormField>
-          <FormField id="plugin-target" label="Loaded In">
+          <FormField id="plugin-target" label="Scope">
             <Select
               id="plugin-target"
               value={draft.target}
@@ -73,7 +73,7 @@ export default function PluginsEditor({ items, onChange }: { items: PluginRow[];
               options={TARGETS}
             />
           </FormField>
-          <FormField id="plugin-options" label="Options" hint="JSON object, defined by the plugin. Optional." className="sm:col-span-2">
+          <FormField id="plugin-options" label="Options" hint="JSON object in the format of the plugin. Optional." className="sm:col-span-2">
             <textarea
               id="plugin-options"
               rows={3}

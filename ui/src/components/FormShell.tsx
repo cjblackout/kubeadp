@@ -633,7 +633,7 @@ export default function FormShell({
                 role="alert"
                 className="rounded-xl border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20 px-4 py-3 text-sm text-red-700 dark:text-red-300"
               >
-                The {openDraft} is not added yet. Add or cancel it first.
+                The {openDraft} has not been added. Add or cancel it first.
               </div>
             )}
 
@@ -652,7 +652,7 @@ export default function FormShell({
                 role="alert"
                 className="rounded-xl border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20 px-4 py-3 text-xs text-red-700 dark:text-red-300"
               >
-                <p className="font-semibold mb-1">Please fix the following before submitting:</p>
+                <p className="font-semibold mb-1">Correct the following fields before submitting:</p>
                 <ul className="list-disc list-inside space-y-0.5">
                   {validationSummary.map((item) => (
                     <li key={item}>{item}</li>
@@ -685,7 +685,7 @@ export default function FormShell({
                 <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-stone-500">
                   {open.length > 0 ? (
                     <p data-testid="form-open-fields">
-                      To complete:{' '}
+                      Required:{' '}
                       {open.map((f, i) => (
                         <React.Fragment key={f.id}>
                           {i > 0 && ', '}
@@ -744,7 +744,7 @@ export default function FormShell({
       <ConfirmDialog
         open={confirmDiscard}
         title="Discard Changes"
-        message="The changes in this form are lost."
+        message="Unsaved changes will be lost."
         confirmLabel="Discard"
         cancelLabel="Keep Editing"
         variant="danger"

@@ -148,7 +148,7 @@ function ConfirmDialog({
           disabled={busy}
           className={`px-4 py-2 text-sm font-medium rounded-lg focus:outline-none focus:ring-2 focus:ring-offset-2 transition-colors disabled:opacity-50 ${confirmButtonClass}`}
         >
-          {busy ? 'Working…' : confirmLabel}
+          {busy ? 'Processing…' : confirmLabel}
         </button>
       </div>
     </dialog>

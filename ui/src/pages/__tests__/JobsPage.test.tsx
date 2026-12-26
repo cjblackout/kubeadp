@@ -23,7 +23,7 @@ describe('JobsPage', () => {
     renderWithProviders(<JobsPage />, { initialEntries: ['/jobs'] });
 
     expect(screen.getByText('Jobs')).toBeInTheDocument();
-    expect(screen.getByText('Manage and monitor AI agent jobs.')).toBeInTheDocument();
+    expect(screen.getByText('Non-interactive runs on agents.')).toBeInTheDocument();
   });
 
   it('renders job list from API', async () => {
@@ -142,9 +142,9 @@ describe('JobsPage', () => {
       expect(screen.getByText('Auth hotfix')).toBeInTheDocument();
     });
 
-    // Pagination uses "Prev" and "Next" buttons
+    // Pagination uses "Previous" and "Next" buttons
     await waitFor(() => {
-      expect(screen.getByText('Prev')).toBeInTheDocument();
+      expect(screen.getAllByText('Previous').length).toBeGreaterThan(0);
     });
   });
 

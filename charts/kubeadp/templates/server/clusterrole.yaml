@@ -77,13 +77,27 @@ rules:
 - apiGroups: ["storage.k8s.io"]
   resources: ["storageclasses"]
   verbs: ["list"]
-{{- if not .Values.server.auth.enabled }}
-# Names offered as choices in forms. With login the lists are read as the user.
-- apiGroups: [""]
-  resources: ["configmaps", "persistentvolumeclaims"]
-  verbs: ["list"]
+# Names of cluster-scoped objects offered as choices in forms
 - apiGroups: ["node.k8s.io"]
   resources: ["runtimeclasses"]
+  verbs: ["list"]
+- apiGroups: ["storage.k8s.io"]
+  resources: ["csidrivers"]
+  verbs: ["list"]
+- apiGroups: ["external-secrets.io"]
+  resources: ["clustersecretstores"]
+  verbs: ["list"]
+{{- if not .Values.server.auth.enabled }}
+# Names of namespaced objects offered as choices in forms. With login they are
+# read as the user.
+- apiGroups: [""]
+  resources: ["configmaps"]
+  verbs: ["get", "list"]
+- apiGroups: [""]
+  resources: ["persistentvolumeclaims"]
+  verbs: ["list"]
+- apiGroups: ["external-secrets.io"]
+  resources: ["secretstores"]
   verbs: ["list"]
 {{- end }}
 # Read access to CustomResourceDefinitions (for schema validation endpoint)

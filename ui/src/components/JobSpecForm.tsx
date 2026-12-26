@@ -120,7 +120,7 @@ export function jobSpecSections({
     task: {
       id: 'section-task',
       title: 'Task',
-      description: 'What the agent has to do.',
+      description: 'Task description for the agent.',
       hasError: !!errors.prompt || !!errors.name,
       render: () => (
         <div className="space-y-4">
@@ -129,7 +129,7 @@ export function jobSpecSections({
             label="Prompt"
             required
             error={errors.prompt}
-            hint="Name the goal, the files and how to check the result."
+            hint="Specify the objective, the affected files and the acceptance criteria."
           >
             <textarea
               id="description"
@@ -146,15 +146,15 @@ export function jobSpecSections({
             checked={value.options.plan}
             onChange={(plan) => setOptions({ ...value.options, plan })}
             label="Plan Only"
-            hint="Writes a plan and changes no files."
+            hint="Creates a plan without modifying files."
           />
         </div>
       ),
     },
     agent: {
       id: 'section-agent',
-      title: 'Agent and Code',
-      description: 'Who does it, on which code, with which model.',
+      title: 'Agent and Repository',
+      description: 'Agent, project, repository and model.',
       hasError: !!errors.agent || !!errors.project || !!errors.model,
       render: () => (
         <div className="space-y-4">
@@ -185,10 +185,10 @@ export function jobSpecSections({
       {
         id: 'section-start',
         group: INPUT_GROUP,
-        title: 'Starting Point',
-        description: 'A patch or the worktree of another job.',
+        title: 'Initial State',
+        description: 'Initial state from a patch or the worktree of another job.',
         setCount: counts.start,
-        render: () => <JobStartFields {...part} />,
+        render: () => <JobStartFields {...part} agent={value.agent.split('/')[1]} />,
       },
       inputs.contexts,
       inputs.instructions,
@@ -199,7 +199,7 @@ export function jobSpecSections({
         id: 'section-limits',
         group: SETTINGS_GROUP,
         title: 'Limits and Retries',
-        description: 'Time limits, and what happens to a stalled job.',
+        description: 'Time limits and handling of stalled jobs.',
         setCount: counts.limits,
         render: () => <JobLimitFields {...part} engine={agent?.engine} />,
       },
@@ -208,7 +208,7 @@ export function jobSpecSections({
         id: 'section-hindsight',
         group: SETTINGS_GROUP,
         title: 'Memory',
-        description: 'What the job recalls and saves, in the memory of the project.',
+        description: 'Memory recall and retention in the memory bank of the project.',
         setCount: counts.memory,
         render: () => <JobMemoryFields {...part} />,
       },

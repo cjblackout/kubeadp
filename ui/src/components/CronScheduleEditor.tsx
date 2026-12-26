@@ -15,7 +15,7 @@ const PRESETS: CronPreset[] = [
   { label: 'Daily, 9:00', cron: '0 9 * * *' },
   { label: 'Weekdays, 9:00', cron: '0 9 * * 1-5' },
   { label: 'Mondays, 10:00', cron: '0 10 * * 1' },
-  { label: '1st of the month, 10:00', cron: '0 10 1 * *' },
+  { label: 'First of the month, 10:00', cron: '0 10 1 * *' },
 ];
 
 interface CronScheduleEditorProps {
@@ -39,7 +39,7 @@ function CronScheduleEditor({ id, value, onChange, timeZone }: CronScheduleEdito
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap gap-1.5" role="group" aria-label="Usual Schedules">
+      <div className="flex flex-wrap gap-1.5" role="group" aria-label="Schedule Presets">
         {PRESETS.map((preset) => {
           const active = value.trim() === preset.cron;
           return (

@@ -60,7 +60,7 @@ describe('RoleEditPage', () => {
     // change the user typed.
     const toggleAll = screen.queryByRole('button', { name: 'Expand All' });
     if (toggleAll) await user.click(toggleAll);
-    const toggle = screen.getByLabelText('Sessions, Jobs and Cron Jobs Can Get This Role');
+    const toggle = screen.getByLabelText('Assignable to Sessions, Jobs and Cron Jobs');
     await user.click(toggle);
     expect(toggle).toBeChecked();
 
@@ -72,7 +72,7 @@ describe('RoleEditPage', () => {
 
     // No refetch happened, so the typed input survived the focus event.
     expect(requests).toBe(1);
-    expect(screen.getByLabelText('Sessions, Jobs and Cron Jobs Can Get This Role')).toBeChecked();
+    expect(screen.getByLabelText('Assignable to Sessions, Jobs and Cron Jobs')).toBeChecked();
   });
 
   it('keeps the form and the message on a conflict until a reload succeeds', async () => {
@@ -113,20 +113,20 @@ describe('RoleEditPage', () => {
     const save = await screen.findByRole('button', { name: 'Save Changes' });
     const toggleAll = screen.queryByRole('button', { name: 'Expand All' });
     if (toggleAll) await user.click(toggleAll);
-    const label = 'Sessions, Jobs and Cron Jobs Can Get This Role';
+    const label = 'Assignable to Sessions, Jobs and Cron Jobs';
     await user.click(screen.getByLabelText(label));
     await user.click(save);
-    expect(await screen.findByText(/This role was changed/)).toBeInTheDocument();
+    expect(await screen.findByText(/This role was modified/)).toBeInTheDocument();
 
     failReload = true;
     await user.click(screen.getByRole('button', { name: 'Reload' }));
     await new Promise((resolve) => setTimeout(resolve, 300));
-    expect(screen.getByText(/This role was changed/)).toBeInTheDocument();
+    expect(screen.getByText(/This role was modified/)).toBeInTheDocument();
     expect(screen.getByLabelText(label)).toBeChecked();
 
     failReload = false;
     version = 2;
     await user.click(screen.getByRole('button', { name: 'Reload' }));
-    await waitFor(() => expect(screen.queryByText(/This role was changed/)).toBeNull());
+    await waitFor(() => expect(screen.queryByText(/This role was modified/)).toBeNull());
   });
 });

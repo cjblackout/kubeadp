@@ -1,6 +1,6 @@
 const CONDITION_LABELS: Record<string, string> = {
   WorkerReachable: 'Worker Reachable',
-  WorkerSyncStale: 'Worker State Fresh',
+  WorkerSyncStale: 'Worker State Current',
   ServerReady: 'Server Ready',
   ServerHealthy: 'Server Healthy',
   ConfigValid: 'Configuration Valid',

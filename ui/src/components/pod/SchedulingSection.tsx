@@ -1,3 +1,4 @@
+import { DeleteIconButton } from '../ActionIconButtons';
 import React from 'react';
 import Select from '../Select';
 import ReferencePicker from '../ReferencePicker';
@@ -5,7 +6,6 @@ import KeyValueRows from './KeyValueRows';
 import StructuredField from './StructuredField';
 import type { K8sPodScheduling, K8sToleration } from './types';
 import {
-  podButtonDangerClass,
   podButtonSecondaryClass,
   podCardClass,
   podHelpClass,
@@ -165,7 +165,7 @@ export default function SchedulingSection({
                       type="text"
                       value={tol.value || ''}
                       disabled={disabled || tol.operator === 'Exists'}
-                      placeholder={tol.operator === 'Exists' ? 'Unused for Exists' : 'ai-workload'}
+                      placeholder={tol.operator === 'Exists' ? 'Not applicable for Exists' : 'ai-workload'}
                       onChange={(e) =>
                         patchToleration(idx, { ...tol, value: e.target.value || undefined })
                       }
@@ -185,15 +185,7 @@ export default function SchedulingSection({
                     />
                   </div>
                   {!disabled && (
-                    <button
-                      type="button"
-                      className={podButtonDangerClass}
-                      onClick={() =>
-                        updateScheduling({ tolerations: tolerations.filter((_, i) => i !== idx) })
-                      }
-                    >
-                      Remove
-                    </button>
+                    <DeleteIconButton label="Remove" onClick={() => updateScheduling({ tolerations: tolerations.filter((_, i) => i !== idx) }) } />
                   )}
                 </div>
 

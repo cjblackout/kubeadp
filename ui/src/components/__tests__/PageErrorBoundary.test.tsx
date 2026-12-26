@@ -29,7 +29,7 @@ describe('PageErrorBoundary', () => {
   it('keeps the rest of the console and names the error', () => {
     view();
     expect(screen.getByText('Navigation')).toBeInTheDocument();
-    expect(screen.getByRole('alert')).toHaveTextContent('Page Not Displayed');
+    expect(screen.getByRole('alert')).toHaveTextContent('Page Error');
     expect(screen.getByRole('alert')).toHaveTextContent('o.map is not a function');
   });
 

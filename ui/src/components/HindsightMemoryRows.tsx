@@ -46,7 +46,7 @@ export default function HindsightMemoryRows({ bank, memory }: HindsightMemoryRow
       )}
       {waitingItems != null && (
         <div>
-          <dt className="text-xs font-display font-semibold text-stone-500">Waiting Items</dt>
+          <dt className="text-xs font-display font-semibold text-stone-500">Queued Items</dt>
           <dd className="mt-1 text-sm text-stone-800">{waitingItems}</dd>
         </div>
       )}

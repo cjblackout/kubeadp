@@ -1,6 +1,6 @@
+import { DeleteIconButton } from '../ActionIconButtons';
 import React, { useMemo, useState } from 'react';
 import {
-  podButtonDangerClass,
   podButtonSecondaryClass,
   podErrorClass,
   podHelpClass,
@@ -128,14 +128,7 @@ export default function KeyValueRows({
                     className={podMonoInputClass}
                   />
                   {!disabled && (
-                    <button
-                      type="button"
-                      className={podButtonDangerClass}
-                      aria-label={`Remove ${label} ${idx + 1}`}
-                      onClick={() => commit(rows.filter((r) => r.id !== row.id))}
-                    >
-                      Remove
-                    </button>
+                    <DeleteIconButton label={`Remove ${label} ${idx + 1}`} onClick={() => commit(rows.filter((r) => r.id !== row.id))} />
                   )}
                 </div>
                 {isDup && (

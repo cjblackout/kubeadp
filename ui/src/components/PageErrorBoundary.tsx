@@ -25,7 +25,7 @@ export class PageErrorBoundary extends React.Component<Props, State> {
         <div role="alert">
           <ErrorState
             error={this.state.error}
-            title="Page Not Displayed"
+            title="Page Error"
             onRetry={() => this.setState({ error: null })}
           />
         </div>

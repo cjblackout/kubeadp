@@ -7,8 +7,8 @@ export function gitSourceFields(f: SpecFields, at: string, placeholder: string) 
   return (
     <>
       {f.code({ path: `${at}.repository`, label: 'Repository', required: true, placeholder, className: 'sm:col-span-2' })}
-      {f.code({ path: `${at}.ref`, label: 'Branch, Tag or Commit', hint: 'Empty: the default branch.', placeholder: 'main' })}
-      {f.reference({ path: `${at}.secretRef.name`, label: 'Sign-In', hint: 'Secret with username and password. For private repositories.', kind: 'secret' })}
+      {f.code({ path: `${at}.ref`, label: 'Branch, Tag or Commit', hint: 'Default: the default branch of the repository.', placeholder: 'main' })}
+      {f.reference({ path: `${at}.secretRef.name`, label: 'Authentication Secret', hint: 'Secret with username and password for private repositories.', kind: 'secret' })}
     </>
   );
 }
@@ -17,8 +17,8 @@ export function gitSourceFields(f: SpecFields, at: string, placeholder: string) 
 export function gitCloneFields(f: SpecFields, at: string, pathHint: string) {
   return (
     <>
-      {f.code({ path: `${at}.path`, label: 'Folder', hint: pathHint, placeholder: 'docs/guides' })}
-      {f.number({ path: `${at}.depth`, label: 'Commits to Clone', hint: 'Empty or 0: the whole history.', min: 0 })}
+      {f.code({ path: `${at}.path`, label: 'Directory', hint: pathHint, placeholder: 'docs/guides' })}
+      {f.number({ path: `${at}.depth`, label: 'Clone Depth', hint: 'Number of commits. Default: the complete history.', min: 0 })}
       <div className="sm:col-span-2">{f.check({ path: `${at}.recurseSubmodules`, label: 'Clone Submodules' })}</div>
     </>
   );
@@ -28,9 +28,9 @@ export function gitCloneFields(f: SpecFields, at: string, pathHint: string) {
 export function gitSyncFields(f: SpecFields, at: string) {
   return (
     <div className={grid}>
-      {f.check({ path: `${at}.sync.enabled`, label: 'Keep Up to Date', hint: 'Otherwise it is refreshed once a day.' })}
+      {f.check({ path: `${at}.sync.enabled`, label: 'Automatic Synchronization', hint: 'When disabled, the repository is synchronized once per day.' })}
       {Boolean(f.get(`${at}.sync.enabled`)) &&
-        f.duration({ path: `${at}.sync.interval`, label: 'Every', hint: 'At least 30 seconds.', default: '5m' })}
+        f.duration({ path: `${at}.sync.interval`, label: 'Interval', hint: 'Minimum 30 seconds.', default: '5m' })}
     </div>
   );
 }

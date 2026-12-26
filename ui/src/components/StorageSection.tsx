@@ -8,12 +8,12 @@ import Select, { type SelectOption } from './Select';
 type VolumeKey = 'sessions' | 'workspace';
 
 const POLICIES: { value: DeletionPolicy; label: string }[] = [
-  { value: 'Delete', label: 'Delete the volume' },
-  { value: 'Retain', label: 'Keep the volume' },
+  { value: 'Delete', label: 'Delete volume' },
+  { value: 'Retain', label: 'Retain volume' },
 ];
 
 const VOLUMES: { key: VolumeKey; title: string; description: string; size: string }[] = [
-  { key: 'sessions', title: 'Conversations', description: 'Home of the engine: sign-in, conversations and logs.', size: '1Gi' },
+  { key: 'sessions', title: 'Conversations', description: 'Engine home directory: authentication, conversations and logs.', size: '1Gi' },
   { key: 'workspace', title: 'Workspace', description: 'Repositories and the worktrees of jobs.', size: '10Gi' },
 ];
 
@@ -82,7 +82,7 @@ export function StorageSection({ namespace, value, inherited, onChange, volumesE
           !own.deletionPolicy && !value.deletionPolicy && !!(above.deletionPolicy ?? inherited?.deletionPolicy);
         const storageClass = own.storageClassName ?? above.storageClassName ?? '';
         const fromTemplate = (is: boolean) => (is ? 'From the template.' : undefined);
-        const fixed = volumesExist ? 'Fixed after creation.' : undefined;
+        const fixed = volumesExist ? 'Immutable after creation.' : undefined;
         return (
           <fieldset key={key} className="space-y-3">
             <legend className="text-sm font-medium text-stone-800">{title}</legend>
@@ -91,7 +91,7 @@ export function StorageSection({ namespace, value, inherited, onChange, volumesE
               <FormField
                 id={`storage-${key}-size`}
                 label="Size"
-                hint={fixed ?? fromTemplate(own.size === undefined && !!above.size) ?? 'For example 10Gi.'}
+                hint={fixed ?? fromTemplate(own.size === undefined && !!above.size) ?? 'Example: 10Gi.'}
               >
                 <input
                   id={`storage-${key}-size`}
@@ -131,7 +131,7 @@ export function StorageSection({ namespace, value, inherited, onChange, volumesE
               </FormField>
               <FormField
                 id={`storage-${key}-deletion-policy`}
-                label="When the Agent Is Deleted"
+                label="Deletion Policy"
                 hint={fromTemplate(policyInherited)}
               >
                 <Select

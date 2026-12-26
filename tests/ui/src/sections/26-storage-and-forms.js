@@ -28,7 +28,7 @@ async function runSection(page, h, ctx) {
 
     const updateLabel = await page.locator('label[for="updatePolicy-maxWait"]').innerText();
     h.assert(
-      updateLabel.includes('Update Waits For Jobs'),
+      updateLabel.includes('Update Delay'),
       `Expected Update Waits For Jobs label, got "${updateLabel}"`,
     );
   });
@@ -44,7 +44,7 @@ async function runSection(page, h, ctx) {
 
     const updateLabel = await page.locator('label[for="updatePolicy-maxWait"]').innerText();
     h.assert(
-      updateLabel.includes('Update Waits For Jobs'),
+      updateLabel.includes('Update Delay'),
       `Expected Update Waits For Jobs label on template form, got "${updateLabel}"`,
     );
   });

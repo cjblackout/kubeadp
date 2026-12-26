@@ -53,9 +53,9 @@ describe('ProjectForm', () => {
     type('Display Name', 'Web App');
     expect(screen.getByLabelText(/^Name( \*)?$/)).toHaveValue('web-app');
 
-    click('+ Add Repository');
+    click('+ Add Context');
     type(/^Repository/, 'https://example.org/org/Web_App.git');
-    click('Add Repository');
+    click('Add Context');
 
     openSection('section-mcp-servers');
     click('+ Add MCP Server');
@@ -64,8 +64,8 @@ describe('ProjectForm', () => {
     click('Add MCP Server');
 
     openSection('section-grants');
-    type('Paths to Read', '/opt/tools');
-    fireEvent.blur(screen.getByLabelText('Paths to Read'));
+    type('Read-Only Paths', '/opt/tools');
+    fireEvent.blur(screen.getByLabelText('Read-Only Paths'));
 
     click('Create');
     await waitFor(() => expect(api.createProject).toHaveBeenCalled());
@@ -79,6 +79,32 @@ describe('ProjectForm', () => {
         grants: { roPaths: ['/opt/tools'] },
       },
     ]);
+  });
+
+  it('adds a secret from an external store under Credentials', async () => {
+    renderWithProviders(<ProjectForm mode="edit" initial={PROJECT} onSuccess={vi.fn()} onCancel={vi.fn()} />);
+    openSection('section-credentials');
+    expect(screen.getByText('es1')).toBeInTheDocument();
+
+    click('+ Add Credential');
+    fireEvent.click(document.getElementById('credential-type')!);
+    fireEvent.click(await screen.findByRole('option', { name: 'External Secret' }));
+    fireEvent.change(document.getElementById('external-name')!, { target: { value: 'registry' } });
+    fireEvent.click(document.getElementById('external-store')!);
+    fireEvent.click(await screen.findByRole('option', { name: 'openbao' }));
+    fireEvent.change(document.getElementById('external-dataFrom')!, { target: { value: 'team/registry' } });
+    fireEvent.blur(document.getElementById('external-dataFrom')!);
+    click('Add Credential');
+
+    click('Save Changes');
+    await waitFor(() => expect(api.patchProject).toHaveBeenCalled());
+    const { spec } = vi.mocked(api.patchProject).mock.calls[0][2];
+    expect(JSON.parse(JSON.stringify(spec))).toEqual({
+      externalSecrets: [
+        ...SPEC.externalSecrets!,
+        { name: 'registry', storeRef: { name: 'openbao', kind: 'ClusterSecretStore' }, dataFrom: [{ key: 'team/registry' }] },
+      ],
+    });
   });
 
   it('needs a valid name', () => {

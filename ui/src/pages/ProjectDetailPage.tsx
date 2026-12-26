@@ -42,10 +42,9 @@ type CredentialEntry =
   | { kind: 'secret'; credential: ProjectCredentialSpec }
   | { kind: 'external'; externalSecret: ProjectExternalSecretSpec };
 
-/** Repositories and skills in the shape of the context list. */
-const repositoryContexts = (spec: ProjectSpec): ProjectContextSpec[] =>
-  (spec.repos ?? []).map((r) => ({ name: r.name, description: r.description, type: 'Git', git: r.git }));
-const givenContexts = (spec: ProjectSpec): ProjectContextSpec[] => [
+/** Everything jobs and sessions get to work on or to read, in the shape of the context list. */
+const projectContexts = (spec: ProjectSpec): ProjectContextSpec[] => [
+  ...(spec.repos ?? []).map((r): ProjectContextSpec => ({ name: r.name, description: r.description, type: 'Git', git: r.git })),
   ...(spec.contexts ?? []),
   ...(spec.skills ?? []).map(
     (s): ProjectContextSpec => ({ name: s.name, type: 'Skill', skill: s.git ?? { repository: '' } }),
@@ -192,8 +191,7 @@ export const ProjectDetailPage: React.FC = () => {
   }
 
   const effectiveSpec = specFromProject(project);
-  const repositories = repositoryContexts(effectiveSpec);
-  const contexts = givenContexts(effectiveSpec);
+  const contexts = projectContexts(effectiveSpec);
   const credentials = credentialEntries(effectiveSpec);
 
   const allAgents = agentsData || [];
@@ -258,9 +256,9 @@ export const ProjectDetailPage: React.FC = () => {
               {/* Summary metrics */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
                 <div className="bg-stone-50 rounded-xl p-4 border border-stone-100">
-                  <p className="text-[11px] font-display font-medium text-stone-500">Repositories</p>
+                  <p className="text-[11px] font-display font-medium text-stone-500">Contexts</p>
                   <p className="font-display text-lg font-semibold text-stone-900 mt-1">
-                    {repositories.length}
+                    {contexts.length}
                   </p>
                 </div>
                 <div className="bg-stone-50 rounded-xl p-4 border border-stone-100">
@@ -293,15 +291,6 @@ export const ProjectDetailPage: React.FC = () => {
                   </p>
                 </div>
               )}
-
-              <div className="bg-stone-50 rounded-xl p-5 border border-stone-100">
-                <h3 className="font-display text-sm font-semibold text-stone-800 mb-3">Repositories</h3>
-                {repositories.length === 0 ? (
-                  <p className="text-sm text-stone-500">None. Jobs work in an empty repository named {name}.</p>
-                ) : (
-                  <ContextList title="" contexts={repositories.map(toContextInfo)} />
-                )}
-              </div>
 
               {/* Contexts Table */}
               <div className="bg-stone-50 rounded-xl p-5 border border-stone-100">
@@ -405,7 +394,7 @@ export const ProjectDetailPage: React.FC = () => {
                     </dd>
                   </div>
                   <div>
-                    <dt className="text-xs text-stone-500">Auto Recall</dt>
+                    <dt className="text-xs text-stone-500">Automatic Recall</dt>
                     <dd className="text-stone-800 mt-0.5">
                       {effectiveSpec.hindsight?.autoRecall === true
                         ? 'Enabled'
@@ -415,7 +404,7 @@ export const ProjectDetailPage: React.FC = () => {
                     </dd>
                   </div>
                   <div>
-                    <dt className="text-xs text-stone-500">Auto Retain</dt>
+                    <dt className="text-xs text-stone-500">Automatic Retention</dt>
                     <dd className="text-stone-800 mt-0.5">
                       {effectiveSpec.hindsight?.autoRetain === true
                         ? 'Enabled'
@@ -425,7 +414,7 @@ export const ProjectDetailPage: React.FC = () => {
                     </dd>
                   </div>
                   <div>
-                    <dt className="text-xs text-stone-500">Per-Turn Sync</dt>
+                    <dt className="text-xs text-stone-500">Save After Each Turn</dt>
                     <dd className="text-stone-800 mt-0.5">
                       {effectiveSpec.hindsight?.turnSync ? 'Enabled' : 'Disabled'}
                     </dd>
@@ -518,14 +507,7 @@ export const ProjectDetailPage: React.FC = () => {
                                 )}
                               </td>
                               <td className="px-4 py-2.5 text-right">
-                                <button
-                                  type="button"
-                                  disabled={detachAgentMutation.isPending}
-                                  onClick={() => setAgentToRemove(agentName)}
-                                  className="text-xs font-medium text-rose-600 hover:text-rose-700 disabled:opacity-40"
-                                >
-                                  Remove
-                                </button>
+                                <DeleteIconButton label="Remove" disabled={detachAgentMutation.isPending} onClick={() => setAgentToRemove(agentName)} />
                               </td>
                             </tr>
                           );
@@ -553,7 +535,7 @@ export const ProjectDetailPage: React.FC = () => {
           if (agentToRemove) detachAgentMutation.mutate(agentToRemove, { onSettled: () => setAgentToRemove(null) });
         }}
         onCancel={() => setAgentToRemove(null)}
-        message={`This removes agent "${agentToRemove ?? ''}" from project "${name}". The agent restarts without the repositories and configuration of the project.`}
+        message={`This removes agent "${agentToRemove ?? ''}" from project "${name}". The agent restarts without the contexts and configuration of the project.`}
       />
 
       <ConfirmDialog
@@ -564,7 +546,7 @@ export const ProjectDetailPage: React.FC = () => {
         busy={deleteMutation.isPending}
         onConfirm={() => deleteMutation.mutate()}
         onCancel={() => setDeleteOpen(false)}
-        message={`This removes the project "${name}" in "${namespace}" and its shared configuration (repos, contexts, credentials). Agents that still reference it cannot be updated until they switch to another project.`}
+        message={`This removes the project "${name}" in "${namespace}" and its shared configuration (contexts, credentials). Agents that still reference it cannot be updated until they switch to another project.`}
       />
     </div>
   );

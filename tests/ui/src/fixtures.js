@@ -587,6 +587,21 @@ async function installMockRoutes(page, state) {
 
     if (p === '/api/v1/info') return json(state.info);
     if (p === '/api/v1/namespaces') return json({ namespaces: state.namespaces });
+    const keys = /\/references\/(secrets|configmaps)\/([^/]+)\/keys$/.exec(p);
+    if (keys) return json({ kind: keys[1], name: keys[2], items: keys[1] === 'secrets' ? ['password', 'token', 'username'] : ['ca.crt', 'instructions.md'] });
+    const reference = /\/references\/([a-z]+)$/.exec(p);
+    if (reference) {
+      const names = {
+        secrets: ['github-token', 'registry-creds'],
+        configmaps: ['agent-rules', 'ca-bundle'],
+        persistentvolumeclaims: ['datasets'],
+        runtimeclasses: ['gvisor'],
+        csidrivers: ['csi.example.com'],
+        secretstores: ['team-vault'],
+        clustersecretstores: ['openbao'],
+      };
+      return json({ kind: reference[1], items: names[reference[1]] ?? [] });
+    }
     if (p === '/api/v1/config') return json(state.config);
     if (/^\/api\/v1\/features/.test(p)) return json({ features: {} });
 

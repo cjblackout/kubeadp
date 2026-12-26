@@ -172,7 +172,7 @@ export default function TestAccessPanel({
             Close
           </button>
         </div>
-        <p className="mt-1 text-sm text-stone-500">Evaluate every action between two principals.</p>
+        <p className="mt-1 text-sm text-stone-500">Evaluates all actions between two principals.</p>
 
         <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
           <PrincipalPicker label="Source" entries={entries} value={from} onChange={setFrom} />
@@ -224,7 +224,7 @@ export default function TestAccessPanel({
         </div>
 
         <div className="mt-4 flex items-center justify-between">
-          <p className="text-xs text-stone-500">The decision comes from the server for each action.</p>
+          <p className="text-xs text-stone-500">Decisions are evaluated by the server.</p>
           <button
             type="button"
             onClick={createRule}

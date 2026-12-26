@@ -30,7 +30,7 @@ describe('RoleRuleRows', () => {
   it('describes a deletion with an incomplete user list without claiming it is unused', () => {
     const { container } = render(<div>{describeRoleDeletion(incompleteItem)}</div>);
     expect(container.textContent).toMatch(/incomplete/);
-    expect(container.textContent).not.toMatch(/not currently used/);
+    expect(container.textContent).not.toMatch(/No session, job or cron job/);
   });
 
   it('describes a deletion with known users', () => {

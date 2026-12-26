@@ -120,7 +120,7 @@ function CronJobsPage() {
       cols.push({
         key: 'namespace',
         label: 'Namespace',
-        mobileLabel: 'NS',
+        mobileLabel: 'Namespace',
         sortValue: (ct) => ct.namespace,
         render: (ct) => <span className="text-xs font-mono text-stone-500">{ct.namespace}</span>,
       });
@@ -235,7 +235,7 @@ function CronJobsPage() {
         <div>
           <h2 className="font-display text-2xl font-bold text-stone-900 tracking-tight">Cron Jobs</h2>
           <p className="mt-1 text-sm text-stone-500">
-            AI agent jobs running on a cron schedule.
+            Recurring jobs on a schedule.
           </p>
         </div>
         <div className="mt-4 sm:mt-0">
@@ -270,8 +270,7 @@ function CronJobsPage() {
           <EmptyState
             icon={<CronIcon />}
             title="No Cron Jobs Found"
-            description="Jobs on a cron schedule."
-            action={{ label: 'New Cron Job', to: '/cronjobs/create' }}
+            description="Recurring jobs on a schedule."
           />
         }
         rowActions={(ct) => (

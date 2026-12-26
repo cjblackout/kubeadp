@@ -36,7 +36,7 @@ export function teamHealth(team: Pick<Team, 'valid' | 'status' | 'reason' | 'mem
       ? 'All team members are ready'
       : status === 'Unavailable'
       ? 'One or more team members are not ready'
-      : 'Team is incomplete');
+      : 'The team is incomplete');
 
   if (status === 'Healthy') {
     return {

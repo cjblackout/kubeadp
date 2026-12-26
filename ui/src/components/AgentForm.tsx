@@ -43,8 +43,8 @@ export interface AgentFormProps {
 const grid = 'grid grid-cols-1 sm:grid-cols-2 gap-4';
 const ENGINES = ['opencode', 'claude-code', 'antigravity'] as const;
 export const HOSTS: { value: AgentHost; label: string; hint: string }[] = [
-  { value: 'jobs', label: 'Jobs', hint: 'One prompt, run to the end.' },
-  { value: 'sessions', label: 'Sessions', hint: 'A live terminal that stays open.' },
+  { value: 'jobs', label: 'Jobs', hint: 'Non-interactive runs with a single prompt.' },
+  { value: 'sessions', label: 'Sessions', hint: 'Persistent interactive terminals.' },
 ];
 
 
@@ -158,7 +158,7 @@ export default function AgentForm({
 
   const message = (err: Error & { status?: number }) =>
     isEdit && err.status === 409
-      ? 'The agent was changed elsewhere. Reload the page and repeat the change.'
+      ? 'The agent was modified by another user. Reload the page and repeat the change.'
       : err.message || 'The agent could not be saved.';
   const mutation = useMutation({
     mutationFn: () =>
@@ -192,6 +192,7 @@ export default function AgentForm({
     engine,
     errors: shown,
     volumesExist: isEdit,
+    agentName: initial?.name,
   });
   const f = optional.fields;
   const newTeam = (
@@ -204,7 +205,7 @@ export default function AgentForm({
     {
       id: 'section-identity',
       title: 'Agent',
-      description: 'Its name, and the projects and team it works for.',
+      description: 'Name, projects and team.',
       hasError: !!shown.name || !!shown.projects || !!shown.team,
       render: () => (
         <div className="space-y-4">
@@ -214,7 +215,7 @@ export default function AgentForm({
               label="Name"
               required={!isEdit}
               error={shown.name}
-              hint={isEdit ? 'Fixed after creation.' : 'Lowercase letters, digits and hyphens.'}
+              hint={isEdit ? 'Immutable after creation.' : 'Lowercase letters, digits and hyphens.'}
             >
               <input
                 id="agent-name"
@@ -234,7 +235,7 @@ export default function AgentForm({
                 patch({ teamRef: undefined, projects: [], templateRef: undefined });
               }}
               isEdit={isEdit}
-              hint="Projects, teams and secrets come from it."
+              hint="Determines the available projects, teams and secrets."
             />
             <FormField id="agent-projects" label="Projects" required error={shown.projects} hint={
                 projectsData && projectsData.projects.length === 0 && projects.length === 0 ? (
@@ -245,7 +246,7 @@ export default function AgentForm({
                     </Link>
                   </>
                 ) : (
-                  'Jobs and sessions run in one of them.'
+                  'Every job and session is assigned to one of them.'
                 )
               }>
               <MultiSelect
@@ -278,7 +279,7 @@ export default function AgentForm({
                     Team &ldquo;{team}&rdquo; does not exist in {namespace}. {newTeam}
                   </span>
                 ) : (
-                  'Agents of a team can talk to each other.'
+                  'Agents of a team can exchange messages.'
                 )
               }
             >
@@ -291,13 +292,13 @@ export default function AgentForm({
               />
             </FormField>
           </div>
-          <FormField id="agent-profile" label="Purpose" hint="Shown in lists, and to other agents. Optional.">
+          <FormField id="agent-profile" label="Purpose" hint="Visible in lists and to other agents. Optional.">
             <input
               id="agent-profile"
               type="text"
               value={spec.profile ?? ''}
               onChange={(e) => patch({ profile: e.target.value })}
-              placeholder="Reviews and fixes the web app"
+              placeholder="Web application review and maintenance"
               className={inputClass}
             />
           </FormField>
@@ -306,8 +307,8 @@ export default function AgentForm({
     },
     {
       id: 'section-engine',
-      title: 'Engine and Work',
-      description: 'What runs in the agent.',
+      title: 'Engine and Workloads',
+      description: 'Engine, template and hosted workloads.',
       hasError: !!shown.hosts,
       render: () => (
         <div className="space-y-4">
@@ -319,7 +320,7 @@ export default function AgentForm({
               hint={
                 hiddenTemplates > 0
                   ? `${hiddenTemplates} more for another engine, team or project.`
-                  : 'Fills in every setting this agent leaves empty.'
+                  : 'Provides the defaults of this agent.'
               }
             >
               <ReferencePicker
@@ -353,7 +354,7 @@ export default function AgentForm({
           </div>
           <fieldset>
             <legend className={labelClass}>
-              Runs <span className="text-red-500">*</span>
+              Hosted Workloads <span className="text-red-500">*</span>
             </legend>
             <div className="flex flex-wrap gap-x-8 gap-y-3">
               {HOSTS.map((h) => (
@@ -377,7 +378,7 @@ export default function AgentForm({
           </fieldset>
           {omittable.length > 0 && (
             <fieldset>
-              <legend className={labelClass}>Taken From the Template</legend>
+              <legend className={labelClass}>Inherited Lists</legend>
               <div className="flex flex-wrap gap-x-5 gap-y-2">
                 {omittable.map((entry) => (
                   <Checkbox
@@ -390,7 +391,7 @@ export default function AgentForm({
                   />
                 ))}
               </div>
-              <p className="mt-1.5 text-xs text-stone-500">Clear what this agent does not need.</p>
+              <p className="mt-1.5 text-xs text-stone-500">Deselect the entries this agent does not use.</p>
             </fieldset>
           )}
           <DataSharingField
@@ -413,13 +414,13 @@ export default function AgentForm({
       id: 'section-standby-lifecycle',
       group: WORK_GROUP,
       title: 'Suspension and Standby',
-      description: 'When the pod runs.',
+      description: 'Manual and automatic suspension of the pod.',
       setCount: f.count('standby') + (spec.suspend ? 1 : 0),
       render: () => (
         <div className="space-y-4">
-          {f.check({ path: 'suspend', label: 'Suspended', hint: 'No pod runs. Jobs wait, volumes stay.' })}
+          {f.check({ path: 'suspend', label: 'Suspended', hint: 'Stops the pod. Jobs are queued, volumes are retained.' })}
           <div className={grid}>
-            {f.duration({ path: 'standby.idleTimeout', label: 'Suspend When Idle For', hint: 'A new job resumes the agent. Empty: it keeps running.' })}
+            {f.duration({ path: 'standby.idleTimeout', label: 'Idle Timeout', hint: 'Suspends an idle agent until the next job. Default: disabled.' })}
           </div>
         </div>
       ),
@@ -429,13 +430,13 @@ export default function AgentForm({
       id: 'section-instructions',
       group: TOOLS_GROUP,
       title: 'Instructions',
-      description: 'Standing rules for every job and session of this agent.',
+      description: 'Instructions for all jobs and sessions of this agent.',
       setCount: Number(!!spec.instructions?.global?.name) + Number(!!spec.sessions?.instructions?.global?.name),
       render: () => (
         <div className="space-y-6">
-          {f.keyRef({ path: 'instructions.global', label: 'ConfigMap for Jobs', kind: 'configmap', keyPlaceholder: 'global.md', optionalLabel: 'Start Without Instructions if They Are Missing' })}
+          {f.keyRef({ path: 'instructions.global', label: 'ConfigMap for Jobs', kind: 'configmap', keyPlaceholder: 'global.md', optionalLabel: 'Optional Reference' })}
           {runs.sessions &&
-            f.keyRef({ path: 'sessions.instructions.global', label: 'ConfigMap for Sessions', kind: 'configmap', keyPlaceholder: 'global.md', optionalLabel: 'Start Sessions Without Instructions if They Are Missing' })}
+            f.keyRef({ path: 'sessions.instructions.global', label: 'ConfigMap for Sessions', kind: 'configmap', keyPlaceholder: 'global.md', optionalLabel: 'Optional Reference' })}
         </div>
       ),
     },
@@ -454,8 +455,8 @@ export default function AgentForm({
       title={isEdit ? `Edit Agent: ${initial?.name ?? ''}` : 'New Agent'}
       subtitle={
         isEdit
-          ? 'A change that needs a restart waits for running jobs.'
-          : 'A pod with an engine that runs jobs and hosts sessions.'
+          ? 'Changes that require a restart are applied after running jobs finish.'
+          : 'Engine instance that runs jobs and hosts sessions.'
       }
       breadcrumbs={breadcrumbs}
       sections={sections}
@@ -470,7 +471,7 @@ export default function AgentForm({
         name: ['agent-name', 'Name'],
         projects: ['agent-projects', 'Projects'],
         team: ['agent-team', 'Team'],
-        hosts: ['agent-hosts-jobs', 'Runs'],
+        hosts: ['agent-hosts-jobs', 'Hosted Workloads'],
         ...AGENT_SETTINGS_FIELDS,
       })}
       summary={[

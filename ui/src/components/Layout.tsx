@@ -563,8 +563,8 @@ function Layout() {
             className="bg-amber-50 border-b border-amber-200 px-4 py-1.5 text-xs text-amber-900 flex items-center justify-center text-center flex-shrink-0"
           >
             {authMode === 'anonymous'
-              ? "Anonymous access is enabled: everyone who can reach this dashboard acts with the server's permissions."
-              : "Login is disabled: everyone who can reach this dashboard acts with the server's permissions."}
+              ? "Anonymous access is enabled. All users of this dashboard have the permissions of the server."
+              : "Authentication is disabled. All users of this dashboard have the permissions of the server."}
           </div>
         )}
         <ProviderDownBanner />

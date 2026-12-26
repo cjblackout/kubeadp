@@ -44,13 +44,13 @@ describe('JobCreatePage', () => {
     render();
     expect(screen.getByRole('heading', { name: 'New Job' })).toBeInTheDocument();
     const titles = [...document.querySelectorAll('[data-section-title]')].map((e) => e.textContent);
-    expect(titles.slice(0, 2)).toEqual(['Task', 'Agent and Code']);
+    expect(titles.slice(0, 2)).toEqual(['Task', 'Agent and Repository']);
     expect(screen.queryByLabelText('Namespace')).toBeNull();
   });
 
   it('names what is missing and shows the errors at the fields after submit', () => {
     render();
-    expect(screen.getByTestId('form-open-fields')).toHaveTextContent('To complete: Prompt, Agent, Project, Model');
+    expect(screen.getByTestId('form-open-fields')).toHaveTextContent('Required: Prompt, Agent, Project, Model');
     expect(screen.queryByText('Prompt is required.')).toBeNull();
     create();
     expect(screen.getByText('Prompt is required.')).toBeInTheDocument();
@@ -69,14 +69,14 @@ describe('JobCreatePage', () => {
   it('shows a warn quota warning when the selected agent has a violation', async () => {
     render('?agent=default/opencode-agent');
     // opencode-agent is Warn with a current violation in the mock data
-    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(/will be held/));
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(/are held until/));
     expect(screen.getByRole('status')).toHaveTextContent('opencode-agent');
   });
 
   it('shows a strict denial warning when the selected agent is exhausted', async () => {
     render('?agent=production/prod-agent');
     // prod-agent is Strict with 0% available in the mock data
-    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(/will be denied/));
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(/are rejected/));
   });
 
   it('submits only what was filled in', async () => {

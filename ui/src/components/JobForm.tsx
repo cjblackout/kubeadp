@@ -109,7 +109,7 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
         kind="job"
         mode="create"
         title="New Job"
-        subtitle="One prompt, run once. A job cannot be edited later, only retried with a new prompt."
+        subtitle="Single run with one prompt. Jobs are immutable after creation and can be retried with a new prompt."
         breadcrumbs={[{ label: 'Jobs', to: '/jobs' }, { label: 'New Job' }]}
         sections={[task, agentSection, ...optional]}
         onSubmit={handleSubmit}

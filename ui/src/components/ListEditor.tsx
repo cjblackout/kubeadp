@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import Select from './Select';
+import Select, { type SelectOption } from './Select';
 
 export interface KeyedListEntry<K extends string = string> {
   kind: K;
@@ -54,6 +54,8 @@ export function buildKeyedEntries<K extends string>(
 
 export interface SimpleListEditorProps {
   variant?: 'simple';
+  /** Known values: they are chosen from a dropdown, "Other" takes a different one. */
+  options?: SelectOption[];
   values: string[];
   onChange: (values: string[]) => void;
   placeholder?: string;
@@ -87,6 +89,8 @@ export type ListEditorProps<K extends string = string> =
   | SimpleListEditorProps
   | KeyedListEditorProps<K>;
 
+const OTHER = '__other__';
+
 export default function ListEditor<K extends string = string>(props: ListEditorProps<K>) {
   const {
     addLabel = 'Add',
@@ -110,6 +114,8 @@ export default function ListEditor<K extends string = string>(props: ListEditorP
     (kinds[0]?.value ?? 'path') as K,
   );
   const [error, setError] = useState<string | null>(null);
+  const [other, setOther] = useState(false);
+  const known = !isKeyed && props.options?.length ? props.options : undefined;
 
   const activeKindOption = kinds.find((k) => k.value === selectedKind) ?? kinds[0];
   const effectivePlaceholder =
@@ -152,6 +158,7 @@ export default function ListEditor<K extends string = string>(props: ListEditorP
 
     setDraft('');
     setError(null);
+    setOther(false);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -175,6 +182,21 @@ export default function ListEditor<K extends string = string>(props: ListEditorP
 
   return (
     <div className={`space-y-2 ${className}`}>
+      {known && !isKeyed && (
+        <Select
+          id={id}
+          aria-label={ariaLabel}
+          value={other ? OTHER : ''}
+          onChange={(next) => {
+            setOther(next === OTHER);
+            if (next !== OTHER) props.onChange([...props.values, next]);
+          }}
+          options={[...known.filter((o) => !props.values.includes(o.value)), { value: OTHER, label: 'Other' }]}
+          placeholder={addLabel}
+          disabled={disabled}
+        />
+      )}
+      {(!known || other) && (
       <div className="flex items-stretch gap-2">
         {isKeyed && kinds.length > 0 && (
           <div className="w-44 shrink-0">
@@ -191,7 +213,7 @@ export default function ListEditor<K extends string = string>(props: ListEditorP
           </div>
         )}
         <input
-          id={id}
+          id={known ? undefined : id}
           type="text"
           value={draft}
           disabled={disabled}
@@ -217,6 +239,7 @@ export default function ListEditor<K extends string = string>(props: ListEditorP
           </svg>
         </button>
       </div>
+      )}
 
       {error && (
         <p role="alert" className="text-xs text-red-600 dark:text-red-400">

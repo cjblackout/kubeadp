@@ -66,8 +66,8 @@ export function describeRoleDeletion(item: RoleItem | null): React.ReactNode {
   let base: React.ReactNode;
   if (users.length === 0) {
     base = item.usedByIncomplete
-      ? 'Its user list is incomplete, so sessions and jobs may still reference it.'
-      : 'It is not currently used by any session, job or cron job.';
+      ? 'The list of references is incomplete. Sessions and jobs may still reference this role.'
+      : 'No session, job or cron job references this role.';
   } else {
     const names = users
       .slice(0, 3)
@@ -102,7 +102,7 @@ export function describeRoleDeletion(item: RoleItem | null): React.ReactNode {
     <>
       <p>
         Deleting <span className="font-medium">{item.name}</span> removes it
-        {item.scope === 'cluster' ? ' for the whole cluster' : ` from ${item.namespace}`}.
+        {item.scope === 'cluster' ? ' cluster-wide' : ` from ${item.namespace}`}.
       </p>
       <p>{base}</p>
     </>

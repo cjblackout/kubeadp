@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api/client';
 import { monoInputClass } from '../lib/formStyles';
+import Choice, { choices } from './Choice';
 import FormField from './FormField';
 import Select from './Select';
 
@@ -43,7 +44,7 @@ export default function ModelPicker({ id, namespace, agent, value, onChange, err
       label="Model"
       required
       error={error}
-      hint={agent && !isLoading && models.length === 0 ? 'The agent does not list its models now. Choose Other to enter one.' : undefined}
+      hint={agent && !isLoading && models.length === 0 ? 'The model list of the agent is unavailable. Select Other to enter a model.' : undefined}
     >
       <Select
         id={id}
@@ -75,5 +76,19 @@ export default function ModelPicker({ id, namespace, agent, value, onChange, err
         />
       )}
     </FormField>
+  );
+}
+
+/** A model that may stay empty; without an agent to ask, its name is typed. */
+export function OptionalModelPicker({ id, namespace, agent, value, onChange }: Omit<ModelPickerProps, 'error'>) {
+  const { data, isLoading } = useQuery({
+    queryKey: ['agent-models', namespace, agent],
+    queryFn: () => api.getAgentWorkerModels(namespace, agent!),
+    enabled: Boolean(agent),
+    retry: false,
+    staleTime: 60_000,
+  });
+  return (
+    <Choice id={id} value={value} onChange={onChange} options={choices((Array.isArray(data) ? data : []).map((m) => m.id))} emptyLabel="Default" loading={isLoading} />
   );
 }

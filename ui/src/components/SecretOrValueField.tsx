@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import Select from './Select';
 import Checkbox from './Checkbox';
+import KeyPicker from './KeyPicker';
+import ReferencePicker from './ReferencePicker';
 import type { ValueOrSecretRefInput } from '../api/client';
 import { labelClass, monoInputClass as inputClass } from '../lib/formStyles';
 
@@ -11,6 +13,8 @@ interface Props {
   value: ValueOrSecretRefInput | undefined;
   onChange: (next: ValueOrSecretRefInput | undefined) => void;
   valuePlaceholder?: string;
+  /** Namespace of the Secret; without it the names are typed. */
+  namespace?: string;
 }
 
 /**
@@ -23,6 +27,7 @@ export default function SecretOrValueField({
   value,
   onChange,
   valuePlaceholder,
+  namespace,
 }: Props) {
   const [mode, setMode] = useState<'value' | 'secret'>(
     value?.secretKeyRef && !value.value ? 'secret' : 'value',
@@ -51,7 +56,7 @@ export default function SecretOrValueField({
             }
           }}
           options={[
-            { value: 'value', label: 'Written here' },
+            { value: 'value', label: 'Inline' },
             { value: 'secret', label: 'From a Secret' },
           ]}
         />
@@ -67,28 +72,29 @@ export default function SecretOrValueField({
         ) : (
           <div className="space-y-2">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <input
-                type="text"
+              <ReferencePicker
+                kind="secret"
+                namespace={namespace}
                 value={value?.secretKeyRef?.name ?? ''}
-                onChange={(e) => setSecret({ name: e.target.value })}
+                onChange={(name) => setSecret({ name, key: '' })}
                 aria-label={`${label} Secret`}
-                placeholder="Secret"
-                className={inputClass}
+                allowCustom
               />
-              <input
-                type="text"
+              <KeyPicker
+                kind="secret"
+                namespace={namespace}
+                name={value?.secretKeyRef?.name}
                 value={value?.secretKeyRef?.key ?? ''}
-                onChange={(e) => setSecret({ key: e.target.value })}
+                onChange={(key) => setSecret({ key })}
                 aria-label={`${label} Key`}
-                placeholder="Key"
-                className={inputClass}
+                example="token"
               />
             </div>
             <Checkbox
               id={`${id}-optional`}
               checked={value?.secretKeyRef?.optional ?? false}
               onChange={(checked) => setSecret({ optional: checked })}
-              label="Start Without the Secret if It Is Missing"
+              label="Optional Reference"
             />
           </div>
         )}

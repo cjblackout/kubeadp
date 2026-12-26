@@ -67,12 +67,12 @@ describe('AgentWorkerTabs', () => {
     });
   });
 
-  it('shows "Model list not ready yet" and auto-retries on a 503 from the worker', async () => {
+  it('shows "Model List Unavailable" and auto-retries on a 503 from the worker', async () => {
     const err = Object.assign(new Error('opencode model list is not ready yet; retry the call'), { status: 503 });
     vi.mocked(api.getAgentWorkerModels).mockRejectedValue(err);
     renderWithProviders(<AgentWorkerTabs agent={mockAgent} tab="models" />);
     await waitFor(() => {
-      expect(screen.getByText('Model list not ready yet')).toBeInTheDocument();
+      expect(screen.getByText('Model List Unavailable')).toBeInTheDocument();
     });
     await waitFor(() => {
       expect(api.getAgentWorkerModels).toHaveBeenCalledWith('default', 'qwen-3-8-27b-nested');

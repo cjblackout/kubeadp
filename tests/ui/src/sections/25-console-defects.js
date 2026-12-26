@@ -1,6 +1,6 @@
 // Regression checks for the console defects: the dashboard phase cards read
 // the server totals per phase (not the newest page of jobs), raw job logs are
-// loaded as the latest portion with an explicit "Load Earlier", a conflicting
+// loaded as the latest portion with an explicit "Load Previous", a conflicting
 // A2A policy save surfaces the server's 409 message, and the cron schedule
 // preview runs in the form's time zone.
 const { gotoAndWaitReady } = require('../lib');
@@ -54,8 +54,8 @@ async function runSection(page, h, ctx) {
     if ((await tail.first().innerText()).includes('START line')) {
       throw new Error('raw log should start at the latest portion, not the first byte');
     }
-    if (await page.getByRole('button', { name: 'Load Earlier' }).count()) {
-      await page.getByRole('button', { name: 'Load Earlier' }).first().click();
+    if (await page.getByRole('button', { name: 'Load Previous' }).count()) {
+      await page.getByRole('button', { name: 'Load Previous' }).first().click();
       const full = page.locator('pre').filter({ hasText: 'START line' });
       await full.first().waitFor();
       const text = await full.first().innerText();

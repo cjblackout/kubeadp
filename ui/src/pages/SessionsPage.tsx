@@ -94,7 +94,7 @@ export default function SessionsPage() {
       {
         key: 'namespace',
         label: 'Namespace',
-        mobileLabel: 'NS',
+        mobileLabel: 'Namespace',
         sortValue: (s) => s.namespace,
         render: (s) => <span className="text-stone-400 font-mono text-xs">{s.namespace}</span>,
       },
@@ -184,7 +184,7 @@ export default function SessionsPage() {
       <div className="sm:flex sm:items-center sm:justify-between gap-4 mb-6">
         <div>
           <h2 className="font-display text-2xl font-bold text-stone-900 tracking-tight">Sessions</h2>
-          <p className="mt-1 text-sm text-stone-500">Interactive sessions and the agents that host them.</p>
+          <p className="mt-1 text-sm text-stone-500">Interactive terminals on agents.</p>
         </div>
         <CreateButton items={[{ label: 'Session', to: '/sessions/create' }]} className="mt-4 sm:mt-0" />
       </div>
@@ -220,9 +220,8 @@ export default function SessionsPage() {
             <EmptyState
               icon={<SessionIcon />}
               title="No Sessions Found"
-              description="Interactive terminals of an agent."
-              action={{ label: 'New Session', to: '/sessions/create' }}
-              secondaryAction={{ label: 'View Agents', to: '/agents' }}
+              description="Interactive terminals on agents."
+              link={{ label: 'View Agents', to: '/agents' }}
             />
           )
         }
@@ -234,8 +233,7 @@ export default function SessionsPage() {
         message={
           deleteTarget && (
             <>
-              Delete session <DisplayName name={deleteTarget.name} displayName={deleteTarget.displayName} />? This cannot
-              be undone.
+              Delete session <DisplayName name={deleteTarget.name} displayName={deleteTarget.displayName} />? This action cannot be undone.
             </>
           )
         }

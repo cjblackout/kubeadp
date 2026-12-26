@@ -47,7 +47,7 @@ async function runSection(page, h, ctx) {
     await gotoAndWaitReady(page, `${ctx.baseUrl}/projects/create`);
     await expandAllSections(page);
     const titles = await sectionTitles(page);
-    for (const t of ['Repositories', 'MCP Servers', 'Instructions', 'Credentials', 'Sandbox']) {
+    for (const t of ['Contexts', 'MCP Servers', 'Instructions', 'Credentials', 'Sandbox']) {
       h.assert(titles.includes(t), `Project form must have a ${t} section, got: ${titles.join(', ')}`);
     }
   });

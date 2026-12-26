@@ -34,9 +34,9 @@ export interface CronJobFormProps {
 }
 
 const OVERLAP: Record<string, { label: string; hint: string }> = {
-  Forbid: { label: 'Skip the new run', hint: 'The running job finishes, the new run is left out.' },
-  Allow: { label: 'Run both', hint: 'Jobs of several runs can work at the same time.' },
-  Replace: { label: 'Replace the running job', hint: 'The running job is stopped, the new one starts.' },
+  Forbid: { label: 'Skip the new run', hint: 'The running job continues. The new run is skipped.' },
+  Allow: { label: 'Allow concurrent runs', hint: 'Multiple jobs can run concurrently.' },
+  Replace: { label: 'Replace the running job', hint: 'The running job is stopped and replaced by the new run.' },
 };
 
 const LOCAL_ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -48,7 +48,7 @@ function timeZones(current: string): { value: string; label: string }[] {
   const zones = [...new Set([LOCAL_ZONE, current, ...all])].filter((z) => z && z !== 'UTC');
   return [
     { value: '', label: 'UTC' },
-    ...(current === 'UTC' ? [{ value: 'UTC', label: 'UTC (set)' }] : []),
+    ...(current === 'UTC' ? [{ value: 'UTC', label: 'UTC (explicit)' }] : []),
     ...zones.map((z) => ({ value: z, label: z === LOCAL_ZONE ? `${z} (this browser)` : z })),
   ];
 }
@@ -156,7 +156,7 @@ export default function CronJobForm({ mode, initial, namespace: fixedNamespace, 
           id="name"
           label="Name"
           error={shown.name}
-          hint={isEdit ? 'Fixed after creation.' : 'Of the cron job. Empty: generated.'}
+          hint={isEdit ? 'Immutable after creation.' : 'Name of the cron job. Default: generated.'}
         >
           <input
             type="text"
@@ -168,7 +168,7 @@ export default function CronJobForm({ mode, initial, namespace: fixedNamespace, 
             className={shown.name ? `${monoInputClass} ${invalidClass}` : monoInputClass}
           />
         </FormField>
-        <FormField id="displayName" label="Display Name of the Jobs">
+        <FormField id="displayName" label="Job Display Name">
           <input
             type="text"
             id="displayName"
@@ -187,7 +187,7 @@ export default function CronJobForm({ mode, initial, namespace: fixedNamespace, 
     {
       id: 'section-schedule',
       title: 'Schedule',
-      description: 'When a job starts.',
+      description: 'Schedule and time zone.',
       hasError: !!shown.schedule,
       render: () => (
         <div className="space-y-4">
@@ -196,7 +196,7 @@ export default function CronJobForm({ mode, initial, namespace: fixedNamespace, 
               <Select id="timeZone" value={timeZone} onChange={setTimeZone} options={timeZones(timeZone)} placeholder="UTC" />
             </FormField>
           </div>
-          <FormField id="schedule" label="Repeat" required>
+          <FormField id="schedule" label="Frequency" required>
             <CronScheduleEditor id="schedule" value={schedule} onChange={setSchedule} timeZone={timeZone} />
           </FormField>
           <Checkbox
@@ -204,7 +204,7 @@ export default function CronJobForm({ mode, initial, namespace: fixedNamespace, 
             checked={suspend}
             onChange={setSuspend}
             label="Suspended"
-            hint="No job starts until the schedule is resumed."
+            hint="No jobs are created until the schedule is resumed."
           />
         </div>
       ),
@@ -213,14 +213,14 @@ export default function CronJobForm({ mode, initial, namespace: fixedNamespace, 
     {
       id: 'section-runs',
       group: SETTINGS_GROUP,
-      title: 'Overlap and History',
-      description: 'Overlapping, late and refused runs, and how many jobs are kept.',
+      title: 'Concurrency and History',
+      description: 'Concurrent, delayed and rejected runs, and job retention.',
       hasError: !!shown.maxRetainedJobs || !!shown.startingDeadlineSeconds,
       setCount: countSet(concurrencyPolicy !== 'Forbid', maxRetainedJobs, startingDeadlineSeconds, skipOnFailure),
       render: () => (
         <div className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <FormField id="concurrencyPolicy" label="Previous Job Still Running" hint={OVERLAP[concurrencyPolicy]?.hint}>
+            <FormField id="concurrencyPolicy" label="Concurrency Policy" hint={OVERLAP[concurrencyPolicy]?.hint}>
               <Select
                 id="concurrencyPolicy"
                 value={concurrencyPolicy}
@@ -230,13 +230,13 @@ export default function CronJobForm({ mode, initial, namespace: fixedNamespace, 
             </FormField>
             <FormField
               id="startingDeadlineSeconds"
-              label="Latest Start"
+              label="Start Deadline"
               error={shown.startingDeadlineSeconds}
-              hint="A run that is later than this is left out. Empty: no limit."
+              hint="Runs delayed beyond this time are skipped. Default: unlimited."
             >
               <DurationInput
                 id="startingDeadlineSeconds"
-                label="Latest Start"
+                label="Start Deadline"
                 base="seconds"
                 value={startingDeadlineSeconds}
                 onChange={setStartingDeadlineSeconds}
@@ -247,7 +247,7 @@ export default function CronJobForm({ mode, initial, namespace: fixedNamespace, 
               id="maxRetainedJobs"
               label="Retained Jobs"
               error={shown.maxRetainedJobs}
-              hint="At this number no new job starts until old ones are deleted."
+              hint="Maximum number of retained jobs. New runs are blocked until jobs are deleted."
             >
               <input
                 type="number"
@@ -264,8 +264,8 @@ export default function CronJobForm({ mode, initial, namespace: fixedNamespace, 
             id="skipOnFailure"
             checked={skipOnFailure}
             onChange={setSkipOnFailure}
-            label="Skip Refused Runs"
-            hint="Creates no job when it would be refused, for example over quota."
+            label="Skip Rejected Runs"
+            hint="Does not create jobs that would be rejected, for example by quota."
           />
         </div>
       ),
@@ -280,7 +280,7 @@ export default function CronJobForm({ mode, initial, namespace: fixedNamespace, 
         kind="cronjob"
         mode={mode}
         title={initial ? `Edit ${initial.name}` : 'New Cron Job'}
-        subtitle={isEdit ? 'Changes apply to the next run.' : 'Starts the same job on a schedule.'}
+        subtitle={isEdit ? 'Changes take effect with the next run.' : 'Recurring job on a schedule.'}
         breadcrumbs={
           initial
             ? [
@@ -303,7 +303,7 @@ export default function CronJobForm({ mode, initial, namespace: fixedNamespace, 
           name: ['name', 'Name'],
           schedule: ['schedule', 'Schedule'],
           ...JOB_SPEC_FIELDS,
-          startingDeadlineSeconds: ['startingDeadlineSeconds', 'Latest Start'],
+          startingDeadlineSeconds: ['startingDeadlineSeconds', 'Start Deadline'],
           maxRetainedJobs: ['maxRetainedJobs', 'Retained Jobs'],
         })}
         summary={[when, jobSpecSummary(job)].filter(Boolean).join(' · ')}

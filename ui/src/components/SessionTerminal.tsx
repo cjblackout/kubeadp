@@ -92,8 +92,8 @@ function SessionTerminal({ namespace, sessionName, exists = true, phase, control
     }
     if (modeRef.current === 'rw') {
       setBanner(controlledRef.current
-        ? 'Another client already holds write control — viewing read-only.'
-        : 'Could not take write control — continuing read-only.');
+        ? 'Another client has write access. The terminal is read-only.'
+        : 'Write access could not be acquired. The terminal is read-only.');
       setAttachError(null);
       setMode('ro');
       return;
@@ -162,7 +162,7 @@ function SessionTerminal({ namespace, sessionName, exists = true, phase, control
             });
           } else if (msg.type === 'error') {
             if (msg.code === 'writer_busy') {
-              setBanner('Another client took write control — viewing read-only.');
+              setBanner('Write access was transferred to another client. The terminal is read-only.');
               setMode('ro');
               return;
             }
@@ -336,8 +336,8 @@ function SessionTerminal({ namespace, sessionName, exists = true, phase, control
               </p>
               <p className="text-xs text-stone-500 mt-1">
                 {attachError.code === 'not_running'
-                  ? 'Start the session to attach a terminal. The ring log keeps working meanwhile.'
-                  : 'The session was deleted or never existed.'}
+                  ? 'Start the session to attach a terminal. The log remains available.'
+                  : 'The session does not exist.'}
               </p>
             </div>
             <div className="flex items-center justify-center gap-2">
@@ -391,7 +391,7 @@ function SessionTerminal({ namespace, sessionName, exists = true, phase, control
               </span>
             ) : (
               <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
-                Writer
+                Write Access
               </span>
             )}
           </div>
@@ -401,16 +401,16 @@ function SessionTerminal({ namespace, sessionName, exists = true, phase, control
               <button
                 onClick={() => setMode('rw')}
                 className="px-2 sm:px-2.5 py-1 text-[11px] font-medium text-white bg-emerald-700 rounded-md hover:bg-emerald-800"
-                title={controlled ? 'Another client holds write control — take over' : 'Take write control of this session terminal'}
+                title={controlled ? 'Transfer write access from the other client' : 'Acquire write access to this session terminal'}
               >
                 <span className="md:hidden">RW</span>
-                <span className="hidden md:inline">{controlled ? 'Take over' : 'Take control'}</span>
+                <span className="hidden md:inline">{controlled ? 'Transfer Write Access' : 'Acquire Write Access'}</span>
               </button>
             ) : (
               <button
                 onClick={() => setMode('ro')}
                 className="px-2 sm:px-2.5 py-1 text-[11px] font-medium text-stone-300 bg-stone-800 border border-stone-600/50 rounded-md hover:bg-stone-700"
-                title="Release write control back to read-only"
+                title="Release write access"
               >
                 <span className="md:hidden">RO</span>
                 <span className="hidden md:inline">Release</span>

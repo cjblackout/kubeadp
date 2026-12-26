@@ -207,9 +207,7 @@ describe('CronJob round-trip (stored spec -> form -> patch)', () => {
 
     openSection('section-instructions');
     await pick('job-instructions-name', 'run-cm');
-    fireEvent.change(screen.getByPlaceholderText('instructions.md'), {
-      target: { value: 'instructions.md' },
-    });
+    await pick('job-instructions-key', 'instructions.md');
 
     fireEvent.change(screen.getByLabelText(/^Prompt/), { target: { value: 'nightly' } });
     await waitFor(() => expect(document.getElementById('project')).toHaveTextContent('web-app'));

@@ -201,7 +201,7 @@ export default function RoleForm({ mode, initial, namespace: propNamespace, onSu
     {
       id: 'section-identity',
       title: 'Role',
-      description: 'Its name, and where it applies.',
+      description: 'Name and scope.',
       hasError: !!shown.name,
       render: () => (
         <div className="space-y-4">
@@ -211,7 +211,7 @@ export default function RoleForm({ mode, initial, namespace: propNamespace, onSu
               label="Name"
               required={!isEdit}
               error={shown.name}
-              hint={isEdit ? 'Fixed after creation.' : 'Lowercase letters, digits and hyphens. Cannot be changed later.'}
+              hint={isEdit ? 'Immutable after creation.' : 'Lowercase letters, digits and hyphens. Immutable after creation.'}
               className="sm:col-span-2"
             >
               <input
@@ -226,13 +226,13 @@ export default function RoleForm({ mode, initial, namespace: propNamespace, onSu
             </FormField>
             <FormField
               id="role-scope"
-              label="Applies To"
+              label="Scope"
               hint={
                 isEdit
-                  ? 'Fixed after creation.'
+                  ? 'Immutable after creation.'
                   : scope === 'cluster'
-                    ? 'A ClusterRole. Whoever gets it can still be limited to one namespace.'
-                    : 'A Role of this namespace.'
+                    ? 'ClusterRole. A binding can restrict it to one namespace.'
+                    : 'Role in the selected namespace.'
               }
             >
               <Select
@@ -241,8 +241,8 @@ export default function RoleForm({ mode, initial, namespace: propNamespace, onSu
                 onChange={(v) => setScope(v as typeof scope)}
                 disabled={isEdit}
                 options={[
-                  { value: 'namespace', label: 'One Namespace' },
-                  { value: 'cluster', label: 'The Whole Cluster' },
+                  { value: 'namespace', label: 'Namespaced' },
+                  { value: 'cluster', label: 'Cluster-Wide' },
                 ]}
               />
             </FormField>
@@ -254,11 +254,11 @@ export default function RoleForm({ mode, initial, namespace: propNamespace, onSu
             checked={availableForAccess}
             disabled={!canToggleAvailable}
             onChange={setAvailableForAccess}
-            label="Sessions, Jobs and Cron Jobs Can Get This Role"
+            label="Assignable to Sessions, Jobs and Cron Jobs"
             hint={
               canToggleAvailable
-                ? 'It is then offered under Access in their forms.'
-                : 'Released outside the console, so it cannot be withdrawn here.'
+                ? 'Listed in the Access section of their forms.'
+                : 'Set outside the console. It cannot be changed here.'
             }
           />
         </div>
@@ -267,14 +267,14 @@ export default function RoleForm({ mode, initial, namespace: propNamespace, onSu
     {
       id: 'section-rules',
       title: 'Rules',
-      description: isAggregated ? undefined : 'What the role allows. Everything else stays forbidden.',
+      description: isAggregated ? undefined : 'Permissions granted by the role.',
       defaultOpen: true,
       hasError: !!shown.rules,
       render: () => (
         <div className="space-y-4" id="role-rules" tabIndex={-1}>
           {isAggregated && (
             <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
-              Combined from other roles: the rules are read-only.
+              Aggregated from other roles. The rules are read-only.
             </p>
           )}
           {shown.rules && (
@@ -317,9 +317,9 @@ export default function RoleForm({ mode, initial, namespace: propNamespace, onSu
         isSubmitting={mutation.isPending}
         isDirty={isDirty}
         changes={changes}
-        subtitle="A set of permissions in Kubernetes."
+        subtitle="Kubernetes permissions for sessions, jobs and cron jobs."
         open={openFields(errors, { name: ['role-name', 'Name'], rules: ['role-rules', 'Rules'] })}
-        summary={`${scope === 'cluster' ? 'Whole cluster' : `Namespace ${selectedNamespace}`} · ${rules.length} ${rules.length === 1 ? 'rule' : 'rules'}`}
+        summary={`${scope === 'cluster' ? 'Cluster-wide' : `Namespace ${selectedNamespace}`} · ${rules.length} ${rules.length === 1 ? 'rule' : 'rules'}`}
         formError={mutation.error && !isConflictError(mutation.error) ? mutation.error.message : null}
       />
       <ConfirmDialog

@@ -1,3 +1,4 @@
+import PullSecretsEditor from './PullSecretsEditor';
 import React, { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import api, { engineDisplayName, type ConfigResponse } from '../api/client';
@@ -17,7 +18,6 @@ import { EngineLogo } from './EngineLabel';
 import FormField from './FormField';
 import FormShell, { countSet, openFields, type FormSectionConfig } from './FormShell';
 import ItemEditorTable from './ItemEditorTable';
-import ListEditor from './ListEditor';
 import SecretOrValueField from './SecretOrValueField';
 import { PodSpecEditor, clonePodSpec, invalidYamlError, type AgentPodSpec, type InvalidYaml } from './pod';
 
@@ -132,7 +132,7 @@ export default function ConfigForm({ initial, onSuccess, onCancel }: ConfigFormP
     errors.endpoint = 'Collector is required while telemetry is on.';
   }
   const dir = String(f.get('agentDefaults.workspaceDir') ?? '').trim();
-  if (dir && !dir.startsWith('/')) errors.workspaceDir = 'Must be an absolute path starting with /.';
+  if (dir && !dir.startsWith('/')) errors.workspaceDir = 'An absolute path is required.';
   const podError = invalidYamlError(invalidYaml);
   if (podError) errors.podSpec = podError;
   const shown: Record<string, string> = showValidation ? errors : {};
@@ -152,11 +152,11 @@ export default function ConfigForm({ initial, onSuccess, onCancel }: ConfigFormP
     {
       id: 'section-cleanup',
       title: 'Cleanup',
-      description: 'When finished jobs are deleted, in every namespace.',
+      description: 'Automatic deletion of finished jobs in all namespaces.',
       render: () => (
         <div className={grid}>
-          {f.duration({ path: 'cleanup.ttlSecondsAfterFinished', label: 'Delete Finished Jobs After', hint: 'Empty: they are not deleted by age.', base: 'seconds' })}
-          {f.number({ path: 'cleanup.maxRetainedJobs', label: 'Finished Jobs to Keep', hint: 'Per namespace, the newest stay. Empty: no limit.', min: 0 })}
+          {f.duration({ path: 'cleanup.ttlSecondsAfterFinished', label: 'Finished Job Retention', hint: 'Default: no deletion by age.', base: 'seconds' })}
+          {f.number({ path: 'cleanup.maxRetainedJobs', label: 'Retained Finished Jobs', hint: 'Most recent jobs per namespace. Default: unlimited.', min: 0 })}
         </div>
       ),
     },
@@ -164,7 +164,7 @@ export default function ConfigForm({ initial, onSuccess, onCancel }: ConfigFormP
       id: 'section-agent-defaults',
       group: AGENTS_GROUP,
       title: 'Engine and Workspace',
-      description: 'For agents that do not set it.',
+      description: 'Defaults for agents without these settings.',
       hasError: !!shown.workspaceDir,
       setCount: f.count('agentDefaults.engine', 'agentDefaults.workspaceDir', 'agentDefaults.caBundle') + pullSecrets.length,
       render: () => (
@@ -186,13 +186,10 @@ export default function ConfigForm({ initial, onSuccess, onCancel }: ConfigFormP
           </div>
           {f.keyRef({ path: 'agentDefaults.caBundle', label: 'Certificate Authority', kind: 'either', keyPlaceholder: 'ca-bundle.crt' })}
           <FormField id="config-pull-secrets" label="Image Pull Secrets">
-            <ListEditor
+            <PullSecretsEditor
               id="config-pull-secrets"
               values={pullSecrets}
               onChange={setPullSecrets}
-              placeholder="registry-secret"
-              addLabel="Add Secret"
-              mono
             />
           </FormField>
         </div>
@@ -202,15 +199,15 @@ export default function ConfigForm({ initial, onSuccess, onCancel }: ConfigFormP
       id: 'section-compaction',
       group: AGENTS_GROUP,
       title: 'Compaction',
-      description: 'When a long conversation is shortened to a summary.',
+      description: 'Summarization of long conversations.',
       setCount: compaction.count,
       render: compaction.render,
     },
     {
       id: 'section-pod',
       group: AGENTS_GROUP,
-      title: 'Resources and Pod',
-      description: 'CPU, memory, variables, volumes, scheduling and security.',
+      title: 'Pod and Resources',
+      description: 'CPU, memory, environment variables, volumes, scheduling and security.',
       hasError: !!shown.podSpec,
       setCount: countLeaves(podSpec?.resources) + countSet(...Object.values({ ...podSpec, resources: undefined })),
       render: () => (
@@ -224,12 +221,12 @@ export default function ConfigForm({ initial, onSuccess, onCancel }: ConfigFormP
       id: 'section-worker-defaults',
       group: JOBS_GROUP,
       title: 'Limits and Retries',
-      description: 'For agents and jobs that do not set it.',
+      description: 'Defaults for agents and jobs without these settings.',
       setCount: jobFields.count + f.count('jobDefaults.effort', 'jobDefaults.sandbox'),
       render: () => (
         <div className={grid}>
           {jobFields.usual}
-          {f.effort({ path: 'jobDefaults.effort', label: 'Effort Over the Agent', hint: 'For jobs that name none, before the effort of the agent.' })}
+          {f.effort({ path: 'jobDefaults.effort', label: 'Priority Effort', hint: 'Default for jobs without an effort. Takes precedence over the agent.' })}
           {f.onOff({ path: 'jobDefaults.sandbox', label: 'Run in Sandbox' })}
         </div>
       ),
@@ -244,16 +241,16 @@ export default function ConfigForm({ initial, onSuccess, onCancel }: ConfigFormP
       id: 'section-memory',
       group: JOBS_GROUP,
       title: 'Memory',
-      description: 'What applies when neither project nor agent set it.',
+      description: 'Defaults for projects and agents without memory settings.',
       setCount: memory.count + f.count('jobDefaults.hindsight'),
       render: () => (
         <div className="space-y-4">
           {memory.render()}
           <div className={grid}>
-            {f.onOff({ path: 'jobDefaults.hindsight.enabled', label: 'Memory of Jobs', hint: 'For jobs that do not set it.' })}
-            {f.onOff({ path: 'jobDefaults.hindsight.turnSync', label: 'Jobs Save After Every Turn' })}
+            {f.onOff({ path: 'jobDefaults.hindsight.enabled', label: 'Job Memory', hint: 'Default for jobs without this setting.' })}
+            {f.onOff({ path: 'jobDefaults.hindsight.turnSync', label: 'Save Jobs After Each Turn' })}
           </div>
-          {f.text({ path: 'jobDefaults.hindsight.query', label: 'Recall Query', hint: 'Empty: the prompt of the job.' })}
+          {f.text({ path: 'jobDefaults.hindsight.query', label: 'Recall Query', hint: 'Default: the prompt of the job.' })}
         </div>
       ),
     },
@@ -261,12 +258,12 @@ export default function ConfigForm({ initial, onSuccess, onCancel }: ConfigFormP
       id: 'section-messaging',
       group: JOBS_GROUP,
       title: 'Messaging',
-      description: 'Messages from other agents, and how they reach a job.',
+      description: 'Exchange and delivery of messages between agents.',
       setCount: messaging.count + f.count('a2a.audit.enabled'),
       render: () => (
         <div className={grid}>
           {messaging.usual}
-          {f.onOff({ path: 'a2a.audit.enabled', label: 'Audit Log', hint: 'Records every message in the cluster.', default: 'Off' })}
+          {f.onOff({ path: 'a2a.audit.enabled', label: 'Audit Log', hint: 'Records all messages in the cluster.', default: 'Off' })}
         </div>
       ),
       advanced: {
@@ -280,13 +277,13 @@ export default function ConfigForm({ initial, onSuccess, onCancel }: ConfigFormP
       id: 'section-proxy',
       group: CLUSTER_GROUP,
       title: 'Proxy',
-      description: 'For every pod kubeadp creates, and for jobs.',
+      description: 'Proxy settings of all kubeadp pods and jobs.',
       setCount: f.count('proxy', 'workerDefaults.proxy', 'jobDefaults.proxy'),
       render: () => (
         <div className="space-y-4">
           {proxyFields(f, 'proxy')}
           {workerProxyFields(f, 'workerDefaults')}
-          {f.code({ path: 'jobDefaults.proxy', label: 'Proxy of a Job', hint: 'For jobs that name none.', placeholder: 'http://proxy:3128' })}
+          {f.code({ path: 'jobDefaults.proxy', label: 'Job Proxy', hint: 'Default for jobs without an effort.', placeholder: 'http://proxy:3128' })}
         </div>
       ),
     },
@@ -301,11 +298,11 @@ export default function ConfigForm({ initial, onSuccess, onCancel }: ConfigFormP
         <div className="space-y-4">
           <div className={grid}>
             {f.onOff({ path: `${otel}.enabled`, label: 'Telemetry', default: 'Off' })}
-            {f.code({ path: `${otel}.endpoint`, label: 'Collector', hint: 'Address for OTLP over HTTP.', placeholder: 'http://otel-collector.observability:4318', error: shown.endpoint })}
-            {f.onOff({ path: `${otel}.enableLLMTraces`, label: 'Model Calls', hint: 'One span per call.', default: 'Off' })}
-            {f.onOff({ path: `${otel}.recordContent`, label: 'Prompts and Answers', hint: 'Their full text goes to the collector.', default: 'Off' })}
+            {f.code({ path: `${otel}.endpoint`, label: 'Collector', hint: 'OTLP/HTTP endpoint.', placeholder: 'http://otel-collector.observability:4318', error: shown.endpoint })}
+            {f.onOff({ path: `${otel}.enableLLMTraces`, label: 'Model Calls', hint: 'Records one span per model call.', default: 'Off' })}
+            {f.onOff({ path: `${otel}.recordContent`, label: 'Prompts and Responses', hint: 'Sends the complete text to the collector.', default: 'Off' })}
           </div>
-          <FormField id="otel-headers" label="Request Headers" hint="For example the sign-in at the collector.">
+          <FormField id="otel-headers" label="Request Headers" hint="Headers for authentication at the collector.">
             <ItemEditorTable<HeaderRow>
               items={headers}
               onChange={setHeaders}
@@ -320,7 +317,7 @@ export default function ConfigForm({ initial, onSuccess, onCancel }: ConfigFormP
               createDraft={() => ({ name: '' })}
               validateDraft={(d, index, items) => [
                 ...(d.name.trim() ? [] : ['Name is required.']),
-                ...(items.some((h, i) => i !== index && h.name === d.name.trim()) ? ['The name is already used.'] : []),
+                ...(items.some((h, i) => i !== index && h.name === d.name.trim()) ? ['The name is already in use.'] : []),
                 ...(d.value?.trim() || d.secretKeyRef?.name?.trim() ? [] : ['Value is required.']),
               ]}
               addLabel="Add Header"
@@ -347,7 +344,7 @@ export default function ConfigForm({ initial, onSuccess, onCancel }: ConfigFormP
               )}
             />
           </FormField>
-          <FormField id="otel-attributes" label="Resource Attributes" hint="Added to every span.">
+          <FormField id="otel-attributes" label="Resource Attributes" hint="Attributes of every span.">
             <ItemEditorTable<AttributeRow>
               items={attributes}
               onChange={setAttributes}
@@ -358,7 +355,7 @@ export default function ConfigForm({ initial, onSuccess, onCancel }: ConfigFormP
               createDraft={() => ({ key: '', value: '' })}
               validateDraft={(d, index, items) => [
                 ...(d.key.trim() ? [] : ['Name is required.']),
-                ...(items.some((a, i) => i !== index && a.key === d.key.trim()) ? ['The name is already used.'] : []),
+                ...(items.some((a, i) => i !== index && a.key === d.key.trim()) ? ['The name is already in use.'] : []),
                 ...(d.value.trim() ? [] : ['Value is required.']),
               ]}
               addLabel="Add Attribute"
@@ -396,16 +393,16 @@ export default function ConfigForm({ initial, onSuccess, onCancel }: ConfigFormP
       id: 'section-system',
       group: CLUSTER_GROUP,
       title: 'System',
-      description: 'Cluster domain and the image of the setup containers.',
+      description: 'Cluster domain and image of the init containers.',
       setCount: f.count('clusterDomain', 'systemImage'),
       render: () => (
         <div className={grid}>
-          {f.code({ path: 'clusterDomain', label: 'Cluster Domain', hint: 'End of every service address.', placeholder: 'cluster.local' })}
+          {f.code({ path: 'clusterDomain', label: 'Cluster Domain', hint: 'DNS suffix of all Services.', placeholder: 'cluster.local' })}
           <div className="hidden sm:block" />
-          {f.code({ path: 'systemImage.image', label: 'Setup Image', hint: 'Prepares repositories and plugins. Empty: the image of the operator.' })}
+          {f.code({ path: 'systemImage.image', label: 'Init Image', hint: 'Prepares repositories and plugins. Default: the operator image.' })}
           {f.select({
             path: 'systemImage.imagePullPolicy',
-            label: 'Pull the Setup Image',
+            label: 'Init Image Pull Policy',
             options: [
               { value: '', label: 'Default' },
               { value: 'Always', label: 'Always' },
@@ -423,7 +420,7 @@ export default function ConfigForm({ initial, onSuccess, onCancel }: ConfigFormP
       kind="config"
       mode="edit"
       title="Settings"
-      subtitle="Defaults for the whole cluster. Agents, projects and jobs can set their own."
+      subtitle="Cluster-wide defaults. Agents, projects and jobs can override them."
       sections={sections}
       onSubmit={handleSubmit}
       onCancel={onCancel}

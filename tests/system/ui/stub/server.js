@@ -468,7 +468,7 @@ const SPA_HTML = `<!doctype html>
     var lab = el('label');
     var cb = el('input', { type: 'checkbox' });
     lab.appendChild(cb);
-    lab.appendChild(el('span', { text: 'Stat summary only' }));
+    lab.appendChild(el('span', { text: 'Summary only' }));
     p.appendChild(lab);
     var dark = el('div', { class: 'always-dark' });
     var pre = el('pre');
@@ -695,7 +695,7 @@ const SPA_HTML = `<!doctype html>
     root.appendChild(head);
     root.appendChild(el('p', { class: 'font-mono', text: job.namespace }));
     var nav = el('nav', { 'aria-label': 'Tabs' });
-    ['Overview', 'Diff', 'Files', 'Todo', 'Logs', 'YAML'].forEach(function (t) {
+    ['Overview', 'Diff', 'Files', 'To-Do List', 'Logs', 'YAML'].forEach(function (t) {
       var b = el('button', { type: 'button', class: 'tab' });
       b.textContent = t;
       b.addEventListener('click', function () { location.hash = 'tab=' + t.toLowerCase(); });
@@ -965,7 +965,7 @@ const SPA_HTML = `<!doctype html>
     inner.appendChild(icon);
     var block = el('div');
     block.appendChild(el('p', { class: 'text-sm font-medium text-stone-200', text: 'Session is not running' }));
-    block.appendChild(el('p', { class: 'text-xs text-stone-500 mt-1', text: 'Start the session to attach a terminal. The ring log keeps working meanwhile.' }));
+    block.appendChild(el('p', { class: 'text-xs text-stone-500 mt-1', text: 'Start the session to attach a terminal. The log remains available.' }));
     inner.appendChild(block);
     var actions = el('div', { class: 'flex items-center justify-center gap-2' });
     actions.appendChild(el('button', { type: 'button', class: 'px-3 py-1.5 text-xs font-medium text-white bg-emerald-600 rounded-lg', text: 'Retry' }));
@@ -1071,7 +1071,7 @@ const SPA_HTML = `<!doctype html>
             if (res.prompt) result.appendChild(el('div', { class: 'p-3 bg-stone-50 border border-stone-200 rounded text-[11px] text-stone-600 whitespace-pre-wrap font-mono', text: res.prompt }));
             if (res.url) {
               var urlBox = el('div', { class: 'p-3 bg-blue-50 border border-blue-200 rounded text-xs text-blue-800' });
-              urlBox.appendChild(el('p', { class: 'font-semibold mb-1', text: 'Open this URL in your browser to authorize:' }));
+              urlBox.appendChild(el('p', { class: 'font-semibold mb-1', text: 'Authorization URL:' }));
               urlBox.appendChild(el('a', { href: res.url, target: '_blank', rel: 'noreferrer', class: 'underline break-all font-mono', text: res.url }));
               result.appendChild(urlBox);
             }
@@ -1139,8 +1139,8 @@ const SPA_HTML = `<!doctype html>
               : (c.reason === 'Missing' ? 'Global instructions: configured but unreadable' : 'Global instructions'));
         } else if (c.type === 'MountsVisible') {
           label = c.status === 'True'
-            ? 'Mounted files and env vars: visible to jobs'
-            : (c.reason === 'Invisible' ? 'Mounted files or env vars hidden from jobs' : 'Mounted files and env vars');
+            ? 'Mounted files and environment variables: visible to jobs'
+            : (c.reason === 'Invisible' ? 'Mounted files or environment variables not visible to jobs' : 'Mounted files and environment variables');
         } else {
           label = c.type;
         }

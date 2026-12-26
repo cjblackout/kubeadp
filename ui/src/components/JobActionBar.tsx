@@ -49,7 +49,7 @@ const REQUESTED: Record<JobAction, string> = {
   retry: 'Retry requested',
   kill: 'Kill requested',
   commit: 'Commit requested',
-  discard: 'Files deleted',
+  discard: 'Deletion requested',
   review: 'Review requested: the new job appears in the list shortly',
   interrupt: 'Interrupt requested',
   compact: 'Compaction requested',
@@ -76,27 +76,27 @@ const DIALOGS: Record<TextDialog, { title: string; label: string; submit: string
     label: 'Prompt',
     submit: 'Retry',
     placeholder: 'Fix the failing test and run it again',
-    missing: 'This job succeeded: say what it has to do next.',
+    missing: 'A prompt is required because this job succeeded.',
   },
   resume: {
     title: 'Resume Job',
     label: 'Prompt',
     submit: 'Resume',
-    placeholder: 'Go on with the second part',
+    placeholder: 'Continue with the second part',
     missing: 'Prompt is required.',
   },
   fork: {
     title: 'Fork Job',
     label: 'Prompt',
     submit: 'Fork',
-    placeholder: 'Try it with a different library',
+    placeholder: 'Use a different library',
     missing: 'Prompt is required.',
   },
   message: {
     title: 'Send Message',
     label: 'Message',
     submit: 'Send',
-    placeholder: 'Leave the old files in place',
+    placeholder: 'Do not modify the existing files',
     missing: 'Message is required.',
   },
   commit: {
@@ -191,7 +191,7 @@ export default function JobActionBar({ namespace, name, agentName, jobId, engine
     workerStatus === 'lost'
       ? 'Run actions are unavailable for this job.'
       : !jobId && !workerStatus
-        ? 'Actions become available once the job has started on its agent.'
+        ? 'Actions are available after the job has started.'
         : undefined;
 
   const download = (message?: string) =>
@@ -206,7 +206,7 @@ export default function JobActionBar({ namespace, name, agentName, jobId, engine
   const mayBeEmpty = dialog === 'fork' || dialog === 'resume' || (dialog === 'retry' && workerStatus !== 'done');
   const submit = () => {
     if (dialog === 'discard') {
-      if (files.length === 0) setProblem('Choose at least one file.');
+      if (files.length === 0) setProblem('Select at least one file.');
       else run.mutate('discard');
       return;
     }
@@ -255,7 +255,7 @@ export default function JobActionBar({ namespace, name, agentName, jobId, engine
     ...action('commit', 'Commit', () => open('commit')),
     ...action('unrevert', 'Unrevert', now('unrevert')),
     { label: 'Export', onSelect: () => (hasUncommitted ? open('export') : void download()) },
-    ...action('discard', 'Delete New Files', () => open('discard'), { danger: true }),
+    ...action('discard', 'Delete Untracked Files', () => open('discard'), { danger: true }),
     ...action('clean', 'Clean', () => setConfirmAction('clean'), { danger: true }),
     ...action('kill', 'Kill', () => setConfirmAction('kill'), { show: !isCompleted, danger: true }),
   ];
@@ -281,13 +281,13 @@ export default function JobActionBar({ namespace, name, agentName, jobId, engine
           title={DIALOGS[dialog].title}
           description={
             dialog === 'retry'
-              ? 'The job goes on in its own worktree and conversation.'
+              ? 'Continues the job in its existing worktree and conversation.'
               : dialog === 'resume'
-                ? 'The job goes on in its own worktree and conversation, with the messages it got while paused.'
+                ? 'Continues the job in its existing worktree and conversation. Queued messages are delivered.'
               : dialog === 'fork'
-                ? 'A new job starts from the files of this one, with its settings.'
+                ? 'Creates a new job from the worktree and settings of this job.'
               : dialog === 'export'
-                ? 'The job has uncommitted changes. They are committed first.'
+                ? 'Uncommitted changes are committed before the export.'
                 : undefined
           }
           submitLabel={DIALOGS[dialog].submit}
@@ -300,7 +300,7 @@ export default function JobActionBar({ namespace, name, agentName, jobId, engine
             id="job-action-text"
             label={DIALOGS[dialog].label}
             required={!mayBeEmpty}
-            hint={!mayBeEmpty ? undefined : dialog === 'fork' ? 'Empty: the prompt of this job.' : dialog === 'resume' ? 'Empty: the job goes on where it stopped.' : 'Empty: the last prompt is sent again.'}
+            hint={!mayBeEmpty ? undefined : dialog === 'fork' ? 'Default: the prompt of this job.' : dialog === 'resume' ? 'Default: the job continues from the point of interruption.' : 'Default: the previous prompt.'}
           >
             <textarea
               id="job-action-text"
@@ -318,8 +318,8 @@ export default function JobActionBar({ namespace, name, agentName, jobId, engine
             <Checkbox
               checked={compactFirst}
               onChange={setCompactFirst}
-              label="Compact First"
-              hint="Shortens the conversation before it goes on. The job does not start when that fails."
+              label="Compact Before Retry"
+              hint="Summarizes the conversation before the retry. The job does not start if the compaction fails."
             />
           )}
         </Dialog>
@@ -327,8 +327,8 @@ export default function JobActionBar({ namespace, name, agentName, jobId, engine
 
       {dialog === 'discard' && (
         <Dialog
-          title="Delete New Files"
-          description="Files the job created and did not commit. They cannot be recovered."
+          title="Delete Untracked Files"
+          description="Uncommitted files created by this job. Deleted files cannot be recovered."
           submitLabel={files.length > 0 ? `Delete ${files.length} ${files.length === 1 ? 'File' : 'Files'}` : 'Delete Files'}
           danger
           submitDisabled={(created ?? []).length === 0}
@@ -340,7 +340,7 @@ export default function JobActionBar({ namespace, name, agentName, jobId, engine
           {filesLoading ? (
             <p className="text-sm text-stone-500">Loading files</p>
           ) : (created ?? []).length === 0 ? (
-            !filesError && <p className="text-sm text-stone-500">The job created no files.</p>
+            !filesError && <p className="text-sm text-stone-500">This job has no untracked files.</p>
           ) : (
             <div className="max-h-72 space-y-2 overflow-y-auto">
               {created!.map((file) => (

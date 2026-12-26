@@ -72,7 +72,7 @@ async function runSection(page, h, ctx) {
     await submit.waitFor({ state: 'visible', timeout: 10000 });
     await submit.click();
     const body = await page.locator('body').innerText();
-    for (const text of ['Prompt is required.', 'Agent is required.', 'To complete']) {
+    for (const text of ['Prompt is required.', 'Agent is required.', 'Required:']) {
       h.assert(body.includes(text), `Expected "${text}" after an empty submit`);
     }
   });

@@ -1,12 +1,13 @@
 // Copyright Contributors to the kubeadp project
 import React, { useMemo, useState } from 'react';
 import type { AccessAPIGroup, AccessPolicyRule } from '../api/client';
-import { hintClass, inputClass, labelClass, monoInputClass } from '../lib/formStyles';
+import { hintClass, inputClass, labelClass } from '../lib/formStyles';
 import { menuClass, menuItemClass } from '../lib/menuStyles';
 import Checkbox from './Checkbox';
 import FormField from './FormField';
 import ItemEditorTable from './ItemEditorTable';
 import ListEditor from './ListEditor';
+import ReferencePicker from './ReferencePicker';
 import Select from './Select';
 
 /** The scope of a namespaced rule: this namespace, another namespace, or the whole cluster. */
@@ -169,7 +170,7 @@ function ChipMultiSelect({
 const DNS_NAME = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/;
 
 /** Where a grant applies, as the table shows it. */
-export const scopeText = (namespace: string | undefined): string => (namespace ? `Namespace ${namespace}` : 'Whole Cluster');
+export const scopeText = (namespace: string | undefined): string => (namespace ? `Namespace ${namespace}` : 'Cluster-Wide');
 
 /** Undefined stands for the whole cluster, an empty text for a name that is still missing. */
 export const scopeError = (namespace: string | undefined): string | null =>
@@ -198,27 +199,27 @@ export function ScopeField({ id, ownerNamespace, value, onChange, allowCluster }
   };
   return (
     <>
-      <FormField id={id} label="Applies In" hint={mode === 'cluster' ? 'In every namespace, also in new ones.' : undefined}>
+      <FormField id={id} label="Scope" hint={mode === 'cluster' ? 'All current and future namespaces.' : undefined}>
         <Select
           id={id}
           value={mode}
           onChange={(v) => choose(v as ScopeMode)}
           options={[
             { value: 'this', label: `Namespace ${ownerNamespace}` },
-            { value: 'other', label: 'Another Namespace' },
-            ...(allowCluster || mode === 'cluster' ? [{ value: 'cluster', label: 'Whole Cluster' }] : []),
+            { value: 'other', label: 'Different Namespace' },
+            ...(allowCluster || mode === 'cluster' ? [{ value: 'cluster', label: 'Cluster-Wide' }] : []),
           ]}
         />
       </FormField>
       {mode === 'other' && (
         <FormField id={`${id}-namespace`} label="Namespace" required>
-          <input
+          <ReferencePicker
             id={`${id}-namespace`}
-            type="text"
+            kind="namespace"
             value={value ?? ''}
-            onChange={(e) => onChange(e.target.value.trim())}
-            placeholder="team-b"
-            className={monoInputClass}
+            onChange={(namespace) => onChange(namespace.trim())}
+            allowCustom
+            required
           />
         </FormField>
       )}
@@ -272,7 +273,7 @@ function RuleFields({ idPrefix, rule, onChange, discoveryGroups, scope }: RuleFi
           onChange={chooseResources}
           placeholder="pods, configmaps"
         />
-        <FormField id={`${idPrefix}-names`} label="Only These Names" hint="Empty: every one.">
+        <FormField id={`${idPrefix}-names`} label="Resource Names" hint="Default: all names.">
           <ListEditor
             id={`${idPrefix}-names`}
             values={rule.resourceNames ?? []}
@@ -316,7 +317,7 @@ function RuleFields({ idPrefix, rule, onChange, discoveryGroups, scope }: RuleFi
             formatOption={displayGroup}
             placeholder="Search API groups"
           />
-          <p className={hintClass}>Filled in from the resources.</p>
+          <p className={hintClass}>Derived from the selected resources.</p>
         </div>
       </div>
     </div>
@@ -348,8 +349,8 @@ export function RulesEditor({ idPrefix, rules, onChange, discoveryGroups, readOn
     <ItemEditorTable<RuleEntry>
       items={rules}
       columns={[
-        { key: 'allows', header: 'Allows', render: formatRuleRow, className: 'break-words' },
-        ...(scope ? [{ key: 'scope', header: 'Applies In', render: (rule: RuleEntry) => scopeText(rule.namespace) }] : []),
+        { key: 'allows', header: 'Permissions', render: formatRuleRow, className: 'break-words' },
+        ...(scope ? [{ key: 'scope', header: 'Scope', render: (rule: RuleEntry) => scopeText(rule.namespace) }] : []),
       ]}
       emptyText={readOnly ? 'No rules.' : undefined}
       addLabel="Add Rule"
@@ -365,16 +366,16 @@ export function RulesEditor({ idPrefix, rules, onChange, discoveryGroups, readOn
       })}
       validateDraft={(draft, index, all) => {
         const problems: string[] = [];
-        if (!draft.resources?.length) problems.push('Choose at least one resource.');
-        if (!draft.verbs?.length) problems.push('Choose at least one action.');
+        if (!draft.resources?.length) problems.push('Select at least one resource.');
+        if (!draft.verbs?.length) problems.push('Select at least one action.');
         if (scope) {
           const where = scopeError(draft.namespace);
           if (where) problems.push(where);
-          if (draft.namespace === undefined && !scope.allowCluster) problems.push('You cannot create rules for the whole cluster.');
-          if (draft.namespace !== undefined && !scope.allowNamespaces) problems.push('You cannot create rules in a namespace.');
+          if (draft.namespace === undefined && !scope.allowCluster) problems.push('You are not permitted to create cluster-wide rules.');
+          if (draft.namespace !== undefined && !scope.allowNamespaces) problems.push('You are not permitted to create namespaced rules.');
         }
         if (all.some((rule, i) => i !== index && canonicalRuleKey(rule) === canonicalRuleKey(draft))) {
-          problems.push('This rule is in the list already.');
+          problems.push('This rule already exists.');
         }
         return problems;
       }}

@@ -185,7 +185,7 @@ function DashboardPage() {
       <div className="flex items-center justify-between gap-3">
         <div>
           <h1 className="font-display text-2xl font-bold text-stone-900 tracking-tight">Dashboard</h1>
-          <p className="text-sm text-stone-500 mt-1">Overview of your AI agent jobs</p>
+          <p className="text-sm text-stone-500 mt-1">Overview of agents, jobs and sessions</p>
         </div>
         <CreateButton
           items={[
@@ -221,7 +221,7 @@ function DashboardPage() {
             <div className="flex items-center gap-2">
               <span
                 className={`inline-block w-2.5 h-2.5 rounded-full ${teamsSummary.healthy === teamsSummary.total ? 'bg-emerald-500' : 'bg-amber-500'}`}
-                title={teamsSummary.healthy === teamsSummary.total ? 'All teams ready' : 'Some teams not ready'}
+                title={teamsSummary.healthy === teamsSummary.total ? 'All teams ready' : 'Teams not ready'}
               />
               <p className="text-[11px] font-display font-medium text-stone-400">Teams</p>
             </div>
@@ -411,8 +411,8 @@ function DashboardPage() {
                   <path d="M9 14l2 2 4-4" />
                 </svg>
               </div>
-              <p className="text-sm font-medium text-stone-700">No jobs yet</p>
-              <p className="text-xs text-stone-400 mt-1 max-w-xs mx-auto">Create a job to start running AI agent workflows in your cluster.</p>
+              <p className="text-sm font-medium text-stone-700">No Jobs</p>
+              <p className="text-xs text-stone-400 mt-1 max-w-xs mx-auto">Create a job to run a prompt on an agent.</p>
               <CreateButton items={[{ label: 'Job', to: '/jobs/create' }]} className="mt-3" />
             </div>
           ) : (
@@ -464,8 +464,8 @@ function DashboardPage() {
                   <path d="M9 7L9 4M15 7L15 4M12 7L12 2" />
                 </svg>
               </div>
-              <p className="text-sm font-medium text-stone-700">No agents configured</p>
-              <p className="text-xs text-stone-400 mt-1">Agents execute your AI jobs. Set up an agent to get started.</p>
+              <p className="text-sm font-medium text-stone-700">No Agents</p>
+              <p className="text-xs text-stone-400 mt-1">Agents run jobs and host sessions.</p>
               <CreateButton items={[{ label: 'Agent', to: '/agents/create' }]} className="mt-3" />
             </div>
           ) : (

@@ -281,7 +281,7 @@ export default function SearchDialog() {
               </ul>
               {text.trim() && hits.length === 0 && (
                 <p role="status" className="px-4 py-6 text-center text-sm text-stone-500">
-                  {loading ? 'Loading...' : 'Nothing found.'}
+                  {loading ? 'Loading...' : 'No results.'}
                 </p>
               )}
             </div>

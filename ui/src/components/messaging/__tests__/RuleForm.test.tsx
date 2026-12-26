@@ -82,14 +82,14 @@ describe('RuleForm attribute rows', () => {
     renderForm(onSave);
     switchSourceToAgent();
     fireEvent.click(screen.getByRole('button', { name: 'Create' }));
-    expect(screen.getByText('Every limit needs a value.')).toBeInTheDocument();
+    expect(screen.getByText('Every restriction requires a value.')).toBeInTheDocument();
     expect(onSave).not.toHaveBeenCalled();
   });
 
   it('does not take "nothing chosen" as every action', async () => {
     const onSave = vi.fn().mockResolvedValue(undefined);
     renderForm(onSave);
-    fireEvent.click(screen.getByLabelText('Everything'));
+    fireEvent.click(screen.getByLabelText('All Actions'));
     fireEvent.click(screen.getByRole('button', { name: 'Create' }));
     expect(screen.getByText('Choose at least one.')).toBeInTheDocument();
     expect(onSave).not.toHaveBeenCalled();

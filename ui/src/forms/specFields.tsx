@@ -5,6 +5,7 @@ import EffortSelect from '../components/EffortSelect';
 import FormField from '../components/FormField';
 import ListEditor from '../components/ListEditor';
 import ReferencePicker, { type ReferenceKind } from '../components/ReferencePicker';
+import KeyPicker from '../components/KeyPicker';
 import SecretOrValueField from '../components/SecretOrValueField';
 import Select, { type SelectOption } from '../components/Select';
 import TriSelect, { boolToTri, triToBool } from '../components/TriSelect';
@@ -234,6 +235,7 @@ export function specFields<T extends object>({
         value={get(o.path) as never}
         onChange={(v) => set(o.path, v)}
         valuePlaceholder={o.placeholder}
+        namespace={namespace}
       />
     ),
 
@@ -248,6 +250,21 @@ export function specFields<T extends object>({
           onChange={(v) => set(o.path, v)}
           includeEmpty={!o.required}
           allowCustom
+        />
+      )),
+
+    /** The key of the ConfigMap or Secret reference at `path`. */
+    key: (o: { path: string; kind: 'configmap' | 'secret'; hint?: string; emptyLabel?: string; example?: string }) =>
+      field({ path: `${o.path}.key`, label: 'Key', hint: o.hint }, (id) => (
+        <KeyPicker
+          id={id}
+          kind={o.kind}
+          namespace={namespace}
+          name={str(get(`${o.path}.name`))}
+          value={str(get(`${o.path}.key`))}
+          onChange={(v) => set(`${o.path}.key`, v)}
+          emptyLabel={o.emptyLabel}
+          example={o.example}
         />
       )),
 
@@ -279,7 +296,7 @@ export function specFields<T extends object>({
               hint: o.hint,
               kind,
             })}
-            {named && fields.code({ path: `${o.path}${source}.key`, label: 'Key', placeholder: o.keyPlaceholder })}
+            {named && fields.key({ path: `${o.path}${source}`, kind, example: o.keyPlaceholder })}
           </div>
           {named && o.optionalLabel && fields.check({ path: `${o.path}${source}.optional`, label: o.optionalLabel })}
         </div>

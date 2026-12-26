@@ -2,9 +2,8 @@ import React from 'react';
 import { ConfigMapKeySelectorInput } from '../api/client';
 import Checkbox from './Checkbox';
 import FormField from './FormField';
+import KeyPicker from './KeyPicker';
 import ReferencePicker from './ReferencePicker';
-import { monoInputClass } from '../lib/formStyles';
-
 
 export interface InstructionsEditorProps {
   value: ConfigMapKeySelectorInput;
@@ -39,13 +38,14 @@ export default function InstructionsEditor({
           />
         </FormField>
         <FormField id={`${idPrefix}-key`} label="Key">
-          <input
-            type="text"
+          <KeyPicker
             id={`${idPrefix}-key`}
+            kind="configmap"
+            namespace={namespace}
+            name={name}
             value={key}
-            onChange={(e) => onChange({ ...value, key: e.target.value })}
-            placeholder="instructions.md"
-            className={monoInputClass}
+            onChange={(next) => onChange({ ...value, key: next })}
+            example="instructions.md"
           />
         </FormField>
       </div>
@@ -53,7 +53,7 @@ export default function InstructionsEditor({
         id={`${idPrefix}-optional`}
         checked={optional}
         onChange={(checked) => onChange({ ...value, optional: checked || undefined })}
-        label="Start Without Instructions if They Are Missing"
+        label="Optional Reference"
       />
     </div>
   );

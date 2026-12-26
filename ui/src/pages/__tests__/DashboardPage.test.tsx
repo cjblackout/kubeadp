@@ -198,7 +198,7 @@ describe('DashboardPage', () => {
     renderWithProviders(<DashboardPage />, { initialEntries: ['/'] });
 
     await waitFor(() => {
-      expect(screen.getByText(/No jobs yet/)).toBeInTheDocument();
+      expect(screen.getByText(/No Jobs/)).toBeInTheDocument();
     });
 
     expect(screen.getAllByRole('link', { name: 'New Job' })[0]).toBeInTheDocument();
@@ -218,7 +218,7 @@ describe('DashboardPage', () => {
     renderWithProviders(<DashboardPage />, { initialEntries: ['/'] });
 
     await waitFor(() => {
-      expect(screen.getByText('No agents configured')).toBeInTheDocument();
+      expect(screen.getByText('No Agents')).toBeInTheDocument();
     });
   });
 

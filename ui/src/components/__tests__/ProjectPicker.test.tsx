@@ -64,18 +64,18 @@ describe('ProjectPicker', () => {
     await waitFor(() =>
       expect(screen.getByRole('button', { name: 'Project' })).toHaveTextContent('Backend Services'),
     );
-    // backend has two repositories (api-server, worker) -> Repository appears.
-    expect(screen.getByRole('button', { name: 'Repository' })).toBeInTheDocument();
+    // backend has two repositories (api-server, worker) -> the picker appears.
+    expect(screen.getByRole('button', { name: 'Context' })).toBeInTheDocument();
   });
 
   it('does not show a repository picker when the project has one or no repositories', async () => {
     renderWithProviders(
       <Wrapper agent={{ name: 'ag', projects: [{ name: 'web' }] }} />,
     );
-    // web has a single repository (webapp) -> no Repository picker.
+    // web has a single repository (webapp) -> no picker.
     await waitFor(() =>
       expect(screen.getByRole('button', { name: 'Project' })).toHaveTextContent('Web App'),
     );
-    expect(screen.queryByRole('button', { name: 'Repository' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Context' })).not.toBeInTheDocument();
   });
 });

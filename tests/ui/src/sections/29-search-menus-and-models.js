@@ -21,7 +21,7 @@ async function runSection(page, h, ctx) {
     await page.getByRole('button', { name: 'Search', exact: true }).first().click();
     const box = page.getByRole('combobox', { name: 'Search all namespaces' });
     await box.fill('no-such-object');
-    await page.getByText('Nothing found.').waitFor({ state: 'visible', timeout: 10000 });
+    await page.getByText('No results.').waitFor({ state: 'visible', timeout: 10000 });
     await box.press('Escape');
     await box.waitFor({ state: 'hidden', timeout: 5000 });
   });

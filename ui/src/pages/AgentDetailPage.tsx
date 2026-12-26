@@ -46,12 +46,12 @@ function conditionLabel(condition: { type: string; status: string; reason?: stri
     }
     case 'MountsVisible': {
       if (condition.status === 'True') {
-        return 'Mounted files and env vars: visible to jobs';
+        return 'Mounted files and environment variables: visible to jobs';
       }
       if (condition.reason === 'Invisible') {
-        return 'Mounted files or env vars hidden from jobs';
+        return 'Mounted files or environment variables not visible to jobs';
       }
-      return 'Mounted files and env vars';
+      return 'Mounted files and environment variables';
     }
     case 'SandboxReady':
       return condition.status === 'True' ? 'Sandbox: ready' : 'Sandbox: cannot start';
@@ -131,7 +131,7 @@ function ServerConnectCommands({ namespace, agentName }: { namespace: string; ag
       <div className="space-y-3">
         <div>
           <p className="text-xs text-stone-500 mb-1.5">
-            Attach from a terminal:
+            Terminal command:
           </p>
           <div className="always-dark flex items-center gap-2 bg-stone-900 rounded-lg px-4 py-2.5 border border-stone-700">
             <code className="text-xs text-emerald-400 font-mono flex-1">{kocCmd}</code>
@@ -635,7 +635,7 @@ function AgentDetailPage() {
                     </div>
                   ) : (
                     <div className="bg-stone-50 rounded-lg p-3 border border-stone-100 text-xs text-stone-600">
-                      Default storage volumes are provisioned automatically for this Agent.
+                      Default volumes are provisioned automatically.
                     </div>
                   )}
                 </div>
@@ -672,7 +672,7 @@ function AgentDetailPage() {
                 <div className="mb-4 bg-amber-50 rounded-lg p-4 border border-amber-200">
                   <div className="flex items-center gap-2">
                     <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" />
-                    <p className="text-sm text-amber-700 font-medium">Agent server not created yet</p>
+                    <p className="text-sm text-amber-700 font-medium">Agent server not created</p>
                   </div>
                 </div>
               )}
@@ -762,19 +762,19 @@ function AgentDetailPage() {
                         <div className="grid grid-cols-2 gap-x-6 gap-y-1">
                           {agent.compaction.auto !== undefined && (
                             <div className="flex justify-between">
-                              <span className="text-stone-400">Auto Compaction</span>
+                              <span className="text-stone-400">Automatic Compaction</span>
                               <span>{agent.compaction.auto ? 'On' : 'Off'}</span>
                             </div>
                           )}
                           {agent.compaction.thresholdTokens !== undefined && (
                             <div className="flex justify-between">
-                              <span className="text-stone-400">Threshold Tokens</span>
+                              <span className="text-stone-400">Compaction Threshold</span>
                               <span>{agent.compaction.thresholdTokens}</span>
                             </div>
                           )}
                           {agent.compaction.keepTokens !== undefined && (
                             <div className="flex justify-between">
-                              <span className="text-stone-400">Keep Tokens</span>
+                              <span className="text-stone-400">Retained Tokens</span>
                               <span>{agent.compaction.keepTokens}</span>
                             </div>
                           )}
@@ -810,7 +810,7 @@ function AgentDetailPage() {
                 <div className="grid grid-cols-2 gap-x-6 gap-y-4">
                   {agentHostsJobs(agent) && agent.maxConcurrentJobs && (
                     <div>
-                      <dt className="text-xs text-stone-400">Max Concurrent Jobs</dt>
+                      <dt className="text-xs text-stone-400">Maximum Concurrent Jobs</dt>
                       <dd className="mt-1 text-sm text-stone-700 font-mono">{agent.maxConcurrentJobs}</dd>
                     </div>
                   )}
@@ -838,7 +838,7 @@ function AgentDetailPage() {
                     <div>
                       <dt className="text-xs text-stone-400">Standby</dt>
                       <dd className="mt-1 text-sm text-stone-700">
-                        Auto-suspend after <span className="font-mono font-medium text-stone-800">{agent.standby.idleTimeout}</span> idle
+                        Idle Timeout <span className="font-mono font-medium text-stone-800">{agent.standby.idleTimeout}</span> idle
                       </dd>
                     </div>
                   )}
@@ -974,12 +974,12 @@ function AgentDetailPage() {
               <div className="rounded-lg bg-stone-50 border border-stone-200 p-3 space-y-1">
                 <div className="font-medium text-stone-800">Settings</div>
                 <div>A2A: {agent.orchestrator?.a2a?.enabled !== false ? 'enabled' : 'disabled'} (port {agent.orchestrator?.a2a?.port ?? 8002})</div>
-                <div>Repo Sync Period: {agent.orchestrator?.repoSync?.periodSeconds ?? 60}s</div>
+                <div>Synchronization Interval: {agent.orchestrator?.repoSync?.periodSeconds ?? 60}s</div>
               </div>
               <div className="rounded-lg bg-stone-50 border border-stone-200 p-3 space-y-1">
                 <div className="font-medium text-stone-800">Components</div>
                 <div>Deployment Ready: {agent.orchestratorStatus?.deploymentReady === undefined ? 'unknown' : agent.orchestratorStatus?.deploymentReady ? 'Yes' : 'No'}</div>
-                <div>Repo-Sync Sidecar Ready: {agent.orchestratorStatus?.repoSyncReady === undefined ? 'unknown' : agent.orchestratorStatus?.repoSyncReady ? 'Yes' : 'No'}</div>
+                <div>Synchronization Sidecar Ready: {agent.orchestratorStatus?.repoSyncReady === undefined ? 'unknown' : agent.orchestratorStatus?.repoSyncReady ? 'Yes' : 'No'}</div>
                 <div>Services: {agent.orchestratorStatus?.services === undefined ? 'unknown' : agent.orchestratorStatus?.services?.join(', ') || 'None'}</div>
               </div>
             </div>
@@ -1038,14 +1038,14 @@ function AgentDetailPage() {
       <ConfirmDialog
         open={showUpdateDialog}
         title="Update Now"
-        message="The agent restarts now. Running jobs are interrupted and continue afterwards."
+        message="The agent is restarted immediately. Running jobs are interrupted and resumed afterwards."
         confirmLabel="Update Now"
         variant="warning"
         onConfirm={async () => {
           setShowUpdateDialog(false);
           try {
             await api.updateAgentNow(namespace!, name!);
-            addToast('The agent updates now', 'success');
+            addToast('Agent update started', 'success');
             await refetch();
           } catch (err) {
             addToast(`Could not start the update: ${(err as Error).message}`, 'error');
@@ -1131,7 +1131,7 @@ const AgentProjectsPanel: React.FC<{ agent: Agent }> = ({ agent }) => {
               <tr>
                 <th className="px-4 py-2.5">Project</th>
                 <th className="px-4 py-2.5">Display Name</th>
-                <th className="px-4 py-2.5">Repositories</th>
+                <th className="px-4 py-2.5">Contexts</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-stone-100">

@@ -358,7 +358,7 @@ describe('QuotaPanel', () => {
     expect(screen.getByText('Native Probe')).toBeTruthy();
     expect(screen.getByText('Gemini Models')).toBeTruthy();
     expect(screen.getByText('Claude and GPT Models')).toBeTruthy();
-    expect(screen.getByText('Within Pace')).toBeTruthy();
+    expect(screen.getByText('Within Pacing')).toBeTruthy();
     expect(screen.getByText('Available')).toBeTruthy();
     expect(screen.getByText('Limit Reached')).toBeTruthy();
     expect(screen.queryByText(/would-deny/i)).toBeNull();
@@ -459,7 +459,7 @@ describe('QuotaPanel', () => {
     );
 
     expect(screen.getByText('Claude and GPT models')).toBeTruthy();
-    expect(screen.getByText('Within Pace')).toBeTruthy();
+    expect(screen.getByText('Within Pacing')).toBeTruthy();
     expect(screen.queryByText('Stale')).toBeNull();
     expect(screen.queryByText('Resets')).toBeNull();
   });

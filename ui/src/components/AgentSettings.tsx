@@ -1,3 +1,5 @@
+import { OptionalModelPicker } from './ModelPicker';
+import PullSecretsEditor from './PullSecretsEditor';
 import { useState, type Dispatch, type SetStateAction } from 'react';
 import type { AgentSpecInput, AgentTemplateSpecInput, OrchestratorConfig } from '../api/client';
 import { jsonObjectError, list, text } from '../forms/spec';
@@ -97,13 +99,13 @@ export function agentSettingsToSpec(settings: AgentSettings, hosts: { jobs: bool
 export function agentSettingsErrors({ spec, config, invalidYaml }: AgentSettings): Record<string, string> {
   const errors: Record<string, string> = {};
   const dir = spec.workspaceDir?.trim();
-  if (dir && !dir.startsWith('/')) errors.workspaceDir = 'Must be an absolute path starting with /.';
+  if (dir && !dir.startsWith('/')) errors.workspaceDir = 'An absolute path is required.';
   if (!spec.quota?.maxJobStarts !== !spec.quota?.windowSeconds) {
-    errors.quota = 'Job Starts and Within belong together.';
+    errors.quota = 'Job Start Limit and Time Window must be set together.';
   }
   const { portStart, portEnd } = spec.sessions?.preview ?? {};
-  if (!portStart !== !portEnd) errors.preview = 'First and last port belong together.';
-  else if (portStart && portEnd && portStart > portEnd) errors.preview = 'The last port must not be below the first.';
+  if (!portStart !== !portEnd) errors.preview = 'First and last port must be set together.';
+  else if (portStart && portEnd && portStart > portEnd) errors.preview = 'The last port must not be lower than the first.';
   const configError = jsonObjectError(config, 'Configuration');
   if (configError) errors.config = configError;
   const pod = invalidYamlError(invalidYaml);
@@ -114,7 +116,7 @@ export function agentSettingsErrors({ spec, config, invalidYaml }: AgentSettings
 /** Control and label of the fields that can be wrong. */
 export const AGENT_SETTINGS_FIELDS: Record<string, [string, string]> = {
   preview: ['sessions-preview-portStart', 'Preview Ports'],
-  quota: ['quota-maxJobStarts', 'Job Starts'],
+  quota: ['quota-maxJobStarts', 'Job Start Limit'],
   config: ['agent-config-json', 'Configuration'],
   workspaceDir: ['workspaceDir', 'Workspace Directory'],
   podSpec: ['section-resources-pod', 'Pod'],
@@ -127,21 +129,21 @@ export function workerJobFields(f: SpecFields, at: string) {
   return {
     usual: (
       <>
-        {f.effort({ path: `${at}.defaultEffort`, label: 'Effort', hint: 'For jobs that name none.' })}
-        {f.duration({ path: `${at}.maxRuntime`, label: 'Run Limit', hint: 'Longest run of a job. Empty: no limit.' })}
-        {f.number({ path: `${at}.gcMaxAgeDays`, label: 'Keep Finished Jobs', hint: 'Days, then the worktree and logs are removed.', placeholder: 14, min: 0 })}
+        {f.effort({ path: `${at}.defaultEffort`, label: 'Effort', hint: 'Default for jobs without an effort.' })}
+        {f.duration({ path: `${at}.maxRuntime`, label: 'Maximum Runtime', hint: 'Maximum runtime of a job. Default: unlimited.' })}
+        {f.number({ path: `${at}.gcMaxAgeDays`, label: 'Job Retention', hint: 'Days until the worktree and logs are removed.', placeholder: 14, min: 0 })}
       </>
     ),
     rare: (
       <div className={grid}>
-        {f.onOff({ path: `${at}.stallPolicy.enabled`, label: 'Retry Stalled Jobs', hint: 'A job without progress is retried, then stopped.', default: 'On' })}
-        {f.number({ path: `${at}.stallPolicy.maxRetries`, label: 'Retries', hint: 'Then the job fails.', placeholder: 2, min: 0 })}
-        {f.duration({ path: `${at}.stallPolicy.threshold`, label: 'Retry After', hint: 'Time without progress before a retry.', default: '20m' })}
-        {f.duration({ path: `${at}.stallMinutes`, label: 'Marked Stalled After', hint: 'Only shown, nothing is stopped.', base: 'minutes', default: 20 })}
-        {f.duration({ path: `${at}.stallPolicy.backoff`, label: 'Wait Before Retry', hint: 'Doubles with every retry.', default: '1m' })}
-        {f.duration({ path: `${at}.stallPolicy.backoffMax`, label: 'Longest Wait', hint: 'Upper bound of the wait.', default: '10m' })}
-        {f.duration({ path: `${at}.launchTimeoutSecs`, label: 'Time to Launch', hint: 'Then the start of the engine has failed.', base: 'seconds', default: 20 })}
-        {f.duration({ path: `${at}.shutdownGraceSecs`, label: 'Time to Stop', hint: 'Then the engine is killed.', base: 'seconds', default: 25 })}
+        {f.onOff({ path: `${at}.stallPolicy.enabled`, label: 'Automatic Retry of Stalled Jobs', hint: 'Retries jobs without progress up to the configured limit.', default: 'On' })}
+        {f.number({ path: `${at}.stallPolicy.maxRetries`, label: 'Retries', hint: 'Maximum number of retries before the job fails.', placeholder: 2, min: 0 })}
+        {f.duration({ path: `${at}.stallPolicy.threshold`, label: 'Stall Timeout', hint: 'Time without progress until a retry.', default: '20m' })}
+        {f.duration({ path: `${at}.stallMinutes`, label: 'Stall Warning', hint: 'Displays a warning only. The job continues.', base: 'minutes', default: 20 })}
+        {f.duration({ path: `${at}.stallPolicy.backoff`, label: 'Retry Backoff', hint: 'Doubles with each retry.', default: '1m' })}
+        {f.duration({ path: `${at}.stallPolicy.backoffMax`, label: 'Maximum Backoff', hint: 'Upper limit of the retry backoff.', default: '10m' })}
+        {f.duration({ path: `${at}.launchTimeoutSecs`, label: 'Launch Timeout', hint: 'Maximum time for the engine to start.', base: 'seconds', default: 20 })}
+        {f.duration({ path: `${at}.shutdownGraceSecs`, label: 'Termination Grace Period', hint: 'Time to exit before the engine is killed.', base: 'seconds', default: 25 })}
       </div>
     ),
     count: f.count(at) - f.count(`${at}.hindsight`, `${at}.a2a`, `${at}.proxy`, `${at}.sandbox`),
@@ -156,13 +158,13 @@ export function workerMemoryFields(f: SpecFields, at: string) {
         <div className={grid}>
           {f.onOff({ path: `${m}.enabled`, label: 'Memory' })}
           {f.code({ path: `${m}.url`, label: 'Service URL', placeholder: 'http://hindsight-api.example.svc:8888' })}
-          {f.onOff({ path: `${m}.autoRecall`, label: 'Recall Before a Job' })}
-          {f.onOff({ path: `${m}.autoRetain`, label: 'Save After a Job' })}
-          {f.onOff({ path: `${m}.turnSync`, label: 'Save After Every Turn', hint: 'Keeps the memory of a job that does not finish.', default: 'Off' })}
-          {f.code({ path: `${m}.tag`, label: 'Tag', hint: 'Marks what is saved and limits what is recalled.' })}
-          {f.code({ path: `${m}.profile`, label: 'Profile', hint: 'Profile of the Hindsight command line tool.' })}
+          {f.onOff({ path: `${m}.autoRecall`, label: 'Automatic Recall' })}
+          {f.onOff({ path: `${m}.autoRetain`, label: 'Automatic Retention' })}
+          {f.onOff({ path: `${m}.turnSync`, label: 'Save After Each Turn', hint: 'Retains the memory of jobs that do not finish.', default: 'Off' })}
+          {f.code({ path: `${m}.tag`, label: 'Tag', hint: 'Assigned to saved entries and used as recall filter.' })}
+          {f.code({ path: `${m}.profile`, label: 'Profile', hint: 'Profile of the Hindsight CLI.' })}
         </div>
-        {f.keyRef({ path: `${m}.apiKeySecretRef`, label: 'API Key', kind: 'secret', keyPlaceholder: 'api-key', optionalLabel: 'Start Without the Secret if It Is Missing' })}
+        {f.keyRef({ path: `${m}.apiKeySecretRef`, label: 'API Key', kind: 'secret', keyPlaceholder: 'api-key', optionalLabel: 'Optional Reference' })}
       </div>
     ),
     count: f.count(m),
@@ -174,37 +176,45 @@ export function workerMessagingFields(f: SpecFields, at: string) {
   return {
     usual: (
       <>
-        {f.onOff({ path: `${a}.enabled`, label: 'Messages for Jobs', hint: 'Which agents may talk is set under Messaging.', default: 'On' })}
-        {f.onOff({ path: `${a}.mcpEnabled`, label: 'Sending From Jobs', hint: 'Tools to list agents, send and answer.', default: 'On' })}
+        {f.onOff({ path: `${a}.enabled`, label: 'Job Messaging', hint: 'Permissions are defined under Messaging.', default: 'On' })}
+        {f.onOff({ path: `${a}.mcpEnabled`, label: 'Outgoing Job Messages', hint: 'Provides tools to list agents, send and reply.', default: 'On' })}
         {f.onOff({ path: `${a}.echo`, label: 'Show in Transcript', default: 'On' })}
       </>
     ),
     rare: (
       <>
-        {f.onOff({ path: `${a}.liveStdin`, label: 'Live Input', hint: 'Delivers a message between two turns without a restart.', default: 'On' })}
-        {f.duration({ path: `${a}.liveIdleSecs`, label: 'Live Input Open For', hint: 'After the last turn. 0: stays open.', base: 'seconds', default: 120 })}
-        {f.duration({ path: `${a}.ackSecs`, label: 'Next Step If Unread', hint: 'Then the message is delivered more urgently.', base: 'seconds', default: 45 })}
-        {f.duration({ path: `${a}.forceSecs`, label: 'Stop the Turn After', hint: '0: a turn is never stopped for a message.', base: 'seconds', default: 0 })}
-        {f.duration({ path: `${a}.interruptMinSecs`, label: 'Between Two Interruptions', hint: 'Shortest time, per job.', base: 'seconds', default: 20 })}
-        {f.duration({ path: `${a}.inboxTtlSecs`, label: 'Keep Unread Messages', base: 'seconds', default: 3600 })}
+        {f.onOff({ path: `${a}.liveStdin`, label: 'Live Input', hint: 'Delivers messages between turns without a restart.', default: 'On' })}
+        {f.duration({ path: `${a}.liveIdleSecs`, label: 'Live Input Timeout', hint: 'Time after the last turn. 0: unlimited.', base: 'seconds', default: 120 })}
+        {f.duration({ path: `${a}.ackSecs`, label: 'Escalation Delay', hint: 'Time until an unread message is escalated.', base: 'seconds', default: 45 })}
+        {f.duration({ path: `${a}.forceSecs`, label: 'Forced Interruption', hint: 'Time until a turn is interrupted for a message. 0: never.', base: 'seconds', default: 0 })}
+        {f.duration({ path: `${a}.interruptMinSecs`, label: 'Interruption Interval', hint: 'Minimum time between interruptions per job.', base: 'seconds', default: 20 })}
+        {f.duration({ path: `${a}.inboxTtlSecs`, label: 'Unread Message Retention', base: 'seconds', default: 3600 })}
       </>
     ),
     count: f.count(a),
   };
 }
 
-export function compactionFields(f: SpecFields, at: string) {
+export function compactionFields(f: SpecFields, at: string, agent?: { namespace: string; name: string }) {
   return {
     render: () => (
       <div className="space-y-4">
         <div className={grid}>
-          {f.onOff({ path: `${at}.auto`, label: 'Automatic Compaction', hint: 'Shortens the conversation before the context is full.', default: 'On' })}
-          {f.number({ path: `${at}.thresholdTokens`, label: 'At Context Size', hint: 'Tokens, at least 1000. Empty: the limit of the model.', min: 1000, placeholder: '150000' })}
-          {f.number({ path: `${at}.keepTokens`, label: 'Keep Word for Word', hint: 'Newest tokens that are not shortened.', min: 0 })}
-          {f.onOff({ path: `${at}.beforeRetry`, label: 'Compact Before Retry', hint: 'A retry starts only after the compaction.', default: 'On' })}
-          {f.code({ path: `${at}.model`, label: 'Model', hint: 'Writes the summary. Empty: the model of the conversation.' })}
+          {f.onOff({ path: `${at}.auto`, label: 'Automatic Compaction', hint: 'Summarizes the conversation before the context limit is reached.', default: 'On' })}
+          {f.number({ path: `${at}.thresholdTokens`, label: 'Compaction Threshold', hint: 'Tokens, minimum 1000. Default: the context limit of the model.', min: 1000, placeholder: '150000' })}
+          {f.number({ path: `${at}.keepTokens`, label: 'Retained Tokens', hint: 'Most recent tokens excluded from compaction.', min: 0 })}
+          {f.onOff({ path: `${at}.beforeRetry`, label: 'Compact Before Retry', hint: 'Retries start after a successful compaction.', default: 'On' })}
+          <FormField id="compaction-model" label="Model" hint="Generates the summary. Default: the model of the conversation.">
+            <OptionalModelPicker
+              id="compaction-model"
+              namespace={agent?.namespace ?? ''}
+              agent={agent?.name}
+              value={String(f.get(`${at}.model`) ?? '')}
+              onChange={(model) => f.set(`${at}.model`, model)}
+            />
+          </FormField>
         </div>
-        {f.area({ path: `${at}.instructions`, label: 'Instructions', hint: 'What the summary has to keep.', placeholder: 'Keep decisions, open questions and changed files.' })}
+        {f.area({ path: `${at}.instructions`, label: 'Instructions', hint: 'Instructions for the summary.', placeholder: 'Retain decisions, open questions and changed files.' })}
       </div>
     ),
     count: f.count(at),
@@ -224,19 +234,19 @@ export function proxyFields(f: SpecFields, at: string) {
 export function workerProxyFields(f: SpecFields, at: string) {
   return (
     <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-      {f.secretOrValue({ path: `${at}.proxy.http`, label: 'HTTP Proxy of Jobs', placeholder: 'http://proxy:3128' })}
-      {f.secretOrValue({ path: `${at}.proxy.https`, label: 'HTTPS Proxy of Jobs', placeholder: 'http://proxy:3128' })}
-      {f.secretOrValue({ path: `${at}.proxy.noProxy`, label: 'No Proxy of Jobs', placeholder: 'localhost,.svc' })}
+      {f.secretOrValue({ path: `${at}.proxy.http`, label: 'Job HTTP Proxy', placeholder: 'http://proxy:3128' })}
+      {f.secretOrValue({ path: `${at}.proxy.https`, label: 'Job HTTPS Proxy', placeholder: 'http://proxy:3128' })}
+      {f.secretOrValue({ path: `${at}.proxy.noProxy`, label: 'Job No Proxy', placeholder: 'localhost,.svc' })}
     </div>
   );
 }
 
 const ENFORCEMENT: Record<string, { label: string; hint: string }> = {
-  '': { label: 'Default', hint: 'Hold, as soon as a limit is set below.' },
-  Off: { label: 'Off', hint: 'The quota is not checked.' },
-  Audit: { label: 'Record', hint: 'The job starts, the violation is recorded.' },
-  Warn: { label: 'Hold', hint: 'The job waits until it is started anyway.' },
-  Strict: { label: 'Refuse', hint: 'The job fails at once.' },
+  '': { label: 'Default', hint: 'Hold, when a limit is configured.' },
+  Off: { label: 'Off', hint: 'Quota is not evaluated.' },
+  Audit: { label: 'Audit', hint: 'Jobs start. Violations are recorded.' },
+  Warn: { label: 'Hold', hint: 'Jobs are held until quota is available or overridden.' },
+  Strict: { label: 'Reject', hint: 'Jobs are rejected.' },
 };
 
 function PortsEditor({ value, onChange }: { value: AnySpec['extraPorts']; onChange: (next: AnySpec['extraPorts']) => void }) {
@@ -310,14 +320,14 @@ function EngineConfigFields({ f, config, onConfigChange, error }: { f: SpecField
               else onConfigChange('');
             }}
             options={[
-              { value: 'inline', label: 'Written here' },
+              { value: 'inline', label: 'Inline' },
               { value: 'reference', label: 'ConfigMap or Secret' },
             ]}
           />
         </FormField>
       </div>
       {inline ? (
-        <FormField id="agent-config-json" label="Configuration" error={error} hint="JSON in the format of the engine. Without secrets.">
+        <FormField id="agent-config-json" label="Configuration" error={error} hint="JSON in the format of the engine. Must not contain secrets.">
           <textarea
             id="agent-config-json"
             rows={6}
@@ -328,7 +338,7 @@ function EngineConfigFields({ f, config, onConfigChange, error }: { f: SpecField
           />
         </FormField>
       ) : (
-        f.keyRef({ path: 'configRef', label: 'Read From', kind: 'either', keyPlaceholder: 'opencode.json' })
+        f.keyRef({ path: 'configRef', label: 'Source', kind: 'either', keyPlaceholder: 'opencode.json' })
       )}
     </div>
   );
@@ -344,6 +354,8 @@ interface AgentSettingSectionsOptions {
   hosts: { jobs: boolean; sessions: boolean };
   engine: string;
   errors: Record<string, string>;
+  /** Name of an existing agent, to offer its models. */
+  agentName?: string;
   /** The volumes exist: size and class are fixed. */
   volumesExist?: boolean;
 }
@@ -358,6 +370,7 @@ export function agentSettingSections({
   hosts,
   engine,
   errors,
+  agentName,
   volumesExist = false,
 }: AgentSettingSectionsOptions): Record<
   'jobs' | 'sessions' | 'quota' | 'compaction' | 'memory' | 'messaging' | 'credentials' | 'plugins' | 'engineConfig' | 'image' | 'storage' | 'resources' | 'network',
@@ -370,13 +383,13 @@ export function agentSettingSections({
   const jobFields = workerJobFields(f, 'worker');
   const memory = workerMemoryFields(f, 'worker');
   const messaging = workerMessagingFields(f, 'worker');
-  const compaction = compactionFields(f, 'compaction');
+  const compaction = compactionFields(f, 'compaction', agentName ? { namespace, name: agentName } : undefined);
   const enforcement = String(f.get('quota.provider.enforcement') ?? '');
   const podRest = spec.podSpec && { ...spec.podSpec, resources: undefined };
   const windowFields = (window: 'fiveHour' | 'weekly', label: string, minimum: number) => (
     <>
-      {f.number({ path: `quota.provider.windows.${window}.minRemainingPercent`, label: `${label}: Stop Below`, hint: 'Percent remaining.', placeholder: minimum, min: 0, max: 100 })}
-      {f.number({ path: `quota.provider.windows.${window}.reservePercent`, label: `${label}: Reserve`, hint: 'Percent left for other uses of the account.', placeholder: 0, min: 0, max: 100 })}
+      {f.number({ path: `quota.provider.windows.${window}.minRemainingPercent`, label: `${label}: Minimum Remaining`, hint: 'Minimum remaining quota in percent.', placeholder: minimum, min: 0, max: 100 })}
+      {f.number({ path: `quota.provider.windows.${window}.reservePercent`, label: `${label}: Reserve`, hint: 'Percentage reserved for other uses of the account.', placeholder: 0, min: 0, max: 100 })}
     </>
   );
 
@@ -391,7 +404,7 @@ export function agentSettingSections({
       setCount: jobFields.count + f.count('maxConcurrentJobs'),
       render: () => (
         <div className={grid}>
-          {f.number({ path: 'maxConcurrentJobs', label: 'Jobs at the Same Time', hint: 'More jobs wait in the queue. Empty: no limit.', min: 1 })}
+          {f.number({ path: 'maxConcurrentJobs', label: 'Maximum Concurrent Jobs', hint: 'Additional jobs are queued. Default: unlimited.', min: 1 })}
           {jobFields.usual}
         </div>
       ),
@@ -411,10 +424,10 @@ export function agentSettingSections({
       render: () => (
         <div className="space-y-4">
           <div className={grid}>
-            {f.onOff({ path: 'sessions.supervisor.defaultSandbox', label: 'Run in Sandbox', hint: 'For sessions that do not set it.', default: 'On' })}
+            {f.onOff({ path: 'sessions.supervisor.defaultSandbox', label: 'Run in Sandbox', hint: 'Default for sessions without this setting.', default: 'On' })}
             {(engine === 'claude-code' || f.count('sessions.supervisor.claudeSessionArgs') > 0) &&
-              f.code({ path: 'sessions.supervisor.claudeSessionArgs', label: 'Start Options', hint: 'Added to every Claude Code session.', placeholder: '--verbose' })}
-            {f.number({ path: 'sessions.preview.portStart', label: 'First Preview Port', hint: 'A session shows a web app on these ports.', placeholder: 18060, min: 1024, max: 65535, error: errors.preview })}
+              f.code({ path: 'sessions.supervisor.claudeSessionArgs', label: 'Command-Line Arguments', hint: 'Arguments for every Claude Code session.', placeholder: '--verbose' })}
+            {f.number({ path: 'sessions.preview.portStart', label: 'First Preview Port', hint: 'Port range for web applications served by sessions.', placeholder: 18060, min: 1024, max: 65535, error: errors.preview })}
             {f.number({ path: 'sessions.preview.portEnd', label: 'Last Preview Port', placeholder: 18079, min: 1024, max: 65535 })}
           </div>
         </div>
@@ -423,9 +436,9 @@ export function agentSettingSections({
         setCount: f.count('sessions.supervisor.heartbeatIntervalSecs', 'sessions.supervisor.staleHeartbeatSecs', 'sessions.supervisor.shutdownGraceSecs'),
         render: () => (
           <div className={grid}>
-            {f.duration({ path: 'sessions.supervisor.heartbeatIntervalSecs', label: 'Health Signal Every', base: 'seconds', default: 2 })}
-            {f.duration({ path: 'sessions.supervisor.staleHeartbeatSecs', label: 'Unhealthy After', hint: 'Time without a signal.', base: 'seconds', default: 15 })}
-            {f.duration({ path: 'sessions.supervisor.shutdownGraceSecs', label: 'Time to Stop', hint: 'Then the sessions are killed.', base: 'seconds', default: 5 })}
+            {f.duration({ path: 'sessions.supervisor.heartbeatIntervalSecs', label: 'Heartbeat Interval', base: 'seconds', default: 2 })}
+            {f.duration({ path: 'sessions.supervisor.staleHeartbeatSecs', label: 'Heartbeat Timeout', hint: 'Time without a heartbeat until a session is unhealthy.', base: 'seconds', default: 15 })}
+            {f.duration({ path: 'sessions.supervisor.shutdownGraceSecs', label: 'Termination Grace Period', hint: 'Time to exit before the sessions are killed.', base: 'seconds', default: 5 })}
           </div>
         ),
       },
@@ -434,7 +447,7 @@ export function agentSettingSections({
       id: 'section-quota',
       group: WORK_GROUP,
       title: 'Quota',
-      description: 'What happens when the quota of the engine account runs low.',
+      description: 'Limits and enforcement for the engine account.',
       hasError: !!errors.quota,
       setCount: f.count('quota'),
       render: () => (
@@ -442,7 +455,7 @@ export function agentSettingSections({
           <div className={grid}>
             {f.select({
               path: 'quota.provider.enforcement',
-              label: 'When the Quota Is Low',
+              label: 'Enforcement',
               hint: ENFORCEMENT[enforcement]?.hint,
               options: Object.entries(ENFORCEMENT).map(([value, { label }]) => ({ value, label })),
             })}
@@ -453,7 +466,7 @@ export function agentSettingSections({
                 {windowFields('fiveHour', 'Five Hours', 10)}
                 {windowFields('weekly', 'Week', 5)}
               </div>
-              {f.check({ path: 'quota.provider.windows.weekly.pacing', label: 'Spread Over the Week', hint: 'Each day may use one seventh of the weekly quota.' })}
+              {f.check({ path: 'quota.provider.windows.weekly.pacing', label: 'Weekly Pacing', hint: 'Limits daily usage to one seventh of the weekly quota.' })}
             </>
           )}
         </div>
@@ -463,11 +476,11 @@ export function agentSettingSections({
         hasError: !!errors.quota,
         render: () => (
           <div className={grid}>
-            {f.number({ path: 'quota.maxJobStarts', label: 'Job Starts', hint: 'More wait in the queue.', min: 1, placeholder: 10, error: errors.quota })}
-            {f.duration({ path: 'quota.windowSeconds', label: 'Within', hint: '1 minute to 24 hours.', base: 'seconds' })}
-            {f.code({ path: 'quota.provider.accountKey', label: 'Account', hint: 'Empty: the account the agent is signed in with.' })}
-            {f.duration({ path: 'quota.provider.staleAfter', label: 'Values Outdated After', default: '6h' })}
-            {f.duration({ path: 'quota.provider.minRefreshInterval', label: 'Read Again After', hint: 'Shortest time between two reads.', default: '60s' })}
+            {f.number({ path: 'quota.maxJobStarts', label: 'Job Start Limit', hint: 'Additional jobs are queued.', min: 1, placeholder: 10, error: errors.quota })}
+            {f.duration({ path: 'quota.windowSeconds', label: 'Time Window', hint: '1 minute to 24 hours.', base: 'seconds' })}
+            {f.code({ path: 'quota.provider.accountKey', label: 'Account', hint: 'Default: the signed-in account of the agent.' })}
+            {f.duration({ path: 'quota.provider.staleAfter', label: 'Maximum Data Age', default: '6h' })}
+            {f.duration({ path: 'quota.provider.minRefreshInterval', label: 'Minimum Refresh Interval', hint: 'Minimum time between two reads.', default: '60s' })}
             <div className="hidden sm:block" />
             {f.number({ path: 'quota.provider.budgets.fiveHour.tokens', label: 'Five-Hour Budget', hint: 'Tokens.', min: 0 })}
             {f.code({ path: 'quota.provider.budgets.fiveHour.costUSD', label: 'Five-Hour Cost', hint: 'US dollars.', placeholder: '10.00' })}
@@ -481,7 +494,7 @@ export function agentSettingSections({
       id: 'section-compaction',
       group: WORK_GROUP,
       title: 'Compaction',
-      description: 'When a long conversation is shortened to a summary.',
+      description: 'Summarization of long conversations.',
       setCount: compaction.count,
       render: compaction.render,
     },
@@ -490,7 +503,7 @@ export function agentSettingSections({
       group: WORK_GROUP,
       hidden: !hosts.jobs,
       title: 'Memory',
-      description: 'What applies when the project does not set it.',
+      description: 'Defaults for projects without memory settings.',
       setCount: memory.count,
       render: memory.render,
     },
@@ -498,12 +511,12 @@ export function agentSettingSections({
       id: 'section-messaging',
       group: WORK_GROUP,
       title: 'Messaging',
-      description: 'Messages from other agents, and how they reach a run.',
+      description: 'Exchange and delivery of messages between agents.',
       setCount: (hosts.jobs ? messaging.count : 0) + (hosts.sessions ? f.count('sessions.a2a.enabled', 'sessions.a2a.port') + countSet(settings.a2aLabels) : 0),
       render: () => (
         <div className={grid}>
           {hosts.jobs && messaging.usual}
-          {hosts.sessions && f.onOff({ path: 'sessions.a2a.enabled', label: 'Messages for Sessions', default: 'On' })}
+          {hosts.sessions && f.onOff({ path: 'sessions.a2a.enabled', label: 'Session Messaging', default: 'On' })}
         </div>
       ),
       advanced: {
@@ -515,7 +528,7 @@ export function agentSettingSections({
             {hosts.jobs && messaging.rare}
             {hosts.sessions && f.number({ path: 'sessions.a2a.port', label: 'Port', placeholder: 8002, min: 1, max: 65535 })}
             {hosts.sessions && (
-              <FormField id="sessions-a2a-labels" label="Service Labels" hint="For tools that find agents by label.">
+              <FormField id="sessions-a2a-labels" label="Service Labels" hint="Labels of the Service for discovery.">
                 <ListEditor
                   id="sessions-a2a-labels"
                   values={settings.a2aLabels}
@@ -534,7 +547,7 @@ export function agentSettingSections({
       id: 'section-credentials',
       group: TOOLS_GROUP,
       title: 'Credentials',
-      description: 'Secrets for the sign-in of the engine and for tools.',
+      description: 'Secrets for engine authentication and tools.',
       setCount: settings.credentials.length,
       render: () => (
         <CredentialsEditor items={settings.credentials} onChange={(credentials) => set({ credentials })} namespace={namespace} />
@@ -553,7 +566,7 @@ export function agentSettingSections({
       id: 'section-engine-config',
       group: TOOLS_GROUP,
       title: 'Engine Configuration',
-      description: 'The configuration file of the engine.',
+      description: 'Native configuration of the engine.',
       hasError: !!errors.config,
       setCount: countSet(settings.config, f.count('configRef') > 0),
       render: () => (
@@ -564,24 +577,22 @@ export function agentSettingSections({
       id: 'section-image',
       group: POD_GROUP,
       title: 'Image and Workspace',
-      description: 'Agent image, workspace directory and updates.',
+      description: 'Image, workspace directory and update policy.',
       hasError: !!errors.workspaceDir,
       setCount: f.count('kubeadpImage', 'workspaceDir', 'updatePolicy') + settings.pullSecrets.length,
       render: () => (
         <div className="space-y-4">
           <div className={grid}>
-            {f.code({ path: 'kubeadpImage', label: 'Image', hint: 'Empty: the image of the installed release.', placeholder: 'ghcr.io/cjblackout/kubeadp-agent:2026.12' })}
+            {f.code({ path: 'kubeadpImage', label: 'Image', hint: 'Default: the image of the installed release.', placeholder: 'ghcr.io/cjblackout/kubeadp-agent:2026.12' })}
             {f.code({ path: 'workspaceDir', label: 'Workspace Directory', placeholder: '/workspace', error: errors.workspaceDir })}
-            {f.duration({ path: 'updatePolicy.maxWait', label: 'Update Waits For Jobs', hint: 'A changed image or configuration waits for running jobs, at most this long. 0: updates at once.', default: '60m' })}
+            {f.duration({ path: 'updatePolicy.maxWait', label: 'Update Delay', hint: 'Maximum time an update waits for running jobs. 0: immediate update.', default: '60m' })}
           </div>
           <FormField id="imagePullSecrets" label="Image Pull Secrets">
-            <ListEditor
+            <PullSecretsEditor
               id="imagePullSecrets"
               values={settings.pullSecrets}
               onChange={(pullSecrets) => set({ pullSecrets })}
-              placeholder="registry-secret"
-              addLabel="Add Secret"
-              mono
+              namespace={namespace}
             />
           </FormField>
         </div>
@@ -591,7 +602,7 @@ export function agentSettingSections({
       id: 'section-storage',
       group: POD_GROUP,
       title: 'Storage',
-      description: 'The volumes for conversations and for the workspace.',
+      description: 'Persistent volumes for conversations and the workspace.',
       setCount: countLeaves(spec.persistence),
       render: () => (
         <StorageSection
@@ -606,8 +617,8 @@ export function agentSettingSections({
     resources: {
       id: 'section-resources-pod',
       group: POD_GROUP,
-      title: 'Resources and Pod',
-      description: 'CPU, memory, variables, volumes, scheduling and security.',
+      title: 'Pod and Resources',
+      description: 'CPU, memory, environment variables, volumes, scheduling and security.',
       hasError: !!errors.podSpec,
       setCount: countLeaves(spec.podSpec?.resources) + countSet(...Object.values(podRest ?? {})),
       render: () => (
@@ -638,11 +649,11 @@ export function agentSettingSections({
         <div className="space-y-4">
           {proxyFields(f, 'proxy')}
           {hosts.jobs && workerProxyFields(f, 'worker')}
-          {f.keyRef({ path: 'caBundle', label: 'Certificate Authority', hint: 'Additional certificates to trust.', kind: 'either', keyPlaceholder: 'ca-bundle.crt' })}
+          {f.keyRef({ path: 'caBundle', label: 'Certificate Authority', hint: 'Additional trusted certificates.', kind: 'either', keyPlaceholder: 'ca-bundle.crt' })}
           {schemaKind === 'Agent' && (
             <div className={grid}>{f.number({ path: 'port', label: 'Server Port', placeholder: 4096, min: 1, max: 65535 })}</div>
           )}
-          <FormField id="extra-ports" label="Additional Ports" hint="Opened on the pod and its Service.">
+          <FormField id="extra-ports" label="Additional Ports" hint="Exposed on the pod and its Service.">
             <PortsEditor value={spec.extraPorts} onChange={(extraPorts) => set({ spec: { ...spec, extraPorts } })} />
           </FormField>
         </div>

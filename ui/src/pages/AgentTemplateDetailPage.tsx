@@ -188,7 +188,7 @@ function AgentTemplateDetailPage() {
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-xs text-stone-400">Can Be Used By</dt>
+                  <dt className="text-xs text-stone-400">Available To</dt>
                   <dd className="mt-1 text-sm text-stone-700">{templateScope(tmpl)}</dd>
                 </div>
                 {tmpl.workspaceDir && (
@@ -322,7 +322,7 @@ function AgentTemplateDetailPage() {
                   <circle cx="15" cy="16" r="1" />
                   <path d="M9 7L9 4M15 7L15 4M12 7L12 2" />
                 </svg>
-                <p className="text-sm text-stone-400">No agents are using this template yet.</p>
+                <p className="text-sm text-stone-400">No agents use this template.</p>
                 <Link
                   to={`/agents/create?template=${tmpl.namespace}/${tmpl.name}`}
                   className="inline-flex items-center gap-1.5 mt-3 px-3 py-1.5 text-xs font-medium text-primary-600 bg-primary-50 rounded-lg hover:bg-primary-100 transition-colors"

@@ -98,7 +98,7 @@ describe('AccessTab', () => {
     resolveRoles(baseRolesResponse);
     expect(await screen.findByText('No Access Granted')).toBeInTheDocument();
     expect(
-      screen.getByText('This session uses its Service Account with no extra roles or custom rules.'),
+      screen.getByText('The Service Account of this session has no additional roles or custom rules.'),
     ).toBeInTheDocument();
   });
 
@@ -144,7 +144,7 @@ describe('AccessTab', () => {
     expect(await screen.findByText('kubeadp-session-sess-1')).toBeInTheDocument();
     expect(screen.getAllByText('Granted').length).toBeGreaterThan(0);
     expect(screen.getAllByText('Pending').length).toBeGreaterThan(0);
-    expect(screen.getAllByText('Refused').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Rejected').length).toBeGreaterThan(0);
     expect(screen.getAllByText('Operator may not bind this role.').length).toBeGreaterThan(0);
   });
 
@@ -178,7 +178,7 @@ describe('AccessTab', () => {
     );
 
     expect(await screen.findAllByText('Granted')).not.toHaveLength(0);
-    expect(screen.getAllByText('Refused')).not.toHaveLength(0);
+    expect(screen.getAllByText('Rejected')).not.toHaveLength(0);
     expect(screen.getAllByText('Second rule denied.')).not.toHaveLength(0);
   });
 
@@ -219,9 +219,9 @@ describe('AccessTab', () => {
     await user.click(screen.getByRole('option', { name: /^cluster-admin \(/ }));
 
     const rolesSection = within(screen.getByRole('region', { name: 'Roles' }));
-    expect(rolesSection.getByLabelText('Applies In')).toHaveTextContent('Namespace team-a');
-    await user.click(rolesSection.getByLabelText('Applies In'));
-    await user.click(screen.getByRole('option', { name: 'Whole Cluster' }));
+    expect(rolesSection.getByLabelText('Scope')).toHaveTextContent('Namespace team-a');
+    await user.click(rolesSection.getByLabelText('Scope'));
+    await user.click(screen.getByRole('option', { name: 'Cluster-Wide' }));
     await user.click(rolesSection.getByRole('button', { name: 'Add Role' }));
     await user.click(screen.getByRole('button', { name: 'Save Access' }));
 
@@ -259,7 +259,7 @@ describe('AccessTab', () => {
     await user.click(screen.getByRole('option', { name: /^configmap-reader \(/ }));
     await user.click(screen.getByRole('button', { name: 'Add Role' }));
 
-    expect(screen.getByText('This role is in the list already.')).toBeInTheDocument();
+    expect(screen.getByText('This role has already been added.')).toBeInTheDocument();
   });
 
   it('shows conflict message with Reload button on 409', async () => {
@@ -277,7 +277,7 @@ describe('AccessTab', () => {
     await user.click(screen.getByRole('button', { name: 'Add Role' }));
     await user.click(screen.getByRole('button', { name: 'Save Access' }));
 
-    expect(await screen.findByText(/This job was changed by someone else/i)).toBeInTheDocument();
+    expect(await screen.findByText(/This job was modified by another user/i)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Reload' })).toBeInTheDocument();
   });
 

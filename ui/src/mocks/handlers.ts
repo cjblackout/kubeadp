@@ -1234,12 +1234,23 @@ export const handlers = [
       configmaps: ['agent-config', 'ca-bundle', 'mcp-settings'],
       persistentvolumeclaims: ['shared-skills-pvc', 'datasets-pvc'],
       runtimeclasses: ['gvisor', 'kata', 'runc'],
+      csidrivers: ['csi.example.com'],
+      secretstores: ['team-vault'],
+      clustersecretstores: ['openbao'],
     };
     return HttpResponse.json({
       kind,
       items: byKind[kind] || [],
     });
   }),
+
+  http.get(`${API_BASE}/namespaces/:namespace/references/:kind/:name/keys`, ({ params }) =>
+    HttpResponse.json({
+      kind: params.kind,
+      name: params.name,
+      items: params.kind === 'secrets' ? ['password', 'token', 'username'] : ['ca.crt', 'instructions.md'],
+    }),
+  ),
 
   http.get(`${API_BASE}/namespaces/:namespace/storageclasses`, () => {
     return HttpResponse.json({

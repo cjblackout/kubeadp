@@ -38,7 +38,7 @@ export interface AccessTabProps {
 const STATE_STYLES: Record<AccessBindingState, { dot: string; text: string; label: string }> = {
   granted: { dot: 'bg-emerald-500', text: 'text-emerald-700', label: 'Granted' },
   pending: { dot: 'bg-amber-500', text: 'text-amber-700', label: 'Pending' },
-  refused: { dot: 'bg-red-500', text: 'text-red-700', label: 'Refused' },
+  refused: { dot: 'bg-red-500', text: 'text-red-700', label: 'Rejected' },
 };
 
 function BindingStateIndicator({ state, reason }: { state: AccessBindingState; reason?: string }) {
@@ -211,7 +211,7 @@ export function AccessTab({
       if (err instanceof ApiError && err.status === 409) {
         setConflict(true);
         setErrorMessage(
-          `This ${noun} was changed by someone else. Your changes were not saved so nothing was overwritten. Reload to see the latest version.`,
+          `This ${noun} was modified by another user. Your changes were not saved. Reload to load the current version.`,
         );
         return;
       }
@@ -248,10 +248,10 @@ export function AccessTab({
       const hasNamespaced = draft.rules?.some((r) => Boolean(r.namespace));
       const hasCluster = draft.rules?.some((r) => !r.namespace);
       if (hasNamespaced && !rolesData.canEscalateRole) {
-        warnings.push('You lack permission to create namespaced custom rules.');
+        warnings.push('You are not permitted to create namespaced custom rules.');
       }
       if (hasCluster && !rolesData.canEscalateClusterRole) {
-        warnings.push('You lack permission to create cluster-wide custom rules.');
+        warnings.push('You are not permitted to create cluster-wide custom rules.');
       }
     }
     return warnings;
@@ -275,7 +275,7 @@ export function AccessTab({
         open: true,
         title: 'Grant Cluster Administrator Role',
         message:
-          'You are granting cluster-admin, which gives full control over every resource in the cluster. Are you sure you want to save this change?',
+          'cluster-admin grants full control over all resources in the cluster. Save this change?',
         variant: 'danger',
       });
       return;
@@ -353,7 +353,7 @@ export function AccessTab({
               <CopyButton text={serviceAccountName} label="Copy Service Account name" />
             </div>
           ) : (
-            <div className="text-sm text-stone-500 mt-0.5">Not created yet.</div>
+            <div className="text-sm text-stone-500 mt-0.5">Not created.</div>
           )}
         </div>
 
@@ -412,7 +412,7 @@ export function AccessTab({
             <EmptyState
               icon={<ShieldIcon />}
               title="No Access Granted"
-              description={`This ${noun} uses its Service Account with no extra roles or custom rules.`}
+              description={`The Service Account of this ${noun} has no additional roles or custom rules.`}
             />
           ) : (
             <div className="border border-stone-200 rounded-lg overflow-hidden">
@@ -422,7 +422,7 @@ export function AccessTab({
                   <tr>
                     <th className="px-3 py-2 text-left font-medium text-stone-600">Entry</th>
                     <th className="px-3 py-2 text-left font-medium text-stone-600">Scope</th>
-                    <th className="px-3 py-2 text-left font-medium text-stone-600">Allows</th>
+                    <th className="px-3 py-2 text-left font-medium text-stone-600">Permissions</th>
                     <th className="px-3 py-2 text-left font-medium text-stone-600">State</th>
                   </tr>
                 </thead>
@@ -443,7 +443,7 @@ export function AccessTab({
                           <span className="text-xs text-stone-500">({role.kind})</span>
                         </td>
                         <td className="px-3 py-2.5 text-stone-600 whitespace-nowrap">
-                          {role.namespace ? `Namespace ${role.namespace}` : 'Whole Cluster'}
+                          {role.namespace ? `Namespace ${role.namespace}` : 'Cluster-Wide'}
                         </td>
                         <td className="px-3 py-2.5 text-stone-600 break-words">
                           {matchedDef
@@ -466,7 +466,7 @@ export function AccessTab({
                           <span className="font-medium">Custom Rule</span>
                         </td>
                         <td className="px-3 py-2.5 text-stone-600 whitespace-nowrap">
-                          {rule.namespace ? `Namespace ${rule.namespace}` : 'Whole Cluster'}
+                          {rule.namespace ? `Namespace ${rule.namespace}` : 'Cluster-Wide'}
                         </td>
                         <td className="px-3 py-2.5 text-stone-600 break-words">
                           {formatPolicyRulesSummary([rule])}
@@ -504,7 +504,7 @@ export function AccessTab({
                         <BindingStateIndicator state={state} />
                       </div>
                       <div className="text-xs text-stone-600">
-                        Scope: {role.namespace ? `Namespace ${role.namespace}` : 'Whole Cluster'}
+                        Scope: {role.namespace ? `Namespace ${role.namespace}` : 'Cluster-Wide'}
                       </div>
                       <div className="text-xs text-stone-600 break-words">
                         Allows:{' '}
@@ -532,7 +532,7 @@ export function AccessTab({
                         <BindingStateIndicator state={state} />
                       </div>
                       <div className="text-xs text-stone-600">
-                        Scope: {rule.namespace ? `Namespace ${rule.namespace}` : 'Whole Cluster'}
+                        Scope: {rule.namespace ? `Namespace ${rule.namespace}` : 'Cluster-Wide'}
                       </div>
                       <div className="text-xs text-stone-600 break-words">
                         Allows: {formatPolicyRulesSummary([rule])}

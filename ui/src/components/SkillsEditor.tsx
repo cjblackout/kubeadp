@@ -36,9 +36,9 @@ export default function SkillsEditor({ items, onChange, namespace }: SkillsEdito
         const name = draft.name.trim();
         return [
           ...(name ? [] : ['Name is required.']),
-          ...(name && (!SKILL_NAME_RE.test(name) || name.length > 63) ? ['Name: lowercase letters, digits and hyphens, at most 63.'] : []),
+          ...(name && (!SKILL_NAME_RE.test(name) || name.length > 63) ? ['Lowercase letters, digits and hyphens, maximum 63 characters.'] : []),
           ...(draft.git?.repository?.trim() ? [] : ['Repository is required.']),
-          ...(draft.git?.names ?? []).filter((n) => n.length > 253 || !SKILL_DIR_RE.test(n)).map((n) => `"${n}" is not a folder name.`),
+          ...(draft.git?.names ?? []).filter((n) => n.length > 253 || !SKILL_DIR_RE.test(n)).map((n) => `"${n}" is not a valid directory name.`),
         ];
       }}
       onChange={(next) => onChange(next.map(cleanSkill))}
@@ -52,9 +52,9 @@ export default function SkillsEditor({ items, onChange, namespace }: SkillsEdito
             </div>
             <AdvancedPart id="skill-advanced" setCount={gitRareCount(f, 'git', ['path', 'names', 'depth', 'recurseSubmodules'])}>
               <div className="space-y-4">
-                {f.list({ path: 'git.names', label: 'Only These Skills', hint: 'Folder names. Empty: every skill.', placeholder: 'frontend-design', addLabel: 'Add Skill Folder' })}
+                {f.list({ path: 'git.names', label: 'Selected Skills', hint: 'Directory names. Default: all skills.', placeholder: 'frontend-design', addLabel: 'Add Skill Directory' })}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  {gitCloneFields(f, 'git', 'Where the skills are. Empty: the whole repository.')}
+                  {gitCloneFields(f, 'git', 'Directory that contains the skills. Default: the complete repository.')}
                 </div>
               </div>
             </AdvancedPart>

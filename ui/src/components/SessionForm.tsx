@@ -233,7 +233,7 @@ export default function SessionForm({
           checked={state.sandbox}
           onChange={(sandbox) => set({ sandbox })}
           label="Run in Sandbox"
-          hint="Without the sandbox the session sees everything in the pod of the agent."
+          hint="When disabled, the session has access to the complete agent pod."
         />
       ),
     },
@@ -243,7 +243,7 @@ export default function SessionForm({
     {
       id: 'section-session',
       title: 'Session',
-      description: isEdit ? 'Name, project and model.' : 'Which agent, for which project, with which model.',
+      description: isEdit ? 'Name, project and model.' : 'Agent, project and model.',
       hasError: ['displayName', 'name', 'agent', 'project', 'model', 'acceptTerms'].some((k) => shown[k]),
       render: () => (
         <div className="space-y-4">
@@ -285,7 +285,7 @@ export default function SessionForm({
               <FormField
                 id="session-agent"
                 label="Agent"
-                hint={[engine && engineDisplayName(engine), 'fixed after creation'].filter(Boolean).join(' · ')}
+                hint={[engine && engineDisplayName(engine), 'immutable after creation'].filter(Boolean).join(' · ')}
               >
                 <input id="session-agent" type="text" value={agentName} disabled readOnly className={monoInputClass} />
               </FormField>
@@ -344,11 +344,11 @@ export default function SessionForm({
       id: 'section-repository',
       group: INPUT_GROUP,
       title: 'Repository',
-      description: 'A clone of its own for the session.',
+      description: 'Dedicated repository clone of the session.',
       setCount: countSet(state.repoURL),
       render: () => (
         <div className="space-y-4">
-          <FormField id="session-repo-url" label="URL" hint="Empty: the workspace of the project.">
+          <FormField id="session-repo-url" label="URL" hint="Default: the workspace of the project.">
             <input
               id="session-repo-url"
               type="text"
@@ -360,7 +360,7 @@ export default function SessionForm({
           </FormField>
           {state.repoURL.trim() && (
             <div className={gridClass}>
-              <FormField id="session-repo-ref" label="Branch or Tag" hint="Empty: the default branch.">
+              <FormField id="session-repo-ref" label="Branch or Tag" hint="Default: the default branch of the repository.">
                 <input
                   id="session-repo-ref"
                   type="text"
@@ -370,7 +370,7 @@ export default function SessionForm({
                   className={monoInputClass}
                 />
               </FormField>
-              <FormField id="session-repo-secret" label="Credential" hint="Secret with the key password, for a private repository.">
+              <FormField id="session-repo-secret" label="Credential" hint="Secret with the key password for private repositories.">
                 <ReferencePicker
                   id="session-repo-secret"
                   kind="secret"
@@ -395,7 +395,7 @@ export default function SessionForm({
       id: 'section-engine',
       group: SETTINGS_GROUP,
       title: 'Engine',
-      description: 'Remote control, conversation and start options.',
+      description: 'Remote control, conversation and command-line arguments.',
       setCount: countSet(state.remoteControl, state.remoteName, state.sessionId, state.engineArgs),
       render: () => (
         <div className="space-y-4">
@@ -406,14 +406,14 @@ export default function SessionForm({
                 value={state.remoteControl}
                 onChange={(remoteControl) => set({ remoteControl })}
                 label="Remote Control"
-                hint="Shows the session in the app of the engine."
+                hint="Makes the session available in the app of the engine."
                 effectiveDefault="On"
               />
             )}
             <FormField
               id="session-remote-name"
-              label="Remote Name"
-              hint="Name in the app. Antigravity chooses its own. Empty: agent and session name."
+              label="Remote Control Name"
+              hint="Name in the app. Not supported by Antigravity. Default: agent and session name."
             >
               <input
                 id="session-remote-name"
@@ -423,7 +423,7 @@ export default function SessionForm({
                 className={inputClass}
               />
             </FormField>
-            <FormField id="session-session-id" label="Conversation ID" hint="Continues an existing conversation of the engine.">
+            <FormField id="session-session-id" label="Conversation ID" hint="ID of an existing engine conversation to continue.">
               <input
                 id="session-session-id"
                 type="text"
@@ -434,7 +434,7 @@ export default function SessionForm({
               />
             </FormField>
           </div>
-          <FormField id="session-engine-args" label="Start Options" hint="Added to the command line of the engine.">
+          <FormField id="session-engine-args" label="Command-Line Arguments" hint="Additional arguments for the engine command.">
             <ListEditor
               id="session-engine-args"
               values={state.engineArgs}
@@ -452,7 +452,7 @@ export default function SessionForm({
       id: 'section-hindsight',
       group: SETTINGS_GROUP,
       title: 'Memory',
-      description: 'What the session recalls and saves, in the memory of the project.',
+      description: 'Memory recall and retention in the memory bank of the project.',
       setCount: countSet(state.memory, state.memoryAutoRetain, state.memoryTurnSync, state.memoryTag),
       render: () => (
         <div className={gridClass}>
@@ -461,7 +461,7 @@ export default function SessionForm({
             value={state.memory}
             onChange={(memory) => set({ memory })}
             label="Memory"
-            effectiveDefault="as in the project"
+            effectiveDefault="inherited from project"
           />
           {state.memory !== 'false' && (
             <>
@@ -469,19 +469,19 @@ export default function SessionForm({
                 id="session-hindsight-turnsync"
                 value={state.memoryTurnSync}
                 onChange={(memoryTurnSync) => set({ memoryTurnSync })}
-                label="Save After Every Turn"
-                hint="Keeps the memory of a session that ends unexpectedly."
-                effectiveDefault="as in the project"
+                label="Save After Each Turn"
+                hint="Retains the memory of sessions that end unexpectedly."
+                effectiveDefault="inherited from project"
               />
               <TriSelect
                 id="session-hindsight-autoretain"
                 value={state.memoryAutoRetain}
                 onChange={(memoryAutoRetain) => set({ memoryAutoRetain })}
-                label="Save Automatically"
-                hint="Off: only what the agent saves itself."
-                effectiveDefault="as in the project"
+                label="Automatic Retention"
+                hint="When disabled, only entries saved explicitly by the agent are stored."
+                effectiveDefault="inherited from project"
               />
-              <FormField id="session-hindsight-tag" label="Tag" hint="Marks what this session saves. Empty: the tag of the project.">
+              <FormField id="session-hindsight-tag" label="Tag" hint="Assigned to saved entries. Default: the tag of the project.">
                 <input
                   id="session-hindsight-tag"
                   type="text"
@@ -498,8 +498,8 @@ export default function SessionForm({
     {
       id: 'section-lifecycle',
       group: SETTINGS_GROUP,
-      title: 'Start and Restart',
-      description: 'Suspension, and what happens when the engine hangs or crashes.',
+      title: 'Lifecycle',
+      description: 'Suspension and restart behaviour.',
       setCount: countSet(
         state.suspended, state.readinessPollSecs, state.hangTimeoutSecs, state.killGraceSecs,
         state.maxCrashes, state.crashWindowSecs, state.failedCooldownSecs,
@@ -511,10 +511,10 @@ export default function SessionForm({
             checked={state.suspended}
             onChange={(suspended) => set({ suspended })}
             label={isEdit ? 'Suspended' : 'Create Suspended'}
-            hint="The session does not run until it is resumed."
+            hint="The session is not started until it is resumed."
           />
           <div className={gridClass}>
-            <FormField id="session-max-crashes" label="Crashes Until Failed" hint="0: restarts without a limit.">
+            <FormField id="session-max-crashes" label="Crash Limit" hint="Crashes until the session fails. 0: unlimited.">
               <input
                 id="session-max-crashes"
                 type="number"
@@ -525,11 +525,11 @@ export default function SessionForm({
                 className={inputClass}
               />
             </FormField>
-            {seconds('crashWindowSecs', 'Counted Within', 'Older crashes do not count.', '60')}
-            {seconds('failedCooldownSecs', 'Retry a Failed Session After', 'Then it starts again.', '300')}
-            {seconds('hangTimeoutSecs', 'Restart When Silent For', '0: a silent session keeps running.', '0')}
-            {seconds('killGraceSecs', 'Time to Stop', 'Then the engine is killed.', '5')}
-            {seconds('readinessPollSecs', 'Sign-In Check Every', 'Until the engine is signed in.', '5')}
+            {seconds('crashWindowSecs', 'Counted Within', 'Time window for counting crashes.', '60')}
+            {seconds('failedCooldownSecs', 'Failure Cooldown', 'Time until a failed session is restarted.', '300')}
+            {seconds('hangTimeoutSecs', 'Output Timeout', 'Restarts a session without output. 0: disabled.', '0')}
+            {seconds('killGraceSecs', 'Termination Grace Period', 'Time to exit before the engine is killed.', '5')}
+            {seconds('readinessPollSecs', 'Sign-In Check Interval', 'Interval until the engine is signed in.', '5')}
           </div>
         </div>
       ),
@@ -545,10 +545,10 @@ export default function SessionForm({
         title={isEdit ? `Edit ${state.displayName || initial?.name || 'Session'}` : 'New Session'}
         subtitle={
           isEdit
-            ? 'A changed model, repository or start option restarts the session.'
+            ? 'Changes to the model, repository or command-line arguments restart the session.'
             : fixedAgent
-              ? `A live terminal on agent ${fixedAgent}.`
-              : 'A live terminal on an agent.'
+              ? `Interactive terminal on agent ${fixedAgent}.`
+              : 'Interactive terminal on an agent.'
         }
         breadcrumbs={breadcrumbs}
         sections={sections}

@@ -120,23 +120,23 @@ function SessionConfigView({ session, spec, configHash, conditions, hindsightBan
           <SpecRow label="Project" value={session.project} />
           <SpecRow label="Model" value={session.rawSpec?.model} />
           <SpecRow label="Uptime" value={session.uptimeSecs != null ? formatSeconds(session.uptimeSecs) : undefined} />
-          <SpecRow label="Repo" value={spec?.repoURL ? `${spec.repoURL}${spec.repoRef ? ` @ ${spec.repoRef}` : ''}` : undefined} />
-          <SpecRow label="Engine Arguments" value={claudeArgs || undefined} />
+          <SpecRow label="Repository" value={spec?.repoURL ? `${spec.repoURL}${spec.repoRef ? ` @ ${spec.repoRef}` : ''}` : undefined} />
+          <SpecRow label="Command-Line Arguments" value={claudeArgs || undefined} />
           <SpecRow label="Instructions" value={spec?.instructionsName ? `${spec.instructionsName}${spec.instructionsKey ? `:${spec.instructionsKey}` : ''}` : undefined} />
           <SpecRow label="Sandbox" value={spec?.sandbox !== undefined ? (spec.sandbox ? 'enabled' : 'disabled') : undefined} />
           <SpecRow label="Remote Control" value={sessionRemoteControlVisible(remoteControl) && remoteControl ? <RemoteControlBadge rc={remoteControl} /> : undefined} />
           <SpecRow label="Read-Only Paths" value={spec?.grantsROPaths?.length ? spec.grantsROPaths.join(', ') : undefined} />
           <SpecRow label="Read-Write Paths" value={spec?.grantsRWPaths?.length ? spec.grantsRWPaths.join(', ') : undefined} />
           <SpecRow label="Environment" value={grantsEnv.length ? grantsEnv.join(', ') : undefined} />
-          <SpecRow label="Readiness Poll" value={spec?.readinessPollSecs != null ? `${spec.readinessPollSecs}s` : undefined} />
-          <SpecRow label="Hang Timeout" value={spec?.hangTimeoutSecs != null ? `${spec.hangTimeoutSecs}s` : undefined} />
-          <SpecRow label="Stop Grace" value={spec?.killGraceSecs != null ? `${spec.killGraceSecs}s` : undefined} />
-          <SpecRow label="Max Restarts" value={spec?.maxCrashes} />
-          <SpecRow label="Restart Window" value={spec?.crashWindowSecs != null ? `${spec.crashWindowSecs}s` : undefined} />
+          <SpecRow label="Readiness Interval" value={spec?.readinessPollSecs != null ? `${spec.readinessPollSecs}s` : undefined} />
+          <SpecRow label="Output Timeout" value={spec?.hangTimeoutSecs != null ? `${spec.hangTimeoutSecs}s` : undefined} />
+          <SpecRow label="Termination Grace Period" value={spec?.killGraceSecs != null ? `${spec.killGraceSecs}s` : undefined} />
+          <SpecRow label="Crash Limit" value={spec?.maxCrashes} />
+          <SpecRow label="Crash Window" value={spec?.crashWindowSecs != null ? `${spec.crashWindowSecs}s` : undefined} />
           <SpecRow label="Failure Cooldown" value={spec?.failedCooldownSecs != null ? `${spec.failedCooldownSecs}s` : undefined} />
           <SpecRow label="Suspended" value={spec?.suspended ? 'yes' : undefined} />
         </div>
-        {!spec && <p className="text-xs text-stone-400">No details reported yet.</p>}
+        {!spec && <p className="text-xs text-stone-400">No details available.</p>}
       </div>
 
       {effectiveEntries.length > 0 && (
@@ -201,7 +201,7 @@ function SessionConfigView({ session, spec, configHash, conditions, hindsightBan
             ))}
           </div>
         ) : (
-          <p className="text-xs text-stone-400">No status reported.</p>
+          <p className="text-xs text-stone-400">No status available.</p>
         )}
       </div>
     </div>
@@ -230,7 +230,7 @@ export default function SessionDrawer({
   agentName = '',
   agentNames,
   showAgentColumn = false,
-  emptyMessage = 'No sessions for this agent yet.',
+  emptyMessage = 'No sessions on this agent.',
   initialOpenSession = null,
   createSignal = 0,
   showHeader = true,
@@ -368,7 +368,7 @@ export default function SessionDrawer({
       ) : sessions.length === 0 ? (
         <div className="border border-dashed border-stone-200 rounded-lg p-6 text-center">
           <p className="text-sm text-stone-500">{emptyMessage}</p>
-          <p className="text-xs text-stone-400 mt-1">Start a session to get a live terminal.</p>
+          <p className="text-xs text-stone-400 mt-1">Create a session to open an interactive terminal.</p>
         </div>
       ) : (
         <div className={showHeader ? 'space-y-2' : 'divide-y divide-stone-100'}>
@@ -473,38 +473,7 @@ export default function SessionDrawer({
                       listenHash={false}
                     />
                     <EditIconButton to={`/sessions/${s.namespace || namespace}/${s.name}/edit`} label={`Edit session ${s.name}`} />
-                    <DeleteIconButton label={`Delete session ${s.name}`} onClick={() => setDeleteTarget(s)} />
-                  </div>
-                </div>
-
-                {isOpen && (
-                  <div id={bodyId} className="px-3 sm:px-4 py-4 bg-white space-y-3">
-                    <div className="flex gap-1 overflow-x-auto border-b border-stone-100 -mx-3 sm:-mx-4 px-3 sm:px-4">
-                      {VIEWS.map((v) => (
-                        <button
-                          key={v.id}
-                          type="button"
-                          onClick={() => setView(v.id)}
-                          className={`px-3 py-2 text-xs font-medium border-b-2 whitespace-nowrap transition-colors ${
-                            view === v.id
-                              ? 'border-primary-600 text-primary-700'
-                              : 'border-transparent text-stone-500 hover:text-stone-800'
-                          }`}
-                        >
-                          {v.label}
-                        </button>
-                      ))}
-                    </div>
-
-                    {view === 'terminal' && (
-                      <SessionTerminal
-                        namespace={s.namespace}
-                        sessionName={s.name}
-                        exists
-                        phase={s.phase}
-                        controlled={s.controlled}
-                        onViewLog={() => setView('log')}
-                      />
+                    <DeleteIconButton label={`Delete session ${s.name}`} onClick={() => setDeleteTarget(s)} /> </div> </div> {isOpen && ( <div id={bodyId} className="px-3 sm:px-4 py-4 bg-white space-y-3"> <div className="flex gap-1 overflow-x-auto border-b border-stone-100 -mx-3 sm:-mx-4 px-3 sm:px-4"> {VIEWS.map((v) => ( <button key={v.id} type="button" onClick={() => setView(v.id)} className={`px-3 py-2 text-xs font-medium border-b-2 whitespace-nowrap transition-colors ${ view === v.id ? 'border-primary-600 text-primary-700' : 'border-transparent text-stone-500 hover:text-stone-800' }`} > {v.label} </button> ))} </div> {view === 'terminal' && ( <SessionTerminal namespace={s.namespace} sessionName={s.name} exists phase={s.phase} controlled={s.controlled} onViewLog={() => setView('log')} />
                     )}
 
                     {view === 'log' && (
@@ -522,7 +491,7 @@ export default function SessionDrawer({
                           </button>
                         </div>
                         <pre className="always-dark bg-stone-900 text-stone-200 p-4 rounded-lg font-mono text-xs overflow-x-auto max-h-96 whitespace-pre-wrap leading-relaxed">
-                          {logQuery.isLoading ? 'Loading…' : logQuery.data || 'No output captured yet.'}
+                          {logQuery.isLoading ? 'Loading…' : logQuery.data || 'No output available.'}
                         </pre>
                       </div>
                     )}
@@ -535,7 +504,7 @@ export default function SessionDrawer({
                         <div className="flex flex-wrap sm:flex-nowrap gap-2">
                           <input
                             type="text"
-                            placeholder="Type a message to send to the session"
+                            placeholder="Message"
                             value={messageText}
                             onChange={(e) => setMessageText(e.target.value)}
                             onKeyDown={(e) => {

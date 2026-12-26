@@ -14,7 +14,7 @@ describe('SearchDialog', () => {
     fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
     const input = screen.getByRole('combobox', { name: 'Search all namespaces' });
     fireEvent.change(input, { target: { value: 'no-such-object' } });
-    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Nothing found.'));
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('No results.'));
     fireEvent.keyDown(input, { key: 'Escape' });
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });

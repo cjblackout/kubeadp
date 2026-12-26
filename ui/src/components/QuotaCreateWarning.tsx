@@ -14,13 +14,13 @@ export function quotaCreateOutcome(quotaStatus?: AgentQuotaSummary): QuotaCreate
 const OUTCOME_COPY: Record<Exclude<QuotaCreateOutcome, null>, { message: string; className: string; icon: string }> = {
   denied: {
     message:
-      'This Agent has strict provider quota enforcement with 0% available. A job submitted now will be denied and will not start.',
+      'The quota of this agent is exhausted. New jobs are rejected.',
     className: 'bg-red-50 border-red-200 text-red-800',
     icon: 'M12 9v2m0 4h.01M10.29 3.86l-8.02 13.89A1.5 1.5 0 0 0 3.55 20h16.9a1.5 1.5 0 0 0 1.28-2.25L13.71 3.86a1.5 1.5 0 0 0-2.42 0z',
   },
   held: {
     message:
-      'This Agent has warn provider quota enforcement and a current violation. A job submitted now will be held and will not start until it is overridden or re-applied.',
+      'The quota of this agent is exceeded. New jobs are held until quota is available or overridden.',
     className: 'bg-amber-50 border-amber-200 text-amber-800',
     icon: 'M12 8v4m0 4h.01M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z',
   },

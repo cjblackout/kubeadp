@@ -1,3 +1,4 @@
+import { DeleteIconButton } from './ActionIconButtons';
 import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import Select from './Select';
@@ -28,7 +29,7 @@ const WorkerErrorBanner: React.FC<WorkerErrorBannerProps> = ({ error, agent, onR
   return (
     <div role="alert" className="bg-red-50 border border-red-200 rounded-lg p-3 text-xs text-red-700 flex items-start justify-between gap-3">
       <div className="space-y-1">
-        <p className="font-medium">Failed to query the agent: {message}</p>
+        <p className="font-medium">The agent request failed: {message}</p>
         {notReady && (
           <p className="text-red-600">
             This Agent is currently {suspended ? 'suspended' : 'not ready'}. Resume or wait for it to become ready and retry.
@@ -64,9 +65,9 @@ function getAgentNotReadyReason(agent: Agent): string {
     return blocking.message || blocking.reason || `${blocking.type} is False`;
   }
   if (!agent.serverStatus?.url) {
-    return 'Agent server URL is not available yet';
+    return 'Agent server URL is not available';
   }
-  return 'Agent is still starting';
+  return 'Agent is starting';
 }
 
 export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
@@ -289,7 +290,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
       >
         <p className="font-medium">Agent is not ready: {reason}</p>
         <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">
-          Agent details will load automatically once the agent is ready.
+          Agent details are loaded automatically when the agent is ready.
         </p>
       </div>
     );
@@ -307,9 +308,9 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
         ) : modelsNotReady ? (
           <div role="alert" className="bg-amber-50 border border-amber-200 rounded-lg p-3 text-xs text-amber-800 flex items-start justify-between gap-3">
             <div className="space-y-1">
-              <p className="font-medium">Model list not ready yet</p>
+              <p className="font-medium">Model List Unavailable</p>
               <p className="text-amber-700">
-                The agent is still warming up its model list. Retrying automatically — no action needed.
+                The agent is loading its model list. The request is repeated automatically.
               </p>
             </div>
             <button
@@ -466,14 +467,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
                           </span>
                         )}
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => setRemoveCredsTarget(prov.id)}
-                        disabled={deleteCredentialsMutation.isPending}
-                        className="text-[11px] font-sans font-medium text-red-600 hover:text-red-700 disabled:opacity-50"
-                      >
-                        Remove
-                      </button>
+                      <DeleteIconButton label="Remove" onClick={() => setRemoveCredsTarget(prov.id)} disabled={deleteCredentialsMutation.isPending} />
                     </div>
                   ))}
                 </div>
@@ -607,7 +601,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
                     )}
                     {authStartResult.url && (
                       <div className="p-3 bg-blue-50 border border-blue-200 rounded text-xs text-blue-800">
-                        <p className="font-semibold mb-1">Open this URL in your browser to authorize:</p>
+                        <p className="font-semibold mb-1">Authorization URL:</p>
                         <a href={authStartResult.url} target="_blank" rel="noreferrer" className="underline break-all font-mono">
                           {authStartResult.url}
                         </a>
@@ -621,7 +615,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
                     {flowType === 'auto' ? (
                       <div className="flex items-center gap-2">
                         <p className="text-[11px] text-stone-500 flex-1">
-                          Waiting for browser authorization (polling status automatically). Cancel below to abort.
+                          Waiting for authorization in the browser.
                         </p>
                         <button
                           type="button"
@@ -636,7 +630,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
                       <div className="flex items-center gap-2">
                         <input
                           type="text"
-                          placeholder="Paste callback / auth code here"
+                          placeholder="Authorization code"
                           value={authCode}
                           onChange={(e) => setAuthCode(e.target.value)}
                           className="text-xs border border-stone-200 bg-white rounded px-3 py-1.5 flex-1 font-mono"
@@ -690,12 +684,12 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
       <div className="px-6 py-5 space-y-6">
         <div>
           <h3 className="text-xs font-display font-semibold text-stone-500 mb-3">
-            Maintenance & Cleanup
+            Maintenance
           </h3>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="bg-stone-50 border border-stone-200 rounded-lg p-3 space-y-2">
               <h4 className="text-xs font-semibold text-stone-800">Garbage Collection</h4>
-              <p className="text-[11px] text-stone-500 leading-tight">Remove stale completed jobs and prune workspace worktrees.</p>
+              <p className="text-[11px] text-stone-500 leading-tight">Removes expired completed jobs and their worktrees.</p>
               <div className="flex gap-2 pt-1">
                 <button
                   onClick={() => gcMutation.mutate(true)}
@@ -716,7 +710,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
 
             <div className="bg-stone-50 border border-stone-200 rounded-lg p-3 space-y-2">
               <h4 className="text-xs font-semibold text-stone-800">Repair Jobs</h4>
-              <p className="text-[11px] text-stone-500 leading-tight">Fix stuck lock files, recover aborted job trees, and clean corrupt worktrees.</p>
+              <p className="text-[11px] text-stone-500 leading-tight">Removes stale locks and restores or removes damaged worktrees.</p>
               <div className="pt-1">
                 <button
                   onClick={() => repairMutation.mutate()}
@@ -730,7 +724,7 @@ export const AgentWorkerTabs: React.FC<Props> = ({ agent, tab }) => {
 
             <div className="bg-stone-50 border border-stone-200 rounded-lg p-3 space-y-2">
               <h4 className="text-xs font-semibold text-stone-800">Workspace Init</h4>
-              <p className="text-[11px] text-stone-500 leading-tight">Verify directory structure and re-initialize the agent storage.</p>
+              <p className="text-[11px] text-stone-500 leading-tight">Verifies and initializes the directory structure of the agent storage.</p>
               <div className="pt-1">
                 <button
                   onClick={() => initMutation.mutate()}

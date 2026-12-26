@@ -38,7 +38,7 @@ export default function IdentityFields(props: IdentityFieldsProps) {
   const problem = props.nameError ?? (isEdit ? undefined : nameError(name));
   return (
     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-      <FormField id={props.displayNameId} label="Display Name" hint="Shown everywhere in the console." className="sm:col-span-2">
+      <FormField id={props.displayNameId} label="Display Name" hint="Displayed name in the console." className="sm:col-span-2">
         <input
           id={props.displayNameId}
           type="text"
@@ -57,7 +57,7 @@ export default function IdentityFields(props: IdentityFieldsProps) {
         label="Name"
         required={!isEdit}
         error={problem}
-        hint={isEdit ? 'Fixed after creation.' : 'Lowercase letters, digits and hyphens. Cannot be changed later.'}
+        hint={isEdit ? 'Immutable after creation.' : 'Lowercase letters, digits and hyphens. Immutable after creation.'}
       >
         <input
           id="name"
@@ -75,7 +75,7 @@ export default function IdentityFields(props: IdentityFieldsProps) {
           id={props.descriptionId}
           rows={2}
           value={props.description}
-          placeholder="What it is for"
+          placeholder="Purpose"
           onChange={(e) => props.onDescriptionChange(e.target.value)}
           className={inputClass}
         />

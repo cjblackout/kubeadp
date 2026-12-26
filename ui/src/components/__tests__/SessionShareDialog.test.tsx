@@ -80,15 +80,15 @@ describe('SessionShareDialog', () => {
     renderWithProviders(<SessionShareDialog namespace="default" sessionName="sess-1" open onClose={() => {}} />);
 
     const user = userEvent.setup();
-    const mode = await screen.findByLabelText('People With the Link Can');
-    expect(mode).toHaveTextContent('Watch');
+    const mode = await screen.findByLabelText('Link Permission');
+    expect(mode).toHaveTextContent('View');
 
     await user.click(mode);
-    await user.click(screen.getByRole('option', { name: 'Watch and Type' }));
-    expect(screen.getByText('Everybody with the link can then type into this session terminal.')).toBeInTheDocument();
-    const confirmBtn = screen.getByRole('button', { name: 'Allow Typing' });
+    await user.click(screen.getByRole('option', { name: 'View and Input' }));
+    expect(screen.getByText('Anyone with the link can send input to this session terminal.')).toBeInTheDocument();
+    const confirmBtn = screen.getByRole('button', { name: 'Allow Input' });
     await user.click(confirmBtn);
-    expect(mode).toHaveTextContent('Watch and Type');
+    expect(mode).toHaveTextContent('View and Input');
   });
 
   it('confirms before disabling the share link', async () => {

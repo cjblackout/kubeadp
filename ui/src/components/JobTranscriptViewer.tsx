@@ -43,7 +43,7 @@ export default function JobTranscriptViewer({ namespace, name, isRunning }: JobT
     refetchInterval: isRunning ? 3000 : false,
   });
   // Never pulls the whole log at once: the latest portion is loaded first and
-  // "Load Earlier" fetches the one before it, until the beginning is reached.
+  // "Load Previous" fetches the one before it, until the beginning is reached.
   const raw = useQuery({
     queryKey: ['jobTranscriptRaw', namespace, name],
     queryFn: async () => {
@@ -89,7 +89,7 @@ export default function JobTranscriptViewer({ namespace, name, isRunning }: JobT
       setEarlierText((t) => windowLog + t);
       setLoadedStart(start);
     } catch (err) {
-      setEarlierError(err instanceof Error ? err.message : 'The earlier part could not be loaded.');
+      setEarlierError(err instanceof Error ? err.message : 'The previous entries could not be loaded.');
     } finally {
       setLoadingEarlier(false);
     }
@@ -145,13 +145,13 @@ export default function JobTranscriptViewer({ namespace, name, isRunning }: JobT
                   disabled={loadingEarlier}
                   className="rounded border border-stone-700 px-2 py-1 text-stone-300 hover:bg-stone-800 disabled:opacity-50"
                 >
-                  {loadingEarlier ? 'Loading Earlier' : 'Load Earlier'}
+                  {loadingEarlier ? 'Loading Previous' : 'Load Previous'}
                 </button>
                 {earlierError && <span className="text-red-300">{earlierError}</span>}
               </div>
             )}
             <pre className="font-mono text-xs whitespace-pre-wrap break-words text-stone-200">
-              {earlierText + raw.data.text || (isRunning ? 'Nothing written yet.' : 'This job wrote no log.')}
+              {earlierText + raw.data.text || (isRunning ? 'No output available.' : 'This job has no log output.')}
             </pre>
           </>
         )}
@@ -160,7 +160,7 @@ export default function JobTranscriptViewer({ namespace, name, isRunning }: JobT
             <TranscriptEntries entries={entries} />
           ) : (
             <div className="text-xs text-stone-400">
-              {isRunning ? 'Nothing written yet.' : 'This job wrote no transcript.'}
+              {isRunning ? 'No output available.' : 'This job has no transcript.'}
             </div>
           )
         )}

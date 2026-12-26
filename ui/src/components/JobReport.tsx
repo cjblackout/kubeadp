@@ -9,13 +9,13 @@ function missingReport(job: Job): string {
   switch (job.phase) {
     case 'Pending':
     case 'Queued':
-      return 'The job has not started yet. The report appears here when it finishes.';
+      return 'The job has not started. The report is available after completion.';
     case 'Running':
-      return 'The job is running. The report appears here when it finishes.';
+      return 'The job is running. The report is available after completion.';
     case 'Failed':
       return 'The job failed without a report.';
     default:
-      if (job.worker?.status === 'killed') return 'The job was stopped before it wrote a report.';
+      if (job.worker?.status === 'killed') return 'The job was stopped without a report.';
       return jobStateLabel(job) === 'Completed'
         ? 'The job finished without a report.'
         : 'The job failed without a report.';

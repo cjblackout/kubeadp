@@ -52,7 +52,7 @@ export function JobWorkerPanel({ job }: { job: Job }) {
           >
             <p className="font-semibold">Job Lost</p>
             <p className="mt-1">
-              The runtime no longer has a record of this job. Create a new Job to run it again.
+              The agent has no record of this job. Create a new job to run it again.
             </p>
           </div>
         )}
@@ -99,7 +99,7 @@ function StallBanner({ job }: { job: Job }) {
       {s.message && <p className="mt-1 break-words">{s.message}</p>}
       <p className="mt-1 text-stone-600">
         {s.nextActionAt
-          ? `Next action at ${fmt(s.nextActionAt)}.`
+          ? `Next action: ${fmt(s.nextActionAt)}.`
           : s.lastRecoveredAt
             ? `Resumed at ${fmt(s.lastRecoveredAt)}.`
             : s.abortedAt
@@ -118,7 +118,7 @@ export function JobActionsPanel({ job }: { job: Job }) {
   // Message results get plain words: the worker reports where the message landed.
   const messageResultText: Record<string, string> = {
     delivered: 'Delivered',
-    queued: 'Waits for the next turn',
+    queued: 'Queued for the next turn',
   };
   const resultText = (type: string, result?: string) => {
     if (type !== 'message' || !result) return result;

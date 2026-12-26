@@ -9,7 +9,9 @@ import { countSet } from './FormShell';
 import ListEditor from './ListEditor';
 import ModelPicker from './ModelPicker';
 import ProjectPicker from './ProjectPicker';
+import KeyPicker from './KeyPicker';
 import ReferencePicker from './ReferencePicker';
+import WorktreePicker from './WorktreePicker';
 import Select from './Select';
 import TriSelect from './TriSelect';
 import { inputClass, monoInputClass } from '../lib/formStyles';
@@ -272,7 +274,7 @@ export function JobSourceFields({
             id="job-gitRef"
             label="Branch"
             error={branchesError ? 'The branches could not be loaded.' : undefined}
-            hint={repos.length === 1 ? `Repository ${repos[0].name}` : undefined}
+            hint={repos.length === 1 ? `Context: ${repos[0].name}` : undefined}
           >
             <Select
               id="job-gitRef"
@@ -297,7 +299,7 @@ export function JobSourceFields({
           onChange={(model) => onChange({ ...value, model })}
           error={modelError}
         />
-        <FormField id="job-effort" label="Effort" hint="How long the model reasons before it answers.">
+        <FormField id="job-effort" label="Effort" hint="Reasoning effort of the model.">
           <EffortSelect id="job-effort" value={value.effort} onChange={(effort) => onChange({ ...value, effort })} />
         </FormField>
       </div>
@@ -308,14 +310,14 @@ export function JobSourceFields({
 type Start = 'branch' | 'text' | 'configmap' | 'worktree';
 
 /** What the worktree of the job contains at the start. */
-export function JobStartFields({ value, onChange, namespace }: PartProps) {
+export function JobStartFields({ value, onChange, namespace, agent }: PartProps & { agent?: string }) {
   const [start, setStart] = useState<Start>(
     value.fromWorktree ? 'worktree' : value.fromPatchCMName ? 'configmap' : value.fromPatch ? 'text' : 'branch',
   );
   return (
     <div className="space-y-4">
       <div className={gridClass}>
-        <FormField id="job-start" label="Start From">
+        <FormField id="job-start" label="Initial State">
           <Select
             id="job-start"
             value={start}
@@ -331,22 +333,21 @@ export function JobStartFields({ value, onChange, namespace }: PartProps) {
               });
             }}
             options={[
-              { value: 'branch', label: 'The branch' },
-              { value: 'text', label: 'The branch with a patch' },
-              { value: 'configmap', label: 'The branch with a patch from a ConfigMap' },
-              { value: 'worktree', label: 'The worktree of another job' },
+              { value: 'branch', label: 'Branch' },
+              { value: 'text', label: 'Branch with inline patch' },
+              { value: 'configmap', label: 'Branch with patch from ConfigMap' },
+              { value: 'worktree', label: 'Worktree of another job' },
             ]}
           />
         </FormField>
         {start === 'worktree' && (
-          <FormField id="job-fromWorktree" label="Worktree" hint="Path on the agent, shown on the page of the other job.">
-            <input
+          <FormField id="job-fromWorktree" label="Source Job" hint="The new job starts from the files in the worktree of this job.">
+            <WorktreePicker
               id="job-fromWorktree"
-              type="text"
+              namespace={namespace}
+              agent={agent}
               value={value.fromWorktree}
-              onChange={(e) => onChange({ ...value, fromWorktree: e.target.value })}
-              placeholder="/workspace/.agent-jobs/web/1a2b3c4d"
-              className={monoInputClass}
+              onChange={(fromWorktree) => onChange({ ...value, fromWorktree })}
             />
           </FormField>
         )}
@@ -376,13 +377,14 @@ export function JobStartFields({ value, onChange, namespace }: PartProps) {
               />
             </FormField>
             <FormField id="job-fromPatchCMKey" label="Key">
-              <input
+              <KeyPicker
                 id="job-fromPatchCMKey"
-                type="text"
+                kind="configmap"
+                namespace={namespace}
+                name={value.fromPatchCMName}
                 value={value.fromPatchCMKey}
-                onChange={(e) => onChange({ ...value, fromPatchCMKey: e.target.value })}
-                placeholder="change.patch"
-                className={monoInputClass}
+                onChange={(fromPatchCMKey) => onChange({ ...value, fromPatchCMKey })}
+                example="change.patch"
               />
             </FormField>
           </div>
@@ -390,7 +392,7 @@ export function JobStartFields({ value, onChange, namespace }: PartProps) {
             id="job-fromPatchCMOptional"
             checked={value.fromPatchCMOptional}
             onChange={(fromPatchCMOptional) => onChange({ ...value, fromPatchCMOptional })}
-            label="Start Without the Patch if It Is Missing"
+            label="Optional Reference"
           />
         </>
       )}
@@ -421,18 +423,18 @@ export function JobLimitFields({ value, onChange, engine }: PartProps & { engine
   return (
     <div className="space-y-4">
       <div className={gridClass}>
-        {duration('timeout', 'Time Limit', 'Stops the job. Time in the queue does not count. Empty: no limit.', undefined, 'h')}
-        {duration('maxRuntime', 'Run Limit', 'Limit of the agent for one run. Empty: the time limit.', undefined, 'h')}
+        {duration('timeout', 'Time Limit', 'Stops the job after this runtime. Queue time is excluded. Default: unlimited.', undefined, 'h')}
+        {duration('maxRuntime', 'Maximum Runtime', 'Maximum runtime of one attempt. Default: the time limit.', undefined, 'h')}
         {(!engine || engine === 'antigravity' || value.printTimeout) &&
-          duration('printTimeout', 'Answer Limit', 'Longest wait for the answer of the engine. Antigravity only.')}
+          duration('printTimeout', 'Answer Limit', 'Maximum response time of the engine. Antigravity only.')}
       </div>
       <div className={gridClass}>
         <TriSelect
           id="job-stallPolicyEnabled"
           value={value.stallPolicyEnabled}
           onChange={(stallPolicyEnabled) => onChange({ ...value, stallPolicyEnabled })}
-          label="Retry Stalled Jobs"
-          hint="A job without progress is retried, then stopped."
+          label="Automatic Retry of Stalled Jobs"
+          hint="Retries jobs without progress up to the configured limit."
           effectiveDefault="On"
         />
         <TriSelect
@@ -440,13 +442,13 @@ export function JobLimitFields({ value, onChange, engine }: PartProps & { engine
           value={value.compactBeforeRetry}
           onChange={(compactBeforeRetry) => onChange({ ...value, compactBeforeRetry })}
           label="Compact Before Retry"
-          hint="Shortens the conversation before every retry."
+          hint="Summarizes the conversation before each retry."
           effectiveDefault="On"
         />
         {value.stallPolicyEnabled !== 'false' && (
           <>
-            {duration('stallPolicyThreshold', 'Stalled After', 'Time without progress.', '20m')}
-            <FormField id="job-stallPolicyMaxRetries" label="Retries" hint="Then the job fails.">
+            {duration('stallPolicyThreshold', 'Stalled After', 'Time without progress until a retry.', '20m')}
+            <FormField id="job-stallPolicyMaxRetries" label="Retries" hint="Maximum number of retries before the job fails.">
               <input
                 id="job-stallPolicyMaxRetries"
                 type="number"
@@ -457,8 +459,8 @@ export function JobLimitFields({ value, onChange, engine }: PartProps & { engine
                 className={inputClass}
               />
             </FormField>
-            {duration('stallPolicyBackoff', 'Wait Before Retry', 'Doubles with every retry.', '1m')}
-            {duration('stallPolicyBackoffMax', 'Longest Wait', 'Upper bound of the wait.', '10m')}
+            {duration('stallPolicyBackoff', 'Retry Backoff', 'Doubles with each retry.', '1m')}
+            {duration('stallPolicyBackoffMax', 'Maximum Backoff', 'Upper limit of the retry backoff.', '10m')}
           </>
         )}
       </div>
@@ -476,10 +478,10 @@ export function JobSandboxFields({ value, onChange }: PartProps) {
           value={value.sandbox}
           onChange={(sandbox) => onChange({ ...value, sandbox })}
           label="Engine Sandbox"
-          hint="A second sandbox of the engine, inside the one of the job."
+          hint="Additional sandbox of the engine within the job sandbox."
           effectiveDefault="Off"
         />
-        <FormField id="job-proxy" label="Proxy" hint="Empty: the proxy of the agent.">
+        <FormField id="job-proxy" label="Proxy" hint="Default: the proxy of the agent.">
           <input
             id="job-proxy"
             type="text"
@@ -490,7 +492,7 @@ export function JobSandboxFields({ value, onChange }: PartProps) {
           />
         </FormField>
       </div>
-      <FormField id="job-addDirs" label="Workspace Directories" hint="Directories the engine treats as part of the workspace.">
+      <FormField id="job-addDirs" label="Workspace Directories" hint="Additional directories in the workspace of the engine.">
         <ListEditor
           id="job-addDirs"
           values={value.addDirs.split(',').map((d) => d.trim()).filter(Boolean)}
@@ -514,25 +516,25 @@ export function JobMemoryFields({ value, onChange }: PartProps) {
           value={value.hindsight}
           onChange={(hindsight) => onChange({ ...value, hindsight })}
           label="Memory"
-          hint="Recalls before the job and saves after it."
-          effectiveDefault="as in the project"
+          hint="Recalls memory before the job and saves it afterwards."
+          effectiveDefault="inherited from project"
         />
         <TriSelect
           id="job-hindsightTurnSync"
           value={value.hindsightTurnSync}
           onChange={(hindsightTurnSync) => onChange({ ...value, hindsightTurnSync })}
-          label="Save After Every Turn"
-          hint="Keeps the memory of a job that does not finish."
-          effectiveDefault="as in the project"
+          label="Save After Each Turn"
+          hint="Retains the memory of jobs that do not finish."
+          effectiveDefault="inherited from project"
         />
       </div>
-      <FormField id="job-hindsightQuery" label="Recall Query" hint="What to look up before the job. Empty: the prompt.">
+      <FormField id="job-hindsightQuery" label="Recall Query" hint="Search query before the job. Default: the prompt.">
         <input
           id="job-hindsightQuery"
           type="text"
           value={value.hindsightQuery}
           onChange={(e) => onChange({ ...value, hindsightQuery: e.target.value })}
-          placeholder="Decisions about the login flow"
+          placeholder="Decisions on the login flow"
           className={inputClass}
         />
       </FormField>

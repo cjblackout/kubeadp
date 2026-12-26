@@ -1,3 +1,4 @@
+import { DeleteIconButton } from './ActionIconButtons';
 import React, { useState } from 'react';
 import { EditIconButton } from './EditIconButton';
 
@@ -170,24 +171,18 @@ export function ItemEditorTable<T>({
                           onClick={() => handleRemove(idx)}
                           className="text-xs font-semibold text-rose-700 hover:text-rose-800"
                         >
-                          Confirm Remove
+                          Confirm
                         </button>
                         <button
                           type="button"
                           onClick={() => setConfirmingRemoveIdx(null)}
                           className="text-xs text-stone-500 hover:text-stone-700"
                         >
-                          Keep
+                          Cancel
                         </button>
                       </>
                     ) : (
-                      <button
-                        type="button"
-                        onClick={() => handleRemove(idx)}
-                        className="text-xs font-medium text-rose-600 hover:text-rose-700"
-                      >
-                        Remove
-                      </button>
+                      <DeleteIconButton label="Remove" onClick={() => handleRemove(idx)} />
                     )}
                   </td>}
                 </tr>

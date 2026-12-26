@@ -124,13 +124,13 @@ async function runSection(page, h, ctx) {
       const rowFor = (name) => page.locator('tbody tr').filter({ has: page.locator(`a[href$="/projects/${ns}/${name}"]`) });
       const defaultCells = await rowFor('default').first().locator('td').allTextContents();
       const webAppCells = await rowFor('web-app').first().locator('td').allTextContents();
-      h.assert(idx('State') >= 0 && idx('Repositories') >= 0 && idx('Agents') >= 0,
-        `Expected State/Repositories/Agents columns in the projects table, got: ${headers.join(' | ')}`);
+      h.assert(idx('State') >= 0 && idx('Contexts') >= 0 && idx('Agents') >= 0,
+        `Expected State/Contexts/Agents columns in the projects table, got: ${headers.join(' | ')}`);
       h.assert((defaultCells[idx('State')] || '').includes('Valid'), `Expected the default project to be Valid, got: ${defaultCells.join(' | ')}`);
-      h.assert((defaultCells[idx('Repositories')] || '').trim() === '1', `Expected 1 repository on the default project row, got: ${defaultCells.join(' | ')}`);
+      h.assert((defaultCells[idx('Contexts')] || '').trim() === '1', `Expected 1 repository on the default project row, got: ${defaultCells.join(' | ')}`);
       h.assert((defaultCells[idx('Agents')] || '').trim() === '1', `Expected 1 agent on the default project row, got: ${defaultCells.join(' | ')}`);
       h.assert((webAppCells[idx('State')] || '').includes('Valid'), `Expected the web-app project to be Valid, got: ${webAppCells.join(' | ')}`);
-      h.assert((webAppCells[idx('Repositories')] || '').trim() === '1', `Expected 1 repository on the web-app project row, got: ${webAppCells.join(' | ')}`);
+      h.assert((webAppCells[idx('Contexts')] || '').trim() === '1', `Expected 1 repository on the web-app project row, got: ${webAppCells.join(' | ')}`);
       h.assert((webAppCells[idx('Agents')] || '').trim() === '2', `Expected 2 agents on the web-app project row, got: ${webAppCells.join(' | ')}`);
     } else {
       const defaultRow = page.locator('li').filter({ has: page.locator(`a[href$="/projects/${ns}/default"]`) });

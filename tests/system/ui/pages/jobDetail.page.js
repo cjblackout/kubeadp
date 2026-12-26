@@ -185,7 +185,7 @@ class JobDetailPage {
   async diffStatOnly() {
     await this.switchTab('Diff');
     await this.page.locator('h4', { hasText: 'Worktree Changes (Diff)' }).first().waitFor({ state: 'visible', timeout: 15000 });
-    const label = this.page.locator('label', { hasText: 'Stat summary only' }).first();
+    const label = this.page.locator('label', { hasText: 'Summary only' }).first();
     const checkbox = label.locator('input[type=checkbox]');
     if (!(await checkbox.isChecked())) {
       await label.click({ timeout: 15000 });
@@ -248,7 +248,7 @@ class JobDetailPage {
 
   // ---------- todo tab ----------
   async todos() {
-    await this.switchTab('Todo');
+    await this.switchTab('To-Do List');
     const p = this.page;
     await p.locator('h4', { hasText: 'Agent Job Checklist' }).first().waitFor({ state: 'visible', timeout: 15000 });
     await this.r.waitFor(async () => {

@@ -107,13 +107,13 @@ export default function ProjectPicker({
         />
       </FormField>
       {showRepository && (
-        <FormField id="repository" label="Repository">
+        <FormField id="repository" label="Context">
           <Select
             id="repository"
             value={repository ?? ''}
             onChange={(next) => onRepositoryChange?.(next)}
             required
-            placeholder="Select a repository"
+            placeholder="Select a context"
             options={repos.map((r) => ({ value: r.name, label: r.name }))}
           />
         </FormField>

@@ -62,7 +62,7 @@ describe('RoleForm', () => {
     const toggleAll = screen.queryByRole('button', { name: 'Expand All' });
     if (toggleAll) await user.click(toggleAll);
     // Change only the availability switch; the privileged rules stay untouched.
-    await user.click(screen.getByLabelText('Sessions, Jobs and Cron Jobs Can Get This Role'));
+    await user.click(screen.getByLabelText('Assignable to Sessions, Jobs and Cron Jobs'));
     await user.click(screen.getByRole('button', { name: 'Save Changes' }));
     await waitFor(() => expect(captured).toBeTruthy());
     expect(screen.queryByText('Confirm Privileged Rules')).toBeNull();
@@ -116,8 +116,8 @@ describe('RoleForm', () => {
     const toggleAll = screen.queryByRole('button', { name: 'Expand All' });
     if (toggleAll) await user.click(toggleAll);
     // The aggregated notice only renders when aggregationRule is read from the top level.
-    await waitFor(() => expect(screen.getByText(/Combined from other roles/)).toBeInTheDocument());
-    const toggle = screen.getByLabelText('Sessions, Jobs and Cron Jobs Can Get This Role');
+    await waitFor(() => expect(screen.getByText(/Aggregated from other roles/)).toBeInTheDocument());
+    const toggle = screen.getByLabelText('Assignable to Sessions, Jobs and Cron Jobs');
     expect(toggle).toBeEnabled();
   });
 
@@ -143,7 +143,7 @@ describe('RoleForm', () => {
     const toggleAll = screen.queryByRole('button', { name: 'Expand All' });
     if (toggleAll) await user.click(toggleAll);
     // Make the form dirty without touching the rules, then save.
-    await user.click(screen.getByLabelText('Sessions, Jobs and Cron Jobs Can Get This Role'));
+    await user.click(screen.getByLabelText('Assignable to Sessions, Jobs and Cron Jobs'));
     const save = screen.getByRole('button', { name: 'Save Changes' });
     await waitFor(() => expect(save).toBeEnabled());
     await user.click(save);

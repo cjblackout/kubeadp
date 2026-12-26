@@ -103,7 +103,7 @@ describe('LogScreen', () => {
     renderScreen({ follow: false, newLines: 7 });
     expect(screen.getByTestId('log-follow-state')).toHaveTextContent('Paused · 7 new');
     // atEnd starts true, so no Jump to End initially; verify the label only.
-    expect(screen.queryByRole('button', { name: 'Jump to End' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Scroll to End' })).toBeNull();
   });
 
   it('copies the plain text of the filtered lines', () => {
@@ -197,7 +197,7 @@ describe('LogScreen', () => {
     const onFollowChange = vi.fn();
     termState.bufferLength = 100; // content beyond the viewport: not at the end
     renderScreen({ follow: false, lines: [line({ id: 'l1', component: 'server', text: 'a' })], onFollowChange });
-    const button = screen.getByRole('button', { name: 'Jump to End' });
+    const button = screen.getByRole('button', { name: 'Scroll to End' });
     const scrollBefore = termState.scrollCalls;
     fireEvent.click(button);
     expect(onFollowChange).toHaveBeenCalledWith(true);

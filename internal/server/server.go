@@ -651,6 +651,7 @@ func (s *Server) setupRoutes() *chi.Mux {
 		r.Get("/features", featuresHandler.Get)
 		r.With(s.authzMiddleware).Get("/schemas/{kind}", featuresHandler.Schema)
 		r.With(s.authzMiddleware).Get("/namespaces/{namespace}/references/{kind}", referencesHandler.List)
+		r.With(s.authzMiddleware).Get("/namespaces/{namespace}/references/{kind}/{name}/keys", referencesHandler.Keys)
 		// Authorization (create or update on agents in the namespace) is
 		// enforced inside the handler before reading with the server client.
 		r.Get("/namespaces/{namespace}/storageclasses", storageClassesHandler.List)

@@ -123,7 +123,7 @@ function OpenShareDialog({ namespace, sessionName, onClose }: SessionShareDialog
         title="Share Session"
         description={
           <>
-            Everybody with the link sees the terminal of <span className="font-mono">{sessionName}</span>, without signing in.
+            Anyone with the link can view the terminal of <span className="font-mono">{sessionName}</span>without authentication.
           </>
         }
         submitLabel={enabled ? 'Save Settings' : 'Create Link'}
@@ -154,8 +154,8 @@ function OpenShareDialog({ namespace, sessionName, onClose }: SessionShareDialog
             id="session-share-url"
             label="Link"
             hint={[
-              shareToken?.active ? 'Active' : 'Being set up',
-              shareToken?.expiresAt ? `ends ${formatDateTime(shareToken.expiresAt)}` : 'without an end',
+              shareToken?.active ? 'Active' : 'Pending',
+              shareToken?.expiresAt ? `ends ${formatDateTime(shareToken.expiresAt)}` : 'no expiry',
             ].join(' · ')}
           >
             <div className="flex gap-2">
@@ -171,7 +171,7 @@ function OpenShareDialog({ namespace, sessionName, onClose }: SessionShareDialog
           </FormField>
         )}
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <FormField id="session-share-mode" label="People With the Link Can">
+          <FormField id="session-share-mode" label="Link Permission">
             <Select
               id="session-share-mode"
               value={readOnly ? 'watch' : 'type'}
@@ -180,12 +180,12 @@ function OpenShareDialog({ namespace, sessionName, onClose }: SessionShareDialog
                 else if (readOnly) setWritableConfirmOpen(true);
               }}
               options={[
-                { value: 'watch', label: 'Watch' },
-                { value: 'type', label: 'Watch and Type' },
+                { value: 'watch', label: 'View' },
+                { value: 'type', label: 'View and Input' },
               ]}
             />
           </FormField>
-          <FormField id="session-share-expiry" label="Works For" hint={enabled ? 'Counted from now.' : undefined}>
+          <FormField id="session-share-expiry" label="Validity" hint={enabled ? 'Calculated from the current time.' : undefined}>
             <Select
               id="session-share-expiry"
               value={lifetime}
@@ -194,16 +194,16 @@ function OpenShareDialog({ namespace, sessionName, onClose }: SessionShareDialog
             />
           </FormField>
         </div>
-        <FormField id="session-share-ips" label="Only From These Addresses" hint="Address ranges. Empty: from everywhere.">
+        <FormField id="session-share-ips" label="Allowed Addresses" hint="IP addresses or CIDR ranges. Default: any address.">
           <ListEditor id="session-share-ips" values={allowedIPs} onChange={setAllowedIPs} placeholder="10.0.0.0/8" addLabel="Add Address" mono />
         </FormField>
       </Dialog>
 
       <ConfirmDialog
         open={writableConfirmOpen}
-        title="Allow Typing"
-        message="Everybody with the link can then type into this session terminal."
-        confirmLabel="Allow Typing"
+        title="Allow Input"
+        message="Anyone with the link can send input to this session terminal."
+        confirmLabel="Allow Input"
         variant="warning"
         onConfirm={() => {
           setReadOnly(false);
@@ -215,7 +215,7 @@ function OpenShareDialog({ namespace, sessionName, onClose }: SessionShareDialog
       <ConfirmDialog
         open={disableConfirmOpen}
         title="Delete Link"
-        message="The link stops working at once. A new one has another address."
+        message="The link is revoked immediately. A new link has a different address."
         confirmLabel="Delete Link"
         variant="danger"
         busy={saving}

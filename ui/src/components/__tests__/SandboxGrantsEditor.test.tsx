@@ -38,6 +38,6 @@ describe('SandboxGrantsEditor', () => {
     const input = screen.getByPlaceholderText('GOPROXY');
     fireEvent.change(input, { target: { value: '1BAD' } });
     fireEvent.keyDown(input, { key: 'Enter' });
-    expect(screen.getByRole('alert')).toHaveTextContent('Letters, digits and _');
+    expect(screen.getByRole('alert')).toHaveTextContent('Letters, digits and underscores');
   });
 });

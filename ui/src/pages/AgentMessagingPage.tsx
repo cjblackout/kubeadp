@@ -281,14 +281,16 @@ export default function AgentMessagingPage() {
       {
         key: 'source',
         label: 'Source',
-        mobileLabel: 'From',
+        mobileLabel: 'Source',
+        mobileLine: true,
         render: (row) =>
           row.kind === 'rule' ? <SelectorChips selector={row.policy.spec.rules[row.index].from} /> : <AnyChip />,
       },
       {
         key: 'destination',
         label: 'Destination',
-        mobileLabel: 'To',
+        mobileLabel: 'Destination',
+        mobileLine: true,
         hideBelow: 'lg',
         render: (row) =>
           row.kind === 'rule' ? <SelectorChips selector={row.policy.spec.rules[row.index].to} /> : <AnyChip />,
@@ -297,6 +299,7 @@ export default function AgentMessagingPage() {
         key: 'actions',
         label: 'Actions',
         mobileLabel: 'Actions',
+        mobileLine: true,
         render: (row) =>
           row.kind === 'rule' ? <ActionChips actions={row.policy.spec.rules[row.index].actions} /> : <Chip text="All" />,
       },
@@ -320,6 +323,7 @@ export default function AgentMessagingPage() {
         key: 'status',
         label: 'Status',
         mobileLabel: 'Status',
+        mobileLine: true,
         hideBelow: 'md',
         render: (row) =>
           row.kind === 'rule' ? (
@@ -521,7 +525,7 @@ export default function AgentMessagingPage() {
       {
         key: 'source',
         label: 'Source',
-        mobileLabel: 'From',
+        mobileLabel: 'Source',
         mobileRole: 'name',
         sortValue: (e) => e.fromAgentId,
         render: (e) =>
@@ -530,7 +534,7 @@ export default function AgentMessagingPage() {
       {
         key: 'destination',
         label: 'Destination',
-        mobileLabel: 'To',
+        mobileLabel: 'Destination',
         render: (e) => runRefCell(e.toRun, e.toRun?.agent, displayNameFor(e.toRun, principals)),
       },
       { key: 'result', label: 'Result', mobileRole: 'state', sortValue: (e) => auditResult(e), render: (e) => <span className="text-[13px] font-medium text-stone-800">{auditResult(e)}</span> },
@@ -586,6 +590,7 @@ export default function AgentMessagingPage() {
           <p className="mt-1 text-sm text-stone-500">Access policies for traffic between agents, sessions and jobs.</p>
         </div>
         <div className="flex items-center gap-2">
+          <CreateButton items={[{ label: 'Rule', onClick: () => openCreate() }]} />
           <button
             type="button"
             onClick={() => setTestAccess({})}
@@ -593,7 +598,6 @@ export default function AgentMessagingPage() {
           >
             Test Access
           </button>
-          <CreateButton items={[{ label: 'Rule', onClick: () => openCreate() }]} />
         </div>
       </div>
 
@@ -639,7 +643,7 @@ export default function AgentMessagingPage() {
               getRowKey={(row) => (row.kind === 'default' ? '__default__' : `${row.policy.namespace}/${row.policy.name}/${row.index}`)}
               isLoading={rulesLoading}
               emptyState={
-                <EmptyState icon={<MessagingIcon />} title="No Rules" description="Create a rule to allow traffic. Everything not allowed is denied." />
+                <EmptyState icon={<MessagingIcon />} title="No Rules" description="Traffic without a matching allow rule is denied." />
               }
               serverSort
               rowActions={(row) =>
@@ -720,7 +724,7 @@ export default function AgentMessagingPage() {
               icon={<MessagingIcon />}
               title="Audit Logging Disabled"
               description="Enable it in the configuration to record message metadata."
-              action={{ label: 'Open Configuration', to: '/config' }}
+              link={{ label: 'Open Configuration', to: '/config' }}
             />
           ) : auditData && auditData.rows.length > 0 ? (
             <div className="space-y-2">

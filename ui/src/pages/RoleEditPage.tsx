@@ -67,7 +67,7 @@ export default function RoleEditPage() {
           role="alert"
           className="flex flex-col gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-800 sm:flex-row sm:items-center sm:justify-between"
         >
-          <span>This role was changed while you were editing it. Reload to continue from the latest version.</span>
+          <span>This role was modified by another user. Reload to load the current version.</span>
           <button
             type="button"
             onClick={() => {

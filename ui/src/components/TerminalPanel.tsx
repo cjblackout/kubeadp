@@ -161,9 +161,9 @@ function TerminalPanel({ namespace, agentName, defaultMode = 'collapsed' }: Term
               </div>
               <div>
                 <span className="text-sm font-medium text-stone-200 group-hover:text-white transition-colors">
-                  Launch Terminal
+                  Open Terminal
                 </span>
-                <p className="text-[11px] text-stone-500 mt-0.5">Interactive OpenCode TUI session in your browser</p>
+                <p className="text-[11px] text-stone-500 mt-0.5">Interactive OpenCode terminal session</p>
               </div>
             </div>
             <svg className="w-4 h-4 text-stone-600 group-hover:text-emerald-400 group-hover:translate-x-0.5 transition-all" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">

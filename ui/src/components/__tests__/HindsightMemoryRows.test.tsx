@@ -25,7 +25,7 @@ describe('HindsightMemoryRows', () => {
 
     expect(screen.getByText('Memory Bank')).toBeTruthy();
     expect(screen.getByText('fallback-bank')).toBeTruthy();
-    expect(screen.getByText('Waiting Items')).toBeTruthy();
+    expect(screen.getByText('Queued Items')).toBeTruthy();
     expect(screen.getByText('2')).toBeTruthy();
     expect(screen.queryByText('Last Save')).toBeNull();
     expect(screen.queryByText('Last Error')).toBeNull();
@@ -50,7 +50,7 @@ describe('HindsightMemoryRows', () => {
     expect(screen.getByText('job-bank')).toBeTruthy();
     expect(screen.queryByText('agent-bank')).toBeNull();
     expect(screen.getByText('Last Save')).toBeTruthy();
-    expect(screen.getByText('Waiting Items')).toBeTruthy();
+    expect(screen.getByText('Queued Items')).toBeTruthy();
     expect(screen.getByText('0')).toBeTruthy();
     expect(screen.getByText('Last Error')).toBeTruthy();
     expect(screen.getByText('HTTP 500')).toBeTruthy();

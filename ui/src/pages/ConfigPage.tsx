@@ -78,13 +78,13 @@ function ConfigPage() {
           </h3>
           <p className="text-sm text-amber-600">
             {isNotFound
-              ? 'No KubeadpConfig resource exists yet. Create a cluster-scoped resource named "cluster" to configure system-wide settings.'
+              ? 'No KubeadpConfig resource exists. Create a cluster-scoped resource named "cluster" to configure cluster-wide settings.'
               : errorMessage}
           </p>
           {isNotFound && (
             <div className="mt-4">
               <div className="flex items-center justify-between gap-3 mb-2">
-                <p className="text-xs font-medium text-amber-700">Apply this YAML to get started:</p>
+                <p className="text-xs font-medium text-amber-700">Example configuration:</p>
                 <CopyButton text={CONFIG_TEMPLATE} label="Copy YAML template" />
               </div>
               <pre className="text-xs text-amber-700 bg-amber-100/50 rounded-lg p-4 font-mono overflow-x-auto">
@@ -110,7 +110,7 @@ function ConfigPage() {
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-0 flex-1">
               <h2 className="font-display text-xl font-bold text-stone-900">Cluster Configuration</h2>
-              <p className="text-xs text-stone-400 mt-0.5">System-wide settings for kubeadp</p>
+              <p className="text-xs text-stone-400 mt-0.5">Cluster-wide settings</p>
             </div>
             <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto sm:shrink-0">
               <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-medium whitespace-nowrap border bg-red-50 text-red-600 border-red-200">

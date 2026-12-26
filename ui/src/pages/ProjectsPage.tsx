@@ -33,6 +33,8 @@ const FolderIcon = () => (
   </svg>
 );
 
+const contextCount = (p: Project) => (p.spec?.repos ?? p.repos ?? []).length + (p.spec?.contexts?.length ?? 0) + (p.spec?.skills?.length ?? 0);
+
 interface ProjectRow {
   project: Project;
   namespace: string;
@@ -129,7 +131,7 @@ export const ProjectsPage: React.FC = () => {
       cols.push({
         key: 'namespace',
         label: 'Namespace',
-        mobileLabel: 'NS',
+        mobileLabel: 'Namespace',
         sortValue: (r) => r.namespace,
         render: (r) => <span className="text-stone-500 text-xs font-mono">{r.namespace}</span>,
       });
@@ -145,14 +147,14 @@ export const ProjectsPage: React.FC = () => {
         ),
       },
       {
-        key: 'repos',
-        label: 'Repositories',
-        mobileLabel: 'Repos',
+        key: 'contexts',
+        label: 'Contexts',
+        mobileLabel: 'Contexts',
         align: 'right',
-        sortValue: (r) => r.project.spec?.repos?.length ?? r.project.repos?.length ?? 0,
+        sortValue: (r) => contextCount(r.project),
         render: ({ project }) => (
           <span className="text-xs font-mono text-stone-600">
-            {project.spec?.repos?.length ?? project.repos?.length ?? 0}
+            {contextCount(project)}
           </span>
         ),
       },
@@ -204,7 +206,7 @@ export const ProjectsPage: React.FC = () => {
             Projects
           </h2>
           <p className="mt-1 text-sm text-stone-500">
-            Named collections of contexts, plugins, credentials, and memory defaults.
+            Contexts, credentials and memory shared by agents.
           </p>
         </div>
         <CreateButton items={[{ label: 'Project', to: '/projects/create' }]} className="mt-4 sm:mt-0" />
@@ -232,8 +234,7 @@ export const ProjectsPage: React.FC = () => {
           <EmptyState
             icon={<FolderIcon />}
             title="No Projects"
-            description="Create a project to share repositories, contexts, skills, and credentials across agents."
-            action={{ label: 'New Project', to: '/projects/create' }}
+            description="Contexts, skills and credentials shared by agents."
           />
         }
         rowActions={(r) => (

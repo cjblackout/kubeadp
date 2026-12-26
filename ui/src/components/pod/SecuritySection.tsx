@@ -1,6 +1,7 @@
 import React from 'react';
 import Select from '../Select';
 import Checkbox from '../Checkbox';
+import { choices } from '../Choice';
 import ListEditor from '../ListEditor';
 import StructuredField from './StructuredField';
 import type { K8sPodSecurityContext, K8sSecurityContext } from './types';
@@ -14,6 +15,15 @@ export interface SecuritySectionProps {
   schemaKind: 'Agent' | 'AgentTemplate';
   disabled?: boolean;
 }
+
+/** Linux capabilities, as Kubernetes names them. */
+const CAPABILITIES = [
+  'AUDIT_CONTROL', 'AUDIT_READ', 'AUDIT_WRITE', 'BLOCK_SUSPEND', 'BPF', 'CHECKPOINT_RESTORE', 'CHOWN', 'DAC_OVERRIDE',
+  'DAC_READ_SEARCH', 'FOWNER', 'FSETID', 'IPC_LOCK', 'IPC_OWNER', 'KILL', 'LEASE', 'LINUX_IMMUTABLE', 'MAC_ADMIN',
+  'MAC_OVERRIDE', 'MKNOD', 'NET_ADMIN', 'NET_BIND_SERVICE', 'NET_BROADCAST', 'NET_RAW', 'PERFMON', 'SETFCAP', 'SETGID',
+  'SETPCAP', 'SETUID', 'SYSLOG', 'SYS_ADMIN', 'SYS_BOOT', 'SYS_CHROOT', 'SYS_MODULE', 'SYS_NICE', 'SYS_PACCT',
+  'SYS_PTRACE', 'SYS_RAWIO', 'SYS_RESOURCE', 'SYS_TIME', 'SYS_TTY_CONFIG', 'WAKE_ALARM',
+];
 
 const SECCOMP_OPTIONS = [
   { value: '', label: 'Default' },
@@ -251,7 +261,7 @@ export default function SecuritySection({
             Container Security Context
           </h4>
           <p className={podHelpClass}>
-            Applies to the main agent container. Leave unset to keep the restricted default.
+            Applies to the agent container. Default: the restricted profile.
           </p>
         </div>
 
@@ -326,6 +336,7 @@ export default function SecuritySection({
                   capabilities: pruneObj({ ...sc.capabilities, drop: drop.length > 0 ? drop : undefined }),
                 })
               }
+              options={choices(['ALL', ...CAPABILITIES])}
               placeholder="ALL"
               addLabel="Add Capability"
               mono
@@ -340,6 +351,7 @@ export default function SecuritySection({
                   capabilities: pruneObj({ ...sc.capabilities, add: add.length > 0 ? add : undefined }),
                 })
               }
+              options={choices(CAPABILITIES)}
               placeholder="NET_BIND_SERVICE"
               addLabel="Add Capability"
               mono

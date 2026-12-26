@@ -40,7 +40,7 @@ export function resolveLogViewState(
     const queued = job.conditions?.find((c) => c.type === 'Queued' && c.status === 'True');
     return {
       shouldConnect: false,
-      statusMessage: queued?.message || queued?.reason || 'Waiting for a free slot',
+      statusMessage: queued?.message || queued?.reason || 'Waiting for available capacity',
     };
   }
 

@@ -344,7 +344,7 @@ function TeamDetailPage() {
                     agentNames={sessionHostNames}
                     showAgentColumn
                     showHeader={false}
-                    emptyMessage="No sessions for this team yet."
+                    emptyMessage="No sessions in this team."
                   />
                 </div>
               )}
@@ -391,7 +391,7 @@ function TeamDetailPage() {
                         namespace={namespace}
                         rows={teamJobRows}
                         showAgentColumn
-                        emptyMessage="No jobs for this team yet."
+                        emptyMessage="No jobs in this team."
                       />
                     )}
                   </div>

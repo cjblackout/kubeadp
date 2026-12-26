@@ -15,7 +15,7 @@ describe('TeamForm', () => {
     expect(screen.getByLabelText(/^Name( \*)?$/)).toHaveValue('platform-team');
     fireEvent.change(screen.getByLabelText(/^Name( \*)?$/), { target: { value: 'platform' } });
     fireEvent.change(display, { target: { value: 'Platform and Tools' } });
-    fireEvent.click(screen.getByLabelText(/Members Can Message/));
+    fireEvent.click(screen.getByLabelText(/Messaging Between Members/));
     fireEvent.click(screen.getByRole('button', { name: 'Create' }));
     await waitFor(() =>
       expect(create).toHaveBeenCalledWith('default', {

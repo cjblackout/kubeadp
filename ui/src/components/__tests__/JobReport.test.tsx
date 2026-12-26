@@ -26,10 +26,10 @@ describe('JobReport', () => {
   });
 
   it.each([
-    ['Queued', undefined, 'The job has not started yet. The report appears here when it finishes.'],
-    ['Running', undefined, 'The job is running. The report appears here when it finishes.'],
+    ['Queued', undefined, 'The job has not started. The report is available after completion.'],
+    ['Running', undefined, 'The job is running. The report is available after completion.'],
     ['Failed', undefined, 'The job failed without a report.'],
-    ['Completed', 'killed', 'The job was stopped before it wrote a report.'],
+    ['Completed', 'killed', 'The job was stopped without a report.'],
     ['Completed', 'done', 'The job finished without a report.'],
   ] as const)('says why there is none: %s %s', async (phase, status, text) => {
     vi.spyOn(api, 'getJobReport').mockResolvedValue({ report: '' });

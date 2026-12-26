@@ -22,6 +22,8 @@ export interface ResourceColumn<T> {
   mobileRole?: 'name' | 'state' | 'meta' | 'hidden';
   /** Optional mobile label prefix rendered before meta values. */
   mobileLabel?: string;
+  /** Takes a line of its own in the mobile layout, so its place does not depend on the other values. */
+  mobileLine?: boolean;
 }
 
 export interface ResourceTablePagination {
@@ -413,7 +415,7 @@ export function ResourceTable<T>({
                   {metaCols.length > 0 && (
                     <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-stone-500">
                       {metaCols.slice(0, 4).map((col) => (
-                        <span key={col.key} className="inline-flex items-center gap-1 min-w-0">
+                        <span key={col.key} className={`${col.mobileLine ? 'flex basis-full flex-wrap' : 'inline-flex'} items-center gap-1 min-w-0`}>
                           {col.mobileLabel && (
                             <span className="text-stone-400">{col.mobileLabel}:</span>
                           )}
@@ -485,7 +487,7 @@ export function ResourceTable<T>({
                 disabled={pagination.page <= 1}
                 className="px-3 py-1.5 text-xs font-medium text-stone-500 bg-stone-50 border border-stone-200 rounded-lg hover:bg-stone-100 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
               >
-                Prev
+                Previous
               </button>
               <span className="px-3 py-1.5 text-xs font-mono text-stone-500">
                 {pagination.page}/{Math.max(1, Math.ceil(pagination.totalCount / pagination.pageSize))}

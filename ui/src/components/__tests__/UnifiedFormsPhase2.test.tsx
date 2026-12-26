@@ -96,7 +96,7 @@ describe('Phase 2 Unified Forms', () => {
     );
     expect(screen.getByRole('heading', { name: 'Edit base-worker' })).toBeTruthy();
     expect((screen.getByLabelText(/^Name( \*)?$/) as HTMLInputElement).disabled).toBe(true);
-    expect(screen.getAllByText('Fixed after creation.')).toHaveLength(2);
+    expect(screen.getAllByText('Immutable after creation.')).toHaveLength(2);
 
     vi.mocked(api.patchAgentTemplate).mockResolvedValueOnce({} as never);
     fireEvent.click(screen.getByRole('button', { name: /Expand All/i }));

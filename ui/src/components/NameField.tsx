@@ -69,7 +69,7 @@ export default function NameField(props: NameFieldProps) {
             <p className={errorClass}>{props.nameError}</p>
           ) : (
             <p className={hintClass}>
-              Object name in Kubernetes.{' '}
+              Kubernetes object name.{' '}
               <button
                 type="button"
                 onClick={() => {

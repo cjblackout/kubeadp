@@ -96,17 +96,60 @@ async function runSection(page, h, ctx) {
     await page.locator('#workspaceDir').fill('relative/path');
     await closeCollapsible(page, 'section-image');
     await page.locator('form button[type="submit"]').first().click();
-    await page.locator('#section-image-content').getByText('Must be an absolute path starting with /.').first().waitFor({ state: 'visible' });
+    await page.locator('#section-image-content').getByText('An absolute path is required.').first().waitFor({ state: 'visible' });
   });
 
   await h.step('ui_form_keeps_an_entry_that_was_not_added', async () => {
     await freshForm(page, ctx, '/projects/create');
     await page.locator('#project-displayName').fill('Draft check');
-    await page.getByRole('button', { name: '+ Add Repository' }).click();
-    await page.locator('#repo-git-repository').fill('https://example.org/org/app.git');
+    await page.getByRole('button', { name: '+ Add Context' }).click();
+    await page.locator('#context-git-repository').fill('https://example.org/org/app.git');
     await page.locator('form button[type="submit"]').first().click();
-    await page.getByText('The repository is not added yet. Add or cancel it first.').first().waitFor({ state: 'visible' });
+    await page.getByText('The context has not been added. Add or cancel it first.').first().waitFor({ state: 'visible' });
     h.assert(page.url().endsWith('/projects/create'), 'The form must not be sent while an entry is open');
+  });
+
+  await h.step('ui_credentials_offer_known_values', async () => {
+    const choose = async (id, option) => {
+      await page.locator(`#${id}`).click();
+      await page.getByRole('option', { name: option, exact: true }).click();
+    };
+    await freshForm(page, ctx, '/projects/create');
+    await page.locator('#project-displayName').fill('Choices');
+    if (await page.locator('#namespace').count()) await choose('namespace', ns);
+    await openCollapsible(page, 'section-credentials');
+    await page.getByRole('button', { name: '+ Add Credential' }).click();
+    await page.locator('#credential-name').fill('github');
+    await choose('credential-secret', 'github-token');
+    await choose('credential-key', 'token');
+    await page.locator('#credential-env').fill('GITHUB_TOKEN');
+    await page.getByRole('button', { name: 'Add Credential', exact: true }).click();
+
+    await page.getByRole('button', { name: '+ Add Credential' }).click();
+    await choose('credential-type', 'External Secret');
+    await page.locator('#external-name').fill('registry');
+    await choose('external-store', 'openbao');
+    await page.locator('#external-dataFrom').fill('team/registry');
+    await page.getByRole('button', { name: 'Add Credential', exact: true }).click();
+
+    const rows = await page.locator('#section-credentials table').first().innerText().catch(() => page.locator('form').innerText());
+    for (const text of ['github-token/token', 'External Secret', 'openbao', 'choices-registry']) {
+      h.assert(rows.includes(text), `Expected "${text}" in the credentials, got: ${rows}`);
+    }
+  });
+
+  await h.step('ui_empty_lists_have_one_create_button', async () => {
+    if (!ctx.fixtures || typeof ctx.fixtures !== 'object') return;
+    ctx.fixtures.emptyMode = true;
+    try {
+      for (const path of ['/agents', '/jobs', '/sessions', '/cronjobs', '/templates', '/projects', '/teams', '/roles']) {
+        await gotoAndWaitReady(page, `${ctx.baseUrl}${path}`);
+        const count = await page.locator(`main a[href$="${path}/create"]`).count();
+        h.assert(count <= 1, `${path}: expected one create button, found ${count}`);
+      }
+    } finally {
+      ctx.fixtures.emptyMode = false;
+    }
   });
 
   await h.step('ui_project_edit_keeps_every_field', async () => {

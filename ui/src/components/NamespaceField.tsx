@@ -21,7 +21,7 @@ export default function NamespaceField({ id, value, onChange, isEdit, hint }: Na
   const { data } = useQuery({ queryKey: ['namespaces'], queryFn: () => api.getNamespaces(), enabled: !isEdit });
   if (!isEdit && !isAllNamespaces && namespace === value) return null;
   return (
-    <FormField id={id} label="Namespace" hint={isEdit ? 'Fixed after creation.' : hint}>
+    <FormField id={id} label="Namespace" hint={isEdit ? 'Immutable after creation.' : hint}>
       <Select
         id={id}
         value={value}

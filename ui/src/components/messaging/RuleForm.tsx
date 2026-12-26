@@ -1,6 +1,7 @@
 // Copyright Contributors to the kubeadp project
 // The rule form (create and edit) as a wide dialog on top of FormShell.
 
+import { DeleteIconButton } from '../ActionIconButtons';
 import React, { useEffect, useMemo, useState } from 'react';
 import type { A2APolicyAction, A2APolicyEffect, A2APolicyRule } from '../../api/client';
 import ReferencePicker from '../ReferencePicker';
@@ -100,7 +101,7 @@ function AttributeRow({
           ]}
           value={value.value === 'worker' ? 'jobs' : value.value === 'orchestrator' ? 'sessions' : value.value}
           onChange={(v) => onValue(index, v)}
-          placeholder="Choose a role"
+          placeholder="Select a role"
           className="flex-1 min-w-[140px]"
         />
       )}
@@ -111,7 +112,7 @@ function AttributeRow({
           options={KIND_VALUES.map((k) => ({ value: k, label: k }))}
           value={value.value}
           onChange={(v) => onValue(index, v)}
-          placeholder="Choose a type"
+          placeholder="Select a type"
           className="flex-1 min-w-[140px]"
         />
       )}
@@ -133,14 +134,7 @@ function AttributeRow({
           aria-label={`${side}: identity ${index + 1}`}
         />
       )}
-      <button
-        type="button"
-        onClick={() => onRemove(index)}
-        className="text-xs font-medium text-stone-500 hover:text-red-600 shrink-0"
-        aria-label={`${side}: remove attribute ${index + 1}`}
-      >
-        Remove
-      </button>
+      <DeleteIconButton label={`${side}: remove attribute ${index + 1}`} onClick={() => onRemove(index)} />
     </div>
   );
 }
@@ -235,10 +229,10 @@ export default function RuleForm({
 
   // A row without a value would be left out, and the rule would match more than intended.
   const sideError = (attrs: Attr[]): string | undefined => {
-    if (attrs.some((a) => !a.value.trim())) return 'Every limit needs a value.';
-    if (attrs.some((a) => a.kind === 'label' && a.value.indexOf('=') < 1)) return 'Write a label as key=value.';
+    if (attrs.some((a) => !a.value.trim())) return 'Every restriction requires a value.';
+    if (attrs.some((a) => a.kind === 'label' && a.value.indexOf('=') < 1)) return 'Required format: key=value.';
     const single = attrs.filter((a) => a.kind !== 'label').map((a) => a.kind);
-    return new Set(single).size < single.length ? 'Each kind of limit can be used once.' : undefined;
+    return new Set(single).size < single.length ? 'Each restriction type can be used once.' : undefined;
   };
   const errors: Record<string, string> = {};
   if (!name.trim()) errors.name = 'Name is required.';
@@ -336,27 +330,27 @@ export default function RuleForm({
                 </button>
               ))}
             </div>
-            <p className="mt-1.5 text-xs text-stone-500">A denial wins over every allowance.</p>
+            <p className="mt-1.5 text-xs text-stone-500">Deny rules take precedence over allow rules.</p>
           </div>
         </div>
       ),
     },
     {
       id: 'parties',
-      title: 'Who',
-      description: 'Several limits on one side all have to match.',
+      title: 'Source and Destination',
+      description: 'All restrictions of a side must match.',
       hasError: !!shown.from || !!shown.to,
       render: () => (
         <div className="space-y-5">
-          <FormField id="rule-from" label="From" error={shown.from}>
+          <FormField id="rule-from" label="Source" error={shown.from}>
             <SelectorBuilder side="Source" attrs={from} onChange={setFrom} />
           </FormField>
-          <FormField id="rule-to" label="To" error={shown.to}>
+          <FormField id="rule-to" label="Destination" error={shown.to}>
             <SelectorBuilder side="Destination" attrs={to} onChange={setTo} />
           </FormField>
           {bothAny && effect === 'Allow' && (
             <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
-              This rule lets everyone in the cluster talk to everyone.
+              This rule permits messages between all principals in the cluster.
             </p>
           )}
         </div>
@@ -364,7 +358,7 @@ export default function RuleForm({
     },
     {
       id: 'actions',
-      title: 'What',
+      title: 'Actions',
       hasError: !!shown.actions,
       render: () => (
         <div className="space-y-3">
@@ -373,7 +367,7 @@ export default function RuleForm({
               {shown.actions}
             </p>
           )}
-          <Checkbox checked={allChecked} onChange={toggleAll} label="Everything" />
+          <Checkbox checked={allChecked} onChange={toggleAll} label="All Actions" />
           <div className="grid grid-cols-1 gap-2 pl-6 sm:grid-cols-2">
             {ACTIONS.map((a) => (
               <Checkbox
@@ -395,7 +389,7 @@ export default function RuleForm({
       setCount: Number(!!when) + Number(!!ttl),
       render: () => (
         <div className="space-y-4">
-          <FormField id="rule-when" label="Condition" hint="CEL expression. The rule applies only while it is true.">
+          <FormField id="rule-when" label="Condition" hint="CEL expression. The rule applies only if it evaluates to true.">
             <input
               id="rule-when"
               className={monoInputClass}
@@ -420,8 +414,8 @@ export default function RuleForm({
             </div>
           </div>
           <div className="sm:w-1/2">
-            <FormField id="rule-ttl" label="Ends After" error={shown.ttl} hint="Counts from the creation of the policy. Empty: never.">
-              <DurationInput id="rule-ttl" label="Ends After" value={ttl} onChange={setTtl} defaultUnit="h" invalid={!!shown.ttl} />
+            <FormField id="rule-ttl" label="Expires After" error={shown.ttl} hint="Calculated from the creation of the policy. Default: no expiry.">
+              <DurationInput id="rule-ttl" label="Expires After" value={ttl} onChange={setTtl} defaultUnit="h" invalid={!!shown.ttl} />
             </FormField>
           </div>
         </div>
@@ -431,7 +425,7 @@ export default function RuleForm({
       id: 'preview',
       group: 'Optional Settings',
       title: 'YAML',
-      description: 'The policy as it is stored.',
+      description: 'Stored policy object.',
       render: () => (
         <pre className="max-h-64 overflow-auto rounded-lg bg-stone-900 p-3 font-mono text-[12px] leading-relaxed text-stone-100">
           {policyYaml(previewPolicy as never)}
@@ -471,7 +465,7 @@ export default function RuleForm({
           kind="a2a-rule"
           mode={mode}
           title={mode === 'create' ? 'New Rule' : 'Edit Rule'}
-          subtitle="Who may send messages to whom."
+          subtitle="Permission for messages between agents, sessions and jobs."
           sections={sections}
           onSubmit={submit}
           onCancel={onClose}
@@ -479,10 +473,10 @@ export default function RuleForm({
           isSubmitting={saving}
           open={openFields(errors, {
             name: ['rule-name', 'Name'],
-            from: ['parties', 'From'],
-            to: ['parties', 'To'],
-            actions: ['actions', 'What'],
-            ttl: ['rule-ttl', 'Ends After'],
+            from: ['parties', 'Source'],
+            to: ['parties', 'Destination'],
+            actions: ['actions', 'Actions'],
+            ttl: ['rule-ttl', 'Expires After'],
           })}
           summary={`${effect} ${sentence(from)} → ${sentence(to)}: ${what}`}
           formError={formError}

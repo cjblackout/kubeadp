@@ -37,7 +37,7 @@ describe('JobActionBar retry', () => {
     renderBar('done');
     choose('Retry');
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-    expect(screen.getByRole('alert')).toHaveTextContent('say what it has to do next');
+    expect(screen.getByRole('alert')).toHaveTextContent('A prompt is required');
     expect(window.fetch).not.toHaveBeenCalled();
   });
 
@@ -52,7 +52,7 @@ describe('JobActionBar retry', () => {
   it('forks with the prompt that was typed, or with the one of the job', async () => {
     renderBar('done');
     choose('Fork');
-    expect(screen.getByRole('dialog')).toHaveTextContent('Empty: the prompt of this job.');
+    expect(screen.getByRole('dialog')).toHaveTextContent('Default: the prompt of this job.');
     fireEvent.click(screen.getByRole('button', { name: 'Fork' }));
     await waitFor(() => expect(lastRequest()).toBe('{}'));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
@@ -183,7 +183,7 @@ describe('JobActionBar delete new files', () => {
         </ToastProvider>
       </QueryClientProvider>,
     );
-    choose('Delete New Files');
+    choose('Delete Untracked Files');
     fireEvent.click(await screen.findByLabelText('tmp.log'));
     fireEvent.click(screen.getByRole('button', { name: 'Delete 1 File' }));
     await waitFor(() => expect(lastRequest()).toBe('{"files":["tmp.log"]}'));
@@ -218,7 +218,7 @@ describe('JobActionBar retry compact', () => {
     renderBarCompact(true);
     choose('Retry');
     fireEvent.change(screen.getByLabelText(/^Prompt/), { target: { value: 'continue' } });
-    fireEvent.click(screen.getByText('Compact First'));
+    fireEvent.click(screen.getByText('Compact Before Retry'));
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     await waitFor(() => expect((window.fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.length).toBe(1));
     const body = JSON.parse(lastRequest());

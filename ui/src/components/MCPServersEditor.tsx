@@ -51,8 +51,8 @@ export default function MCPServersEditor({ items, onChange }: MCPServersEditorPr
         const variable = draft.env.find((e) => e.indexOf('=') < 1);
         return [
           ...(name ? [] : ['Name is required.']),
-          ...(name && !NAME_RE.test(name) ? ['Name: letters, digits, - and _, at most 63.'] : []),
-          ...(rows.some((r, i) => i !== index && r.name === name) ? ['The name is already used.'] : []),
+          ...(name && !NAME_RE.test(name) ? ['Letters, digits, hyphens and underscores, maximum 63 characters.'] : []),
+          ...(rows.some((r, i) => i !== index && r.name === name) ? ['The name is already in use.'] : []),
           ...(draft.package.trim() ? [] : ['Package is required.']),
           ...(variable ? [`"${variable}": write it as NAME=value.`] : []),
         ];
@@ -62,9 +62,9 @@ export default function MCPServersEditor({ items, onChange }: MCPServersEditorPr
         return (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             {f.code({ path: 'name', label: 'Name', required: true, placeholder: 'filesystem' })}
-            {f.code({ path: 'package', label: 'Package', required: true, hint: 'From the npm registry, with a version if it has to stay the same.', placeholder: '@modelcontextprotocol/server-filesystem' })}
-            {f.list({ path: 'args', label: 'Arguments', hint: 'One at a time, in their order.', placeholder: '--port=8080', addLabel: 'Add Argument' })}
-            {f.list({ path: 'env', label: 'Variables', hint: 'Not for secrets: add those under Credentials.', placeholder: 'LOG_LEVEL=info', addLabel: 'Add Variable' })}
+            {f.code({ path: 'package', label: 'Package', required: true, hint: 'npm package, optionally with a pinned version.', placeholder: '@modelcontextprotocol/server-filesystem' })}
+            {f.list({ path: 'args', label: 'Arguments', hint: 'Arguments in the specified order.', placeholder: '--port=8080', addLabel: 'Add Argument' })}
+            {f.list({ path: 'env', label: 'Variables', hint: 'Secrets must be configured under Credentials.', placeholder: 'LOG_LEVEL=info', addLabel: 'Add Variable' })}
           </div>
         );
       }}

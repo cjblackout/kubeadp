@@ -5,12 +5,12 @@ import { useNamespace } from '../contexts/NamespaceContext';
 import { useToast } from '../contexts/ToastContext';
 import { list, specChanges, specPatch, text } from '../forms/spec';
 import { pruned, specFields } from '../forms/specFields';
-import ExternalSecretsEditor from './ExternalSecretsEditor';
+import ContextsEditor from './ContextsEditor';
+import CredentialsEditor from './CredentialsEditor';
 import FormShell, { openFields, type FormSectionConfig } from './FormShell';
 import IdentityFields from './IdentityFields';
 import { nameError } from './NameField';
 import PluginsEditor, { pluginRows, pluginSpecs } from './PluginsEditor';
-import RepositoriesEditor from './RepositoriesEditor';
 import { INPUT_GROUP, SETTINGS_GROUP, runInputSections, runInputsFromSpec, runInputsToSpec, type RunInputsSpec } from './RunInputs';
 
 export interface ProjectFormProps {
@@ -98,7 +98,7 @@ export default function ProjectForm({ mode, initial, namespace: fixedNamespace, 
     {
       id: 'section-identity',
       title: 'Project',
-      description: 'What jobs and sessions work on.',
+      description: 'Name and namespace.',
       hasError: showValidation && !!errors.name,
       render: () => (
         <IdentityFields
@@ -109,7 +109,7 @@ export default function ProjectForm({ mode, initial, namespace: fixedNamespace, 
           namePlaceholder="web-app"
           namespace={namespace}
           onNamespaceChange={setNamespace}
-          namespaceHint="Agents of this namespace can work on it."
+          namespaceHint="Available to agents of this namespace."
           displayName={spec.displayName ?? ''}
           onDisplayNameChange={(displayName) => set({ displayName })}
           displayNameId="project-displayName"
@@ -121,29 +121,31 @@ export default function ProjectForm({ mode, initial, namespace: fixedNamespace, 
       ),
     },
     {
-      id: 'section-repositories',
-      title: 'Repositories',
-      description: 'Every job gets its own worktree of one of them. Without any, the project starts with an empty repository.',
+      id: 'section-contexts',
+      title: 'Contexts',
+      description: 'Repositories, files, text and web pages for jobs and sessions. Default: an empty repository.',
       render: () => (
-        <RepositoriesEditor items={spec.repos ?? []} onChange={(repos) => set({ repos })} namespace={namespace} />
+        <ContextsEditor
+          items={inputs.contexts}
+          onChange={(contexts) => setInputs((current) => ({ ...current, contexts }))}
+          repositories={{ items: spec.repos ?? [], onChange: (repos) => set({ repos }) }}
+          namespace={namespace}
+        />
       ),
     },
-    given.contexts,
     given.instructions,
     given.skills,
     given.mcpServers,
-    given.credentials,
     {
-      id: 'section-external-secrets',
-      group: INPUT_GROUP,
-      title: 'External Secrets',
-      description: 'Secrets from OpenBao, Vault or another store.',
-      setCount: spec.externalSecrets?.length,
+      ...given.credentials,
+      description: 'Secrets of the cluster and of external stores for jobs and sessions.',
+      setCount: inputs.credentials.length + (spec.externalSecrets?.length ?? 0),
       render: () => (
-        <ExternalSecretsEditor
-          items={spec.externalSecrets ?? []}
-          onChange={(externalSecrets) => set({ externalSecrets })}
-          project={name}
+        <CredentialsEditor
+          items={inputs.credentials}
+          onChange={(credentials) => setInputs((current) => ({ ...current, credentials }))}
+          namespace={namespace}
+          external={{ items: spec.externalSecrets ?? [], onChange: (externalSecrets) => set({ externalSecrets }), project: name }}
         />
       ),
     },
@@ -160,28 +162,28 @@ export default function ProjectForm({ mode, initial, namespace: fixedNamespace, 
       id: 'section-hindsight',
       group: SETTINGS_GROUP,
       title: 'Memory',
-      description: 'What is remembered from one job or session to the next.',
+      description: 'Persistent memory across jobs and sessions.',
       setCount: f.count('hindsight'),
       render: () => (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          {f.onOff({ path: 'hindsight.enabled', label: 'Memory', default: 'as in the agent' })}
-          {f.code({ path: 'hindsight.bank', label: 'Memory Bank', hint: 'Projects with the same bank share their memory.', placeholder: initial?.hindsightBank || name || 'web-app' })}
-          {f.onOff({ path: 'hindsight.autoRecall', label: 'Recall at the Start', default: 'as in the agent' })}
-          {f.onOff({ path: 'hindsight.autoRetain', label: 'Save at the End', default: 'as in the agent' })}
-          {f.onOff({ path: 'hindsight.turnSync', label: 'Save After Every Turn', default: 'as in the agent' })}
-          {f.code({ path: 'hindsight.tag', label: 'Tag', hint: 'Marks what is saved and limits what is recalled.', placeholder: 'backend' })}
+          {f.onOff({ path: 'hindsight.enabled', label: 'Memory', default: 'inherited from agent' })}
+          {f.code({ path: 'hindsight.bank', label: 'Memory Bank', hint: 'Shared by all projects with the same bank.', placeholder: initial?.hindsightBank || name || 'web-app' })}
+          {f.onOff({ path: 'hindsight.autoRecall', label: 'Automatic Recall', default: 'inherited from agent' })}
+          {f.onOff({ path: 'hindsight.autoRetain', label: 'Automatic Retention', default: 'inherited from agent' })}
+          {f.onOff({ path: 'hindsight.turnSync', label: 'Save After Each Turn', default: 'inherited from agent' })}
+          {f.code({ path: 'hindsight.tag', label: 'Tag', hint: 'Assigned to saved entries and used as recall filter.', placeholder: 'backend' })}
         </div>
       ),
     },
   ];
 
-  const repos = spec.repos?.length ?? 0;
+  const contexts = (spec.repos?.length ?? 0) + inputs.contexts.length;
   return (
     <FormShell
       kind="project"
       mode={mode}
       title={initial ? `Edit ${initial.name}` : 'New Project'}
-      subtitle="Repositories, and what every job and session on them is given."
+      subtitle="Contexts and shared configuration of jobs and sessions."
       breadcrumbs={
         initial
           ? [
@@ -200,7 +202,7 @@ export default function ProjectForm({ mode, initial, namespace: fixedNamespace, 
       isDirty={isEdit ? changes.length > 0 : Boolean(name || spec.displayName)}
       changes={changes}
       open={openFields(errors, { name: ['name', 'Name'] })}
-      summary={`${namespace}/${name} · ${repos ? plural(repos, 'repository').replace('repositorys', 'repositories') : 'empty repository'}`}
+      summary={`${namespace}/${name} · ${contexts ? plural(contexts, 'context') : 'empty repository'}`}
       formError={mutation.error?.message ?? null}
     />
   );

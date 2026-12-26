@@ -19,11 +19,11 @@ export function enforcementExplain(mode: QuotaEnforcement | undefined): string {
     case 'Off':
       return 'Quota is not enforced; jobs are scheduled normally.';
     case 'Audit':
-      return 'Quota decisions are recorded but jobs are still scheduled.';
+      return 'Violations are recorded. Jobs are started.';
     case 'Warn':
-      return 'Jobs are held with a label until they are patched or re-applied.';
+      return 'Jobs are held until quota is available or overridden.';
     case 'Strict':
-      return 'Jobs that exceed the quota are denied.';
+      return 'Jobs that exceed the quota are rejected.';
     default:
       return '';
   }
@@ -174,7 +174,7 @@ function formatTimestamp(iso: string | undefined): string {
 }
 
 type LimitStatus = {
-  label: 'Within Pace' | 'Available' | 'Near Limit' | 'Limit Reached' | 'Stale';
+  label: 'Within Pacing' | 'Available' | 'Near Limit' | 'Limit Reached' | 'Stale';
   badgeClass: string;
   barClass: string;
 };
@@ -204,7 +204,7 @@ function getLimitStatus(w: QuotaWindow, stale: boolean, pace: number | undefined
   }
   if (w.name === 'weekly') {
     return {
-      label: 'Within Pace',
+      label: 'Within Pacing',
       badgeClass: 'text-emerald-800 bg-emerald-100 dark:text-emerald-300 dark:bg-emerald-900/40',
       barClass: 'bg-emerald-700 dark:bg-emerald-500',
     };
@@ -253,7 +253,7 @@ const LimitRow: React.FC<{
             aria-hidden="true"
             className="absolute -top-[3px] w-0.5 h-3.5 bg-stone-900"
             style={{ left: `${paceRounded}%` }}
-            title={`Pace Target ${paceRounded}%`}
+            title={`Pacing Target ${paceRounded}%`}
           />
         )}
       </div>
@@ -273,7 +273,7 @@ const LimitRow: React.FC<{
         </div>
         <div className="flex flex-col gap-0.5">
           <span className="text-[11px] font-semibold text-stone-500">
-            {paceRounded !== undefined ? 'Pace Target' : 'Window'}
+            {paceRounded !== undefined ? 'Pacing Target' : 'Window'}
           </span>
           <span className="text-sm font-semibold text-stone-900">
             {paceRounded !== undefined ? `${paceRounded}%` : formatWindowDuration(w.name)}

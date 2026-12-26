@@ -71,7 +71,7 @@ export default function TeamForm({ mode, initial, namespace: fixedNamespace, onS
       kind="team"
       mode={mode}
       title={isEdit ? `Edit ${name}` : 'New Team'}
-      subtitle="Agents that work together. An agent chooses its team in its own settings."
+      subtitle="Group of cooperating agents. Membership is configured on the agent."
       breadcrumbs={
         isEdit
           ? [
@@ -110,8 +110,8 @@ export default function TeamForm({ mode, initial, namespace: fixedNamespace, onS
                 id="team-a2a-enabled"
                 checked={messages}
                 onChange={(enabled) => setSpec((s) => ({ ...s, a2a: { ...s.a2a, enabled } }))}
-                label="Members Can Message Each Other"
-                hint="When off, they also do not find each other in the directory."
+                label="Messaging Between Members"
+                hint="When disabled, members are also hidden from each other in the directory."
               />
             </div>
           ),
@@ -124,7 +124,7 @@ export default function TeamForm({ mode, initial, namespace: fixedNamespace, onS
       isDirty={isEdit ? changes.length > 0 : Boolean(name || spec.displayName)}
       changes={changes}
       open={openFields(errors, { name: ['name', 'Name'] })}
-      summary={`${namespace}/${name} · ${messages ? 'members can message each other' : 'no messages between members'}`}
+      summary={`${namespace}/${name} · ${messages ? 'messaging between members allowed' : 'messaging between members disabled'}`}
       formError={mutation.error?.message ?? null}
     />
   );

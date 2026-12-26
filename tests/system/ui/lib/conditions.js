@@ -6,7 +6,7 @@
 const CONDITION_LABELS = {
   PodPending: 'Pod Scheduled',
   WorkerReachable: 'Worker Reachable',
-  WorkerSyncStale: 'Worker State Fresh',
+  WorkerSyncStale: 'Worker State Current',
   ServerReady: 'Server Ready',
   ServerHealthy: 'Server Healthy',
   ConfigValid: 'Configuration Valid',

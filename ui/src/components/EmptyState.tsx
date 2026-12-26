@@ -1,9 +1,7 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { PlusIcon } from './CreateButton';
-import { primaryButtonClass } from '../lib/formStyles';
 
-interface EmptyStateAction {
+interface EmptyStateLink {
   label: string;
   to: string;
 }
@@ -12,12 +10,12 @@ interface EmptyStateProps {
   icon: React.ReactNode;
   title: string;
   description: string;
-  action?: EmptyStateAction;
-  secondaryAction?: EmptyStateAction;
+  /** A related page. Creating is the job of the button in the page header. */
+  link?: EmptyStateLink;
   children?: React.ReactNode;
 }
 
-function EmptyState({ icon, title, description, action, secondaryAction, children }: EmptyStateProps) {
+function EmptyState({ icon, title, description, link, children }: EmptyStateProps) {
   return (
     <div className="text-center py-16 px-6">
       <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-stone-100 mb-4">
@@ -26,22 +24,14 @@ function EmptyState({ icon, title, description, action, secondaryAction, childre
       <h3 className="font-display text-base font-semibold text-stone-800 mb-1.5">{title}</h3>
       <p className="text-sm text-stone-500 max-w-md mx-auto leading-relaxed">{description}</p>
       {children}
-      {(action || secondaryAction) && (
-        <div className="mt-5 flex items-center justify-center gap-3">
-          {action && (
-            <Link to={action.to} className={primaryButtonClass}>
-              <PlusIcon />
-              {action.label}
-            </Link>
-          )}
-          {secondaryAction && (
-            <Link
-              to={secondaryAction.to}
-              className="inline-flex items-center px-4 py-2.5 text-sm font-medium text-stone-600 bg-white shadow-ring rounded-lg hover:shadow-card transition-all"
-            >
-              {secondaryAction.label}
-            </Link>
-          )}
+      {link && (
+        <div className="mt-5">
+          <Link
+            to={link.to}
+            className="inline-flex items-center px-4 py-2.5 text-sm font-medium text-stone-600 bg-white shadow-ring rounded-lg hover:shadow-card transition-all"
+          >
+            {link.label}
+          </Link>
         </div>
       )}
     </div>

@@ -10,42 +10,42 @@ interface SandboxGrantsEditorProps {
   idPrefix?: string;
 }
 
-const path = (v: string) => (v.startsWith('/') ? null : 'Must be an absolute path starting with /.');
+const path = (v: string) => (v.startsWith('/') ? null : 'An absolute path is required.');
 
 /** What a sandbox sees of the agent pod besides the worktree. */
 export default function SandboxGrantsEditor({ value, onChange, idPrefix = 'grants' }: SandboxGrantsEditorProps) {
   return (
     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-      <FormField id={`${idPrefix}-ro`} label="Paths to Read" hint="Folders and files of the agent pod.">
+      <FormField id={`${idPrefix}-ro`} label="Read-Only Paths" hint="Files and directories of the agent pod.">
         <ListEditor
           id={`${idPrefix}-ro`}
           values={value.roPaths ?? []}
           onChange={(roPaths) => onChange({ ...value, roPaths })}
           placeholder="/opt/tools"
-          addLabel="Add Path to Read"
+          addLabel="Add Read-Only Path"
           validate={path}
           mono
         />
       </FormField>
-      <FormField id={`${idPrefix}-rw`} label="Paths to Write" hint="Shared with everything else on the agent.">
+      <FormField id={`${idPrefix}-rw`} label="Read-Write Paths" hint="Shared with all other runs on the agent.">
         <ListEditor
           id={`${idPrefix}-rw`}
           values={value.rwPaths ?? []}
           onChange={(rwPaths) => onChange({ ...value, rwPaths })}
           placeholder="/workspace/cache"
-          addLabel="Add Path to Write"
+          addLabel="Add Read-Write Path"
           validate={path}
           mono
         />
       </FormField>
-      <FormField id={`${idPrefix}-env`} label="Variables of the Agent" hint="Names. A * at the end stands for any ending.">
+      <FormField id={`${idPrefix}-env`} label="Inherited Environment Variables" hint="Variable names of the agent. A trailing * matches any suffix.">
         <ListEditor
           id={`${idPrefix}-env`}
           values={value.env ?? []}
           onChange={(env) => onChange({ ...value, env })}
           placeholder="GOPROXY"
           addLabel="Add Variable"
-          validate={(v) => (ENV_NAME_RE.test(v) ? null : 'Letters, digits and _, with a * only at the end.')}
+          validate={(v) => (ENV_NAME_RE.test(v) ? null : 'Letters, digits and underscores, with an optional trailing *.')}
           mono
         />
       </FormField>

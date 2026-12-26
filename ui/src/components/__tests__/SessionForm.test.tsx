@@ -356,7 +356,7 @@ describe('SessionForm', () => {
     });
     openSection('section-engine');
 
-    fireEvent.change(screen.getByLabelText('Remote Name'), { target: { value: 'remote-b' } });
+    fireEvent.change(screen.getByLabelText('Remote Control Name'), { target: { value: 'remote-b' } });
 
     fireEvent.click(screen.getByRole('button', { name: /Save Changes/i }));
 
@@ -382,7 +382,7 @@ describe('SessionForm', () => {
     fireEvent.change(screen.getByLabelText(/Display Name/), { target: { value: 'New session' } });
     fireEvent.click(screen.getByRole('button', { name: 'Set Name' }));
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'new-sess' } });
-    fireEvent.change(screen.getByLabelText('Remote Name'), { target: { value: 'remote-new' } });
+    fireEvent.change(screen.getByLabelText('Remote Control Name'), { target: { value: 'remote-new' } });
     fireEvent.change(screen.getByLabelText('Conversation ID'), {
       target: { value: '11111111-2222-3333-4444-555555555555' },
     });
@@ -475,7 +475,7 @@ describe('SessionForm', () => {
     });
     openSection('section-engine');
 
-    fireEvent.change(screen.getByLabelText('Remote Name'), { target: { value: 'remote-b' } });
+    fireEvent.change(screen.getByLabelText('Remote Control Name'), { target: { value: 'remote-b' } });
 
     fireEvent.click(screen.getByRole('button', { name: /Save Changes/i }));
 

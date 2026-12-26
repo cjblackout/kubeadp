@@ -35,8 +35,8 @@ describe('RulesEditor', () => {
     await user.click(screen.getByLabelText('get'));
     await user.click(screen.getByLabelText('list'));
     await user.click(screen.getByRole('button', { name: 'Add Rule' }));
-    expect(screen.getByRole('alert')).toHaveTextContent('Choose at least one resource.');
-    expect(screen.getByRole('alert')).toHaveTextContent('Choose at least one action.');
+    expect(screen.getByRole('alert')).toHaveTextContent('Select at least one resource.');
+    expect(screen.getByRole('alert')).toHaveTextContent('Select at least one action.');
     expect(onChange).not.toHaveBeenCalled();
   });
 
@@ -62,9 +62,9 @@ describe('RulesEditor', () => {
     await user.click(screen.getByRole('button', { name: '+ Add Rule' }));
     await user.type(screen.getByLabelText('Resources'), 'pods{Enter}');
     await user.click(screen.getByRole('button', { name: 'Add Rule' }));
-    expect(screen.getByRole('alert')).toHaveTextContent('You cannot create rules in a namespace.');
-    await user.click(screen.getByLabelText('Applies In'));
-    await user.click(screen.getByRole('option', { name: 'Whole Cluster' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('You are not permitted to create namespaced rules.');
+    await user.click(screen.getByLabelText('Scope'));
+    await user.click(screen.getByRole('option', { name: 'Cluster-Wide' }));
     await user.click(screen.getByRole('button', { name: 'Add Rule' }));
     expect(onChange).toHaveBeenCalledWith([{ apiGroups: [''], resources: ['pods'], verbs: ['get', 'list'] }]);
   });

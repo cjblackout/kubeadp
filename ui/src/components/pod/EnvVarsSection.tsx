@@ -1,11 +1,12 @@
+import { DeleteIconButton } from '../ActionIconButtons';
 import React, { useMemo } from 'react';
 import Select from '../Select';
 import Checkbox from '../Checkbox';
+import KeyPicker from '../KeyPicker';
 import ReferencePicker from '../ReferencePicker';
 import StructuredField from './StructuredField';
 import type { K8sEnvVar } from './types';
 import {
-  podButtonDangerClass,
   podButtonSecondaryClass,
   podCardClass,
   podErrorClass,
@@ -156,13 +157,7 @@ export default function EnvVarsSection({
                     />
                   </div>
                   {!disabled && (
-                    <button
-                      type="button"
-                      className={podButtonDangerClass}
-                      onClick={() => update(items.filter((_, i) => i !== idx))}
-                    >
-                      Remove
-                    </button>
+                    <DeleteIconButton label="Remove" onClick={() => update(items.filter((_, i) => i !== idx))} />
                   )}
                 </div>
 
@@ -209,21 +204,20 @@ export default function EnvVarsSection({
                     </div>
                     <div>
                       <label className={podLabelClass}>Key</label>
-                      <input
-                        type="text"
+                      <KeyPicker
+                        kind="secret"
+                        namespace={namespace}
+                        name={env.valueFrom?.secretKeyRef?.name}
                         value={env.valueFrom?.secretKeyRef?.key || ''}
-                        disabled={disabled}
-                        placeholder="token"
-                        onChange={(e) =>
+                        onChange={(key) =>
                           patchItem(idx, {
                             ...env,
-                            valueFrom: {
-                              ...env.valueFrom,
-                              secretKeyRef: { ...env.valueFrom?.secretKeyRef, key: e.target.value },
-                            },
+                            valueFrom: { ...env.valueFrom, secretKeyRef: { ...env.valueFrom?.secretKeyRef, key } },
                           })
                         }
-                        className={podMonoInputClass}
+                        disabled={disabled}
+                        example="token"
+                        aria-label="Key"
                       />
                     </div>
                     <div className="sm:col-span-2">
@@ -272,21 +266,20 @@ export default function EnvVarsSection({
                     </div>
                     <div>
                       <label className={podLabelClass}>Key</label>
-                      <input
-                        type="text"
+                      <KeyPicker
+                        kind="configmap"
+                        namespace={namespace}
+                        name={env.valueFrom?.configMapKeyRef?.name}
                         value={env.valueFrom?.configMapKeyRef?.key || ''}
-                        disabled={disabled}
-                        placeholder="config.yaml"
-                        onChange={(e) =>
+                        onChange={(key) =>
                           patchItem(idx, {
                             ...env,
-                            valueFrom: {
-                              ...env.valueFrom,
-                              configMapKeyRef: { ...env.valueFrom?.configMapKeyRef, key: e.target.value },
-                            },
+                            valueFrom: { ...env.valueFrom, configMapKeyRef: { ...env.valueFrom?.configMapKeyRef, key } },
                           })
                         }
-                        className={podMonoInputClass}
+                        disabled={disabled}
+                        example="config.yaml"
+                        aria-label="Key"
                       />
                     </div>
                     <div className="sm:col-span-2">

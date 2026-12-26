@@ -68,7 +68,7 @@ const JOB_TABS: { id: JobTabId; label: string; icon: React.ReactNode }[] = [
   },
   {
     id: 'todo',
-    label: 'Todo',
+    label: 'To-Do List',
     icon: (
       <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
         <polyline points="9 11 12 14 22 4" />
@@ -610,7 +610,7 @@ function JobDetailPage() {
         title="Stop Job"
         message={
           <>
-            Stop job <DisplayName name={name!} displayName={job?.displayName} />? Its agent ends the run. The files stay.
+            Stop job <DisplayName name={name!} displayName={job?.displayName} />? The run is terminated. The files are retained.
           </>
         }
         confirmLabel="Stop"

@@ -31,7 +31,7 @@ export default function AgentTemplateCard({ agent }: { agent: Agent }) {
         )}
         {problem && (
           <p role="alert" className="text-sm text-red-600 break-words">
-            {problem.message} The agent keeps running with its previous settings until this is fixed.
+            {problem.message} The agent continues with its previous settings until this is resolved.
           </p>
         )}
         {!problem &&

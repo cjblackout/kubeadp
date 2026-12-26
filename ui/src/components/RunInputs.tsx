@@ -119,7 +119,7 @@ export function runInputSections({
       id: 'section-contexts',
       group: INPUT_GROUP,
       title: 'Contexts',
-      description: 'Text, files, pages and repositories the agent reads.',
+      description: 'Text, files, web pages and repositories provided to the agent.',
       setCount: value.contexts.length,
       render: () => <ContextsEditor items={value.contexts} onChange={(contexts) => set({ contexts })} namespace={namespace} />,
     },
@@ -127,7 +127,7 @@ export function runInputSections({
       id: 'section-instructions',
       group: INPUT_GROUP,
       title: 'Instructions',
-      description: `Standing rules for the ${noun}, from a ConfigMap.`,
+      description: `Instructions for the ${noun} from a ConfigMap.`,
       setCount: countSet(value.instructions.name),
       render: () => (
         <InstructionsEditor
@@ -142,7 +142,7 @@ export function runInputSections({
       id: 'section-skills',
       group: INPUT_GROUP,
       title: 'Skills',
-      description: 'SKILL.md folders from Git repositories.',
+      description: 'Directories with a SKILL.md file from Git repositories.',
       setCount: value.skills.length,
       render: () => <SkillsEditor items={value.skills} onChange={(skills) => set({ skills })} namespace={namespace} />,
     },
@@ -150,7 +150,7 @@ export function runInputSections({
       id: 'section-mcp-servers',
       group: INPUT_GROUP,
       title: 'MCP Servers',
-      description: 'Tools the agent can call.',
+      description: 'External tools available to the agent.',
       setCount: value.mcpServers.length,
       render: () => (
         <MCPServersEditor items={value.mcpServers} onChange={(mcpServers) => set({ mcpServers })} />
@@ -160,7 +160,7 @@ export function runInputSections({
       id: 'section-credentials',
       group: INPUT_GROUP,
       title: 'Credentials',
-      description: `Secrets for the tools of the ${noun}, as a variable or a file.`,
+      description: `Secrets for the ${noun}, provided as environment variables or files.`,
       setCount: value.credentials.length,
       render: () => (
         <CredentialsEditor items={value.credentials} onChange={(credentials) => set({ credentials })} namespace={namespace} />
@@ -170,7 +170,7 @@ export function runInputSections({
       id: 'section-grants',
       group: SETTINGS_GROUP,
       title: 'Sandbox',
-      description: `Paths, variables and network of the ${noun}.`,
+      description: `File system, environment and network access of the ${noun}.`,
       setCount:
         (sandbox?.setCount ?? 0) + (hideGrants ? 0 : countSet(grants.roPaths, grants.rwPaths, grants.env)),
       render: () => (
@@ -190,7 +190,7 @@ export function runInputSections({
       id: 'section-access',
       group: SETTINGS_GROUP,
       title: 'Access',
-      description: `What the ${noun} may do in the cluster. Nothing by default.`,
+      description: `Kubernetes permissions of the ${noun}. Default: none.`,
       setCount: (access.roles?.length ?? 0) + (access.rules?.length ?? 0),
       render: () => (
         <AccessFormSection

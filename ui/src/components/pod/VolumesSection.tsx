@@ -1,6 +1,9 @@
+import { DeleteIconButton } from '../ActionIconButtons';
 import React from 'react';
 import Select from '../Select';
 import Checkbox from '../Checkbox';
+import Choice, { choices } from '../Choice';
+import FileModeSelect, { fileModeNumber, fileModeText } from '../FileModeSelect';
 import ReferencePicker from '../ReferencePicker';
 import KeyValueRows from './KeyValueRows';
 import StructuredField from './StructuredField';
@@ -13,7 +16,6 @@ import {
   type K8sVolumeMount,
 } from './types';
 import {
-  podButtonDangerClass,
   podButtonSecondaryClass,
   podCardClass,
   podHelpClass,
@@ -98,7 +100,7 @@ export function VolumeMountsEditor({
                       }}
                       options={[
                         ...declaredVolumeNames.map((n) => ({ value: n, label: n })),
-                        { value: '__custom__', label: mount.name || 'Custom' },
+                        ...(declaredVolumeNames.includes(mount.name) ? [] : [{ value: '__custom__', label: mount.name || 'Select a volume' }]),
                       ]}
                       disabled={disabled}
                       aria-label={`Mount ${idx + 1} Volume Name`}
@@ -126,13 +128,7 @@ export function VolumeMountsEditor({
                   />
                 </div>
                 {!disabled && (
-                  <button
-                    type="button"
-                    className={podButtonDangerClass}
-                    onClick={() => update(items.filter((_, i) => i !== idx))}
-                  >
-                    Remove
-                  </button>
+                  <DeleteIconButton label="Remove" onClick={() => update(items.filter((_, i) => i !== idx))} />
                 )}
               </div>
 
@@ -191,7 +187,7 @@ export function VolumeMountsEditor({
 
               <Checkbox
                 label="Read-Only"
-                hint="Prevent the container from writing to this mount."
+                hint="Mounts the volume read-only."
                 checked={Boolean(mount.readOnly)}
                 disabled={disabled}
                 onChange={(checked) =>
@@ -335,13 +331,7 @@ export default function VolumesSection({
                       />
                     </div>
                     {!disabled && (
-                      <button
-                        type="button"
-                        className={podButtonDangerClass}
-                        onClick={() => update(items.filter((_, i) => i !== idx))}
-                      >
-                        Remove
-                      </button>
+                      <DeleteIconButton label="Remove" onClick={() => update(items.filter((_, i) => i !== idx))} />
                     )}
                   </div>
 
@@ -362,21 +352,12 @@ export default function VolumesSection({
                       </div>
                       <div>
                         <label className={podLabelClass}>Default Mode</label>
-                        <input
-                          type="number"
-                          value={vol.secret?.defaultMode ?? ''}
+                        <FileModeSelect
+                          value={fileModeText(vol.secret?.defaultMode)}
+                          onChange={(mode) => patchVolume(idx, { ...vol, secret: { ...vol.secret, defaultMode: fileModeNumber(mode) } })}
+                          defaultMode="0644"
                           disabled={disabled}
-                          placeholder="420 (0644)"
-                          onChange={(e) =>
-                            patchVolume(idx, {
-                              ...vol,
-                              secret: {
-                                ...vol.secret,
-                                defaultMode: e.target.value ? Number(e.target.value) : undefined,
-                              },
-                            })
-                          }
-                          className={podMonoInputClass}
+                          aria-label="Default Mode"
                         />
                       </div>
                       <div className="sm:col-span-2">
@@ -412,21 +393,12 @@ export default function VolumesSection({
                       </div>
                       <div>
                         <label className={podLabelClass}>Default Mode</label>
-                        <input
-                          type="number"
-                          value={vol.configMap?.defaultMode ?? ''}
+                        <FileModeSelect
+                          value={fileModeText(vol.configMap?.defaultMode)}
+                          onChange={(mode) => patchVolume(idx, { ...vol, configMap: { ...vol.configMap, defaultMode: fileModeNumber(mode) } })}
+                          defaultMode="0644"
                           disabled={disabled}
-                          placeholder="420 (0644)"
-                          onChange={(e) =>
-                            patchVolume(idx, {
-                              ...vol,
-                              configMap: {
-                                ...vol.configMap,
-                                defaultMode: e.target.value ? Number(e.target.value) : undefined,
-                              },
-                            })
-                          }
-                          className={podMonoInputClass}
+                          aria-label="Default Mode"
                         />
                       </div>
                       <div className="sm:col-span-2">
@@ -610,34 +582,24 @@ export default function VolumesSection({
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>
                           <label className={podLabelClass}>Driver</label>
-                          <input
-                            type="text"
+                          <ReferencePicker
+                            kind="csiDriver"
+                            namespace={namespace}
                             value={vol.csi?.driver || ''}
+                            onChange={(driver) => patchVolume(idx, { ...vol, csi: { ...vol.csi, driver } })}
+                            allowCustom
                             disabled={disabled}
-                            placeholder="csi.example.com"
-                            onChange={(e) =>
-                              patchVolume(idx, {
-                                ...vol,
-                                csi: { ...vol.csi, driver: e.target.value },
-                              })
-                            }
-                            className={podMonoInputClass}
                           />
                         </div>
                         <div>
                           <label className={podLabelClass}>File System Type</label>
-                          <input
-                            type="text"
+                          <Choice
                             value={vol.csi?.fsType || ''}
+                            onChange={(fsType) => patchVolume(idx, { ...vol, csi: { ...vol.csi, fsType: fsType || undefined } })}
+                            options={choices(['ext4', 'xfs', 'btrfs', 'nfs', 'cifs'])}
+                            emptyLabel="Default of the driver"
                             disabled={disabled}
-                            placeholder="ext4"
-                            onChange={(e) =>
-                              patchVolume(idx, {
-                                ...vol,
-                                csi: { ...vol.csi, fsType: e.target.value || undefined },
-                              })
-                            }
-                            className={podMonoInputClass}
+                            aria-label="File System Type"
                           />
                         </div>
                       </div>

@@ -2370,9 +2370,20 @@ export const api = {
 
   listReferences: (
     namespace: string,
-    kind: 'secrets' | 'configmaps' | 'persistentvolumeclaims' | 'runtimeclasses',
+    kind:
+      | 'secrets'
+      | 'configmaps'
+      | 'persistentvolumeclaims'
+      | 'runtimeclasses'
+      | 'csidrivers'
+      | 'secretstores'
+      | 'clustersecretstores',
   ) =>
     request<{ kind: string; items: string[] }>(`/namespaces/${namespace}/references/${kind}`),
+
+  /** The names of the keys of a Secret or ConfigMap, never their values. */
+  listReferenceKeys: (namespace: string, kind: 'secrets' | 'configmaps', name: string) =>
+    request<{ items: string[] }>(`/namespaces/${namespace}/references/${kind}/${encodeURIComponent(name)}/keys`),
 
   listStorageClasses: (namespace: string) =>
     request<{ items: StorageClassInfo[] }>(`/namespaces/${namespace}/storageclasses`),
@@ -2542,12 +2553,6 @@ export interface ProjectRepo {
   defaultBranch?: string;
 }
 
-export interface ProjectGitSyncSpec {
-  enabled?: boolean;
-  interval?: string;
-  policy?: 'HotReload' | 'Rollout';
-}
-
 export interface ProjectGitContextSpec {
   repository: string;
   path?: string;
@@ -2555,7 +2560,7 @@ export interface ProjectGitContextSpec {
   depth?: number;
   recurseSubmodules?: boolean;
   secretRef?: { name: string };
-  sync?: ProjectGitSyncSpec;
+  sync?: ContextSyncConfig;
 }
 
 export interface ProjectRepoSpec {

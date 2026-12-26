@@ -15,9 +15,9 @@ interface LoginPageProps {
 
 /** Full-screen sign-in. Nothing of the application is rendered behind it. */
 const LOGIN_ERRORS: Record<string, string> = {
-  not_allowed: 'This account is not allowed to use the dashboard.',
-  expired: 'The login took too long. Start again.',
-  provider: 'The identity provider refused or could not be reached. Try again.',
+  not_allowed: 'This account is not permitted to use the dashboard.',
+  expired: 'The login timed out. Try again.',
+  provider: 'The identity provider rejected the request or is unreachable. Try again.',
   failed: 'The login could not be completed. Try again.',
 };
 
@@ -89,7 +89,7 @@ export default function LoginPage({ onToken, rejected, authError }: LoginPagePro
         </div>
         <h1 className="mt-6 text-lg font-display font-semibold text-stone-900">Sign In</h1>
         <p className="mt-1 text-sm text-stone-500">
-          {rejected ? 'Your session ended or was refused. Sign in again to continue.' : 'Sign in to continue.'}
+          {rejected ? 'Your session has expired or was rejected. Sign in again to continue.' : 'Sign in to continue.'}
         </p>
 
         {(authError || loginError) && (
@@ -139,7 +139,7 @@ export default function LoginPage({ onToken, rejected, authError }: LoginPagePro
                 onClick={() => setShowToken(true)}
                 className="mt-5 text-xs text-stone-500 underline"
               >
-                Use a Kubernetes token instead
+                Sign in with a Kubernetes token
               </button>
             )}
           </div>
@@ -161,7 +161,7 @@ export default function LoginPage({ onToken, rejected, authError }: LoginPagePro
               aria-describedby="bearer-token-hint"
             />
             <p id="bearer-token-hint" className={hintClass}>
-              From <code className="font-mono">kubectl create token &lt;service account&gt;</code>
+              Source <code className="font-mono">kubectl create token &lt;service account&gt;</code>
             </p>
             <button
               type="submit"

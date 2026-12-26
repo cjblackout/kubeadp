@@ -11,6 +11,8 @@ export type ReferenceKind =
   | 'secret'
   | 'configmap'
   | 'pvc'
+  | 'namespace'
+  | 'csiDriver'
   | 'runtimeClass';
 
 export interface ReferencePickerProps {
@@ -47,6 +49,8 @@ const KIND_LABELS: Record<ReferenceKind, { singular: string; plural: string }> =
   configmap: { singular: 'config map', plural: 'config maps' },
   pvc: { singular: 'persistent volume claim', plural: 'persistent volume claims' },
   runtimeClass: { singular: 'runtime class', plural: 'runtime classes' },
+  namespace: { singular: 'namespace', plural: 'namespaces' },
+  csiDriver: { singular: 'CSI driver', plural: 'CSI drivers' },
 };
 
 async function fetchReferenceNames(kind: ReferenceKind, namespace?: string): Promise<string[]> {
@@ -84,6 +88,14 @@ async function fetchReferenceNames(kind: ReferenceKind, namespace?: string): Pro
     case 'pvc': {
       if (!namespace) return [];
       const res = await api.listReferences(namespace, 'persistentvolumeclaims');
+      return res.items || [];
+    }
+    case 'namespace': {
+      const res = await api.getNamespaces();
+      return res.namespaces || [];
+    }
+    case 'csiDriver': {
+      const res = await api.listReferences(namespace || 'default', 'csidrivers');
       return res.items || [];
     }
     case 'runtimeClass': {
@@ -138,8 +150,8 @@ export default function ReferencePicker({
     () => allowCustom && !!value && !knownValues.has(value) && baseOptions.length > 0,
   );
 
-  const isCustomActive =
-    allowCustom && (customMode || (!!value && baseOptions.length > 0 && !knownValues.has(value)));
+  // Also without a list, for example without the permission to read it: the value stays visible.
+  const isCustomActive = allowCustom && (customMode || (!!value && !isLoading && !knownValues.has(value)));
 
   const selectOptions: SelectOption[] = useMemo(() => {
     const list: SelectOption[] = [];
@@ -161,7 +173,7 @@ export default function ReferencePicker({
   const effectiveEmptyHint =
     emptyHint ??
     (needsNamespace && !namespace
-      ? `From the namespace of the agent.${allowCustom ? ' Choose Other to type a name.' : ''}`
+      ? `Listed from the namespace of the agent.${allowCustom ? ' Select Other to enter a name.' : ''}`
       : `No ${kindInfo.plural} found${namespace ? ` in ${namespace}` : ''}.`);
 
   const handleSelectChange = (next: string) => {

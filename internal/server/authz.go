@@ -188,6 +188,7 @@ var RouteAuthzTable = []AuthzRule{
 	{Method: http.MethodPost, Pattern: "/api/v1/namespaces/{namespace}/teams/{group}/members/{agent}/move", Resource: "teams", Verb: "update"},
 	{Method: http.MethodGet, Pattern: "/api/v1/schemas/{kind}", Resource: "agents", Verb: "list"},
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/references/{kind}", Resource: "agents", Verb: "list"},
+	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/references/{kind}/{name}/keys", Resource: "agents", Verb: "list"},
 	// StorageClasses are read with the server's client only after the handler
 	// checks that the caller may create or update agents in the namespace.
 	{Method: http.MethodGet, Pattern: "/api/v1/namespaces/{namespace}/storageclasses", Resource: "agents", Verb: "create"},

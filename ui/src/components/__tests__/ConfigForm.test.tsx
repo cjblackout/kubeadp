@@ -128,7 +128,7 @@ describe('Config round-trip (stored spec -> form -> patch)', () => {
 
   it('shows the cleanup at once and counts what is set in the folded sections', () => {
     renderWithProviders(<ConfigForm initial={SAMPLE_CONFIG} onSuccess={vi.fn()} onCancel={vi.fn()} />);
-    expect(screen.getByLabelText('Delete Finished Jobs After')).toHaveValue(1);
+    expect(screen.getByLabelText('Finished Job Retention')).toHaveValue(1);
     expect(screen.queryByLabelText('Cluster Domain')).not.toBeInTheDocument();
     expect(document.getElementById('section-system')).toHaveTextContent('3 Set');
   });

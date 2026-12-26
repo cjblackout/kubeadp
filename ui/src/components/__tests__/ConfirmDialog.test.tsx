@@ -29,8 +29,8 @@ describe('ConfirmDialog', () => {
   });
 
   it('renders custom button labels', () => {
-    render(<ConfirmDialog {...defaultProps} confirmLabel="Yes, Delete" cancelLabel="No, Keep" />);
-    expect(screen.getByText('Yes, Delete')).toBeInTheDocument();
+    render(<ConfirmDialog {...defaultProps} confirmLabel="Delete" cancelLabel="No, Keep" />);
+    expect(screen.getByText('Delete')).toBeInTheDocument();
     expect(screen.getByText('No, Keep')).toBeInTheDocument();
   });
 
@@ -63,7 +63,7 @@ describe('ConfirmDialog', () => {
     const dialog = container.querySelector('dialog')!;
     fireEvent(dialog, new Event('cancel', { cancelable: true }));
     expect(onCancel).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByText('Working…'));
+    fireEvent.click(screen.getByText('Processing…'));
     expect(onConfirm).not.toHaveBeenCalled();
     fireEvent.click(screen.getByText('Cancel'));
     expect(onCancel).not.toHaveBeenCalled();

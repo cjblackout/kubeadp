@@ -48,7 +48,7 @@ describe('JobWorkerPanel', () => {
     );
     expect(screen.getByTestId('job-stall-banner')).toHaveTextContent('attempt 1 of 2');
     expect(screen.getByTestId('job-stall-banner')).toHaveTextContent('Job stall stalled');
-    expect(screen.getByTestId('job-stall-banner')).toHaveTextContent('Next action at');
+    expect(screen.getByTestId('job-stall-banner')).toHaveTextContent('Next action:');
   });
 
   it('shows the aborted banner', () => {

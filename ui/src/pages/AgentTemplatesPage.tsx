@@ -73,7 +73,7 @@ function AgentTemplatesPage() {
       cols.push({
         key: 'namespace',
         label: 'Namespace',
-        mobileLabel: 'NS',
+        mobileLabel: 'Namespace',
         sortValue: (t) => t.namespace,
         render: (t) => <span className="text-stone-500 text-xs font-mono">{t.namespace}</span>,
       });
@@ -140,7 +140,7 @@ function AgentTemplatesPage() {
         <div>
           <h2 className="font-display text-2xl font-bold text-stone-900 tracking-tight">Templates</h2>
           <p className="mt-1 text-sm text-stone-500">
-            Reusable base configurations for creating agents.
+            Reusable base configurations for agents.
           </p>
         </div>
         <CreateButton items={[{ label: 'Template', to: '/templates/create' }]} className="mt-4 sm:mt-0" />
@@ -168,8 +168,7 @@ function AgentTemplatesPage() {
           <EmptyState
             icon={<TemplateIcon />}
             title="No Templates Found"
-            description="Reusable blueprints for creating agents."
-            action={{ label: 'New Template', to: '/templates/create' }}
+            description="Reusable base configurations for agents."
           />
         }
         rowActions={(t) => (

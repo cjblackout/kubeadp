@@ -138,7 +138,7 @@ function TeamsPage() {
       cols.push({
         key: 'namespace',
         label: 'Namespace',
-        mobileLabel: 'NS',
+        mobileLabel: 'Namespace',
         sortValue: (r) => r.namespace,
         render: (r) => <span className="text-stone-500 text-xs font-mono">{r.namespace}</span>,
       });
@@ -223,7 +223,7 @@ function TeamsPage() {
             Teams
           </h2>
           <p className="mt-1 text-sm text-stone-500">
-            Teams of agents that collaborate on shared work.
+            Groups of cooperating agents.
           </p>
         </div>
         <CreateButton items={[{ label: 'Team', to: '/teams/create' }]} className="mt-4 sm:mt-0" />
@@ -251,8 +251,7 @@ function TeamsPage() {
           <EmptyState
             icon={<UsersIcon />}
             title="No Teams"
-            description="Create a team or assign the same team name to agents to group them together."
-            action={{ label: 'New Team', to: '/teams/create' }}
+            description="Groups of cooperating agents."
           />
         }
         rowActions={(r) => (
