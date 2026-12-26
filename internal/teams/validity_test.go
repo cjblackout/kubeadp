@@ -2,77 +2,15 @@
 
 package teams
 
-import (
-	"strings"
-	"testing"
-)
+import "testing"
 
 func TestTeamValidity(t *testing.T) {
-	tests := []struct {
-		name           string
-		group          string
-		members        int
-		orchestrators  int
-		workers        int
-		wantValid      bool
-		wantReason     string
-		wantMsgContain string
-	}{
-		{
-			name:  "valid team with orchestrator and worker",
-			group: "dev", members: 2, orchestrators: 1, workers: 1,
-			wantValid: true,
-		},
-		{
-			name:  "two orchestrators with a worker is still valid",
-			group: "dev", members: 3, orchestrators: 2, workers: 1,
-			wantValid: true,
-		},
-		{
-			name:  "workers only",
-			group: "dev", members: 3, orchestrators: 0, workers: 3,
-			wantValid: true,
-		},
-		{
-			name:  "single worker",
-			group: "dev", members: 1, orchestrators: 0, workers: 1,
-			wantValid: true,
-		},
-		{
-			name:  "no worker member",
-			group: "dev", members: 2, orchestrators: 2, workers: 0,
-			wantValid: false, wantReason: ReasonNoWorker,
-			wantMsgContain: "team has no worker member",
-		},
-		{
-			name:  "single orchestrator member",
-			group: "dev", members: 1, orchestrators: 1, workers: 0,
-			wantValid: false, wantReason: ReasonSingleMember,
-			wantMsgContain: "single member",
-		},
-		{
-			name:  "no members at all",
-			group: "dev", members: 0, orchestrators: 0, workers: 0,
-			wantValid: false, wantReason: ReasonNoAgents,
-			wantMsgContain: "No agents reference this team",
-		},
+	if valid, reason, message := TeamValidity(0); valid || reason != ReasonNoAgents || message == "" {
+		t.Errorf("a team without agents: valid=%v reason=%q message=%q", valid, reason, message)
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			valid, reason, message := TeamValidity(tt.group, tt.members, tt.orchestrators, tt.workers)
-			if valid != tt.wantValid {
-				t.Errorf("valid = %v, want %v", valid, tt.wantValid)
-			}
-			if tt.wantReason == "" {
-				if reason != "" {
-					t.Errorf("reason = %q, want empty (valid case)", reason)
-				}
-			} else if reason != tt.wantReason {
-				t.Errorf("reason = %q, want %q", reason, tt.wantReason)
-			}
-			if tt.wantMsgContain != "" && !strings.Contains(message, tt.wantMsgContain) {
-				t.Errorf("message = %q, want it to contain %q", message, tt.wantMsgContain)
-			}
-		})
+	for _, members := range []int{1, 2, 5} {
+		if valid, reason, message := TeamValidity(members); !valid || reason != "" || message != "" {
+			t.Errorf("a team of %d: valid=%v reason=%q message=%q", members, valid, reason, message)
+		}
 	}
 }

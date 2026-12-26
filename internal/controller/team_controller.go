@@ -165,24 +165,13 @@ func (r *TeamReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.
 			ObservedGeneration: team.Generation,
 		})
 	} else {
-		valid, validReason, validMsg := teams.TeamValidity(team.Name, len(members), int(sessionAgents), int(jobAgents))
-		if valid {
-			meta.SetStatusCondition(&team.Status.Conditions, metav1.Condition{
-				Type:               "Valid",
-				Status:             metav1.ConditionTrue,
-				Reason:             TeamReasonValid,
-				Message:            fmt.Sprintf("Team %q has %d session host(s) and %d job host(s)", team.Name, sessionAgents, jobAgents),
-				ObservedGeneration: team.Generation,
-			})
-		} else {
-			meta.SetStatusCondition(&team.Status.Conditions, metav1.Condition{
-				Type:               "Valid",
-				Status:             metav1.ConditionFalse,
-				Reason:             validReason,
-				Message:            validMsg,
-				ObservedGeneration: team.Generation,
-			})
-		}
+		meta.SetStatusCondition(&team.Status.Conditions, metav1.Condition{
+			Type:               "Valid",
+			Status:             metav1.ConditionTrue,
+			Reason:             TeamReasonValid,
+			Message:            fmt.Sprintf("Team %q has %d session host(s) and %d job host(s)", team.Name, sessionAgents, jobAgents),
+			ObservedGeneration: team.Generation,
+		})
 		if membersReady {
 			meta.SetStatusCondition(&team.Status.Conditions, metav1.Condition{
 				Type:               "MembersReady",

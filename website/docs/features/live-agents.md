@@ -174,7 +174,7 @@ The dashboard Agent page renders these conditions in plain words.
 | `InstructionsLoaded` | Global instructions state (`Loaded`, `NotConfigured`, `Missing`). |
 | `SandboxReady` | Whether the sandbox of jobs and sessions can start in the pod. While it is `False`, new jobs stay `Queued` with reason `AgentSandboxNotReady`. See [gVisor and seccomp](../security.md#gvisor-and-seccomp). |
 | `MountsVisible` | Whether every mount and allow-listed environment variable is visible to jobs (`Visible`, `Invisible`). |
-| `TeamValid` | Peer-group/team membership checks pass (orchestrator peers). |
+| `TeamValid` | The Agent belongs to a team. |
 | `QuotaOK` | Provider quota state is healthy (flips when quota is exhausted or the provider cannot be reached). |
 
 See [Concurrency & Quota](concurrency-quota.md) for the quota conditions on Jobs (`QuotaWarning`, `QuotaDenied`) and [Job Actions](job-actions.md) for the job lifecycle conditions (`ActionQueued`, `JobStalled`).

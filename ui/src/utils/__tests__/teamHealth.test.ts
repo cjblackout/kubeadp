@@ -14,17 +14,17 @@ describe('teamHealth', () => {
     expect(res.tone).toBe('ok');
   });
 
-  it('returns Incomplete in amber when workers-only', () => {
+  it('returns Incomplete in amber for a team without members', () => {
     const res = teamHealth({
       valid: false,
       status: 'Incomplete',
-      reason: 'No orchestrator in this team: jobs run, sessions need an orchestrator',
-      members: [{ name: 'w1', hosts: ['jobs'], ready: true, suspended: false, activeJobs: 0 }],
+      reason: 'No agents reference this team',
+      members: [],
       conditions: [],
     });
     expect(res.status).toBe('Incomplete');
     expect(res.tone).toBe('warn');
-    expect(res.reason).toContain('No orchestrator in this team');
+    expect(res.reason).toContain('No agents reference this team');
   });
 
   it('returns Unavailable in red and lists not-ready members', () => {

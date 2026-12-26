@@ -262,30 +262,12 @@ func compute(ctx context.Context, c client.Client, namespace, group string, memb
 	}
 	sort.Slice(teamMembers, func(i, j int) bool { return teamMembers[i].Name < teamMembers[j].Name })
 
-	sessionAgents, jobAgents := 0, 0
-	for _, m := range teamMembers {
-		for _, h := range m.Hosts {
-			if h == string(kubeadpv1alpha1.AgentHostSessions) {
-				sessionAgents++
-			}
-			if h == string(kubeadpv1alpha1.AgentHostJobs) {
-				jobAgents++
-			}
-		}
-	}
-	valid, reason, message := TeamValidity(group, len(teamMembers), sessionAgents, jobAgents)
+	valid, reason, message := TeamValidity(len(teamMembers))
 	status := "Healthy"
 	healthReason := "All team members are ready"
 	if !valid {
 		status = "Incomplete"
-		switch reason {
-		case ReasonNoWorker:
-			healthReason = "No worker in this team"
-		case ReasonSingleMember:
-			healthReason = "Single member"
-		default:
-			healthReason = message
-		}
+		healthReason = message
 	} else if suspended == len(teamMembers) {
 		status = "Unavailable"
 		healthReason = "All team members are suspended"

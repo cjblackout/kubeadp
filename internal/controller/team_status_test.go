@@ -71,17 +71,17 @@ func TestReconcileTeamStatus_Valid(t *testing.T) {
 	}
 }
 
-func TestReconcileTeamStatus_Reasons(t *testing.T) {
+// What the members host does not matter, and one member is enough.
+func TestReconcileTeamStatus_ValidWithoutJobHosts(t *testing.T) {
 	cases := []struct {
 		name   string
 		agents []*kubeadpv1alpha1.Agent
-		reason string
 	}{
 		{"sessions only", []*kubeadpv1alpha1.Agent{
 			teamAgent("o1", []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostSessions}, true),
 			teamAgent("o2", []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostSessions}, true),
-		}, TeamReasonNoWorker},
-		{"single member", []*kubeadpv1alpha1.Agent{teamAgent("s", []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostSessions}, true)}, TeamReasonSingleMember},
+		}},
+		{"single member", []*kubeadpv1alpha1.Agent{teamAgent("s", []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostSessions}, true)}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -96,8 +96,8 @@ func TestReconcileTeamStatus_Reasons(t *testing.T) {
 				t.Fatalf("reconcileTeamStatus: %v", err)
 			}
 			cond := findCondition(a.Status.Conditions, AgentConditionTeamValid)
-			if cond == nil || cond.Status != metav1.ConditionFalse || cond.Reason != tc.reason {
-				t.Fatalf("expected TeamValid False/%s, got %+v", tc.reason, cond)
+			if cond == nil || cond.Status != metav1.ConditionTrue || cond.Reason != TeamReasonValid {
+				t.Fatalf("expected TeamValid True/%s, got %+v", TeamReasonValid, cond)
 			}
 		})
 	}

@@ -16,18 +16,14 @@ import (
 
 // Team condition and reason constants.
 const (
-	// AgentConditionTeamValid reports whether the Agent's peer group has at least
-	// one worker. It is informational only and never gated.
+	// AgentConditionTeamValid reports whether the Agent belongs to a team. It is
+	// informational only and never gated.
 	AgentConditionTeamValid = "TeamValid"
 
 	// TeamReasonValid is the reason set when the team is valid.
 	TeamReasonValid = "Valid"
-	// TeamReasonNoWorker is set when the team has no worker member.
-	TeamReasonNoWorker = "NoWorker"
 	// TeamReasonListError is set when namespace Agents could not be listed.
 	TeamReasonListError = "TeamListError"
-	// TeamReasonSingleMember is set when the team has a single member.
-	TeamReasonSingleMember = "SingleMember"
 	// TeamReasonNoAgents is set when zero Agents reference the team.
 	TeamReasonNoAgents = "NoAgents"
 	// TeamReasonNoTeam is set when the Agent has no teamRef.
@@ -113,7 +109,7 @@ func (r *AgentReconciler) computeTeam(ctx context.Context, agent *kubeadpv1alpha
 		Members:    members,
 	}
 
-	valid, reason, message := teams.TeamValidity(teamName, len(members), sessionAgents, jobAgents)
+	valid, reason, message := teams.TeamValidity(len(members))
 	if valid {
 		// Shape is correct; the controller does not gate on member readiness, so
 		// the team is valid. Keep the historical reason and message.
