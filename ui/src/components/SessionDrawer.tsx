@@ -454,7 +454,7 @@ export default function SessionDrawer({
                     )}
                   </button>
 
-                  <div className="flex items-center gap-1.5 sm:gap-1 shrink-0">
+                  <div className="flex flex-wrap items-center gap-1.5 sm:gap-1 shrink-0">
                     {s.phase === 'Running' ? (
                       <button
                         type="button"
@@ -486,7 +486,7 @@ export default function SessionDrawer({
                       onClick={() => setShareTarget(s)}
                       title="Share Link"
                       aria-label={`Share Link ${s.name}`}
-                      className="inline-flex items-center justify-center w-10 h-10 sm:w-auto sm:h-auto sm:p-1.5 text-stone-500 hover:text-stone-700 hover:bg-stone-100 rounded-lg"
+                      className="inline-flex items-center justify-center shrink-0 w-10 h-10 sm:w-auto sm:h-auto sm:p-1.5 text-stone-500 hover:text-stone-700 hover:bg-stone-100 rounded-lg"
                     >
                       <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                         <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
@@ -499,7 +499,7 @@ export default function SessionDrawer({
                       disabled={restartMutation.isPending}
                       title="Restart session"
                       aria-label={`Restart session ${s.name}`}
-                      className="inline-flex items-center justify-center w-10 h-10 sm:w-auto sm:h-auto sm:p-1.5 text-stone-500 hover:text-stone-700 hover:bg-stone-100 rounded-lg disabled:opacity-50"
+                      className="inline-flex items-center justify-center shrink-0 w-10 h-10 sm:w-auto sm:h-auto sm:p-1.5 text-stone-500 hover:text-stone-700 hover:bg-stone-100 rounded-lg disabled:opacity-50"
                     >
                       <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                         <path d="M23 4v6h-6M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
@@ -533,7 +533,7 @@ export default function SessionDrawer({
                       onClick={() => setDeleteTarget(s)}
                       title="Delete session"
                       aria-label={`Delete session ${s.name}`}
-                      className="inline-flex items-center justify-center w-10 h-10 sm:w-auto sm:h-auto sm:p-1.5 text-rose-500 hover:text-rose-700 hover:bg-rose-50 rounded-lg"
+                      className="inline-flex items-center justify-center shrink-0 w-10 h-10 sm:w-auto sm:h-auto sm:p-1.5 text-rose-500 hover:text-rose-700 hover:bg-rose-50 rounded-lg"
                     >
                       <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                         <path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2m3 0v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" />

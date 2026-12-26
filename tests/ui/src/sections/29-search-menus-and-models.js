@@ -69,7 +69,9 @@ async function runSection(page, h, ctx) {
     await row.getByRole('button', { name: 'Delete session-orch-01' }).click();
     await page.getByRole('alertdialog').getByRole('button', { name: 'Cancel' }).click();
     await page.getByRole('link', { name: /session-orch-01|Orch/ }).filter({ visible: true }).first().click();
-    await page.waitForURL(/\/agents\/.*session=/, { timeout: 10000 });
+    // The agent page opens the session and drops the parameter from the address.
+    await page.waitForURL(/\/agents\//, { timeout: 10000 });
+    await page.getByRole('button', { name: 'Stop session session-orch-01' }).waitFor({ state: 'visible', timeout: 10000 });
   });
 
   await h.step('ui_job_stop_asks', async () => {
