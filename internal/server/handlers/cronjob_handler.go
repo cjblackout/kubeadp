@@ -296,7 +296,7 @@ func (h *CronJobHandler) Update(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		if err := k8sClient.Update(r.Context(), &existing); err != nil {
+		if err := updateSpec(r.Context(), k8sClient, &existing, func() { existing.Spec = submitted.Spec }); err != nil {
 			writeK8sError(w, "Failed to update CronJob", err)
 			return
 		}
@@ -345,7 +345,8 @@ func (h *CronJobHandler) Update(w http.ResponseWriter, r *http.Request) {
 		existing.Spec.JobTemplate.Spec.Access = normalizeAccessSpec(req.Access)
 	}
 
-	if err := k8sClient.Update(r.Context(), &existing); err != nil {
+	spec := existing.Spec
+	if err := updateSpec(r.Context(), k8sClient, &existing, func() { existing.Spec = spec }); err != nil {
 		writeK8sError(w, "Failed to update CronJob", err)
 		return
 	}
@@ -418,8 +419,7 @@ func (h *CronJobHandler) setSuspendState(w http.ResponseWriter, r *http.Request,
 		return
 	}
 
-	cronJob.Spec.Suspend = &suspend
-	if err := k8sClient.Update(r.Context(), &cronJob); err != nil {
+	if err := updateField(r.Context(), k8sClient, &cronJob, func() { cronJob.Spec.Suspend = &suspend }); err != nil {
 		writeK8sError(w, "Failed to update CronJob", err)
 		return
 	}

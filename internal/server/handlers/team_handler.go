@@ -252,8 +252,7 @@ func (h *TeamHandler) Update(w http.ResponseWriter, r *http.Request) {
 		writeK8sError(w, "Team not found", err)
 		return
 	}
-	team.Spec = req
-	if err := k8sClient.Update(r.Context(), &team); err != nil {
+	if err := updateSpec(r.Context(), k8sClient, &team, func() { team.Spec = req }); err != nil {
 		writeK8sError(w, "Failed to update team", err)
 		return
 	}
@@ -322,8 +321,9 @@ func (h *TeamHandler) MoveMember(w http.ResponseWriter, r *http.Request) {
 		writeK8sError(w, "Failed to get Agent", err)
 		return
 	}
-	agent.Spec.TeamRef = &kubeadpv1alpha1.TeamReference{Name: req.TargetTeam}
-	if err := k8sClient.Update(ctx, &agent); err != nil {
+	if err := updateField(ctx, k8sClient, &agent, func() {
+		agent.Spec.TeamRef = &kubeadpv1alpha1.TeamReference{Name: req.TargetTeam}
+	}); err != nil {
 		writeK8sError(w, "Failed to move agent to target team", err)
 		return
 	}

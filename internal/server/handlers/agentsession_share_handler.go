@@ -134,8 +134,7 @@ func (h *AgentSessionHandler) UpdateShare(w http.ResponseWriter, r *http.Request
 		shareConfig.ExpiresAt = &expiresAt
 	}
 
-	session.Spec.Share = shareConfig
-	if err := k8sClient.Update(ctx, &session); err != nil {
+	if err := updateField(ctx, k8sClient, &session, func() { session.Spec.Share = shareConfig }); err != nil {
 		writeK8sError(w, "Failed to update AgentSession share config", err)
 		return
 	}
@@ -162,8 +161,7 @@ func (h *AgentSessionHandler) DeleteShare(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	session.Spec.Share = nil
-	if err := k8sClient.Update(ctx, &session); err != nil {
+	if err := updateField(ctx, k8sClient, &session, func() { session.Spec.Share = nil }); err != nil {
 		writeK8sError(w, "Failed to disable share", err)
 		return
 	}

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"reflect"
 
 	jsonpatch "github.com/evanphx/json-patch/v5"
 	"github.com/go-chi/chi/v5"
@@ -101,7 +102,12 @@ func applySpecPatch[T any, P interface {
 	if validate != nil && !validate(w, r, c, next) {
 		return nil, false
 	}
-	if err := c.Update(r.Context(), next); err != nil {
+	spec := reflect.ValueOf(next).Elem().FieldByName("Spec")
+	changed := reflect.New(spec.Type()).Elem()
+	changed.Set(spec)
+	if err := updateSpec(r.Context(), c, next, func() {
+		reflect.ValueOf(next).Elem().FieldByName("Spec").Set(changed)
+	}); err != nil {
 		writeK8sError(w, "Failed to update "+kind, err)
 		return nil, false
 	}

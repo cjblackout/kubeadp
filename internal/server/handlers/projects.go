@@ -330,8 +330,7 @@ func (h *ProjectHandler) Update(w http.ResponseWriter, r *http.Request) {
 		writeK8sError(w, "Project not found", err)
 		return
 	}
-	proj.Spec = spec
-	if err := k8sClient.Update(r.Context(), &proj); err != nil {
+	if err := updateSpec(r.Context(), k8sClient, &proj, func() { proj.Spec = spec }); err != nil {
 		writeK8sError(w, "Failed to update project", err)
 		return
 	}

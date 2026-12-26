@@ -500,8 +500,7 @@ func (h *AgentHandler) Update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	existing.Spec = submitted.Spec
-	if err := k8sClient.Update(ctx, &existing); err != nil {
+	if err := updateSpec(ctx, k8sClient, &existing, func() { existing.Spec = submitted.Spec }); err != nil {
 		writeK8sError(w, "Failed to update agent", err)
 		return
 	}
@@ -557,8 +556,7 @@ func (h *AgentHandler) setSuspendState(w http.ResponseWriter, r *http.Request, s
 		}
 	}
 
-	agent.Spec.Suspend = suspend
-	if err := k8sClient.Update(ctx, &agent); err != nil {
+	if err := updateField(ctx, k8sClient, &agent, func() { agent.Spec.Suspend = suspend }); err != nil {
 		writeK8sError(w, "Failed to update Agent", err)
 		return
 	}
@@ -594,11 +592,12 @@ func (h *AgentHandler) UpdateNow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if agent.Annotations == nil {
-		agent.Annotations = make(map[string]string, 1)
-	}
-	agent.Annotations[controller.UpdateNowAnnotationKey] = time.Now().UTC().Format(time.RFC3339)
-	if err := k8sClient.Update(ctx, &agent); err != nil {
+	if err := updateField(ctx, k8sClient, &agent, func() {
+		if agent.Annotations == nil {
+			agent.Annotations = make(map[string]string, 1)
+		}
+		agent.Annotations[controller.UpdateNowAnnotationKey] = time.Now().UTC().Format(time.RFC3339)
+	}); err != nil {
 		writeK8sError(w, "Failed to update Agent", err)
 		return
 	}

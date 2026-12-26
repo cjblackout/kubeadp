@@ -172,6 +172,24 @@ func TestResolveShareToken(t *testing.T) {
 			wantStatus: http.StatusConflict,
 		},
 		{
+			name: "valid link of an agent that is not ready",
+			objects: []runtime.Object{
+				&kubeadpv1alpha1.Agent{ObjectMeta: metav1.ObjectMeta{Name: "orch-1", Namespace: "default"}},
+				&kubeadpv1alpha1.AgentSession{
+					ObjectMeta: metav1.ObjectMeta{Name: "session-wait", Namespace: "default"},
+					Spec: kubeadpv1alpha1.AgentSessionSpec{
+						AgentRef: kubeadpv1alpha1.LocalAgentReference{Name: "orch-1"},
+						Share:    &kubeadpv1alpha1.ShareConfig{Enabled: true},
+					},
+					Status: kubeadpv1alpha1.AgentSessionStatus{Phase: kubeadpv1alpha1.AgentSessionPhaseRunning},
+				},
+				testSessionShareSecret("session-wait-share", "default", "session-wait", "default", "tok-wait"),
+			},
+			token:      "tok-wait",
+			wantErr:    true,
+			wantStatus: http.StatusServiceUnavailable,
+		},
+		{
 			name: "legacy agent share secret without session annotations rejected",
 			objects: []runtime.Object{
 				&corev1.Secret{

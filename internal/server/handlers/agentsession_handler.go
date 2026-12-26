@@ -542,8 +542,7 @@ func (h *AgentSessionHandler) forwardSessionAction(w http.ResponseWriter, r *htt
 	if desiredSuspended != nil {
 		var cur kubeadpv1alpha1.AgentSession
 		if err := k8sClient.Get(ctx, clientKey(namespace, name), &cur); err == nil && cur.Spec.Suspended != *desiredSuspended {
-			cur.Spec.Suspended = *desiredSuspended
-			if err := k8sClient.Update(ctx, &cur); err != nil {
+			if err := updateField(ctx, k8sClient, &cur, func() { cur.Spec.Suspended = *desiredSuspended }); err != nil {
 				writeK8sError(w, "Failed to update session suspended state", err)
 				return
 			}

@@ -232,12 +232,12 @@ func (h *A2APoliciesHandler) Update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if req.Labels != nil {
-		policy.Labels = req.Labels
-	}
-	policy.Spec = req.Spec
-
-	if err := k8sClient.Update(r.Context(), &policy); err != nil {
+	if err := updateSpec(r.Context(), k8sClient, &policy, func() {
+		if req.Labels != nil {
+			policy.Labels = req.Labels
+		}
+		policy.Spec = req.Spec
+	}); err != nil {
 		writeK8sError(w, "Failed to update A2APolicy", err)
 		return
 	}

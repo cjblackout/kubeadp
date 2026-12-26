@@ -48,6 +48,7 @@ var (
 	errShareInvalid = errors.New("invalid or expired share link")
 	errShareDeleted = errors.New("session has been deleted")
 	errSharePaused  = errors.New("session is paused")
+	errShareWaiting = errors.New("the agent is not running")
 )
 
 // ShareHandler handles public share link routes (/s/{token}/...).
@@ -136,10 +137,10 @@ func (h *ShareHandler) resolveShareToken(ctx context.Context, token string) (*sh
 		}
 
 		if !agent.Status.Ready {
-			return nil, fmt.Errorf("orchestrator agent %q is not ready", agent.Name)
+			return nil, fmt.Errorf("%w: agent %q is not ready", errShareWaiting, agent.Name)
 		}
 		if agent.Status.Suspended {
-			return nil, fmt.Errorf("orchestrator agent %q is suspended", agent.Name)
+			return nil, fmt.Errorf("%w: agent %q is suspended", errShareWaiting, agent.Name)
 		}
 
 		return &shareContext{
@@ -158,6 +159,8 @@ func shareErrorStatusAndMessage(err error) (int, string) {
 		return http.StatusGone, "This session has been deleted."
 	case errors.Is(err, errSharePaused):
 		return http.StatusConflict, "This session is currently paused."
+	case errors.Is(err, errShareWaiting):
+		return http.StatusServiceUnavailable, "The agent of this session is not running. Try again later."
 	default:
 		return http.StatusNotFound, "Invalid or expired share link."
 	}

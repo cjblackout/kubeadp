@@ -72,8 +72,7 @@ func (h *ConfigHandler) Update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	existing.Spec = submitted.Spec
-	if err := k8sClient.Update(ctx, &existing); err != nil {
+	if err := updateSpec(ctx, k8sClient, &existing, func() { existing.Spec = submitted.Spec }); err != nil {
 		writeK8sError(w, "Failed to update the configuration", err)
 		return
 	}

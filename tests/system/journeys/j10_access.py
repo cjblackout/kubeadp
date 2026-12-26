@@ -279,13 +279,15 @@ def run_j10_04(ctx, engine) -> None:
 def run_j10_05(ctx, engine) -> None:
     c = ctx
     _shared_session(c, engine)
-    c.env.rest.post_json(_share(c, SHARED),
-                         {"enabled": True, "allowedIPs": [], "expiresIn": "24h"})
+    code, _b = c.env.rest.post_json(_share(c, SHARED),
+                                    {"enabled": True, "allowedIPs": [], "expiresIn": "24h"})
+    c.assert_eq("admin POST share", code, 200)
     _code, s = _wait_share(c, SHARED, lambda b: bool(b.get("token")))
     token = (s or {}).get("token")
     c.assert_regex("token present", r"^[A-Za-z0-9_-]{43}$", token or "")
 
-    code, body = c.env.rest.get_json("/s/" + str(token) + "/info")
+    # The link answers 503 until the agent is ready.
+    code, body = _wait_info_status(c, token, 200)
     c.assert_eq("info with open allow-list (200)", code, 200)
     c.assert_eq("info sessionName", (body or {}).get("sessionName"), SHARED)
 
@@ -336,8 +338,9 @@ def run_j10_07(ctx, engine) -> None:
 def run_j10_08(ctx, engine) -> None:
     c = ctx
     _shared_session(c, engine)
-    c.env.rest.post_json(_share(c, SHARED),
-                         {"enabled": True, "allowedIPs": [], "expiresIn": "24h"})
+    code, _b = c.env.rest.post_json(_share(c, SHARED),
+                                    {"enabled": True, "allowedIPs": [], "expiresIn": "24h"})
+    c.assert_eq("admin POST share", code, 200)
     _code, s = _wait_share(c, SHARED, lambda b: bool(b.get("token")))
     token = (s or {}).get("token")
     c.assert_regex("token present", r"^[A-Za-z0-9_-]{43}$", token or "")
