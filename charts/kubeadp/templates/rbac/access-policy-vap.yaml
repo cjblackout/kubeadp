@@ -57,11 +57,13 @@ spec:
     {{- range $i := until 12 }}
     - expression: >-
         variables.roles.size() <= {{ $i }} || (has(variables.roles[{{ $i }}].namespace) ? authorizer.group("rbac.authorization.k8s.io").resource(variables.roles[{{ $i }}].kind == "Role" ? "roles" : "clusterroles").namespace(variables.roles[{{ $i }}].namespace).name(variables.roles[{{ $i }}].name).check("bind").allowed() : authorizer.group("rbac.authorization.k8s.io").resource("clusterroles").name(variables.roles[{{ $i }}].name).check("bind").allowed())
+      reason: Forbidden
       message: "access.roles[{{ $i }}]: requester must hold the bind verb on this Role or ClusterRole"
     {{- end }}
     {{- range $i := until 12 }}
     - expression: >-
         variables.rules.size() <= {{ $i }} || (has(variables.rules[{{ $i }}].namespace) ? authorizer.group("rbac.authorization.k8s.io").resource("roles").namespace(variables.rules[{{ $i }}].namespace).check("escalate").allowed() : authorizer.group("rbac.authorization.k8s.io").resource("clusterroles").check("escalate").allowed())
+      reason: Forbidden
       message: "access.rules[{{ $i }}]: own rules need the verb escalate; without it name an existing role in access.roles"
     {{- end }}
 ---
