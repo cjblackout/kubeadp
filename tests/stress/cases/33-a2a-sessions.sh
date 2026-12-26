@@ -32,13 +32,25 @@ metadata:
 data:
   claude-code: |
     #!/bin/sh
-    exec node -e "\$(tail -n +3 "\$0")" -- "\$@"
+    exec node -e "(() => { \$(tail -n +4 "\$0")
+    })()" -- "\$@"
     const fs = require("fs");
     const net = require("net");
     const { execSync } = require("child_process");
     if (process.argv[1] === "auth") {
       console.log('{"loggedIn": true}');
       process.exit(0);
+    }
+    // As a job the program gets its task on stdin and reports one result.
+    if (process.argv.includes("stream-json")) {
+      require("readline").createInterface({ input: process.stdin }).once("line", (line) => {
+        const seconds = Number((line.match(/sleep (\d+)/) || [])[1] || 0);
+        setTimeout(() => {
+          console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "ok", session_id: "stress" }));
+          process.exit(0);
+        }, seconds * 1000);
+      });
+      return;
     }
     const logFile = (process.env.HOME || "/tmp") + "/a2a-standin.log";
     const record = (obj) => fs.appendFileSync(logFile, JSON.stringify(obj) + "\n");
@@ -67,6 +79,11 @@ data:
       if (!mine) return "";
       return execSync(mine.command, { input: JSON.stringify({ hook_event_name: event, ...payload }), encoding: "utf8" });
     };
+    // The program writes this file once it is past its start screens.
+    const at = process.argv.findIndex((a) => a === "--session-id" || a === "--resume");
+    const sessions = (process.env.HOME || "/tmp") + "/.claude/sessions";
+    fs.mkdirSync(sessions, { recursive: true });
+    fs.writeFileSync(sessions + "/" + process.pid + ".json", JSON.stringify({ pid: process.pid, sessionId: process.argv[at + 1], status: "idle" }));
     console.log("standin-claude: ready");
     require("readline").createInterface({ input: process.stdin }).on("line", async (line) => {
       const text = line.replace(/\x1b\[20[01]~/g, "").replace(/\r/g, "").trim();
@@ -95,12 +112,24 @@ data:
     });
   antigravity: |
     #!/bin/sh
-    exec node -e "\$(tail -n +3 "\$0")" -- "\$@"
+    exec node -e "(() => { \$(tail -n +4 "\$0")
+    })()" -- "\$@"
     const fs = require("fs");
     const net = require("net");
     const path = require("path");
     const { execFileSync } = require("child_process");
     if (/^[a-z]/.test(process.argv[1] || "")) process.exit(1);
+    // As a job the program gets its task on stdin and reports one result.
+    if (process.argv.includes("stream-json")) {
+      require("readline").createInterface({ input: process.stdin }).once("line", (line) => {
+        const seconds = Number((line.match(/sleep (\d+)/) || [])[1] || 0);
+        setTimeout(() => {
+          console.log(JSON.stringify({ event: "result", result: { conversation_id: "stress", status: "SUCCESS", response: "ok" } }));
+          process.exit(0);
+        }, seconds * 1000);
+      });
+      return;
+    }
     const logFile = (process.env.HOME || "/tmp") + "/a2a-standin.log";
     const record = (obj) => fs.appendFileSync(logFile, JSON.stringify(obj) + "\n");
     const sockPath = process.env.KUBEADP_A2A_LOCAL_SOCKET || "";
