@@ -49,6 +49,20 @@ describe('JobActionBar retry', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   });
 
+  it('forks with the prompt that was typed, or with the one of the job', async () => {
+    renderBar('done');
+    choose('Fork');
+    expect(screen.getByRole('dialog')).toHaveTextContent('Empty: the prompt of this job.');
+    fireEvent.click(screen.getByRole('button', { name: 'Fork' }));
+    await waitFor(() => expect(lastRequest()).toBe('{}'));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+
+    choose('Fork');
+    fireEvent.change(screen.getByLabelText(/^Prompt/), { target: { value: 'Try another way' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Fork' }));
+    await waitFor(() => expect(JSON.parse(lastRequest())).toEqual({ prompt: 'Try another way' }));
+  });
+
   it('hides worker actions when unbound or lost', () => {
     window.fetch = vi.fn(async () => new Response('{}', { status: 200 })) as unknown as typeof fetch;
     const { rerender } = render(

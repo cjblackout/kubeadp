@@ -9,6 +9,7 @@ import { detailIconButtonClasses } from './EditIconButton';
 import Checkbox from './Checkbox';
 import Dialog from './Dialog';
 import FormField from './FormField';
+import ModelPicker from './ModelPicker';
 import { inputClass } from '../lib/formStyles';
 
 interface JobActionBarProps {
@@ -24,6 +25,8 @@ interface JobActionBarProps {
   hasUncommitted?: boolean;
   /** The effective Compact Before Retry value (job spec.compaction.beforeRetry or the agent default). */
   compactBeforeRetry?: boolean;
+  /** The model of the job; a fork keeps it unless another one is chosen. */
+  model?: string;
 }
 
 type JobAction =
@@ -65,7 +68,7 @@ const CAPABILITY: Partial<Record<string, string>> = {
   resume: 'job.resume',
 };
 
-type TextDialog = 'retry' | 'message' | 'commit' | 'export';
+type TextDialog = 'retry' | 'fork' | 'message' | 'commit' | 'export';
 
 const DIALOGS: Record<TextDialog, { title: string; label: string; submit: string; placeholder: string; missing: string }> = {
   retry: {
@@ -74,6 +77,13 @@ const DIALOGS: Record<TextDialog, { title: string; label: string; submit: string
     submit: 'Retry',
     placeholder: 'Fix the failing test and run it again',
     missing: 'This job succeeded: say what it has to do next.',
+  },
+  fork: {
+    title: 'Fork Job',
+    label: 'Prompt',
+    submit: 'Fork',
+    placeholder: 'Try it with a different library',
+    missing: 'Prompt is required.',
   },
   message: {
     title: 'Send Message',
@@ -103,7 +113,7 @@ export function newFiles(stat: string): string[] {
   return stat.split('\n').flatMap((line) => /^A\s+\d+\s+(.+)$/.exec(line.trim())?.[1] ?? []);
 }
 
-export default function JobActionBar({ namespace, name, agentName, jobId, engine, isCompleted, workerStatus, hasUncommitted, compactBeforeRetry = true }: JobActionBarProps) {
+export default function JobActionBar({ namespace, name, agentName, jobId, engine, isCompleted, workerStatus, hasUncommitted, compactBeforeRetry = true, model = '' }: JobActionBarProps) {
   const queryClient = useQueryClient();
   const { addToast } = useToast();
 
@@ -112,12 +122,14 @@ export default function JobActionBar({ namespace, name, agentName, jobId, engine
   const [text, setText] = useState('');
   const [files, setFiles] = useState<string[]>([]);
   const [compactFirst, setCompactFirst] = useState(true);
+  const [forkModel, setForkModel] = useState('');
   const [problem, setProblem] = useState<string | null>(null);
 
   const open = (next: TextDialog | 'discard') => {
     setText(next === 'export' ? `Export ${name}` : '');
     setFiles([]);
     setCompactFirst(compactBeforeRetry);
+    setForkModel(model);
     setProblem(null);
     setDialog(next);
   };
@@ -147,7 +159,7 @@ export default function JobActionBar({ namespace, name, agentName, jobId, engine
     review: () => api.reviewJob(namespace, name),
     interrupt: () => api.interruptJob(namespace, name),
     compact: () => api.compactJob(namespace, name),
-    fork: () => api.forkJob(namespace, name),
+    fork: () => api.forkJob(namespace, name, text.trim() || undefined, forkModel && forkModel !== model ? forkModel : undefined),
     pause: () => api.pauseJob(namespace, name, true),
     resume: () => api.resumeJob(namespace, name),
     unrevert: () => api.unrevertJob(namespace, name),
@@ -184,6 +196,7 @@ export default function JobActionBar({ namespace, name, agentName, jobId, engine
       },
     );
 
+  const mayBeEmpty = dialog === 'fork' || (dialog === 'retry' && workerStatus !== 'done');
   const submit = () => {
     if (dialog === 'discard') {
       if (files.length === 0) setProblem('Choose at least one file.');
@@ -191,8 +204,12 @@ export default function JobActionBar({ namespace, name, agentName, jobId, engine
       return;
     }
     if (!dialog) return;
-    if (!text.trim() && (dialog !== 'retry' || workerStatus === 'done')) {
+    if (!text.trim() && !mayBeEmpty) {
       setProblem(DIALOGS[dialog].missing);
+      return;
+    }
+    if (dialog === 'fork' && model && !forkModel) {
+      setProblem('Model is required.');
       return;
     }
     setProblem(null);
@@ -226,7 +243,7 @@ export default function JobActionBar({ namespace, name, agentName, jobId, engine
     ...action('pause', 'Pause', now('pause'), { show: !isCompleted && workerStatus !== 'paused' }),
     ...action('resume', 'Resume', now('resume'), { show: workerStatus === 'paused' }),
     ...action('compact', 'Compact', now('compact')),
-    ...action('fork', 'Fork', now('fork')),
+    ...action('fork', 'Fork', () => open('fork')),
     ...action('review', 'Review', now('review')),
     ...action('commit', 'Commit', () => open('commit')),
     ...action('unrevert', 'Unrevert', now('unrevert')),
@@ -258,6 +275,8 @@ export default function JobActionBar({ namespace, name, agentName, jobId, engine
           description={
             dialog === 'retry'
               ? 'The job goes on in its own worktree and conversation.'
+              : dialog === 'fork'
+                ? 'A new job starts from the files of this one, with its settings.'
               : dialog === 'export'
                 ? 'The job has uncommitted changes. They are committed first.'
                 : undefined
@@ -271,8 +290,8 @@ export default function JobActionBar({ namespace, name, agentName, jobId, engine
           <FormField
             id="job-action-text"
             label={DIALOGS[dialog].label}
-            required={dialog !== 'retry' || workerStatus === 'done'}
-            hint={dialog === 'retry' && workerStatus !== 'done' ? 'Empty: the last prompt is sent again.' : undefined}
+            required={!mayBeEmpty}
+            hint={!mayBeEmpty ? undefined : dialog === 'fork' ? 'Empty: the prompt of this job.' : 'Empty: the last prompt is sent again.'}
           >
             <textarea
               id="job-action-text"
@@ -283,6 +302,9 @@ export default function JobActionBar({ namespace, name, agentName, jobId, engine
               className={inputClass}
             />
           </FormField>
+          {dialog === 'fork' && agentName && (
+            <ModelPicker id="job-fork-model" namespace={namespace} agent={agentName} value={forkModel} onChange={setForkModel} />
+          )}
           {dialog === 'retry' && (
             <Checkbox
               checked={compactFirst}

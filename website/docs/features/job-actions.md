@@ -29,7 +29,7 @@ A `Job` offers, declaratively, everything the `kubeadp-agent` worker job API (an
 A `Job` custom resource is bound one to one to a job on the Agent's `kubeadp-agent` worker and the two share one lifecycle:
 
 - **Start.** Creating a Job starts a worker job; the worker's job id is stored in `status.jobId` (shown by `kubectl get jobs.kubeadp.io` as `JOB ID`), and the worker's state is mirrored in `status.worker`.
-- **Fork.** The `fork` action creates a new Job (`<name>-fork-<id>`, label `kubeadp.io/forked-from`) that starts a new worker job from this job's worktree.
+- **Fork.** The `fork` action creates a new Job (`<name>-fork-<id>`, label `kubeadp.io/forked-from`) that starts from this job's worktree with the settings of this job. `prompt` and `model` are optional; without them the fork repeats those of this job.
 - **Delete.** Deleting the Job kills the worker job if it is running and cleans it (finalizer `kubeadp.io/worker-job`). Set the annotation `kubeadp.io/retain-worker-job: "true"` to keep the worker job. A worker that is down does not block the deletion; a warning event is recorded.
 - **Lost.** If the worker no longer knows the job (for example its pod restarted without persistence), the Job fails with worker status `lost`.
 
@@ -69,7 +69,8 @@ spec:
     - id: act-5
       type: compact
     - id: act-6
-      type: fork                       # creates a new worker job record (finished idle, forked_from = this job) and a new Job bound to it
+      type: fork                       # a new Job that starts from the worktree of this one
+      prompt: "Try it with a different library"  # optional
     - id: act-7
       type: review
       model: anthropic/claude-3-7-sonnet

@@ -136,7 +136,7 @@ func TestForkCreatesBoundJob(t *testing.T) {
 	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(append(objs, parent)...).Build()
 	r := &JobReconciler{Client: cl, Scheme: scheme}
 
-	name, err := r.createForkedJob(context.Background(), parent, "ABCDEF123456789")
+	name, err := r.createForkedJob(context.Background(), parent, "ABCDEF123456789", "", "go on")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,7 +144,7 @@ func TestForkCreatesBoundJob(t *testing.T) {
 		t.Fatalf("unexpected fork name: %q", name)
 	}
 	// idempotent
-	if _, err := r.createForkedJob(context.Background(), parent, "ABCDEF123456789"); err != nil {
+	if _, err := r.createForkedJob(context.Background(), parent, "ABCDEF123456789", "", "go on"); err != nil {
 		t.Fatalf("second create must be a no-op: %v", err)
 	}
 	var list kubeadpv1alpha1.JobList

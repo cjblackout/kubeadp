@@ -284,7 +284,7 @@ func (r *JobReconciler) reconcileJobActions(ctx context.Context, job *kubeadpv1a
 			// start), so there is exactly one worker job per start even if the
 			// controller restarts mid-way. spec.fromWorktree carries the parent
 			// worker job id so the worker branches from its worktree.
-			if name, err := r.createForkedJob(ctx, job, req.ID); err != nil {
+			if name, err := r.createForkedJob(ctx, job, req.ID, req.Model, req.Prompt); err != nil {
 				logReconcileFailure(logger, err, "create the forked job", job, logging.Action("gave-up"), logging.Hint("the fork action keeps its error in the job status"))
 				job.Status.Actions[len(job.Status.Actions)-1].Error = "fork could not be created: " + err.Error()
 			} else {
@@ -540,9 +540,18 @@ func executeWorkerAction(ctx context.Context, wc *kubeadp.Client, jobID string, 
 	}
 }
 
-// createForkedJob creates the Job object for a fork of parent.
-func (r *JobReconciler) createForkedJob(ctx context.Context, parent *kubeadpv1alpha1.Job, seed string) (string, error) {
-	return r.createChildJob(ctx, parent, seed, "fork", kubeadpv1alpha1.LabelForkedFrom, "", "", false)
+// createForkedJob creates the Job object for a fork of parent. The fork keeps
+// the settings of the parent and, unless the request names its own, its prompt
+// and model.
+func (r *JobReconciler) createForkedJob(ctx context.Context, parent *kubeadpv1alpha1.Job, seed, model, prompt string) (string, error) {
+	prompt = strings.TrimSpace(prompt)
+	if prompt == "" && parent.Spec.Description != nil {
+		prompt = *parent.Spec.Description
+	}
+	if prompt == "" && len(parent.Spec.Contexts) == 0 {
+		return "", fmt.Errorf("job %s has no prompt to repeat: name a prompt for the fork", parent.Name)
+	}
+	return r.createChildJob(ctx, parent, seed, "fork", kubeadpv1alpha1.LabelForkedFrom, model, prompt, false)
 }
 
 // createReviewJob creates the Job object for a review of parent. The Job runs
@@ -599,21 +608,22 @@ func (r *JobReconciler) createChildJob(ctx context.Context, parent *kubeadpv1alp
 			Namespace: parent.Namespace,
 			Labels:    map[string]string{labelKey: parent.Name},
 		},
-		Spec: kubeadpv1alpha1.JobSpec{
-			AgentRef:     &kubeadpv1alpha1.AgentReference{Name: agentName},
-			Project:      project,
-			Repository:   parent.Spec.Repository,
-			FromWorktree: sourceID,
-			Model:        model,
-		},
+		Spec: kubeadpv1alpha1.JobSpec{Repository: parent.Spec.Repository},
 	}
-	if suffix == "fork" && len(parent.Spec.Credentials) > 0 {
-		creds := make([]kubeadpv1alpha1.Credential, len(parent.Spec.Credentials))
-		for i := range parent.Spec.Credentials {
-			parent.Spec.Credentials[i].DeepCopyInto(&creds[i])
-		}
-		child.Spec.Credentials = creds
+	if suffix == "fork" {
+		parent.Spec.DeepCopyInto(&child.Spec)
+		// The start point is the worktree of the parent, and what was asked of
+		// the parent after its start is not repeated.
+		child.Spec.GitRef = ""
+		child.Spec.FromPatch = nil
+		child.Spec.ActionRequests = nil
+		child.Spec.Description = nil
+		child.Spec.DisplayName = forkDisplayName(parent.Spec.DisplayName)
 	}
+	child.Spec.AgentRef = &kubeadpv1alpha1.AgentReference{Name: agentName}
+	child.Spec.Project = project
+	child.Spec.FromWorktree = sourceID
+	child.Spec.Model = model
 	if plan {
 		p := true
 		child.Spec.Plan = &p
@@ -625,6 +635,20 @@ func (r *JobReconciler) createChildJob(ctx context.Context, parent *kubeadpv1alp
 		return "", err
 	}
 	return name, nil
+}
+
+// forkDisplayName marks the display name of a fork, so that the lists tell it
+// from its parent. A parent without one keeps the fork without one.
+func forkDisplayName(parent string) string {
+	const mark, limit = " (Fork)", 128
+	if parent == "" {
+		return ""
+	}
+	name := []rune(strings.TrimSuffix(parent, mark))
+	if len(name) > limit-len(mark) {
+		name = name[:limit-len(mark)]
+	}
+	return string(name) + mark
 }
 
 // recordRetryStart counts the retry of a finished Job as a start of its Agent (quota).

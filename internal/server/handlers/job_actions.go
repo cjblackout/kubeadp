@@ -518,13 +518,23 @@ func (h *JobActionHandler) Compact(w http.ResponseWriter, r *http.Request) {
 	h.appendActionRequest(w, r, namespace, jobName, kubeadpv1alpha1.JobActionRequest{Type: "compact"}, "compacted")
 }
 
-// Fork handles POST .../jobs/{name}/fork. The fork is executed by the controller,
-// which also creates the Job bound to the new worker job.
+// Fork handles POST .../jobs/{name}/fork. The controller creates the new Job; an
+// empty prompt or model keeps the one of this Job.
 func (h *JobActionHandler) Fork(w http.ResponseWriter, r *http.Request) {
 	namespace := chi.URLParam(r, "namespace")
 	jobName := chi.URLParam(r, "name")
 
-	h.appendActionRequest(w, r, namespace, jobName, kubeadpv1alpha1.JobActionRequest{Type: "fork"}, "fork requested")
+	var req struct {
+		Prompt string `json:"prompt"`
+		Model  string `json:"model"`
+	}
+	if !decodeOptionalJSON(w, r, &req) {
+		return
+	}
+
+	h.appendActionRequest(w, r, namespace, jobName, kubeadpv1alpha1.JobActionRequest{
+		Type: "fork", Prompt: req.Prompt, Model: req.Model,
+	}, "fork requested")
 }
 
 // Revert handles POST .../jobs/{name}/revert

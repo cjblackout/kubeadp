@@ -18,6 +18,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
@@ -207,6 +208,10 @@ func TestForkActionCreatesChildJob(t *testing.T) {
 			ActionRequests: []kubeadpv1alpha1.JobActionRequest{
 				{ID: "fork-1", Type: "fork"},
 			},
+			Description: ptr.To("add tests"),
+			DisplayName: "Tests",
+			Effort:      "high",
+			GitRef:      "main",
 		},
 		Status: kubeadpv1alpha1.JobExecutionStatus{
 			Phase: kubeadpv1alpha1.JobPhaseRunning,
@@ -250,6 +255,15 @@ func TestForkActionCreatesChildJob(t *testing.T) {
 	if child.Spec.FromWorktree != "parent-w-job" {
 		t.Fatalf("child Job must fork from the parent's worker job %q, got %q", "parent-w-job", child.Spec.FromWorktree)
 	}
+	if child.Spec.Description == nil || *child.Spec.Description != "add tests" {
+		t.Fatalf("a fork without a prompt must repeat the prompt of its parent, got %v", child.Spec.Description)
+	}
+	if child.Spec.Effort != "high" || child.Spec.DisplayName != "Tests (Fork)" {
+		t.Fatalf("a fork must keep the settings of its parent: %+v", child.Spec)
+	}
+	if child.Spec.GitRef != "" || len(child.Spec.ActionRequests) != 0 {
+		t.Fatalf("a fork starts from the worktree and repeats no action: %+v", child.Spec)
+	}
 	if got := job.Status.Actions[len(job.Status.Actions)-1].Result; !strings.Contains(got, "forked: ") {
 		t.Fatalf("fork result = %q", got)
 	}
@@ -267,6 +281,7 @@ func TestForkAndReviewOfAFinishedJob(t *testing.T) {
 				ObjectMeta: metav1.ObjectMeta{Name: "parent-job", Namespace: "default"},
 				Spec: kubeadpv1alpha1.JobSpec{
 					AgentRef:       &kubeadpv1alpha1.AgentReference{Name: "test-agent"},
+					Description:    ptr.To("add tests"),
 					ActionRequests: []kubeadpv1alpha1.JobActionRequest{{ID: "a-1", Type: action}},
 				},
 				Status: kubeadpv1alpha1.JobExecutionStatus{Phase: kubeadpv1alpha1.JobPhaseCompleted, JobID: "parent-w-job"},
@@ -728,6 +743,33 @@ func TestActionRefreshReflectsWorkerReason(t *testing.T) {
 	}
 }
 
+func TestForkTakesPromptAndModelOfTheRequest(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
+	r := &JobReconciler{Client: fake.NewClientBuilder().WithScheme(scheme).Build(), Scheme: scheme}
+	parent := &kubeadpv1alpha1.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: "parent", Namespace: "default"},
+		Spec: kubeadpv1alpha1.JobSpec{
+			AgentRef: &kubeadpv1alpha1.AgentReference{Name: "a"}, Project: "web", Model: "m-1",
+		},
+		Status: kubeadpv1alpha1.JobExecutionStatus{JobID: "parent-w"},
+	}
+	if _, err := r.createForkedJob(context.Background(), parent, "one", "", ""); err == nil {
+		t.Fatal("a fork without any prompt must be refused")
+	}
+	name, err := r.createForkedJob(context.Background(), parent, "two", "m-2", " try it another way ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := &kubeadpv1alpha1.Job{}
+	if err := r.Get(context.Background(), types.NamespacedName{Namespace: "default", Name: name}, child); err != nil {
+		t.Fatal(err)
+	}
+	if child.Spec.Model != "m-2" || child.Spec.Description == nil || *child.Spec.Description != "try it another way" {
+		t.Fatalf("model %q, prompt %v", child.Spec.Model, child.Spec.Description)
+	}
+}
+
 func TestForksOfOneJobGetDifferentJobs(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = kubeadpv1alpha1.AddToScheme(scheme)
@@ -739,7 +781,7 @@ func TestForksOfOneJobGetDifferentJobs(t *testing.T) {
 		Status:     kubeadpv1alpha1.JobExecutionStatus{JobID: "parent-w"},
 	}
 	for _, id := range []string{"111111111111-abc", "222222222222-abc"} {
-		if _, err := r.createForkedJob(context.Background(), parent, id); err != nil {
+		if _, err := r.createForkedJob(context.Background(), parent, id, "", "go on"); err != nil {
 			t.Fatal(err)
 		}
 	}

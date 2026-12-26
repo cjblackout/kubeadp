@@ -63,6 +63,7 @@ export default function Dialog({
       className="fixed inset-0 z-50 !m-auto w-[calc(100%-2rem)] max-w-lg rounded-2xl border-0 bg-white p-6 shadow-modal"
     >
       <form
+        noValidate
         onSubmit={(e) => {
           e.preventDefault();
           e.stopPropagation();

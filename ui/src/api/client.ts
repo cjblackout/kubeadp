@@ -1773,9 +1773,10 @@ export const api = {
       method: 'POST',
     }),
 
-  forkJob: (namespace: string, name: string) =>
+  forkJob: (namespace: string, name: string, prompt?: string, model?: string) =>
     request<{ status: string }>(`/namespaces/${namespace}/jobs/${name}/fork`, {
       method: 'POST',
+      body: JSON.stringify({ prompt, model }),
     }),
 
   resumeJob: (namespace: string, name: string, prompt?: string) =>

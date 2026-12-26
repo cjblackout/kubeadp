@@ -20,9 +20,9 @@ use crate::cli::cluster::{
 use crate::cli::config::{AuthMethod, CliConfig, ContextEntry};
 use crate::cli::{auth, config};
 use crate::core::args::{
-    CatArgs, CleanArgs, CommitArgs, DiffArgs, DiscardArgs, ExportArgs, FilesArgs, GcArgs, InitArgs,
-    JobIdArg, ListArgs, MessageArgs, PauseArgs, RepairArgs, ResultArgs, RetryArgs, RevertArgs,
-    ReviewArgs, StartArgs, WaitArgs,
+    CatArgs, CleanArgs, CommitArgs, DiffArgs, DiscardArgs, ExportArgs, FilesArgs, ForkArgs, GcArgs,
+    InitArgs, JobIdArg, ListArgs, MessageArgs, PauseArgs, RepairArgs, ResultArgs, RetryArgs,
+    RevertArgs, ReviewArgs, StartArgs, WaitArgs,
 };
 use crate::core::runner::resolve_prompt;
 
@@ -533,7 +533,7 @@ pub enum JobCommand {
     /// Pause or resume a Job
     Pause(PauseArgs),
     /// Fork a Job's worktree into a new Job
-    Fork(JobIdArg),
+    Fork(ForkArgs),
     /// Compact a Job's conversation context
     Compact(JobIdArg),
     /// Revert a Job's worktree (or unrevert with an empty message)
@@ -1175,7 +1175,7 @@ fn run_job_command(
             let mut body = json!({});
             let obj = body.as_object_mut().expect("object literal");
             if let Some(m) = &args.reviewer_model {
-                obj.insert("reviewerModel".to_string(), json!(m));
+                obj.insert("reviewer_model".to_string(), json!(m));
             }
             let v = client.post_json(&format!("{}/review", job_path(&args.job_id)), Some(&body))?;
             println!("{}", serde_json::to_string_pretty(&v)?);
@@ -1261,7 +1261,15 @@ fn run_job_command(
             println!("{}", serde_json::to_string_pretty(&v)?);
         }
         JobCommand::Fork(args) => {
-            let v = client.post_json(&format!("{}/fork", job_path(&args.job_id)), None)?;
+            let mut body = json!({});
+            if let Some(prompt) = &args.prompt {
+                let cwd = std::env::current_dir()?;
+                body["prompt"] = json!(resolve_prompt(prompt, &cwd)?);
+            }
+            if let Some(model) = &args.model {
+                body["model"] = json!(model);
+            }
+            let v = client.post_json(&format!("{}/fork", job_path(&args.job_id)), Some(&body))?;
             println!("{}", serde_json::to_string_pretty(&v)?);
         }
         JobCommand::Compact(args) => {

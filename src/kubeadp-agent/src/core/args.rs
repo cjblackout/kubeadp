@@ -731,6 +731,23 @@ pub struct PauseArgs {
     pub paused: bool,
 }
 
+/// Fork a job: a new job starts from its worktree with its settings.
+#[derive(Debug, Args, Clone, serde::Deserialize)]
+pub struct ForkArgs {
+    /// Short unique job ID.
+    pub job_id: String,
+
+    /// Prompt of the new job. Default: the prompt of the forked job.
+    #[arg(long)]
+    #[serde(default)]
+    pub prompt: Option<String>,
+
+    /// Model of the new job. Default: the model of the forked job.
+    #[arg(long)]
+    #[serde(default)]
+    pub model: Option<String>,
+}
+
 /// Deliver a message to a job (S2); queued for the next turn when the
 /// engine has no live mid-run channel.
 #[derive(Debug, Args, Clone, serde::Deserialize)]

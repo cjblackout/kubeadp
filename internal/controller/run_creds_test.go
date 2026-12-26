@@ -348,7 +348,7 @@ func TestChildJobForkCopiesCredentialsReviewGetsNone(t *testing.T) {
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(parent).Build()
 	r := &JobReconciler{Client: c, Scheme: scheme}
 
-	forkName, err := r.createForkedJob(context.Background(), parent, "abc1")
+	forkName, err := r.createForkedJob(context.Background(), parent, "abc1", "", "go on")
 	if err != nil {
 		t.Fatalf("createForkedJob: %v", err)
 	}

@@ -288,6 +288,7 @@ function JobDetailPage() {
               isCompleted={job.phase === 'Completed' || job.phase === 'Failed'}
               hasUncommitted={(job.worker?.diff?.files ?? 0) > 0}
               compactBeforeRetry={job.spec?.compaction?.beforeRetry ?? true}
+              model={job.model}
             />
               {['Running', 'Queued', 'Pending'].includes(job.phase) && (
                 <ActionIconButton
