@@ -1077,7 +1077,8 @@ EOF
     assert_http_status "200" "GET ${job} job-log" || return 1
     assert_contains "$REST_BODY" "SRSET:yes" "state root derivable from XDG_STATE_HOME" || return 1
     # Extract the value of a NAME: marker from the job log.
-    _mkval() { grep -oE "$1:[^[:space:]]*" <<<"${REST_BODY}"$'\n'"${self_result}" | head -n1 | sed -E "s/^$1://" | tr -d '[:space:]'; }
+    # The log is JSON: a line ends with an escaped \n.
+    _mkval() { grep -oE "$1:[^[:space:]\\\\]*" <<<"${REST_BODY}"$'\n'"${self_result}" | head -n1 | sed -E "s/^$1://" | tr -d '[:space:]'; }
     local m v
     # Credential and state files must be hidden (job sandbox and nested
     # self-check): 0 bytes (empty over hidden) or ERR (absent). Any positive
