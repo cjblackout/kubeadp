@@ -41,7 +41,6 @@ from lib.wait import poll_until
 AGENT = "j7-orchestrator"
 WORKER_AGENT = "j7-worker"
 NAME = "j7-session"
-ENGINE = "opencode"  # the agent's engine (independent truth for status.engine)
 
 
 def _base(ctx):
@@ -54,6 +53,21 @@ def _crd(ctx, name):
 
 def _phase(ctx, name) -> str:
     return ((_crd(ctx, name) or {}).get("status") or {}).get("phase") or ""
+
+
+def _wait_status(ctx, name: str, field: str) -> dict:
+    """The status of the session once the controller has written `field`."""
+    last = [{}]
+
+    def _check():
+        last[0] = (_crd(ctx, name) or {}).get("status") or {}
+        return last[0] if last[0].get(field) else None
+
+    try:
+        return poll_until(_check, timeout=5.0 if ctx.env.mode == "stub" else 30.0,
+                          interval=0.5, desc=f"agentsession {name} status.{field}")
+    except TimeoutError:
+        return last[0]
 
 
 def _wait_phase(ctx, name: str, want: str, timeout_s: float = None) -> str:
@@ -109,7 +123,7 @@ def _session_uuid5(name: str) -> str:
 # ---------------------------------------------------------------------------
 def run_create_orchestrator(ctx, engine):
     ns = ctx.env.namespace
-    ctx.env.cluster.create_agent(AGENT, ns, {"hosts": ["sessions"], "engine": ENGINE})
+    ctx.env.cluster.create_agent(AGENT, ns, {"hosts": ["sessions"], "engine": engine})
     code, resp = _create(ctx, AGENT, sandbox=True)
     ctx.assert_eq("create.code", code, 201)
     rspec = (resp or {}).get("spec") or {}
@@ -117,17 +131,18 @@ def run_create_orchestrator(ctx, engine):
     ctx.assert_eq("resp.spec.agentRef", rspec.get("agentRef"), AGENT)
     ctx.assert_eq("resp.spec.sandbox", rspec.get("sandbox"), True)
     # The controller converges the CRD status; read it as independent truth.
+    _wait_status(ctx, NAME, "phase")
     crd = _crd(ctx, NAME)
     cs = (crd or {}).get("spec") or {}
     ctx.assert_eq("crd.spec.agentRef.name", (cs.get("agentRef") or {}).get("name"), AGENT)
     ctx.assert_eq("crd.spec.sandbox", cs.get("sandbox"), True)
     st = (crd or {}).get("status") or {}
-    ctx.assert_eq("crd.status.phase", st.get("phase"), "Pending")
+    ctx.assert_in("crd.status.phase", st.get("phase"), ("Pending", "Running"))
     # status.engine is worker-reported (agentsession_controller.go
     # mirrorSessionStatus): immediately after create it is either still
     # empty or already mirrored to the agent's engine.
     ctx.assert_true("crd.status.engine",
-                    st.get("engine") in (None, "", ENGINE),
+                    st.get("engine") in (None, "", engine),
                     "engine=%r" % st.get("engine"))
 
 
@@ -136,7 +151,7 @@ def run_create_orchestrator(ctx, engine):
 # ---------------------------------------------------------------------------
 def run_deny_non_orchestrator(ctx, engine):
     ns = ctx.env.namespace
-    ctx.env.cluster.create_agent(WORKER_AGENT, ns, {"hosts": ["jobs"], "engine": ENGINE})
+    ctx.env.cluster.create_agent(WORKER_AGENT, ns, {"hosts": ["jobs"], "engine": engine})
     code, resp = _create(ctx, WORKER_AGENT)
     ctx.assert_eq("create.code", code, 422)
     ctx.assert_in("create.error.names.reason",
@@ -150,18 +165,18 @@ def run_deny_non_orchestrator(ctx, engine):
 # ---------------------------------------------------------------------------
 def run_read_back_ids(ctx, engine):
     ctx.env.cluster.create_agent(AGENT, ctx.env.namespace,
-                                 {"hosts": ["sessions"], "engine": ENGINE})
+                                 {"hosts": ["sessions"], "engine": engine})
     _create(ctx, AGENT)
     code, resp = ctx.env.rest.get_json("%s/%s" % (_base(ctx), NAME))
     ctx.assert_eq("get.code", code, 200)
     ctx.assert_eq("resp.name", (resp or {}).get("name"), NAME)
     ctx.assert_eq("resp.agentName", (resp or {}).get("agentName"), AGENT)
     ctx.assert_eq("resp.namespace", (resp or {}).get("namespace"), ctx.env.namespace)
-    st = (_crd(ctx, NAME) or {}).get("status") or {}
+    st = _wait_status(ctx, NAME, "sessionId")
     ctx.assert_eq("crd.status.sessionId", st.get("sessionId"), _session_uuid5(NAME))
 
 
-def _wait_running_ready(ctx, name: str, timeout_s: float = None) -> None:
+def _wait_running_ready(ctx, name: str, engine: str, timeout_s: float = None) -> None:
     """Wait until the session CRD is Running and engineReady is True.
 
     In real mode (including strict-auth opencode 2.x), explicitly requires
@@ -176,7 +191,7 @@ def _wait_running_ready(ctx, name: str, timeout_s: float = None) -> None:
     def _is_ready(st):
         if st.get("phase") != "Running":
             return False
-        if not is_stub and ENGINE == "opencode":
+        if not is_stub and engine == "opencode":
             return st.get("engineReady") is True
         return st.get("engineReady") is not False
 
@@ -225,10 +240,10 @@ def _retry_transient(fn, *args, attempts=6, delay=2.0, **kwargs):
 # ---------------------------------------------------------------------------
 def run_message(ctx, engine):
     ctx.env.cluster.create_agent(AGENT, ctx.env.namespace,
-                                  {"hosts": ["sessions"], "engine": ENGINE})
+                                  {"hosts": ["sessions"], "engine": engine})
     _create(ctx, AGENT)
     if getattr(ctx.env, "mode", "") == "real":
-        _wait_running_ready(ctx, NAME)
+        _wait_running_ready(ctx, NAME, engine)
     code, _resp = _retry_transient(ctx.env.rest.post_json,
                                    "%s/%s/message" % (_base(ctx), NAME),
                                    {"text": "hello j7"})
@@ -252,11 +267,13 @@ def run_message(ctx, engine):
 # ---------------------------------------------------------------------------
 def run_lifecycle(ctx, engine):
     ctx.env.cluster.create_agent(AGENT, ctx.env.namespace,
-                                 {"hosts": ["sessions"], "engine": ENGINE})
+                                 {"hosts": ["sessions"], "engine": engine})
     _create(ctx, AGENT)
-    ctx.assert_eq("initial.phase", _phase(ctx, NAME), "Pending")
+    # The controller answers a moment after the create; the session may run by then.
+    first = _wait_status(ctx, NAME, "phase").get("phase")
+    ctx.assert_in("initial.phase", first, ("Pending", "Running"))
     if getattr(ctx.env, "mode", "") == "real":
-        _wait_running_ready(ctx, NAME)
+        _wait_running_ready(ctx, NAME, engine)
     before = (_crd(ctx, NAME) or {}).get("status") or {}
     code, _r = _retry_transient(ctx.env.rest.post_json, "%s/%s/stop" % (_base(ctx), NAME))
     ctx.assert_true("stop.code", code == 200,
@@ -284,7 +301,7 @@ def run_lifecycle(ctx, engine):
 # ---------------------------------------------------------------------------
 def run_duplicate(ctx, engine):
     ctx.env.cluster.create_agent(AGENT, ctx.env.namespace,
-                                 {"hosts": ["sessions"], "engine": ENGINE})
+                                 {"hosts": ["sessions"], "engine": engine})
     code, _r = _create(ctx, AGENT)
     ctx.assert_eq("first.code", code, 201)
     dcode, dres = _create(ctx, AGENT)
@@ -302,10 +319,10 @@ def run_duplicate(ctx, engine):
 # ---------------------------------------------------------------------------
 def run_log_tail(ctx, engine):
     ctx.env.cluster.create_agent(AGENT, ctx.env.namespace,
-                                  {"hosts": ["sessions"], "engine": ENGINE})
+                                  {"hosts": ["sessions"], "engine": engine})
     _create(ctx, AGENT)
     if getattr(ctx.env, "mode", "") == "real":
-        _wait_running_ready(ctx, NAME)
+        _wait_running_ready(ctx, NAME, engine)
     log_path = "%s/%s/log" % (_base(ctx), NAME)
     fcode, full = _retry_transient(ctx.env.rest.get_text, log_path)
     ctx.assert_true("log.full.code", fcode == 200,
@@ -332,7 +349,7 @@ def run_log_tail(ctx, engine):
 # ---------------------------------------------------------------------------
 def run_delete(ctx, engine):
     ctx.env.cluster.create_agent(AGENT, ctx.env.namespace,
-                                 {"hosts": ["sessions"], "engine": ENGINE})
+                                 {"hosts": ["sessions"], "engine": engine})
     _create(ctx, AGENT)
     status, _h, _b = ctx.env.rest.delete("%s/%s" % (_base(ctx), NAME))
     ctx.assert_eq("delete.code", status, 204)
@@ -347,7 +364,7 @@ def run_delete(ctx, engine):
 # ---------------------------------------------------------------------------
 def run_suspended(ctx, engine):
     ns = ctx.env.namespace
-    ctx.env.cluster.create_agent(AGENT, ns, {"hosts": ["sessions"], "engine": ENGINE})
+    ctx.env.cluster.create_agent(AGENT, ns, {"hosts": ["sessions"], "engine": engine})
     _create(ctx, AGENT)
     crd = _crd(ctx, NAME)
     crd["spec"]["suspended"] = True

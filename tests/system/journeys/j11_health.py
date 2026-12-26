@@ -20,7 +20,6 @@ from framework import CaseSpec
 from truth import job_worker
 
 AGENT = "j11-agent"
-ENGINE = "opencode"
 CPU = "100m"
 # The worker's documented minimum is memory request 512Mi / limit 4Gi
 # (src/kubeadp-agent/docs/installation.md). A pod with a memory limit below
@@ -49,7 +48,7 @@ def _pod_spec(cpu: str = CPU, mem: str = MEM, mem_req: str = MEM_REQUEST) -> dic
 
 
 def _agent_spec(cpu: str = CPU, mem: str = MEM) -> dict:
-    return {"engine": ENGINE, "workspaceDir": "/ws",
+    return {"workspaceDir": "/ws",
             "podSpec": {"resources": _pod_spec(cpu, mem)},
             "maxConcurrentJobs": MAX_PARALLEL}
 
@@ -95,7 +94,7 @@ def run_smallest_cpu(ctx, engine):
 # ---------------------------------------------------------------------------
 def run_concurrent_no_restarts(ctx, engine):
     _agent(ctx)
-    jobs = [ctx.env.create_job(ctx.case.case_id, ENGINE, "noop", "concurrent load",
+    jobs = [ctx.env.create_job(ctx.case.case_id, engine, "noop", "concurrent load",
                                agent=AGENT)
             for _ in range(CONCURRENCY)]
     names = [j["metadata"]["name"] for j in jobs]
@@ -117,7 +116,7 @@ def run_concurrent_no_restarts(ctx, engine):
 # ---------------------------------------------------------------------------
 def run_api_latency_under_load(ctx, engine):
     _agent(ctx)
-    jobs = [ctx.env.create_job(ctx.case.case_id, ENGINE, "noop", "load",
+    jobs = [ctx.env.create_job(ctx.case.case_id, engine, "noop", "load",
                                agent=AGENT)
             for _ in range(CONCURRENCY)]
     names = [j["metadata"]["name"] for j in jobs]
