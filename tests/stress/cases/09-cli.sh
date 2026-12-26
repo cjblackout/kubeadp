@@ -221,7 +221,7 @@ case_cli_05_server_only_roles() {
     [[ "$role" == "editor" ]] && tok="${ROLE_TOKENS[web-user]}"
     [[ "$role" == "none" ]] && tok="${ROLE_TOKENS[no-perm]}"
     # Read verbs: admin/editor/viewer succeed, none is refused with missing right.
-    out=$(KUBEADP_SERVER="$srv" KUBEADP_TOKEN="$tok" "$KUBEADP_CLI_BIN" job list -n "$STRESS_NS" -o name 2>&1); rc=$?
+    rc=0; out=$(KUBEADP_SERVER="$srv" KUBEADP_TOKEN="$tok" "$KUBEADP_CLI_BIN" job list -n "$STRESS_NS" -o name 2>&1) || rc=$?
     if [[ "$role" == "none" ]]; then
       if [[ "$rc" -eq 0 ]]; then
         fail_case "none refused on job list" "exit 0" "$KUBEADP_CLI_BIN job list"
@@ -242,7 +242,7 @@ case_cli_05_server_only_roles() {
     local agent_cmd
     for agent_cmd in "agent quota stress-worker" "agent models stress-worker" "agent info stress-worker" "agent projects stress-worker"; do
       # shellcheck disable=SC2086
-      out=$(KUBEADP_SERVER="$srv" KUBEADP_TOKEN="$tok" "$KUBEADP_CLI_BIN" $agent_cmd -n "$STRESS_NS" 2>&1); rc=$?
+      rc=0; out=$(KUBEADP_SERVER="$srv" KUBEADP_TOKEN="$tok" "$KUBEADP_CLI_BIN" $agent_cmd -n "$STRESS_NS" 2>&1) || rc=$?
       if [[ "$role" == "none" ]]; then
         if [[ "$rc" -eq 0 ]]; then
           fail_case "none refused on $agent_cmd" "exit 0" "$KUBEADP_CLI_BIN $agent_cmd"
@@ -257,7 +257,7 @@ case_cli_05_server_only_roles() {
 
     # Mutating lifecycle: admin and editor start, stop, and delete a real job.
     if [[ "$role" == "admin" || "$role" == "editor" ]]; then
-      out=$(KUBEADP_SERVER="$srv" KUBEADP_TOKEN="$tok" "$KUBEADP_CLI_BIN" --agent stress-worker job start stress-worker "echo role-$role" -n "$STRESS_NS" -o json 2>&1); rc=$?
+      rc=0; out=$(KUBEADP_SERVER="$srv" KUBEADP_TOKEN="$tok" "$KUBEADP_CLI_BIN" --agent stress-worker job start stress-worker "echo role-$role" -n "$STRESS_NS" -o json 2>&1) || rc=$?
       if [[ "$rc" -ne 0 ]]; then
         fail_case "$role allowed on job start" "rc=$rc: $out" "$KUBEADP_CLI_BIN job start"
         return 1
@@ -273,7 +273,7 @@ case_cli_05_server_only_roles() {
         viewer_job="$jname"
       fi
 
-      out=$(KUBEADP_SERVER="$srv" KUBEADP_TOKEN="$tok" "$KUBEADP_CLI_BIN" job stop "$jname" -n "$STRESS_NS" 2>&1); rc=$?
+      rc=0; out=$(KUBEADP_SERVER="$srv" KUBEADP_TOKEN="$tok" "$KUBEADP_CLI_BIN" job stop "$jname" -n "$STRESS_NS" 2>&1) || rc=$?
       if [[ "$rc" -ne 0 ]]; then
         fail_case "$role allowed on job stop" "rc=$rc: $out" "$KUBEADP_CLI_BIN job stop $jname"
         return 1
@@ -281,7 +281,7 @@ case_cli_05_server_only_roles() {
 
       # Leave the first admin job until viewer finishes reading its logs.
       if [[ "$jname" != "$viewer_job" || "$role" == "editor" ]]; then
-        out=$(KUBEADP_SERVER="$srv" KUBEADP_TOKEN="$tok" "$KUBEADP_CLI_BIN" job delete "$jname" -n "$STRESS_NS" -y 2>&1); rc=$?
+        rc=0; out=$(KUBEADP_SERVER="$srv" KUBEADP_TOKEN="$tok" "$KUBEADP_CLI_BIN" job delete "$jname" -n "$STRESS_NS" -y 2>&1) || rc=$?
         if [[ "$rc" -ne 0 ]]; then
           fail_case "$role allowed on job delete" "rc=$rc: $out" "$KUBEADP_CLI_BIN job delete $jname"
           return 1
@@ -290,12 +290,12 @@ case_cli_05_server_only_roles() {
     elif [[ "$role" == "viewer" ]]; then
       # viewer can read logs, and is refused on start, stop, and delete.
       if [[ -n "$viewer_job" ]]; then
-        out=$(KUBEADP_SERVER="$srv" KUBEADP_TOKEN="$tok" "$KUBEADP_CLI_BIN" job logs "$viewer_job" -n "$STRESS_NS" 2>&1); rc=$?
+        rc=0; out=$(KUBEADP_SERVER="$srv" KUBEADP_TOKEN="$tok" "$KUBEADP_CLI_BIN" job logs "$viewer_job" -n "$STRESS_NS" 2>&1) || rc=$?
         if [[ "$rc" -ne 0 ]]; then
           fail_case "viewer allowed on job logs" "rc=$rc: $out" "$KUBEADP_CLI_BIN job logs $viewer_job"
           return 1
         fi
-        out=$(KUBEADP_SERVER="$srv" KUBEADP_TOKEN="$tok" "$KUBEADP_CLI_BIN" job stop "$viewer_job" -n "$STRESS_NS" 2>&1); rc=$?
+        rc=0; out=$(KUBEADP_SERVER="$srv" KUBEADP_TOKEN="$tok" "$KUBEADP_CLI_BIN" job stop "$viewer_job" -n "$STRESS_NS" 2>&1) || rc=$?
         if [[ "$rc" -eq 0 ]]; then
           fail_case "viewer refused on job stop" "exit 0" "$KUBEADP_CLI_BIN job stop $viewer_job"
           return 1
@@ -304,7 +304,7 @@ case_cli_05_server_only_roles() {
           fail_case "403 names missing right" "$out" "$KUBEADP_CLI_BIN job stop (role=viewer)"
           return 1
         }
-        out=$(KUBEADP_SERVER="$srv" KUBEADP_TOKEN="$tok" "$KUBEADP_CLI_BIN" job delete "$viewer_job" -n "$STRESS_NS" -y 2>&1); rc=$?
+        rc=0; out=$(KUBEADP_SERVER="$srv" KUBEADP_TOKEN="$tok" "$KUBEADP_CLI_BIN" job delete "$viewer_job" -n "$STRESS_NS" -y 2>&1) || rc=$?
         if [[ "$rc" -eq 0 ]]; then
           fail_case "viewer refused on job delete" "exit 0" "$KUBEADP_CLI_BIN job delete $viewer_job"
           return 1
@@ -314,7 +314,7 @@ case_cli_05_server_only_roles() {
           return 1
         }
       fi
-      out=$(KUBEADP_SERVER="$srv" KUBEADP_TOKEN="$tok" "$KUBEADP_CLI_BIN" --agent stress-worker job start stress-worker "should be refused" -n "$STRESS_NS" 2>&1); rc=$?
+      rc=0; out=$(KUBEADP_SERVER="$srv" KUBEADP_TOKEN="$tok" "$KUBEADP_CLI_BIN" --agent stress-worker job start stress-worker "should be refused" -n "$STRESS_NS" 2>&1) || rc=$?
       if [[ "$rc" -eq 0 ]]; then
         fail_case "viewer refused on job start" "exit 0" "$KUBEADP_CLI_BIN job start"
         return 1
@@ -325,7 +325,7 @@ case_cli_05_server_only_roles() {
       }
     else
       # none is refused on start, stop, delete, and logs.
-      out=$(KUBEADP_SERVER="$srv" KUBEADP_TOKEN="$tok" "$KUBEADP_CLI_BIN" --agent stress-worker job start stress-worker "should be refused" -n "$STRESS_NS" 2>&1); rc=$?
+      rc=0; out=$(KUBEADP_SERVER="$srv" KUBEADP_TOKEN="$tok" "$KUBEADP_CLI_BIN" --agent stress-worker job start stress-worker "should be refused" -n "$STRESS_NS" 2>&1) || rc=$?
       if [[ "$rc" -eq 0 ]]; then
         fail_case "none refused on job start" "exit 0" "$KUBEADP_CLI_BIN job start"
         return 1
@@ -335,7 +335,7 @@ case_cli_05_server_only_roles() {
         return 1
       }
       if [[ -n "$viewer_job" ]]; then
-        out=$(KUBEADP_SERVER="$srv" KUBEADP_TOKEN="$tok" "$KUBEADP_CLI_BIN" job logs "$viewer_job" -n "$STRESS_NS" 2>&1); rc=$?
+        rc=0; out=$(KUBEADP_SERVER="$srv" KUBEADP_TOKEN="$tok" "$KUBEADP_CLI_BIN" job logs "$viewer_job" -n "$STRESS_NS" 2>&1) || rc=$?
         if [[ "$rc" -eq 0 ]]; then
           fail_case "none refused on job logs" "exit 0" "$KUBEADP_CLI_BIN job logs $viewer_job"
           return 1
@@ -383,7 +383,7 @@ case_cli_06_single_job_under_controller_restart() {
   port="$(pod_port "$worker_pod")"
   worker_job_ids() {
     kctl -n "$STRESS_NS" exec "$worker_pod" -c kubeadp-agent -- bash -c \
-      'curl -fsS -H "Authorization: Bearer $(cat /etc/kubeadp-agent/api-token 2>/dev/null || echo "$KUBEADP_API_TOKEN")" "http://127.0.0.1:$1/api/v1/jobs"' _ "$port" 2>/dev/null |
+      'curl -fsS -H "Authorization: Bearer $(cat /etc/kubeadp/api-token)" "http://127.0.0.1:$1/api/v1/jobs"' _ "$port" 2>/dev/null |
       jq -r '(.data.jobs // .jobs // [])[] | .id // .job_id // empty' | sort -u
   }
   before_ids=$(set -o pipefail; worker_job_ids) || {

@@ -322,10 +322,12 @@ run_one_case() {
   log_info "START $cid"
   t0="$(date +%s%3N)"
   (
-    set -euo pipefail
+    set -Eeuo pipefail
     trap - INT
+    # A command that ends the case without a reason names itself.
+    trap 'if [[ -z "$CASE_FAIL_REASON$case_aborted" ]]; then case_aborted=1; printf "%s:%s: %s\n" "${BASH_SOURCE[0]##*/}" "$LINENO" "$BASH_COMMAND" >&2; fi' ERR
     trap 'exit 143' TERM
-    CASE_FAIL_REASON=""
+    CASE_FAIL_REASON="" case_aborted=""
     trap 'cleanup_run; [[ -n "$CASE_FAIL_REASON" ]] && printf "%s" "$CASE_FAIL_REASON" > "'"$reason_file"'"' EXIT
     "$cid"
   ) 2>"$err_file" &
