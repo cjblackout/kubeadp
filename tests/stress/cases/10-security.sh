@@ -1633,14 +1633,8 @@ _rh_isolation() {
 
   # Only the files job 1 plants are compared: the agent and the shared folders
   # change other files of the agent home all the time.
-  _rh_agent_files() {
-    kctl -n "$STRESS_NS" exec "$pod" -- sh -c "cd ${RH_AGENT_HOME} && for f in ${RH_PLANTED[*]}; do if [ -f \"\$f\" ]; then md5sum \"\$f\"; else echo \"absent \$f\"; fi; done" 2>/dev/null
-  }
   # The folder is linked only when the agent has one.
   kctl -n "$STRESS_NS" exec "$pod" -- mkdir -p "${RH_AGENT_HOME}/.claude/plugins" >/dev/null || return 1
-  local base_files
-  base_files="$(_rh_agent_files)"
-  [[ -n "$base_files" ]] || { fail_case "files of the agent home" "not readable" "$pod"; return 1; }
 
   # job 1 plants files in its own home (each marker contains PLANTED). The
   # .claude/plugins folder is a read-only link to the agent home, so creating
@@ -1753,10 +1747,11 @@ EOF
   wait_job_phase "$job1" "Completed" 120 || return 1
   cover_surface worker_home "a retry keeps the job's home (${eng})"
 
-  # None of the planted files reached the agent home.
-  local after_files
-  after_files="$(_rh_agent_files)"
-  [[ "$after_files" == "$base_files" ]] || { fail_case "files of the agent home unchanged" "${after_files}" "$pod"; return 1; }
+  # Nothing of the planted files reached the agent home. The agent itself writes
+  # there: a session prepares the settings of its engine.
+  local reached
+  reached="$(kctl -n "$STRESS_NS" exec "$pod" -- sh -c "cd ${RH_AGENT_HOME} && grep -l PLANTED ${RH_PLANTED[*]} 2>/dev/null; echo checked")" || return 1
+  assert_eq "checked" "$reached" "no planted file in the agent home" || return 1
   cover_surface worker_home "the agent home is untouched by its runs (${eng})"
 }
 
