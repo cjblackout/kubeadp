@@ -11,7 +11,7 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::core::error::AgentRunError;
-use crate::core::git::{hardened_git, worktree_head_sha};
+use crate::core::git::hardened_git;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct JobContexts {
@@ -120,6 +120,10 @@ fn target(worktree: &Path, path: &str) -> Result<PathBuf> {
 }
 
 fn git(dir: &Path, config: &[String], args: &[&str]) -> Result<()> {
+    git_output(dir, config, args).map(|_| ())
+}
+
+fn git_output(dir: &Path, config: &[String], args: &[&str]) -> Result<String> {
     // A fresh job worktree (below the jobs root, in which no run has started
     // yet) uses the creation exception; the scratch state dir uses the
     // guarded plain command.
@@ -133,7 +137,7 @@ fn git(dir: &Path, config: &[String], args: &[&str]) -> Result<()> {
     if !out.status.success() {
         anyhow::bail!("{}", String::from_utf8_lossy(&out.stderr).trim());
     }
-    Ok(())
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
 fn fetch_repository(worktree: &Path, repo: &ContextRepository, scratch: &Path) -> Result<()> {
@@ -436,12 +440,16 @@ pub fn write(worktree: &Path, contexts: &JobContexts, scratch: &Path) -> Result<
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         git(worktree, config, &args).context("Failed to commit the contexts of the job")?;
     }
-    worktree_head_sha(worktree, None).context("The worktree has no commit")
+    // No run has started here yet: read with the same command as above, the
+    // sandboxed one would refuse on a node without user namespaces.
+    git_output(worktree, &[], &["rev-parse", "HEAD"])
+        .context("Failed to read the base commit of the job")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::git::worktree_head_sha;
 
     fn repo() -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();

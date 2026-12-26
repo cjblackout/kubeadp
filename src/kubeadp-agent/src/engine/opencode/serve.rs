@@ -872,6 +872,7 @@ pub fn compact(
                     tokens_after: None,
                 });
             }
+            CompactionPoll::Nothing => return Ok(Compaction::NothingToCompact),
             CompactionPoll::Failed(reason) => {
                 return Err(format!("compaction failed: {reason}"));
             }
@@ -934,6 +935,10 @@ fn compaction_message_status(body: &str, id: &str) -> Result<CompactionPoll, Str
                     .and_then(|t| t.as_u64()),
             }),
             Some("failed") => {
+                let kind = item.get("error").and_then(|e| e.get("type"));
+                if kind.and_then(|t| t.as_str()) == Some("compaction.unavailable") {
+                    return Ok(CompactionPoll::Nothing);
+                }
                 let reason = item
                     .get("error")
                     .and_then(|e| e.get("message"))
@@ -951,7 +956,11 @@ fn compaction_message_status(body: &str, id: &str) -> Result<CompactionPoll, Str
 /// A `/api/session/{id}/message` compaction entry the caller is waiting on.
 enum CompactionPoll {
     Pending,
-    Completed { tokens_before: Option<u64> },
+    Completed {
+        tokens_before: Option<u64>,
+    },
+    /// The conversation is short, or was compacted just before.
+    Nothing,
     Failed(String),
 }
 
@@ -1622,6 +1631,26 @@ mod tests {
             err.contains("Compaction summary did not match the required template"),
             "{err}"
         );
+    }
+
+    /// opencode reports a conversation that is short, or was compacted just
+    /// before, as a failure of its own type: a retry must start all the same.
+    #[test]
+    fn compact_of_a_short_conversation_is_not_a_failure() {
+        let srv = canned_server(vec![
+            ok_json(r#"{"data":{"id":"msg_5","type":"compaction"}}"#),
+            ok_json(
+                r#"{"data":[{"type":"compaction","id":"msg_5","status":"failed","error":{"type":"compaction.unavailable","message":"Nothing to compact yet"}}]}"#,
+            ),
+        ]);
+        let outcome = compact(
+            srv.port,
+            None,
+            "ses_abc",
+            Duration::from_secs(5),
+            &AtomicBool::new(false),
+        );
+        assert_eq!(outcome, Ok(Compaction::NothingToCompact));
     }
 
     #[test]
