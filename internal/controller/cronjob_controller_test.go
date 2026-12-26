@@ -44,9 +44,11 @@ var _ = Describe("CronJobController", func() {
 				Namespace: cronJobNamespace,
 			},
 			Spec: kubeadpv1alpha1.CronJobSpec{
+				Model:    "mock/mock-model",
 				Schedule: schedule,
 				JobTemplate: kubeadpv1alpha1.JobTemplateSpec{
 					Spec: kubeadpv1alpha1.JobSpec{
+						Model:       "mock/mock-model",
 						AgentRef:    &kubeadpv1alpha1.AgentReference{Name: testAgentName},
 						Project:     testProjectName,
 						Description: &description,
@@ -195,6 +197,7 @@ var _ = Describe("CronJobController", func() {
 						},
 					},
 					Spec: kubeadpv1alpha1.JobSpec{
+						Model:       "mock/mock-model",
 						AgentRef:    &kubeadpv1alpha1.AgentReference{Name: testAgentName},
 						Project:     testProjectName,
 						Description: &description,

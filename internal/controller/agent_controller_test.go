@@ -529,6 +529,7 @@ var _ = Describe("AgentController", func() {
 					Namespace: agentNamespace,
 				},
 				Spec: kubeadpv1alpha1.JobSpec{
+					Model:    "mock/mock-model",
 					AgentRef: &kubeadpv1alpha1.AgentReference{Name: agentName},
 					Project:  testProjectName,
 				},

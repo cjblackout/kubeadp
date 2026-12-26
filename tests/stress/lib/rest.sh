@@ -31,7 +31,16 @@ start_port_forward() {
     return 0
   fi
   local local_port="${STRESS_PF_PORT:-12746}"
-  kubectl -n "${STRESS_OPERATOR_NS}" port-forward "svc/${STRESS_SERVER_SVC}" "${local_port}:${STRESS_SERVER_PORT}" >/tmp/kubeadp-stress-pf.log 2>&1 &
+  # A port-forward ends with every break of the connection to the cluster. It
+  # starts again at once, so a break costs a poll one try and not the case.
+  (
+    trap 'kill "$!" 2>/dev/null; exit 0' TERM
+    while true; do
+      kubectl -n "${STRESS_OPERATOR_NS}" port-forward "svc/${STRESS_SERVER_SVC}" "${local_port}:${STRESS_SERVER_PORT}" &
+      wait "$!"
+      sleep 1
+    done
+  ) >/tmp/kubeadp-stress-pf.log 2>&1 &
   PF_PID=$!
   local scheme="${STRESS_SERVER_SCHEME:-http}"
   STRESS_BASE_URL="${scheme}://127.0.0.1:${local_port}"
@@ -43,8 +52,7 @@ start_port_forward() {
   log_info "Port-forward active at $STRESS_BASE_URL (PID $PF_PID)"
 }
 
-# The port-forward ends with every break of the connection to the cluster: it is
-# started again before the next case, so one break does not fail all that follow.
+# Checked before every case: a port-forward that hangs is replaced.
 ensure_port_forward() {
   [[ -n "$PF_PID" && "$STRESS_DRY_RUN" != "1" ]] || return 0
   curl -sf -m 10 -o /dev/null "${STRESS_BASE_URL}/healthz" && return 0
