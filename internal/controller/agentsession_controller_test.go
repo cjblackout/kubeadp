@@ -128,3 +128,33 @@ func TestBuildWorkerClientForAgentSecretNotFound(t *testing.T) {
 		t.Fatalf("expected an error for a missing secret, got nil")
 	}
 }
+
+// A session of a suspended agent has no process: it must not stay Running.
+func TestSessionOfSuspendedAgentIsStopped(t *testing.T) {
+	scheme := accessTestScheme()
+	agent := accessTestAgent("orch-1", "default", nil, "")
+	agent.Spec.Suspend = true
+	pid := 12
+	session := &kubeadpv1alpha1.AgentSession{
+		ObjectMeta: metav1.ObjectMeta{Name: "sess-1", Namespace: "default"},
+		Spec:       kubeadpv1alpha1.AgentSessionSpec{AgentRef: kubeadpv1alpha1.LocalAgentReference{Name: "orch-1"}},
+		Status:     kubeadpv1alpha1.AgentSessionStatus{Phase: kubeadpv1alpha1.AgentSessionPhaseRunning, PID: &pid, UptimeSecs: 5},
+	}
+	c, _ := tokenIssuingClient(t, scheme, agent, session)
+	r := &AgentSessionReconciler{Client: c, Scheme: scheme}
+	res, err := r.reportSessionOfSuspendedAgent(context.Background(), session)
+	if err != nil || res.RequeueAfter == 0 {
+		t.Fatalf("result %+v, error %v", res, err)
+	}
+	stored := &kubeadpv1alpha1.AgentSession{}
+	if err := c.Get(context.Background(), client.ObjectKeyFromObject(session), stored); err != nil {
+		t.Fatalf("get the session: %v", err)
+	}
+	if stored.Status.Phase != kubeadpv1alpha1.AgentSessionPhaseStopped || stored.Status.PID != nil || stored.Status.UptimeSecs != 0 {
+		t.Fatalf("status = %+v, want Stopped without a process", stored.Status)
+	}
+	cond := findCondition(stored.Status.Conditions, SessionConditionSupervised)
+	if cond == nil || cond.Status != metav1.ConditionFalse || cond.Reason != "AgentSuspended" {
+		t.Fatalf("Supervised = %+v, want False/AgentSuspended", cond)
+	}
+}

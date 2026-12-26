@@ -142,6 +142,9 @@ func (r *AgentSessionReconciler) reconcileAgentSession(ctx context.Context, req 
 		return pending(SessionConditionAgentReady, metav1.ConditionFalse, "DoesNotHostSessions",
 			fmt.Sprintf("Agent %s does not host sessions", agent.Name), 30*time.Second)
 	}
+	if agent.Spec.Suspend {
+		return r.reportSessionOfSuspendedAgent(ctx, &session)
+	}
 	// The remote-control state is derived from the session spec and the agent's
 	// engine (NotSupported for OpenCode, Off when switched off, On otherwise);
 	// name and url are filled in later once the daemon reports them.
@@ -312,6 +315,30 @@ func (r *AgentSessionReconciler) reconcileAgentSession(ctx context.Context, req 
 		requeueAfter = shareRequeueAfter
 	}
 	return ctrl.Result{RequeueAfter: requeueAfter}, nil
+}
+
+// reportSessionOfSuspendedAgent: no process runs without the pod of the agent.
+// The session starts again with the agent.
+func (r *AgentSessionReconciler) reportSessionOfSuspendedAgent(ctx context.Context, session *kubeadpv1alpha1.AgentSession) (ctrl.Result, error) {
+	session.Status.Phase = kubeadpv1alpha1.AgentSessionPhaseStopped
+	session.Status.PID = nil
+	session.Status.UptimeSecs = 0
+	for _, condition := range []string{SessionConditionAgentReady, SessionConditionSupervised} {
+		meta.SetStatusCondition(&session.Status.Conditions, metav1.Condition{
+			Type:               condition,
+			Status:             metav1.ConditionFalse,
+			Reason:             "AgentSuspended",
+			Message:            fmt.Sprintf("Agent %s is suspended; the session starts again with it", session.Spec.AgentRef.Name),
+			ObservedGeneration: session.Generation,
+		})
+	}
+	if err := r.Status().Update(ctx, session); err != nil {
+		if isHarmlessWriteError(err) {
+			return ctrl.Result{Requeue: true}, nil
+		}
+		return ctrl.Result{}, err
+	}
+	return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
 }
 
 func (r *AgentSessionReconciler) mirrorSessionStatus(session *kubeadpv1alpha1.AgentSession, wSession *kubeadp.Session) {

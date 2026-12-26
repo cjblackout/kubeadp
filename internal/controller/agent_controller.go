@@ -1044,6 +1044,10 @@ func (r *AgentReconciler) updateAgentStatus(ctx context.Context, agent *kubeadpv
 		}
 		setAgentCondition(agent, AgentConditionSuspended, metav1.ConditionTrue, reason, message)
 		setAgentCondition(agent, AgentConditionServerReady, metav1.ConditionFalse, "Suspended", message)
+		// Without a pod nothing answers: the last reading says nothing now.
+		for _, condition := range []string{AgentConditionServerHealthy, kubeadpv1alpha1.ConditionTypeWorkerReachable} {
+			setAgentCondition(agent, condition, metav1.ConditionUnknown, "Suspended", message)
+		}
 	} else {
 		agent.Status.Suspended = false
 		setAgentCondition(agent, AgentConditionSuspended, metav1.ConditionFalse, "Active", "Agent is active")
