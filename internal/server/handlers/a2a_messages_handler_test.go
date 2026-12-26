@@ -1385,3 +1385,13 @@ func TestTokenExpiry(t *testing.T) {
 		t.Fatal("an opaque token has no expiry")
 	}
 }
+
+func TestPolicyRefusalNamesTheRule(t *testing.T) {
+	got := policyRefusal("message", a2a.Decision{DenyingRule: "team-disabled/ns-a/team-1"})
+	if want := "the policy rule team-disabled/ns-a/team-1 does not allow this message"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	if got, want := policyRefusal("read", a2a.Decision{}), "no policy rule allows this read"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}

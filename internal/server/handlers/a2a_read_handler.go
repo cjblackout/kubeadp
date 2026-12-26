@@ -133,7 +133,7 @@ func (h *A2AReadHandler) PostRead(w http.ResponseWriter, r *http.Request) {
 		})
 		if !decision.Allow {
 			h.recordAudit(ctx, from, to, &req, "rejected", "policy_denied", decision.DenyingRule, 0)
-			writeError(w, http.StatusForbidden, "policy_denied", "the policy does not allow this read")
+			writeError(w, http.StatusForbidden, "policy_denied", policyRefusal("read", decision))
 			return
 		}
 	}

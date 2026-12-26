@@ -245,7 +245,7 @@ func (h *A2AMessagesHandler) PostMessage(w http.ResponseWriter, r *http.Request)
 	})
 	if !decision.Allow {
 		h.recordAudit(ctx, from, to, &req, "rejected", "policy_denied", decision.DenyingRule)
-		writeError(w, http.StatusForbidden, "policy_denied", "the policy does not allow this message")
+		writeError(w, http.StatusForbidden, "policy_denied", policyRefusal("message", decision))
 		return
 	}
 	// Counted after the policy: a run that may not write to the receiver cannot
@@ -378,6 +378,15 @@ func (h *A2AMessagesHandler) recordAudit(ctx context.Context, from, to a2a.Princ
 
 // errDeliveryUnsupported means the receiving Agent cannot take messages.
 var errDeliveryUnsupported = errors.New("the receiving agent does not support messages")
+
+// policyRefusal names the rule that refuses the action, so that a run and its
+// user know what to change; without one no rule allows it.
+func policyRefusal(action string, decision a2a.Decision) string {
+	if decision.DenyingRule != "" {
+		return fmt.Sprintf("the policy rule %s does not allow this %s", decision.DenyingRule, action)
+	}
+	return fmt.Sprintf("no policy rule allows this %s", action)
+}
 
 // deliveryFailure tells the sender why a delivery failed, without internals.
 func deliveryFailure(err error) string {
