@@ -52,7 +52,7 @@ def _shared_session(ctx, engine: str) -> None:
     ctx.env.cluster.create_agent(SHARED, _ns(ctx), {"engine": engine, "hosts": ["sessions"]})
     _as(ctx, ADMIN)
     code, body = ctx.env.rest.post_json(_sessions(ctx), {
-        "name": SHARED, "agentName": SHARED, "project": DEFAULT_PROJECT, "model": DEFAULT_MODEL, "acceptTerms": True})
+        "name": SHARED, "agentName": SHARED, "project": DEFAULT_PROJECT, "model": DEFAULT_MODEL, "spec": {"acceptTerms": True}})
     ctx.assert_eq("admin POST session (allowed)", code, 201)
 
 
@@ -241,6 +241,7 @@ def run_j10_03(ctx, engine) -> None:
     c.assert_eq("admin POST agent (allowed)", code, 201)
     code, _b = c.env.rest.post_json(_jobs(c) + "/", _job_spec(admin_agent))
     c.assert_eq("admin POST job (allowed)", code, 201)
+    c.env.cluster.delete_agent(admin_agent, _ns(c))
 
 
 # ---------------------------------------------------------------------------
@@ -252,14 +253,16 @@ def run_j10_04(ctx, engine) -> None:
                                     {"enabled": True, "allowedIPs": ["10.0.0.0/8"], "expiresIn": "24h"})
     c.assert_eq("admin POST share (allowed)", code, 200)
 
-    # The share Secret + status.active are written by the controller after the
-    # spec update lands, so wait until a token is readable and the share is
-    # active (the fake converges immediately).
-    code, body = _wait_share(c, SHARED,
-                             lambda b: bool(b.get("token")) and bool(b.get("active")))
+    # The link exists as soon as sharing is on, also while the session waits for
+    # its engine; it is active exactly while the session runs.
+    def _phase_matches(b):
+        phase = ((c.env.cluster.get("agentsession", SHARED, _ns(c)) or {}).get("status") or {}).get("phase")
+        return bool(b.get("token")) and bool(b.get("active")) == (phase == "Running")
+
+    code, body = _wait_share(c, SHARED, _phase_matches)
     c.assert_eq("GET share", code, 200)
     c.assert_eq("share enabled", (body or {}).get("enabled"), True)
-    c.assert_eq("share active", (body or {}).get("active"), True)
+    c.assert_true("share active while the session runs", _phase_matches(body or {}), "share: %r" % body)
     c.assert_eq("share allowedIPs", (body or {}).get("allowedIPs"), ["10.0.0.0/8"])
     c.assert_regex("share token issued", r"^[A-Za-z0-9_-]{43}$", (body or {}).get("token") or "")
     c.assert_eq("share path is /s/<token>",

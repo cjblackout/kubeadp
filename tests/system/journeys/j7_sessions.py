@@ -83,7 +83,7 @@ def _wait_phase(ctx, name: str, want: str, timeout_s: float = None) -> str:
 def _create(ctx, agent: str, **extra):
     """POST a session with its mandatory fields."""
     body = {"name": NAME, "agentName": agent, "project": DEFAULT_PROJECT,
-            "model": DEFAULT_MODEL, "acceptTerms": True}
+            "model": DEFAULT_MODEL, "spec": {"acceptTerms": True}}
     body.update(extra)
     return ctx.env.rest.post_json(_base(ctx), body)
 

@@ -470,6 +470,10 @@ class Cluster:
         o["metadata"] = meta
         return self.apply(o)
 
+    def _terminating(self, kind: str, name: str, namespace: str) -> bool:
+        obj = self.get(kind, name, namespace) or {}
+        return bool((obj.get("metadata") or {}).get("deletionTimestamp"))
+
     def create_agent(self, name: str, namespace: str, spec: Dict[str, Any]) -> Dict[str, Any]:
         """Provision (or re-configure) an Agent the case names by its literal
         name, self-contained like provision_agent: the mock-engine delivery
@@ -546,6 +550,10 @@ class Cluster:
                     "value": MOCK_MOUNT + ":/tools:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
                 })
             pod_spec["extraEnv"] = extra_env
+        # The Agent of the case before may still be going under the same name.
+        if self._terminating("agent", name, namespace):
+            self._run("kubectl", "wait", "--for=delete", resource("agent") + "/" + name, "-n", namespace,
+                      "--timeout=110s", allow_fail=True)
         self.apply(agent)
         self.wait_agent_ready(name, namespace)
         self._agents.setdefault(namespace, [])

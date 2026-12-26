@@ -108,6 +108,12 @@ class FakeSessionBackend:
     # -- ops (each returns {code, obj, text}) ------------------------------
     def create(self, body: Dict[str, Any]) -> Dict[str, Any]:
         body = body or {}
+        # The API decodes strictly: any other setting belongs into "spec".
+        unknown = set(body) - {"name", "displayName", "agentName", "project", "model", "sandbox", "access",
+                               "repoURL", "repoRef", "instructionsName", "instructionsKey", "spec"}
+        if unknown:
+            return {"code": 400, "obj": {"error": "Invalid request body",
+                                         "message": 'json: unknown field "%s"' % sorted(unknown)[0], "code": 400}}
         name = body.get("name", "")
         agent_name = body.get("agentName", "")
         if not name or not agent_name:
@@ -125,8 +131,8 @@ class FakeSessionBackend:
         if self._get(name) is not None:
             return {"code": 409, "obj": {"error": "Session already exists",
                                          "message": "", "code": 409}}
-        spec: Dict[str, Any] = {"agentRef": {"name": agent_name}}
-        for key in ("project", "model", "acceptTerms"):
+        spec: Dict[str, Any] = {**(body.get("spec") or {}), "agentRef": {"name": agent_name}}
+        for key in ("project", "model"):
             if key in body:
                 spec[key] = body[key]
         if body.get("sandbox") is not None:
