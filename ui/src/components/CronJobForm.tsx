@@ -102,6 +102,13 @@ export default function CronJobForm({
     (storedJobSpec.description as string | undefined) ?? '',
   );
   const [jobOptions, setJobOptions] = useState<JobOptions>(jobOptionsFromSpec(storedJobSpec));
+
+  // The projects belong to the agent: another agent starts with an empty choice.
+  const handleAgentChange = (next: string) => {
+    if (next === selectedAgent) return;
+    setSelectedAgent(next);
+    setJobOptions((o) => ({ ...o, project: '', repository: '', gitRef: '' }));
+  };
   const [jobTimeout, setJobTimeout] = useState(String(storedJobSpec.timeout ?? ''));
   const [displayName, setDisplayName] = useState((storedJobSpec.displayName as string | undefined) ?? '');
   const [contexts, setContexts] = useState<ContextItem[]>(
@@ -238,8 +245,8 @@ export default function CronJobForm({
       queryClient.invalidateQueries({ queryKey: ['cronjob', cj.namespace, cj.name] });
       addToast(
         isEdit
-          ? `CronJob "${cj.name}" updated successfully`
-          : `CronJob "${cj.name}" created successfully`,
+          ? `Cron job "${cj.name}" updated successfully`
+          : `Cron job "${cj.name}" created successfully`,
         'success',
       );
       onSuccess(cj);
@@ -443,7 +450,7 @@ export default function CronJobForm({
                   value={namespace}
                   onChange={(ns) => {
                     setNamespace(ns);
-                    setSelectedAgent('');
+                    handleAgentChange('');
                   }}
                   options={(namespacesData?.namespaces || []).map((ns) => ({
                     value: ns,
@@ -627,7 +634,7 @@ export default function CronJobForm({
             <Select
               id="agent"
               value={selectedAgent}
-              onChange={setSelectedAgent}
+              onChange={handleAgentChange}
               options={availableAgents.map((a) => ({
                 value: `${a.namespace}/${a.name}`,
                 label: a.name,
@@ -640,6 +647,7 @@ export default function CronJobForm({
           </div>
           <JobOptionsForm
             part="source"
+            projectError={showValidation ? errors.project : undefined}
             value={jobOptions}
             onChange={setJobOptions}
             namespace={namespace}

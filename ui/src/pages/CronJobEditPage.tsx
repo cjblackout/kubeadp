@@ -22,7 +22,7 @@ function CronJobEditPage() {
       <ErrorState
         error={error}
         resource="Cron Job"
-        notFoundDetail={`The CronJob "${name}" in namespace "${namespace}" does not exist.`}
+        notFoundDetail={`The cron job "${name}" in namespace "${namespace}" does not exist.`}
         breadcrumbs={[{ label: 'Cron Jobs', to: '/cronjobs' }, { label: name || '' }]}
         backTo="/cronjobs"
         backLabel="Cron Jobs"

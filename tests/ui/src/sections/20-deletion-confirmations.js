@@ -90,6 +90,30 @@ async function runSection(page, h, ctx) {
     h.assert((await page.getByRole('heading', { name: 'Clean Job' }).count()) === 0,
       'Expected the Clean dialog to close after confirming');
   });
+
+  await h.step('ui_confirm_agent_removed_from_project', async () => {
+    const patches = [];
+    page.on('request', (req) => {
+      if (req.method() === 'PATCH' && /\/agents\/worker-opencode$/.test(req.url())) patches.push(req.postDataJSON());
+    });
+    await gotoAndWaitReady(page, `${ctx.baseUrl}/projects/${ns}/default`);
+    const row = page.locator('tr').filter({ hasText: 'worker-opencode' }).first();
+    await row.getByRole('button', { name: 'Remove' }).click();
+    const dlg = page.getByRole('alertdialog');
+    await dlg.getByRole('heading', { name: 'Remove Agent' }).waitFor({ state: 'visible', timeout: 10000 });
+    h.assert(/worker-opencode/.test(await dlg.innerText()), 'Expected the dialog to name the agent');
+    await cancel(dlg);
+    await dlg.waitFor({ state: 'hidden', timeout: 10000 });
+    h.assert(patches.length === 0, 'Expected no change after cancelling');
+
+    await row.getByRole('button', { name: 'Remove' }).click();
+    await dlg.getByRole('button', { name: 'Remove' }).click();
+    await dlg.waitFor({ state: 'hidden', timeout: 10000 });
+    h.assert(
+      patches.length === 1 && !patches[0].spec.projects.some((p) => p.name === 'default'),
+      `Expected one change without the project, got ${JSON.stringify(patches)}`,
+    );
+  });
 }
 
 module.exports = runSection;

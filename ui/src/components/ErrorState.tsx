@@ -5,6 +5,8 @@ import CopyButton from './CopyButton';
 
 interface ErrorStateProps {
   error: unknown;
+  // Replaces the title that is derived from the error.
+  title?: string;
   resource?: string;
   notFoundDetail?: string;
   breadcrumbs?: BreadcrumbItem[];
@@ -43,6 +45,7 @@ function classifyError(error: unknown, resource: string, notFoundDetail?: string
 
 export function ErrorState({
   error,
+  title: ownTitle,
   resource = 'Resource',
   notFoundDetail,
   breadcrumbs,
@@ -60,7 +63,7 @@ export function ErrorState({
     <div className="animate-fade-in">
       {breadcrumbs && breadcrumbs.length > 0 && <Breadcrumbs items={breadcrumbs} />}
       <div className="bg-red-50 border border-red-200 rounded-xl p-6">
-        <h3 className="font-display text-base font-semibold text-red-800 mb-2">{title}</h3>
+        <h3 className="font-display text-base font-semibold text-red-800 mb-2">{ownTitle ?? title}</h3>
         <p className="text-sm text-red-600 mb-4">{message}</p>
         {requestId && (
           <div className="mb-4 flex items-center gap-2 text-xs text-red-700">

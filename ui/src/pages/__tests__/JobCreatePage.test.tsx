@@ -148,9 +148,11 @@ describe('JobCreatePage', () => {
     });
 
     const agentOptions = screen.getAllByRole('option').filter(
-      (btn) => btn.textContent?.includes('/')
+      (btn) => btn.textContent?.includes('opencode-agent')
     );
     await user.click(agentOptions[0]);
+    // The only project of the agent is chosen for the user.
+    await waitFor(() => expect(document.getElementById('project')).toHaveTextContent('Web App'));
 
     // Submit
     await user.click(screen.getByRole('button', { name: 'Create' }));
@@ -160,6 +162,7 @@ describe('JobCreatePage', () => {
       expect(capturedBody!.name).toBe('my-job');
       expect(capturedBody!.description).toBe('Fix the bug');
       expect(capturedBody!.agentRef).toBeDefined();
+      expect(capturedBody!.project).toBe('web');
     });
   });
 
@@ -190,9 +193,11 @@ describe('JobCreatePage', () => {
       expect(options.length).toBeGreaterThan(0);
     });
     const agentOptions = screen.getAllByRole('option').filter(
-      (btn) => btn.textContent?.includes('/')
+      (btn) => btn.textContent?.includes('opencode-agent')
     );
     await user.click(agentOptions[0]);
+    // The only project of the agent is chosen for the user.
+    await waitFor(() => expect(document.getElementById('project')).toHaveTextContent('Web App'));
 
     await user.click(screen.getByRole('button', { name: 'Create' }));
 

@@ -64,82 +64,82 @@ export default function JobActionBar({ namespace, name, agentName, jobId, engine
     mutationFn: ({ prompt, compact }: { prompt: string; compact?: boolean }) =>
       api.retryJob(namespace, name, prompt, compact),
     onSuccess: () => {
-      addToast('Job Retried: Action succeeded', 'success');
+      addToast('Retry requested', 'success');
       queryClient.invalidateQueries({ queryKey: ['job', namespace, name] });
     },
-    onError: (err: any) => addToast(`Action Failed: ${err.message}`, 'error'),
+    onError: (err: any) => addToast(`Action failed: ${err.message}`, 'error'),
   });
 
   const killMut = useMutation({
     mutationFn: () => api.killJob(namespace, name),
     onSuccess: () => {
-      addToast('Job Killed: Action succeeded', 'success');
+      addToast('Kill requested', 'success');
       queryClient.invalidateQueries({ queryKey: ['job', namespace, name] });
     },
-    onError: (err: any) => addToast(`Action Failed: ${err.message}`, 'error'),
+    onError: (err: any) => addToast(`Action failed: ${err.message}`, 'error'),
   });
 
   const commitMut = useMutation({
     mutationFn: (msg: string) => api.commitJob(namespace, name, msg),
     onSuccess: () => {
-      addToast('Changes Committed: Action succeeded', 'success');
+      addToast('Commit requested', 'success');
       queryClient.invalidateQueries({ queryKey: ['job', namespace, name] });
     },
-    onError: (err: any) => addToast(`Action Failed: ${err.message}`, 'error'),
+    onError: (err: any) => addToast(`Action failed: ${err.message}`, 'error'),
   });
 
   const discardMut = useMutation({
     mutationFn: (paths: string[]) => api.discardJob(namespace, name, paths),
     onSuccess: () => {
-      addToast('Changes Discarded: Action succeeded', 'success');
+      addToast('Discard requested', 'success');
       queryClient.invalidateQueries({ queryKey: ['job', namespace, name] });
     },
-    onError: (err: any) => addToast(`Action Failed: ${err.message}`, 'error'),
+    onError: (err: any) => addToast(`Action failed: ${err.message}`, 'error'),
   });
 
   const reviewMut = useMutation({
     mutationFn: () => api.reviewJob(namespace, name),
     onSuccess: () => {
-      addToast('Review Triggered: Action succeeded', 'success');
+      addToast('Review requested: the new job appears in the list shortly', 'success');
       queryClient.invalidateQueries({ queryKey: ['job', namespace, name] });
     },
-    onError: (err: any) => addToast(`Action Failed: ${err.message}`, 'error'),
+    onError: (err: any) => addToast(`Action failed: ${err.message}`, 'error'),
   });
 
   const interruptMut = useMutation({
     mutationFn: () => api.interruptJob(namespace, name),
     onSuccess: () => {
-      addToast('Job Interrupted: Action succeeded', 'success');
+      addToast('Interrupt requested', 'success');
       queryClient.invalidateQueries({ queryKey: ['job', namespace, name] });
     },
-    onError: (err: any) => addToast(`Action Failed: ${err.message}`, 'error'),
+    onError: (err: any) => addToast(`Action failed: ${err.message}`, 'error'),
   });
 
   const compactMut = useMutation({
     mutationFn: () => api.compactJob(namespace, name),
     onSuccess: () => {
-      addToast('Job Context Compacted: Action succeeded', 'success');
+      addToast('Compaction requested', 'success');
       queryClient.invalidateQueries({ queryKey: ['job', namespace, name] });
     },
-    onError: (err: any) => addToast(`Action Failed: ${err.message}`, 'error'),
+    onError: (err: any) => addToast(`Action failed: ${err.message}`, 'error'),
   });
 
   const forkMut = useMutation({
     mutationFn: () => api.forkJob(namespace, name),
     onSuccess: () => {
-      addToast('Fork requested: the new Job appears in the list shortly', 'success');
+      addToast('Fork requested: the new job appears in the list shortly', 'success');
       queryClient.invalidateQueries({ queryKey: ['job', namespace, name] });
     },
-    onError: (err: any) => addToast(`Action Failed: ${err.message}`, 'error'),
+    onError: (err: any) => addToast(`Action failed: ${err.message}`, 'error'),
   });
 
   const pauseMut = useMutation({
     mutationFn: () => api.pauseJob(namespace, name, true),
     onSuccess: () => {
-      addToast('Job Paused: Action succeeded', 'success');
+      addToast('Pause requested', 'success');
       queryClient.invalidateQueries({ queryKey: ['job', namespace, name] });
     },
-    onError: (err: any) => addToast(`Action Failed: ${err.message}`, 'error'),
+    onError: (err: any) => addToast(`Action failed: ${err.message}`, 'error'),
   });
 
   const resumeMut = useMutation({
@@ -148,7 +148,7 @@ export default function JobActionBar({ namespace, name, agentName, jobId, engine
       addToast('Resume requested', 'success');
       queryClient.invalidateQueries({ queryKey: ['job', namespace, name] });
     },
-    onError: (err: any) => addToast(`Action Failed: ${err.message}`, 'error'),
+    onError: (err: any) => addToast(`Action failed: ${err.message}`, 'error'),
   });
 
   const unrevertMut = useMutation({
@@ -157,7 +157,7 @@ export default function JobActionBar({ namespace, name, agentName, jobId, engine
       addToast('Unrevert requested', 'success');
       queryClient.invalidateQueries({ queryKey: ['job', namespace, name] });
     },
-    onError: (err: any) => addToast(`Action Failed: ${err.message}`, 'error'),
+    onError: (err: any) => addToast(`Action failed: ${err.message}`, 'error'),
   });
 
   const cleanMut = useMutation({
@@ -166,16 +166,16 @@ export default function JobActionBar({ namespace, name, agentName, jobId, engine
       addToast('Clean requested', 'success');
       queryClient.invalidateQueries({ queryKey: ['job', namespace, name] });
     },
-    onError: (err: any) => addToast(`Action Failed: ${err.message}`, 'error'),
+    onError: (err: any) => addToast(`Action failed: ${err.message}`, 'error'),
   });
 
   const messageMut = useMutation({
     mutationFn: (text: string) => api.messageJob(namespace, name, text),
     onSuccess: () => {
-      addToast('Message Sent: Action succeeded', 'success');
+      addToast('Message sent', 'success');
       queryClient.invalidateQueries({ queryKey: ['job', namespace, name] });
     },
-    onError: (err: any) => addToast(`Action Failed: ${err.message}`, 'error'),
+    onError: (err: any) => addToast(`Action failed: ${err.message}`, 'error'),
   });
 
   const isSupported = (endpoint: string) => {

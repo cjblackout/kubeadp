@@ -185,9 +185,11 @@ interface Props {
   agent?: { name: string; projects?: Array<{ name: string }> } | null;
   /** Where the code comes from, model and effort, or all other options. */
   part: 'source' | 'model' | 'advanced';
+  /** Validation error of the project field. */
+  projectError?: string;
 }
 
-export default function JobOptionsForm({ value, onChange, namespace = 'default', agent, part }: Props) {
+export default function JobOptionsForm({ value, onChange, namespace = 'default', agent, part, projectError }: Props) {
   const [selectedRepo, setSelectedRepo] = useState('');
   // The default branch is only filled in after the user picks a project or a
   // repository; opening a stored object must not add fields to the patch.
@@ -286,6 +288,7 @@ export default function JobOptionsForm({ value, onChange, namespace = 'default',
           onProjectChange={handleProjectChange}
           repository={value.repository}
           onRepositoryChange={handleRepoChange}
+          projectError={projectError}
         />
         <div>
           <label className={labelClass} htmlFor="job-gitRef">Branch</label>

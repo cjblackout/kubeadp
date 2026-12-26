@@ -14,6 +14,8 @@ interface ProjectPickerProps {
   /** Repository selection; shown only with a handler and a project that has several. */
   repository?: string;
   onRepositoryChange?: (repository: string) => void;
+  /** Validation error of the project field. */
+  projectError?: string;
 }
 
 /**
@@ -29,6 +31,7 @@ export default function ProjectPicker({
   onProjectChange,
   repository,
   onRepositoryChange,
+  projectError,
 }: ProjectPickerProps) {
   const hasAgent = Boolean(agent && agent.name);
 
@@ -84,6 +87,7 @@ export default function ProjectPicker({
             label: p.displayName || p.name,
           }))}
         />
+        {projectError && <p className="mt-1 text-xs text-red-600 dark:text-red-400">{projectError}</p>}
       </div>
       {showRepository && (
         <div>

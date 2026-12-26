@@ -163,6 +163,18 @@ async function runSection(page, h, ctx) {
       await page.unroute(pattern);
     }
   });
+
+  await h.step('ui_job_form_requires_project', async () => {
+    const posts = [];
+    page.on('request', (req) => {
+      if (req.method() === 'POST' && /\/jobs$/.test(req.url())) posts.push(req.url());
+    });
+    await gotoAndWaitReady(page, `${ctx.baseUrl}/jobs/create`);
+    await page.locator('#description').fill('No project chosen');
+    await page.getByRole('button', { name: 'Create', exact: true }).last().click();
+    await page.getByText('Select a Project', { exact: true }).first().waitFor({ state: 'visible', timeout: 10000 });
+    h.assert(posts.length === 0, 'Expected no job to be sent without a project');
+  });
 }
 
 module.exports = runSection;

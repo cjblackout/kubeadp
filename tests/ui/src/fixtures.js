@@ -640,6 +640,9 @@ async function installMockRoutes(page, state) {
       return req.method() === 'PUT' ? json({ item: found }) : json(found);
     }
 
+    if (/\/agents\/[^/]+\/worker\/jobs$/.test(p) && req.method() === 'GET') return json([]);
+    if (/\/agents\/[^/]+\/worker\/models$/.test(p)) return json([{ id: 'mock/mock-model', name: 'Mock Model', provider: 'mock' }]);
+
     // Jobs. The fixture mirrors the server: a state filter (comma separated,
     // case-insensitive) narrows the total, and limit/offset page the result
     // with the same 100-item cap the API enforces.
@@ -746,7 +749,6 @@ async function installMockRoutes(page, state) {
     if (/\/agents\/[^/]+\/worker\/projects$/.test(p)) {
       return json([{ name: 'default', branch: 'main', head: 'abc1234', jobs: 0 }]);
     }
-    if (/\/agents\/[^/]+\/worker\/jobs$/.test(p)) return json([]);
     if (/\/agents\/[^/]+\/worker\/auth\/status$/.test(p)) return json({ authenticated: false });
     if (/\/agents\/[^/]+\/worker\/info$/.test(p)) return json({ version: 'v0.1.0-test', ready: true });
     if (/\/agents\/worker-opencode\/pods$/.test(p)) {

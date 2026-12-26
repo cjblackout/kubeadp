@@ -35,7 +35,7 @@ const DNS_NAME_RE = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/;
 export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
   const { addToast } = useToast();
   const [searchParams] = useSearchParams();
-  const { namespace: globalNamespace, isAllNamespaces, setNamespace: setGlobalNamespace } = useNamespace();
+  const { namespace: globalNamespace, isAllNamespaces } = useNamespace();
 
   const [namespace, setNamespace] = useState(() => {
     const nsParam = searchParams.get('namespace');
@@ -156,12 +156,18 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
     return agentsData?.agents.find((a) => `${a.namespace}/${a.name}` === selectedAgent);
   }, [selectedAgent, agentsData?.agents]);
 
+  // The projects belong to the agent: another agent starts with an empty choice.
+  const handleAgentChange = (next: string) => {
+    if (next === selectedAgent) return;
+    setSelectedAgent(next);
+    setJobOptions((o) => ({ ...o, project: '', repository: '', gitRef: '' }));
+  };
+
   const handleNamespaceChange = (newNamespace: string) => {
     setNamespace(newNamespace);
-    setGlobalNamespace(newNamespace);
     if (selectedAgent) {
       const agent = agentsData?.agents.find((a) => `${a.namespace}/${a.name}` === selectedAgent);
-      if (agent && agent.namespace !== newNamespace) setSelectedAgent('');
+      if (agent && agent.namespace !== newNamespace) handleAgentChange('');
     }
   };
 
@@ -180,6 +186,7 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
     const e: Record<string, string> = {};
     if (!namespace) e.namespace = 'Namespace is required';
     if (!selectedAgent) e.target = 'Select an Agent';
+    if (!jobOptions.project) e.project = 'Select a Project';
     if (name.trim() && !DNS_NAME_RE.test(name.trim())) {
       e.name = 'Name must be lowercase alphanumeric and hyphens (DNS label).';
     }
@@ -187,7 +194,7 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
       e.description = 'Description is required unless attaching an existing job.';
     }
     return e;
-  }, [namespace, selectedAgent, name, description, attachJobId]);
+  }, [namespace, selectedAgent, jobOptions.project, name, description, attachJobId]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -243,7 +250,7 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
       id: 'section-basics',
       title: 'Job',
       description: 'Agent, project and prompt.',
-      hasError: showValidation && Boolean(errors.namespace || errors.target || errors.description),
+      hasError: showValidation && Boolean(errors.namespace || errors.target || errors.project || errors.description),
       render: () => (
         <div className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -302,7 +309,7 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
             <Select
               id="agent"
               value={selectedAgent}
-              onChange={setSelectedAgent}
+              onChange={handleAgentChange}
               options={availableAgents.map((a) => ({
                 value: `${a.namespace}/${a.name}`,
                 label: `${a.namespace}/${a.name}`,
@@ -332,6 +339,7 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
           )}
           <JobOptionsForm
             part="source"
+            projectError={showValidation ? errors.project : undefined}
             value={jobOptions}
             onChange={setJobOptions}
             namespace={namespace}

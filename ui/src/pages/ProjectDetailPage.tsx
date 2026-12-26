@@ -80,6 +80,7 @@ export const ProjectDetailPage: React.FC = () => {
 
   const [selectedAgentToAdd, setSelectedAgentToAdd] = useState('');
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [agentToRemove, setAgentToRemove] = useState<string | null>(null);
 
   const { data: project, isLoading, error } = useQuery({
     queryKey: ['project', namespace, name],
@@ -517,7 +518,7 @@ export const ProjectDetailPage: React.FC = () => {
                                 <button
                                   type="button"
                                   disabled={detachAgentMutation.isPending}
-                                  onClick={() => detachAgentMutation.mutate(agentName)}
+                                  onClick={() => setAgentToRemove(agentName)}
                                   className="text-xs font-medium text-rose-600 hover:text-rose-700 disabled:opacity-40"
                                 >
                                   Remove
@@ -538,6 +539,19 @@ export const ProjectDetailPage: React.FC = () => {
           </div>
         </div>
       </div>
+
+      <ConfirmDialog
+        open={agentToRemove !== null}
+        title="Remove Agent"
+        variant="danger"
+        confirmLabel="Remove"
+        busy={detachAgentMutation.isPending}
+        onConfirm={() => {
+          if (agentToRemove) detachAgentMutation.mutate(agentToRemove, { onSettled: () => setAgentToRemove(null) });
+        }}
+        onCancel={() => setAgentToRemove(null)}
+        message={`This removes agent "${agentToRemove ?? ''}" from project "${name}". The agent restarts without the repositories and configuration of the project.`}
+      />
 
       <ConfirmDialog
         open={deleteOpen}

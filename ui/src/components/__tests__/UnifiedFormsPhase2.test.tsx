@@ -119,6 +119,14 @@ describe('Phase 2 Unified Forms', () => {
     expect(screen.getAllByText(/immutable after creation/i).length).toBeGreaterThan(0);
   });
 
+  it('JobForm: a job without a project is not sent', () => {
+    renderWithProviders(<JobForm onSuccess={vi.fn()} onCancel={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText(/^Description/), { target: { value: 'Run checks' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+    expect(screen.getAllByText('Select a Project').length).toBeGreaterThan(0);
+    expect(api.createJob).not.toHaveBeenCalled();
+  });
+
   it('CronJobForm: create/edit parity and immutable name on edit', () => {
     const { unmount } = renderWithProviders(
       <CronJobForm mode="create" onSuccess={vi.fn()} onCancel={vi.fn()} />,

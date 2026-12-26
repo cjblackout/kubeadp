@@ -79,7 +79,7 @@ function CronJobDetailPage() {
   const deleteMutation = useMutation({
     mutationFn: () => api.deleteCronJob(namespace!, name!),
     onSuccess: () => {
-      addToast(`CronJob "${name}" deleted successfully`, 'success');
+      addToast(`Cron job "${name}" deleted successfully`, 'success');
       queryClient.invalidateQueries({ queryKey: ['cronjobs'] });
       navigate('/cronjobs');
     },
@@ -91,14 +91,14 @@ function CronJobDetailPage() {
   const triggerMutation = useMutation({
     mutationFn: () => api.triggerCronJob(namespace!, name!),
     onSuccess: () => {
-      addToast(`CronJob "${name}" triggered successfully`, 'success');
+      addToast(`Cron job "${name}" triggered successfully`, 'success');
       queryClient.invalidateQueries({ queryKey: ['cronjob', namespace, name] });
       queryClient.invalidateQueries({ queryKey: ['cronjob-history', namespace, name] });
     },
     onError: (err: Error) => {
       const status = (err as Error & { status?: number }).status;
       addToast(status === 409
-        ? `CronJob trigger skipped: ${err.message}`
+        ? `Cron job trigger skipped: ${err.message}`
         : `Failed to trigger CronJob: ${err.message}`, 'error');
     },
   });
@@ -106,7 +106,7 @@ function CronJobDetailPage() {
   const suspendMutation = useMutation({
     mutationFn: () => api.suspendCronJob(namespace!, name!),
     onSuccess: () => {
-      addToast(`CronJob "${name}" suspended`, 'success');
+      addToast(`Cron job "${name}" suspended`, 'success');
       queryClient.invalidateQueries({ queryKey: ['cronjob', namespace, name] });
     },
     onError: (err: Error) => {
@@ -117,7 +117,7 @@ function CronJobDetailPage() {
   const resumeMutation = useMutation({
     mutationFn: () => api.resumeCronJob(namespace!, name!),
     onSuccess: () => {
-      addToast(`CronJob "${name}" resumed`, 'success');
+      addToast(`Cron job "${name}" resumed`, 'success');
       queryClient.invalidateQueries({ queryKey: ['cronjob', namespace, name] });
     },
     onError: (err: Error) => {
@@ -160,7 +160,7 @@ function CronJobDetailPage() {
       <ErrorState
         error={error}
         resource="Cron Job"
-        notFoundDetail={`The CronJob "${name}" in namespace "${namespace}" does not exist.`}
+        notFoundDetail={`The cron job "${name}" in namespace "${namespace}" does not exist.`}
         breadcrumbs={[{ label: 'Cron Jobs', to: '/cronjobs' }, { label: name || '' }]}
         backTo="/cronjobs"
         backLabel="Cron Jobs"
@@ -532,7 +532,7 @@ function CronJobDetailPage() {
       <ConfirmDialog
         open={showDeleteDialog}
         title="Delete Cron Job"
-        message={`Are you sure you want to delete CronJob "${name}"? This action cannot be undone.`}
+        message={`Are you sure you want to delete cron job "${name}"? This action cannot be undone.`}
         confirmLabel="Delete"
         variant="danger"
         onConfirm={() => {

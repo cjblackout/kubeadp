@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Outlet, NavLink, useLocation } from 'react-router-dom';
 import CreateMenu from './CreateMenu';
+import PageErrorBoundary from './PageErrorBoundary';
 import { useQuery } from '@tanstack/react-query';
 import api, { type Agent } from '../api/client';
 import { useNamespace } from '../contexts/NamespaceContext';
@@ -604,7 +605,9 @@ function Layout() {
         {/* Page content */}
         <main className="flex-1 overflow-y-auto main-scroll">
           <div className="max-w-7xl mx-auto px-4 lg:px-6 py-6 lg:py-8">
-            <Outlet />
+            <PageErrorBoundary key={location.pathname}>
+              <Outlet />
+            </PageErrorBoundary>
           </div>
         </main>
       </div>
