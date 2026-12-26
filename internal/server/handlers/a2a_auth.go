@@ -205,7 +205,7 @@ func resolveMeshRun(ctx context.Context, k8sClient client.Client, clientset kube
 		return nil, 0, err
 	}
 	if !res.Status.Authenticated || !slices.Contains(res.Status.Audiences, a2a.DefaultMeshAudience) {
-		return nil, 0, nil
+		return resolveRunAccessToken(ctx, clientset, loadBundle, token)
 	}
 
 	saNS, saName, ok := parseServiceAccountUsername(res.Status.User.Username)
@@ -269,4 +269,39 @@ func resolveMeshRun(ctx context.Context, k8sClient client.Client, clientset kube
 	}
 
 	return &p, http.StatusOK, nil
+}
+
+// resolveRunAccessToken resolves the access token the operator delivers to a
+// session or a job (its own ServiceAccount, the audience of the API server).
+// It is the only credential inside a run, so a run that starts a job with it is
+// checked and recorded as that run and never as an ordinary user. The operator
+// issues it for the run itself, not for a pod, so there is no pod to check.
+//
+// The return conventions are those of resolveMeshRun.
+func resolveRunAccessToken(ctx context.Context, clientset kubernetes.Interface, loadBundle func(context.Context) (*a2a.PolicyBundle, error), token string) (*a2a.Principal, int, error) {
+	res, err := clientset.AuthenticationV1().TokenReviews().Create(ctx, &authv1.TokenReview{
+		Spec: authv1.TokenReviewSpec{Token: token},
+	}, metav1.CreateOptions{})
+	if err != nil {
+		return nil, 0, err
+	}
+	if !res.Status.Authenticated {
+		return nil, 0, nil
+	}
+	saNS, saName, ok := parseServiceAccountUsername(res.Status.User.Username)
+	if !ok || !strings.HasPrefix(saName, a2a.SessionSAPrefix) && !strings.HasPrefix(saName, a2a.JobSAPrefix) {
+		return nil, 0, nil
+	}
+	bundle, err := loadBundle(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+	if bundle != nil {
+		p, known := bundle.Principals["system:serviceaccount:"+saNS+":"+saName]
+		if known && p.Namespace == saNS && (p.Kind == a2a.PrincipalKindSession || p.Kind == a2a.PrincipalKindJob) {
+			return &p, http.StatusOK, nil
+		}
+	}
+	a2a.RecordDenied("unknown_principal", saNS)
+	return nil, http.StatusForbidden, nil
 }

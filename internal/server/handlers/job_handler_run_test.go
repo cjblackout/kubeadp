@@ -302,6 +302,55 @@ func TestResolveMeshRun_BrokenPolicyStoreAllowsUserToken(t *testing.T) {
 	}
 }
 
+// The access token inside a run has the audience of the API server. It resolves
+// to the run, so the policy and the origin labels apply; any other account goes
+// on as a user, and the account of a run that is gone is refused.
+func TestResolveMeshRun_AccessTokenOfARun(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+	_ = kubeadpv1alpha1.AddToScheme(scheme)
+	cr := ctrlfake.NewClientBuilder().WithScheme(scheme).WithRuntimeObjects(runStartObjects(true)...).Build()
+	store := a2a.NewBundleStore()
+
+	for _, tc := range []struct {
+		name, account string
+		wantStatus    int
+		wantRun       string
+	}{
+		{"session", a2a.SessionSAName("sess"), http.StatusOK, "sess"},
+		{"session that is gone", a2a.SessionSAName("gone"), http.StatusForbidden, ""},
+		{"any other account", "deployer", 0, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cs := fake.NewSimpleClientset()
+			cs.PrependReactor("create", "tokenreviews", func(action kubetesting.Action) (bool, runtime.Object, error) {
+				tr := action.(kubetesting.CreateAction).GetObject().(*authv1.TokenReview).DeepCopy()
+				if len(tr.Spec.Audiences) == 0 {
+					tr.Status = authv1.TokenReviewStatus{
+						Authenticated: true,
+						User:          authv1.UserInfo{Username: "system:serviceaccount:ns:" + tc.account},
+						Audiences:     []string{"https://kubernetes.default.svc"},
+					}
+				}
+				return true, tr, nil
+			})
+			p, status, err := resolveMeshRun(context.Background(), cr, cs, func(ctx context.Context) (*a2a.PolicyBundle, error) {
+				bundle, _, _, err := store.Snapshot(ctx, cr, time.Now())
+				return bundle, err
+			}, "access-token")
+			if err != nil {
+				t.Fatalf("resolveMeshRun: %v", err)
+			}
+			if status != tc.wantStatus {
+				t.Fatalf("status = %d, want %d", status, tc.wantStatus)
+			}
+			if got := p != nil; got != (tc.wantRun != "") || got && p.Name != tc.wantRun {
+				t.Fatalf("principal = %+v, want %q", p, tc.wantRun)
+			}
+		})
+	}
+}
+
 func TestCreate_BySession_OtherNamespaceDenied(t *testing.T) {
 	h, cr := newRunStartFixture(t, true, true)
 	rr := doRunCreateInNamespace(t, h, "other-ns", sessionRunPrincipal(), `{"description":"d","project":"default","agentRef":{"name":"worker"}}`)
