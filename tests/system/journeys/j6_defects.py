@@ -50,7 +50,6 @@ STALL = "j4_busy"
 RETRY = "j1_edit_retry"
 RETRY_RESULT = "Retry completed: appended step four (retry)."
 PLAN_MD = "notes/plan.md"
-WORKSPACE = "workspace"
 PROJ = "j6-proj-a"
 PROJ2 = "j6-proj-b"
 REPO_A = "repo-a"
@@ -215,8 +214,8 @@ def run_login_start_link_or_code(ctx, engine):
 
 
 # ---------------------------------------------------------------------------
-# J6-04 the empty default workspace is NOT listed as a project (an agent with
-# no named project has no project entries at all)
+# J6-04 the project list of an agent names its projects and nothing else; a
+# Project without repositories gets a repository of its own name
 # ---------------------------------------------------------------------------
 def run_default_workspace_not_listed(ctx, engine):
     _agent(ctx, PROJ_AGENT, {"engine": engine})
@@ -226,10 +225,10 @@ def run_default_workspace_not_listed(ctx, engine):
     ctx.assert_eq("projects.code", code, 200)
     names = [e.get("name") for e in entries or []]
     ctx.assert_eq("projects.listing.own", names, [DEFAULT_PROJECT])
-    # The default workspace is checked out but is not a listed project.
+    # A Project without repositories gets a repository of its own name.
     pfs = ctx.env.pod_fs(job)
     ctx.assert_true("podfs.default.repo.git",
-                    pfs.exists("projects/%s/.git/HEAD" % WORKSPACE),
+                    pfs.exists("projects/%s/.git/HEAD" % DEFAULT_PROJECT),
                     "ls: %r" % pfs.list_dir("."))
 
 
@@ -394,12 +393,11 @@ def run_no_stuck_running_after_restart(ctx, engine):
     except TimeoutError:
         phase = last_phase[0]
     ctx.assert_eq("restart.before.running", phase, "Running")
-    before = job_worker(_fresh(ctx, name)).get("bootId")
     fresh = ctx.env.cluster.restart_worker_job(name, ns, persist=False)
     status = fresh.get("status", {})
     ctx.assert_true("restart.converged",
                     status.get("phase") in ("Completed", "Failed")
-                    or job_continued(fresh, before),
+                    or job_continued(fresh),
                     "phase=%r worker=%r" % (status.get("phase"), job_worker(fresh)))
     worker_status = job_worker(fresh).get("status")
     ctx.assert_true("restart.not.lost", worker_status not in (None, "", "lost"),
@@ -482,8 +480,8 @@ def run_mounts_reported(ctx, engine):
 
 
 # ---------------------------------------------------------------------------
-# J6-15 a job without a project succeeds on a fresh workspace (the default
-# project is checked out and the job's work lands at the root)
+# J6-15 a job of a Project without repositories succeeds on a fresh workspace
+# (a repository is created for it and the job's work lands at the root)
 # ---------------------------------------------------------------------------
 def run_job_without_project_succeeds(ctx, engine):
     _agent(ctx, NO_PROJ_AGENT, {"engine": engine})
@@ -496,7 +494,7 @@ def run_job_without_project_succeeds(ctx, engine):
     pfs = ctx.env.pod_fs(job)
     ctx.assert_true("noproj.work.exists", pfs.exists(PLAN_MD), "ls: %r" % pfs.list_dir("."))
     ctx.assert_true("noproj.default.repo.git",
-                    pfs.exists("projects/%s/.git/HEAD" % WORKSPACE),
+                    pfs.exists("projects/%s/.git/HEAD" % DEFAULT_PROJECT),
                     "ls: %r" % pfs.list_dir("."))
 
 
@@ -513,9 +511,9 @@ CASES = [
                          "(antigravity, claude, opencode all have a native login, KA-123) -- never a start "
                          "with neither link nor code",
              run=run_login_start_link_or_code),
-    CaseSpec(case_id="J6-04", title="empty default workspace not listed as a project", journey="J6",
-             description="an agent with no named project lists no projects; the default "
-                         "workspace checkout is not a listed project",
+    CaseSpec(case_id="J6-04", title="an agent lists its projects and nothing else", journey="J6",
+             description="the project list of an agent names its projects; a project without "
+                         "repositories has a repository of its own name",
              run=run_default_workspace_not_listed),
     CaseSpec(case_id="J6-05", title="job files scoped to the job's worktree", journey="J6",
              description="a job's /files shows its own work and not a sibling project's files",
@@ -556,8 +554,8 @@ CASES = [
              description="the worker's /info lists its mounts (including the job workspace), "
                          "not an empty list",
              run=run_mounts_reported),
-    CaseSpec(case_id="J6-15", title="job without a project succeeds on a fresh workspace", journey="J6",
-             description="a job with no project runs on the default project and completes, with "
+    CaseSpec(case_id="J6-15", title="job of a project without repositories succeeds", journey="J6",
+             description="a job of a project without repositories completes, with "
                          "its work at the worktree root",
              run=run_job_without_project_succeeds),
 ]

@@ -721,6 +721,13 @@ class Cluster:
         agent = job_spec_agent(job)
         if not agent:
             raise ClusterError("job %s has no spec.agentRef; cannot restart its worker" % name)
+        # The controller records the start id of the worker a moment after the
+        # job runs; without it the new worker cannot be told from the old one.
+        if (job.get("status") or {}).get("phase") == "Running":
+            job = poll_until(
+                lambda: (lambda j: j if job_worker(j).get("bootId") else None)(
+                    self.get("job", name, namespace) or {}),
+                timeout=90.0, interval=2.0, desc=f"job {name} worker start id")
         self._run("kubectl", "rollout", "restart", "deployment/%s-server" % agent,
                   "-n", namespace)
         self.wait_agent_ready(agent, namespace)
@@ -729,13 +736,14 @@ class Cluster:
 
         def _converged() -> Optional[Dict[str, Any]]:
             cur = self.get("job", name, namespace) or job
+            cur["bootIdBefore"] = boot_before
             last_cur[0] = cur
             status = cur.get("status") or {}
             phase = status.get("phase", "")
             if persist and phase == "Running":
                 return cur
             if not persist and (phase in ("Completed", "Failed")
-                                or job_continued(cur, boot_before)):
+                                or job_continued(cur)):
                 return cur
             return None
 
@@ -1005,11 +1013,12 @@ def job_worker(job: Dict[str, Any]) -> Dict[str, Any]:
     return status.get("worker") or {}
 
 
-def job_continued(job: Dict[str, Any], boot_id_before: Optional[str]) -> bool:
-    """Whether the job runs on in a worker started after `boot_id_before`: a
-    restarted worker continues the jobs the restart interrupted."""
+def job_continued(job: Dict[str, Any]) -> bool:
+    """Whether a job returned by `restart_worker_job` runs on in the new worker:
+    a restarted worker continues the jobs the restart interrupted."""
     worker = job_worker(job)
     boot_id = worker.get("bootId")
+    boot_id_before = job.get("bootIdBefore")
     return bool((job.get("status") or {}).get("phase") == "Running"
                 and worker.get("status") == "running"
                 and boot_id_before and boot_id and boot_id != boot_id_before)

@@ -465,8 +465,7 @@ def seed_project_repos(wt: FakeWorktree, project: Optional[Dict[str, Any]]) -> N
     repo-sync sidecar + the workspace layout (core/workspace_layout.rs): every
     repo is checked out at ${WORKSPACE_DIR}/projects/<repo.name> (a real git
     repo, so the worker's projects listing picks it up), carrying the ref it was
-    synced at. A job with no project runs on the default project, checked out at
-    ${WORKSPACE_DIR}/projects/workspace (which the listing deliberately skips).
+    synced at. A project without repositories gets one of its own name.
     The job's own writes land at the worktree root, outside projects/."""
     repos: List[Dict[str, Any]] = []
     if project:
@@ -474,7 +473,7 @@ def seed_project_repos(wt: FakeWorktree, project: Optional[Dict[str, Any]]) -> N
     for repo in repos:
         _seed_repo(wt, repo.get("name", ""), (repo.get("git") or {}).get("ref", "HEAD"))
     if not repos:
-        _seed_repo(wt, "workspace", "HEAD")
+        _seed_repo(wt, project["metadata"]["name"] if project else DEFAULT_PROJECT, "HEAD")
 
 
 def _seed_repo(wt: FakeWorktree, rname: str, ref: str) -> None:
@@ -1031,11 +1030,13 @@ class FakeCluster:
                           "creationTimestamp": _now(),
                           "labels": {"kubeadp.io/forked-from": parent}},
             "spec": child_spec,
+            # The fork repeats the prompt of its parent and finishes at once.
             "status": {
-                "phase": "Running",
+                "phase": "Completed",
                 "jobId": child_job_id,
                 "startTime": _now(),
-                "worker": {"status": "running",
+                "completionTime": _now(),
+                "worker": {"status": "done",
                            "engine": worker.get("engine", ""),
                            "conversationId": worker.get("conversationId", "")},
                 "actions": [],
@@ -1179,7 +1180,7 @@ class FakeCluster:
         env["HOME"] = os.path.join(self.root, "home", name)
         os.makedirs(env["HOME"], exist_ok=True)
         try:
-            proc = subprocess.run(argv, input=(stdin_line + "\n") if stdin_line else None,
+            proc = subprocess.run(argv, input=(stdin_line + "\n") if stdin_line else "",
                                   capture_output=True, text=True, cwd=wt.root, env=env, timeout=60)
             log = proc.stdout
             rc = proc.returncode

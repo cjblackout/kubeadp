@@ -223,12 +223,11 @@ def run_worker_restart_persist(ctx, engine):
     ctx.assert_eq("persist.before.running", _wait_running(ctx, name), "Running")
     # Every Agent is persistent: the worker's job row survives the restart and
     # the worker continues the interrupted job, never lost.
-    before = job_worker(_fresh(ctx, name)).get("bootId")
     fresh = ctx.env.cluster.restart_worker_job(name, ns, persist=False)
     status = fresh.get("status", {})
     ctx.assert_true("persist.converged",
                     status.get("phase") in ("Completed", "Failed")
-                    or job_continued(fresh, before),
+                    or job_continued(fresh),
                     "phase=%r worker=%r" % (status.get("phase"), job_worker(fresh)))
     worker_status = job_worker(fresh).get("status")
     ctx.assert_true("persist.not.lost", worker_status not in (None, "", "lost"),
@@ -252,12 +251,11 @@ def run_worker_restart_lost(ctx, engine):
                               agent=LOST_AGENT, wait_terminal=False)
     name = job["metadata"]["name"]
     ctx.assert_eq("lost.before.running", _wait_running(ctx, name), "Running")
-    before = job_worker(_fresh(ctx, name)).get("bootId")
     fresh = ctx.env.cluster.restart_worker_job(name, ns, persist=False)
     status = fresh.get("status", {})
     ctx.assert_true("lost.converged",
                     status.get("phase") in ("Completed", "Failed")
-                    or job_continued(fresh, before),
+                    or job_continued(fresh),
                     "phase=%r worker=%r" % (status.get("phase"), job_worker(fresh)))
     worker_status = job_worker(fresh).get("status")
     ctx.assert_true("lost.not.lost", worker_status not in (None, "", "lost"),

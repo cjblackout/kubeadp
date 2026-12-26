@@ -229,6 +229,13 @@ def run_fork(ctx, engine):
                   parent_job_id)
     ctx.assert_regex("crd.child.jobId.format", r"^[0-9A-Za-z._-]{3,}$", child_job_id)
     ctx.assert_in("crd.child.name.prefix", name + "-fork-", child["metadata"]["name"])
+    # Without a prompt of its own the fork repeats the one of its parent and runs.
+    child = _poll_job(ctx, child["metadata"]["name"],
+                      lambda j: (j.get("status") or {}).get("phase") in ("Completed", "Failed"),
+                      timeout=120.0)
+    ctx.assert_eq("crd.child.description", (child.get("spec") or {}).get("description"),
+                  (job.get("spec") or {}).get("description"))
+    ctx.assert_eq("crd.child.worker.status", job_worker(child).get("status"), "done")
 
 
 # ---------------------------------------------------------------------------
@@ -293,7 +300,7 @@ def run_pause_resume(ctx, engine):
     ctx.assert_eq("pause.status", status, "paused")
     ctx.assert_eq("crd.worker.status.while.paused",
                   job_worker(_poll_worker_status(ctx, name, "paused")).get("status"), "paused")
-    code, status, _rec = _post_action(ctx, name, "/resume", {"prompt": "go on"}, "resume")
+    code, status, _rec = _post_action(ctx, name, "/resume", {"prompt": "scenario:%s" % STALL}, "resume")
     ctx.assert_in("resume.status.code", code, (200, 202))
     ctx.assert_eq("resume.status", status, "resumed")
     # Both actions are recorded once the controller executes them.
