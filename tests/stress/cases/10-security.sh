@@ -1514,6 +1514,7 @@ _rh_ensure_agent() {
   if [[ "$STRESS_DRY_RUN" != "1" ]] && kctl -n "$STRESS_NS" get agents.kubeadp.io "$name" >/dev/null 2>&1; then
     return 0
   fi
+  drop_other_agents "$name"
   _rh_ensure_standins || return 1
   ensure_team "$RH_TEAM" || return 1
   ensure_project "$name" || return 1

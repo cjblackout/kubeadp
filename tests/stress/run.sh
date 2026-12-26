@@ -314,6 +314,10 @@ run_one_case() {
   reason_file="$(mktemp)"
   err_file="$(mktemp)"
   local t0 t1 ms rc=0 case_pid wd_pid
+  local file
+  file="$(shopt -s extdebug; declare -F "$cid" | awk '{print $3}')"
+  [[ -z "${LAST_CASE_FILE:-}" || "$file" == "$LAST_CASE_FILE" ]] || drop_other_agents
+  LAST_CASE_FILE="$file"
   log_info "START $cid"
   t0="$(date +%s%3N)"
   (

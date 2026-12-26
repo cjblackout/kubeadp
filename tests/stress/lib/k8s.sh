@@ -425,6 +425,20 @@ require_agent_ready() {
   return 0
 }
 
+# Deletes the agents earlier cases left, except the two shared ones and those
+# named here: every agent holds two volumes, and a test cluster has few.
+drop_other_agents() {
+  [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
+  local name keep=" stress-worker stress-orch $* " gone=()
+  while read -r name; do
+    [[ -z "$name" || "$keep" == *" ${name} "* ]] || gone+=("$name")
+  done < <(kctl -n "$STRESS_NS" get agents.kubeadp.io -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' 2>/dev/null)
+  [[ ${#gone[@]} -eq 0 ]] && return 0
+  log_info "Removing agents of earlier cases: ${gone[*]}"
+  kctl -n "$STRESS_NS" delete agents.kubeadp.io "${gone[@]}" --ignore-not-found --timeout=90s >/dev/null 2>&1 || true
+  : > "$STRESS_FAILED_AGENTS_FILE"
+}
+
 # The port the agent API of this pod listens on.
 pod_port() {
   kctl -n "$STRESS_NS" get pod "$1" -o jsonpath='{.spec.containers[?(@.name=="kubeadp-agent")].readinessProbe.httpGet.port}'
