@@ -13,8 +13,10 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/tools/events"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
@@ -706,6 +708,32 @@ func (g *QuotaGate) Check(ctx context.Context, worker *kubeadp.Client, agent *ku
 
 	recordQuotaDecision(agent, kind, dec, evals)
 	return dec, nil
+}
+
+// quotaReadErrorInterval limits how often the same failure is written again.
+const quotaReadErrorInterval = time.Minute
+
+// recordQuotaReadError keeps the reason of a quota that could not be read on
+// start in the status of the Agent, where the console shows it. The Agent sync
+// reads the cached snapshot only and does not see this failure.
+func recordQuotaReadError(ctx context.Context, c client.Client, agent *kubeadpv1alpha1.Agent, readErr error, now time.Time) {
+	if readErr == nil {
+		return
+	}
+	message := readErr.Error()
+	if q := agent.Status.Quota; q != nil && q.LastReadError == message &&
+		q.LastFailedReadAt != nil && now.Sub(q.LastFailedReadAt.Time) < quotaReadErrorInterval {
+		return
+	}
+	updated := agent.DeepCopy()
+	if updated.Status.Quota == nil {
+		updated.Status.Quota = &kubeadpv1alpha1.QuotaStatus{}
+	}
+	updated.Status.Quota.LastReadError = message
+	updated.Status.Quota.LastFailedReadAt = &metav1.Time{Time: now}
+	if err := c.Status().Patch(ctx, updated, client.MergeFrom(agent)); err != nil && !apierrors.IsNotFound(err) {
+		logReconcileFailure(log.FromContext(ctx), err, "record the quota read error", agent, logging.Action("ignored"))
+	}
 }
 
 // recordQuotaEvent emits an event against the Agent when a recorder is

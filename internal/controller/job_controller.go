@@ -1294,6 +1294,7 @@ func (r *JobReconciler) admitJobProviderQuota(ctx context.Context, job *kubeadpv
 		logReconcileFailure(log, err, "unable to evaluate provider quota", job)
 		return ctrl.Result{}, err
 	}
+	recordQuotaReadError(ctx, r.Client, agent, dec.ReadError, r.now())
 
 	// The override annotation forces a start in Warn mode only (in Strict
 	// mode it has no effect). It is recorded as an event and counted on the

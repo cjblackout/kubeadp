@@ -197,6 +197,7 @@ func (r *JobReconciler) admitRetry(ctx context.Context, job *kubeadpv1alpha1.Job
 			if err != nil {
 				return admission{}, err
 			}
+			recordQuotaReadError(ctx, r.Client, agent, dec.ReadError, r.now())
 			// The override annotation forces a retry in Warn mode only (in
 			// Strict mode it has no effect). It is recorded as an event and
 			// counted on the Agent when the retry actually starts

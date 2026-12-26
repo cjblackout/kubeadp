@@ -235,6 +235,9 @@ func (r *AgentSessionReconciler) reconcileAgentSession(ctx context.Context, req 
 		suspendAction = "Start"
 		if agentCfg.quota != nil && agentCfg.quota.Provider != nil && r.Gate != nil {
 			dec, err := r.Gate.Check(ctx, workerClient, &agent, agentCfg.quota.Provider, QuotaKindSession, r.Recorder)
+			if err == nil {
+				recordQuotaReadError(ctx, r.Client, &agent, dec.ReadError, time.Now())
+			}
 			if err != nil {
 				logger.V(1).Info("cannot evaluate provider quota for session start, allowing", "session", session.Name, "error", err)
 			} else if !dec.Allowed {
