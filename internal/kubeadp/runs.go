@@ -62,6 +62,16 @@ func (c *Client) Pause(ctx context.Context, idOrName string, paused bool) error 
 	return err
 }
 
+// Resume continues a paused job. A prompt goes to the engine with the next turn.
+func (c *Client) Resume(ctx context.Context, jobID, prompt string) error {
+	body := map[string]any{"paused": false}
+	if prompt != "" {
+		body["prompt"] = prompt
+	}
+	_, err := c.do(ctx, http.MethodPost, runOrJobPath(jobID, "pause"), nil, body, nil)
+	return err
+}
+
 // Compact compacts the context of a run or job.
 func (c *Client) Compact(ctx context.Context, idOrName string) error {
 	path := runOrJobPath(idOrName, "compact")

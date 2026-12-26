@@ -681,7 +681,7 @@ type JobActionRequest struct {
 	// +kubebuilder:validation:Enum=retry;kill;interrupt;pause;resume;message;compact;fork;revert;unrevert;commit;discard;review;clean
 	Type string `json:"type"`
 
-	// Prompt is an optional prompt or message (used by retry, message, fork, commit, revert).
+	// Prompt is an optional prompt or message (used by retry, resume, message, fork, commit, revert).
 	// For revert it is kept as a fallback for manifests that predate the commit field and is
 	// deprecated there.
 	// +optional
@@ -703,6 +703,10 @@ type JobActionRequest struct {
 	// +kubebuilder:validation:MaxLength=2000
 	// +optional
 	HindsightQuery string `json:"hindsightQuery,omitempty"`
+
+	// HindsightTurnSync controls whether a retry stores its turns as they end.
+	// +optional
+	HindsightTurnSync *bool `json:"hindsightTurnSync,omitempty"`
 
 	// Force forces a clean even when the worker job is still running.
 	// +optional

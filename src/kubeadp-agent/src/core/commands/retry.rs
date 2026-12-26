@@ -33,6 +33,7 @@ pub fn run(config: &Config, args: &RetryArgs) -> Result<CommandOutput> {
 /// credentials once those credentials have been delivered.
 pub fn resume_waiting_job(config: &Config, job_id: &str) -> Result<CommandOutput> {
     let args = RetryArgs {
+        model: None,
         job_id: job_id.to_string(),
         hindsight: None,
         hindsight_query: None,
@@ -47,14 +48,23 @@ pub fn resume_waiting_job(config: &Config, job_id: &str) -> Result<CommandOutput
 /// Resumes a paused job by reusing the retry path (slot check, quota admission,
 /// conversation resume, and message-queue drain), while excluding the paused
 /// duration from the job's `max_runtime` clock.
-pub fn resume_paused_job(config: &Config, job_id: &str) -> Result<CommandOutput> {
+pub fn resume_paused_job(
+    config: &Config,
+    job_id: &str,
+    prompt: Option<&str>,
+) -> Result<CommandOutput> {
+    let continuation = match prompt {
+        Some(text) => format!("{PAUSED_RESUME_PROMPT}\n\n{text}"),
+        None => PAUSED_RESUME_PROMPT.to_string(),
+    };
     let args = RetryArgs {
+        model: None,
         job_id: job_id.to_string(),
         hindsight: None,
         hindsight_query: None,
         hindsight_turn_sync: None,
         compact_before_retry: None,
-        prompt: Some(PAUSED_RESUME_PROMPT.to_string()),
+        prompt: Some(continuation),
         credentials: None,
     };
     run_inner(config, &args, true)
@@ -310,6 +320,13 @@ fn run_inner(config: &Config, args: &RetryArgs, allow_paused: bool) -> Result<Co
                 raw.len(),
                 PROMPT_ARGV_MAX_BYTES
             );
+        }
+    }
+
+    // Stored with the claim of the attempt; the quota check asks for this model.
+    if let Some(model) = args.model.as_deref().map(str::trim) {
+        if !model.is_empty() {
+            meta.model = Some(model.to_string());
         }
     }
 
@@ -1427,11 +1444,15 @@ mod tests {
         meta.engine = Some("opencode".to_string());
         meta.save(&config.state_root).unwrap();
 
-        run(&config, &retry_args("jearly", Some("and be quick")))
-            .expect("a job without a conversation starts over");
+        let args = RetryArgs {
+            model: Some("other/model".to_string()),
+            ..retry_args("jearly", Some("and be quick"))
+        };
+        run(&config, &args).expect("a job without a conversation starts over");
 
         let after = JobMetadata::load(&config.state_root, "jearly").unwrap();
         assert_eq!(after.retry_count, 1);
+        assert_eq!(after.model.as_deref(), Some("other/model"));
         let prompt = after.retry_prompt.expect("the prompt is stored");
         assert!(prompt.contains("Build the parser"), "{prompt}");
         assert!(prompt.contains("and be quick"), "{prompt}");

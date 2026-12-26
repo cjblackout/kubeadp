@@ -137,6 +137,7 @@ pub fn continue_interrupted_jobs(config: &Config) -> usize {
         // Continue the same conversation in the same worktree with a bare
         // retry (no follow-up prompt).
         let args = RetryArgs {
+            model: None,
             job_id: meta.job_id.clone(),
             hindsight: None,
             hindsight_query: None,

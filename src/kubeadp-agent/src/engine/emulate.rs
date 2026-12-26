@@ -440,7 +440,14 @@ impl EmulatingEngine {
     ///     finished job; resumes the same conversation in the same worktree via
     ///     `commands::retry::resume_paused_job` (which checks slots, drains held
     ///     messages, and excludes the paused duration from `max_runtime`).
-    async fn emulated_pause(&self, run: &Run, paused: bool) -> Result<(), EngineError> {
+    ///     A `prompt` goes to the engine with the continuation; it is refused
+    ///     when the job runs already, as it would get lost.
+    async fn emulated_pause(
+        &self,
+        run: &Run,
+        paused: bool,
+        prompt: Option<&str>,
+    ) -> Result<(), EngineError> {
         if run.kind == RunKind::Job {
             let maybe_config = self.config.lock().expect("config lock poisoned").clone();
             if let Some(config) = maybe_config {
@@ -488,6 +495,12 @@ impl EmulatingEngine {
                         return Ok(());
                     } else {
                         if status == JobStatus::Running {
+                            if prompt.is_some() {
+                                return Err(EngineError::Conflict(format!(
+                                    "job '{}' is not paused: send the text as a message",
+                                    meta.job_id
+                                )));
+                            }
                             self.topic_mut(run, |t| t.paused = false);
                             return Ok(());
                         }
@@ -497,8 +510,12 @@ impl EmulatingEngine {
                                 meta.job_id, status
                             )));
                         }
-                        crate::core::commands::retry::resume_paused_job(&config, &meta.job_id)
-                            .map_err(|e| EngineError::Conflict(e.to_string()))?;
+                        crate::core::commands::retry::resume_paused_job(
+                            &config,
+                            &meta.job_id,
+                            prompt,
+                        )
+                        .map_err(|e| EngineError::Conflict(e.to_string()))?;
                         self.topic_mut(run, |t| t.paused = false);
                         return Ok(());
                     }
@@ -510,6 +527,11 @@ impl EmulatingEngine {
             Ok(()) | Err(EngineError::Unsupported { .. }) => Ok(()),
             Err(other) => Err(other),
         }
+    }
+
+    /// Resumes a paused job with a prompt of the caller for the next turn.
+    pub async fn resume_with_prompt(&self, run: &Run, prompt: &str) -> Result<(), EngineError> {
+        self.emulated_pause(run, false, Some(prompt)).await
     }
 
     /// Emulated fork: a new run seeded from the source run's context (fresh
@@ -1012,7 +1034,7 @@ impl Engine for EmulatingEngine {
         if self.inner.capabilities().capability("pause") == Some(Capability::Native) {
             return self.inner.pause(run, paused).await;
         }
-        self.emulated_pause(run, paused).await
+        self.emulated_pause(run, paused, None).await
     }
 
     async fn fork(&self, run: &Run, from: &Run) -> Result<RunId, EngineError> {
@@ -2521,7 +2543,10 @@ mod tests {
             std::fs::set_permissions(&fake_bin, perms).unwrap();
 
             // Resume the job.
-            engine.pause(&run, false).await.unwrap();
+            engine
+                .resume_with_prompt(&run, "prompt-of-the-resume")
+                .await
+                .unwrap();
 
             // Queue must be drained exactly once.
             assert_eq!(
@@ -2555,6 +2580,10 @@ mod tests {
                 assert!(
                     matches!((first_pos, second_pos), (Some(a), Some(b)) if a < b),
                     "engine {engine_id}: held messages must appear in order in resumed prompt, got: {captured}"
+                );
+                assert!(
+                    captured.contains("prompt-of-the-resume"),
+                    "engine {engine_id}: the prompt of the resume got lost: {captured}"
                 );
             }
         }

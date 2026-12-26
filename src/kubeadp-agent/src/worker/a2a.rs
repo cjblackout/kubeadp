@@ -797,6 +797,7 @@ impl JobMessageSink {
             ));
         }
         let args = RetryArgs {
+            model: None,
             job_id: meta.job_id.clone(),
             prompt: Some(prompt.to_string()),
             ..Default::default()

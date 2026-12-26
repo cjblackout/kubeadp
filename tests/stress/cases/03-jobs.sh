@@ -693,8 +693,10 @@ EOF
     return 0
   fi
 
-  rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/jobs/${name}/pause" '{"paused":true}'
-  assert_http_in "200 202" "pause running job" || return 1
+  rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/jobs/${name}/pause" '{"pause":true}'
+  assert_http_status "400" "a field the action does not have is refused" || return 1
+  rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/jobs/${name}/pause" ''
+  assert_http_in "200 202" "pause running job (no body)" || return 1
 
   local worker_status=""
   for _ in $(seq 1 30); do

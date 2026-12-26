@@ -1716,10 +1716,10 @@ export const api = {
     }),
 
   // Job Actions
-  retryJob: (namespace: string, name: string, prompt?: string, compact?: boolean) =>
+  retryJob: (namespace: string, name: string, prompt?: string, compact?: boolean, model?: string) =>
     request<{ status: string }>(`/namespaces/${namespace}/jobs/${name}/retry`, {
       method: 'POST',
-      body: JSON.stringify({ prompt, compact }),
+      body: JSON.stringify({ prompt, compact, model }),
     }),
 
   killJob: (namespace: string, name: string) =>

@@ -339,12 +339,15 @@ const maxActionBodyBytes = 1 << 20
 
 // decodeOptionalJSON decodes an optional JSON request body with a 1 MiB size limit.
 // Empty bodies (io.EOF) are allowed; malformed or oversized bodies write 400 and return false.
+// So does a field the route does not have: it would be dropped without a word otherwise.
 func decodeOptionalJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
 	if r.Body == nil {
 		return true
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxActionBodyBytes)
-	if err := json.NewDecoder(r.Body).Decode(dst); err != nil && err != io.EOF {
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(dst); err != nil && err != io.EOF {
 		writeError(w, http.StatusBadRequest, "BadRequest", fmt.Sprintf("invalid JSON body: %v", err))
 		return false
 	}
@@ -361,6 +364,7 @@ func (h *JobActionHandler) Retry(w http.ResponseWriter, r *http.Request) {
 		Model          string `json:"model"`
 		Hindsight      string `json:"hindsight"`
 		HindsightQuery string `json:"hindsight_query"`
+		TurnSync       *bool  `json:"hindsight_turn_sync"`
 		Compact        *bool  `json:"compact"`
 	}
 	if !decodeOptionalJSON(w, r, &req) {
@@ -368,12 +372,13 @@ func (h *JobActionHandler) Retry(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.appendActionRequest(w, r, namespace, jobName, kubeadpv1alpha1.JobActionRequest{
-		Type:           "retry",
-		Prompt:         req.Prompt,
-		Model:          req.Model,
-		Hindsight:      req.Hindsight,
-		HindsightQuery: req.HindsightQuery,
-		Compact:        req.Compact,
+		Type:              "retry",
+		Prompt:            req.Prompt,
+		Model:             req.Model,
+		Hindsight:         req.Hindsight,
+		HindsightQuery:    req.HindsightQuery,
+		HindsightTurnSync: req.TurnSync,
+		Compact:           req.Compact,
 	}, "retried")
 }
 
@@ -497,15 +502,16 @@ func (h *JobActionHandler) Pause(w http.ResponseWriter, r *http.Request) {
 	jobName := chi.URLParam(r, "name")
 
 	var req struct {
-		Paused bool `json:"paused"`
+		Paused *bool `json:"paused"`
 	}
 	if !decodeOptionalJSON(w, r, &req) {
 		return
 	}
 
-	typ, resp := "resume", "resumed"
-	if req.Paused {
-		typ, resp = "pause", "paused"
+	// The route is named pause: only an explicit false resumes.
+	typ, resp := "pause", "paused"
+	if req.Paused != nil && !*req.Paused {
+		typ, resp = "resume", "resumed"
 	}
 	h.appendActionRequest(w, r, namespace, jobName, kubeadpv1alpha1.JobActionRequest{Type: typ}, resp)
 }

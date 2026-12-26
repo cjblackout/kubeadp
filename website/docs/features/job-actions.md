@@ -64,6 +64,7 @@ spec:
       type: pause
     - id: act-3
       type: resume                     # un-pause
+      prompt: "Go on with the second part"  # optional
     - id: act-4
       type: interrupt
     - id: act-5
@@ -126,10 +127,10 @@ An action endpoint (`POST .../jobs/{name}/retry`, `.../kill`, ...) appends the r
 
 | `type` | Fields | Worker call |
 |--------|--------|-------------|
-| `retry` | `prompt` (optional follow-up), `model`, `hindsight` (`on`/`off`), `hindsightQuery` | `POST /jobs/{id}/retry` |
+| `retry` | `prompt` (optional follow-up), `model`, `compact`, `hindsight` (`on`/`off`), `hindsightQuery`, `hindsightTurnSync` | `POST /jobs/{id}/retry` |
 | `kill` | — | `POST /jobs/{id}/kill` |
 | `interrupt` | — | `POST /jobs/{id}/interrupt` |
-| `pause` / `resume` | — | `POST /jobs/{id}/pause` with `paused: true` / `false` |
+| `pause` / `resume` | `prompt` (`resume` only, optional) | `POST /jobs/{id}/pause` with `paused: true` / `false` |
 | `message` | `prompt` (the text) | `POST /jobs/{id}/message` |
 | `compact` | — | `POST /jobs/{id}/compact` |
 | `fork` | — | `POST /jobs/{id}/fork` |

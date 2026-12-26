@@ -333,6 +333,10 @@ pub struct RetryArgs {
     #[arg(long)]
     pub prompt: Option<String>,
 
+    /// Model for this attempt and the ones after it (default: the model of the job).
+    #[arg(long)]
+    pub model: Option<String>,
+
     /// Per-run credentials delivered inline with the retry request (API only).
     /// A `Some` empty payload clears the expected-credentials marker.
     #[arg(skip)]
@@ -354,6 +358,8 @@ struct RetryArgsDeserialize {
     #[serde(default)]
     pub prompt: Option<String>,
     #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
     pub credentials: Option<crate::core::run_creds::RunCredsPayload>,
 }
 
@@ -370,6 +376,7 @@ impl<'de> serde::Deserialize<'de> for RetryArgs {
             hindsight_turn_sync: raw.hindsight_turn_sync,
             compact_before_retry: raw.compact_before_retry,
             prompt: raw.prompt,
+            model: raw.model,
             credentials: raw.credentials,
         })
     }
@@ -729,6 +736,11 @@ pub struct PauseArgs {
         action = clap::ArgAction::Set
     )]
     pub paused: bool,
+
+    /// Prompt for the turn after the resume.
+    #[arg(long)]
+    #[serde(default)]
+    pub prompt: Option<String>,
 }
 
 /// Fork a job: a new job starts from its worktree with its settings.

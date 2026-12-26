@@ -204,6 +204,10 @@ spec:
                         a retry.
                       maxLength: 2000
                       type: string
+                    hindsightTurnSync:
+                      description: HindsightTurnSync controls whether a retry stores
+                        its turns as they end.
+                      type: boolean
                     id:
                       description: |-
                         ID is a unique identifier for this action request (e.g. UUID or nonce).
@@ -222,7 +226,7 @@ spec:
                       type: array
                     prompt:
                       description: |-
-                        Prompt is an optional prompt or message (used by retry, message, fork, commit, revert).
+                        Prompt is an optional prompt or message (used by retry, resume, message, fork, commit, revert).
                         For revert it is kept as a fallback for manifests that predate the commit field and is
                         deprecated there.
                       type: string
