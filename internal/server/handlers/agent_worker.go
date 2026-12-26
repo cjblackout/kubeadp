@@ -4,6 +4,7 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
@@ -392,9 +393,16 @@ func snapshotsAreStale(snaps []kubeadp.QuotaSnapshot, provider *kubeadpv1alpha1.
 	return false
 }
 
+// errJobNotRun: the job waits for its start or ended before it.
+var errJobNotRun = errors.New("the job has not run on its agent")
+
 func writeResolveError(w http.ResponseWriter, err error) {
 	if apierrors.IsNotFound(err) || apierrors.IsForbidden(err) || apierrors.IsUnauthorized(err) {
 		writeK8sError(w, "Failed to resolve resource", err)
+		return
+	}
+	if errors.Is(err, errJobNotRun) {
+		writeError(w, http.StatusConflict, "NotRun", err.Error())
 		return
 	}
 	writeError(w, http.StatusBadGateway, "ResolveError", err.Error())

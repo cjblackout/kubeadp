@@ -790,10 +790,9 @@ func TestGetLogsPodlessJobWithoutWorkerJob(t *testing.T) {
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 
-	// No worker job id means the worker cannot be resolved: this is reported as an
-	// error, never as "Job has no pod".
-	if w.Code != http.StatusBadGateway {
-		t.Fatalf("expected 502 (worker unresolved), got %d: %s", w.Code, w.Body.String())
+	// The agent is fine, the job has only not run yet.
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "has not run on its agent") {
+		t.Fatalf("expected 409 with the reason, got %d: %s", w.Code, w.Body.String())
 	}
 }
 

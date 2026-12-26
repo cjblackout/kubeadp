@@ -75,7 +75,7 @@ func resolveJobWorkerClient(ctx context.Context, k8sClient client.Client, secret
 		jobID = job.Status.Session.ID
 	}
 	if jobID == "" {
-		return nil, nil, "", fmt.Errorf("job %q has no running or completed worker job", jobName)
+		return nil, nil, "", fmt.Errorf("job %q: %w", jobName, errJobNotRun)
 	}
 
 	agentName := ""
