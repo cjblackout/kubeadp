@@ -35,9 +35,9 @@ class H(BaseHTTPRequestHandler):
             if m['role']=='tool': break
             if m['role']=='user':
                 mm=re.search(r'RUN: (.*)',text_of(m))
-                if mm: cmd=mm.group(1).strip().rstrip('"').replace('\\"','"')
-                mt=re.search(r'(?m)^"?TOOL: (\S+) (\{.*\})',text_of(m))
-                if mt: tool=(mt.group(1),mt.group(2).strip().replace('\\"','"'))
+                if mm: cmd=mm.group(1).strip()
+                mt=re.search(r'(?m)^TOOL: (\S+) (\{.*\})',text_of(m))
+                if mt: tool=(mt.group(1),mt.group(2).strip())
                 break
         full_text="\n".join(text_of(m) for m in msgs)
         open('/tmp/req.log','a').write(json.dumps({"cmd":cmd,"tool":tool,"tools":[t.get('function',{}).get('name') for t in req.get('tools',[])][:40],"last":[(m['role'],text_of(m)[:(2500 if m['role']=='tool' else 300)]) for m in msgs[-3:]],"full_text":full_text})+"\n")
