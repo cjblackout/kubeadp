@@ -12,6 +12,7 @@ import SessionForm from './SessionForm';
 import RawButton from './RawButton';
 import AccessTab from './AccessTab';
 import HindsightMemoryRows, { HindsightMemoryInfo } from './HindsightMemoryRows';
+import { ActionIconButton, DeleteIconButton, LinkIcon, PlayIcon, RestartIcon, StopIcon } from './ActionIconButtons';
 import { RemoteControlBadge, RemoteControlLink, sessionRemoteControlVisible } from './SessionPanel';
 import { DisplayName } from './DisplayName';
 import { resourceToYaml } from '../lib/yaml';
@@ -212,7 +213,7 @@ interface SessionDrawerProps {
   initialOpenSession?: string | null;
   /** Incrementing counter: when it changes to a non-zero value the create form opens. */
   createSignal?: number;
-  /** Whether to render the top "Sessions" header + "New Session" button (default true). */
+  /** The tab of an agent, with the create form (default); false: a plain list. */
   showHeader?: boolean;
 }
 
@@ -338,23 +339,6 @@ export default function SessionDrawer({
 
   return (
     <div className={showHeader ? 'px-6 py-5 space-y-3' : 'p-4 space-y-3'} data-testid={showHeader ? 'session-drawer' : 'agent-sessions-list'}>
-      {showHeader && (
-        <div className="flex items-center justify-between gap-3">
-          <h3 className="text-sm font-medium text-stone-800">Sessions</h3>
-          <button
-            type="button"
-            onClick={() => setCreating((c) => !c)}
-            aria-expanded={creating}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-primary-700 bg-primary-50 border border-primary-200 rounded-lg hover:bg-primary-100 transition-colors"
-          >
-            <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <path d="M12 5v14M5 12h14" strokeLinecap="round" />
-            </svg>
-            New Session
-          </button>
-        </div>
-      )}
-
       {showHeader && creating && (
         <div className="bg-stone-50/70 rounded-xl border border-stone-200 p-4">
           <SessionForm
@@ -456,55 +440,35 @@ export default function SessionDrawer({
 
                   <div className="flex flex-wrap items-center gap-1.5 sm:gap-1 shrink-0">
                     {s.phase === 'Running' ? (
-                      <button
-                        type="button"
+                      <ActionIconButton
+                        label={`Stop session ${s.name}`}
                         onClick={() => stopMutation.mutate(s.name)}
                         disabled={stopMutation.isPending}
-                        title="Stop session"
-                        aria-label={`Stop session ${s.name}`}
-                        className="inline-flex items-center justify-center min-h-10 sm:min-h-0 px-3 sm:px-2 sm:py-1 text-xs font-medium text-amber-700 bg-amber-50 border border-amber-200 rounded-lg hover:bg-amber-100 disabled:opacity-50"
                       >
-                        Stop
-                      </button>
+                        <StopIcon />
+                      </ActionIconButton>
                     ) : (
-                      <button
-                        type="button"
+                      <ActionIconButton
+                        label={`Start session ${s.name}`}
                         onClick={() => startMutation.mutate(s.name)}
                         disabled={startMutation.isPending}
-                        title="Start session"
-                        aria-label={`Start session ${s.name}`}
-                        className="inline-flex items-center justify-center min-h-10 sm:min-h-0 px-3 sm:px-2 sm:py-1 text-xs font-medium text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 disabled:opacity-50"
                       >
-                        Start
-                      </button>
+                        <PlayIcon />
+                      </ActionIconButton>
                     )}
                     {sessionRemoteControlVisible(s.remoteControl) && s.remoteControl && (
                       <RemoteControlLink rc={s.remoteControl} label={s.displayName || s.name} />
                     )}
-                    <button
-                      type="button"
-                      onClick={() => setShareTarget(s)}
-                      title="Share Link"
-                      aria-label={`Share Link ${s.name}`}
-                      className="inline-flex items-center justify-center shrink-0 w-10 h-10 sm:w-auto sm:h-auto sm:p-1.5 text-stone-500 hover:text-stone-700 hover:bg-stone-100 rounded-lg"
-                    >
-                      <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                        <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
-                        <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
-                      </svg>
-                    </button>
-                    <button
-                      type="button"
+                    <ActionIconButton label={`Share Link ${s.name}`} onClick={() => setShareTarget(s)}>
+                      <LinkIcon />
+                    </ActionIconButton>
+                    <ActionIconButton
+                      label={`Restart session ${s.name}`}
                       onClick={() => restartMutation.mutate(s.name)}
                       disabled={restartMutation.isPending}
-                      title="Restart session"
-                      aria-label={`Restart session ${s.name}`}
-                      className="inline-flex items-center justify-center shrink-0 w-10 h-10 sm:w-auto sm:h-auto sm:p-1.5 text-stone-500 hover:text-stone-700 hover:bg-stone-100 rounded-lg disabled:opacity-50"
                     >
-                      <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                        <path d="M23 4v6h-6M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
-                      </svg>
-                    </button>
+                      <RestartIcon />
+                    </ActionIconButton>
                     <RawButton
                       queryKey={['agentsession', namespace, s.name]}
                       loadYaml={() =>
@@ -528,17 +492,7 @@ export default function SessionDrawer({
                       subtitle={`${namespace}/${s.name}`}
                       listenHash={false}
                     />
-                    <button
-                      type="button"
-                      onClick={() => setDeleteTarget(s)}
-                      title="Delete session"
-                      aria-label={`Delete session ${s.name}`}
-                      className="inline-flex items-center justify-center shrink-0 w-10 h-10 sm:w-auto sm:h-auto sm:p-1.5 text-rose-500 hover:text-rose-700 hover:bg-rose-50 rounded-lg"
-                    >
-                      <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                        <path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2m3 0v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" />
-                      </svg>
-                    </button>
+                    <DeleteIconButton label={`Delete session ${s.name}`} onClick={() => setDeleteTarget(s)} />
                   </div>
                 </div>
 

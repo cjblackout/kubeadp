@@ -427,7 +427,7 @@ describe('AgentDetailPage — session sections (orchestrator)', () => {
     renderAgentDetailPage('default', 'orchestrator-agent');
     await clickSessionsTab();
 
-    await userEvent.click(within(drawer()).getByRole('button', { name: 'New Session' }));
+    await userEvent.click(screen.getByRole('button', { name: 'New Session' }));
     await screen.findByRole('heading', { name: 'New Session' });
     // The display name is required; the object name stays optional.
     expect(screen.getByLabelText(/Display Name/)).toBeInTheDocument();
@@ -439,7 +439,7 @@ describe('AgentDetailPage — session sections (orchestrator)', () => {
     renderAgentDetailPage('default', 'orchestrator-agent');
     await clickSessionsTab();
 
-    await userEvent.click(within(drawer()).getByRole('button', { name: 'New Session' }));
+    await userEvent.click(screen.getByRole('button', { name: 'New Session' }));
     const displayInput = await screen.findByRole('textbox', { name: /Display Name/ });
     await userEvent.type(displayInput, 'Third session');
     openAdvanced();

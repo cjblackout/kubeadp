@@ -13,14 +13,12 @@ import { EngineLabel } from '../components/EngineLabel';
 import MultiSelect from '../components/MultiSelect';
 import ResourceFilter from '../components/ResourceFilter';
 import ResourceTable, { DeleteActionIcon, ResourceColumn, RowActionButton } from '../components/ResourceTable';
-import { RemoteControlBadge, sessionRemoteControlVisible } from '../components/SessionPanel';
 import StatusBadge from '../components/StatusBadge';
 import TimeAgo from '../components/TimeAgo';
 import { useNamespace } from '../contexts/NamespaceContext';
 import { useToast } from '../contexts/ToastContext';
 import { useFilterState, useListParam, useSortState } from '../hooks/useFilterState';
 import { LIST_PAGE_SIZE, useListAll } from '../hooks/useListAll';
-import { formatSeconds } from '../utils/time';
 
 type SessionAction = 'start' | 'stop' | 'restart' | 'delete';
 
@@ -106,16 +104,7 @@ export default function SessionsPage() {
         label: 'State',
         mobileRole: 'state',
         sortValue: (s) => s.phase || 'Pending',
-        render: (s) => (
-          <div className="flex items-center gap-1.5">
-            <StatusBadge phase={s.phase || 'Pending'} />
-            {sessionRemoteControlVisible(s.remoteControl) && s.remoteControl && (
-              <span className="hidden xl:inline-flex">
-                <RemoteControlBadge rc={s.remoteControl} />
-              </span>
-            )}
-          </div>
-        ),
+        render: (s) => <StatusBadge phase={s.phase || 'Pending'} />,
       },
       {
         key: 'project',
@@ -151,19 +140,6 @@ export default function SessionsPage() {
         mobileLabel: 'Agent',
         sortValue: (s) => s.agentName,
         render: (s) => link(`/agents/${s.namespace}/${s.agentName}`, s.agentName),
-      },
-      {
-        key: 'uptime',
-        label: 'Uptime',
-        hideBelow: 'md',
-        mobileLabel: 'Uptime',
-        sortValue: (s) => s.uptimeSecs ?? -1,
-        render: (s) =>
-          s.uptimeSecs != null ? (
-            <span className="text-stone-500 font-mono text-xs">{formatSeconds(s.uptimeSecs)}</span>
-          ) : (
-            none
-          ),
       },
       {
         key: 'created',

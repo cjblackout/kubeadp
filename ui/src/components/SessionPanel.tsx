@@ -1,5 +1,6 @@
 import React from 'react';
 import type { AgentSessionRemoteControlStatus, SessionInfo } from '../api/client';
+import { detailIconButtonClasses } from './EditIconButton';
 import { sessionRemoteControlBadgeClasses } from '../utils/jobStatus';
 
 // Format token count to human-readable string
@@ -59,7 +60,7 @@ export function RemoteControlLink({ rc, label }: { rc: AgentSessionRemoteControl
       rel="noopener noreferrer"
       title="Open remote control"
       aria-label={label ? `Open remote control for ${label}` : 'Open remote control'}
-      className="inline-flex items-center justify-center w-10 h-10 sm:w-auto sm:h-auto sm:p-1.5 text-stone-500 hover:text-stone-700 hover:bg-stone-100 rounded-lg"
+      className={detailIconButtonClasses}
     >
       <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
         <path d="M15 3h6v6" />

@@ -219,7 +219,7 @@ export default function SearchDialog() {
         onClick={show}
         aria-label="Search"
         title="Search (Ctrl+K)"
-        className="inline-flex items-center justify-center gap-2 h-9 w-9 sm:w-auto sm:px-3 rounded-lg border border-stone-200 bg-white text-xs text-stone-500 hover:text-stone-800 hover:bg-stone-50 transition-colors"
+        className="inline-flex items-center justify-center shrink-0 gap-2 h-9 w-9 sm:w-auto sm:px-3 rounded-lg border border-stone-200 bg-white text-xs text-stone-500 hover:text-stone-800 hover:bg-stone-50 transition-colors"
       >
         <SearchIcon />
         <span className="hidden sm:inline">Search</span>

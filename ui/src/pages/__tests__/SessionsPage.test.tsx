@@ -15,7 +15,7 @@ describe('SessionsPage', () => {
     const table = await screen.findByRole('table', { name: 'Sessions' });
     const links = await within(table).findAllByRole('link', { name: /sess-1/ });
     expect(links[0]).toHaveAttribute('href', '/agents/default/orchestrator-agent?session=sess-1');
-    for (const name of ['Name', 'Namespace', 'State', 'Project', 'Engine', 'Agent', 'Uptime', 'Age']) {
+    for (const name of ['Name', 'Namespace', 'State', 'Project', 'Engine', 'Agent', 'Age']) {
       expect(within(table).getByRole('columnheader', { name: new RegExp(`^${name}\\b`) })).toBeInTheDocument();
     }
   });

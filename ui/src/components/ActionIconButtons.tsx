@@ -34,6 +34,11 @@ export const StopIcon = () => (
     <rect x="6" y="6" width="12" height="12" rx="1" />
   </svg>
 );
+export const LinkIcon = () => (
+  <svg {...iconProps}>
+    <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+  </svg>
+);
 export const RestartIcon = () => (
   <svg {...iconProps}>
     <path d="M23 4v6h-6M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />

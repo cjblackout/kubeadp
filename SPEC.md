@@ -288,7 +288,7 @@ The console covers every object (§1.1). Pages:
 | Agent Templates | List/create/detail/edit, with who can use the template. |
 | Jobs (list/create/detail) | Job table with phase, worker job id, age; create with project, engine-agnostic options, contexts; detail with log (data/control planes), diff, files, results, the Actions menu (message, retry, fork…), events. |
 | CronJobs | Table with schedule, suspend, last/next run; create/edit; trigger, suspend/resume, history. |
-| Sessions | Session table with state, project, engine, model, agent, uptime and start, stop, restart, delete per row; create; detail with terminal (read-only/read-write), log, messages. |
+| Sessions | Session table with state, project, engine, agent, age and start, stop, restart, delete per row; create; detail with terminal (read-only/read-write), log, messages. |
 | Projects | Project list/create/detail/edit: display name, repos, contexts, skills, MCP servers, plugins, credentials, instructions, sandbox grants, external secrets. |
 | Teams | Team list/create/detail/edit: members with readiness and A2A settings; member move. |
 | Messaging | Access policies for traffic between agents, sessions and jobs: the rule table (with the fixed default deny row), the principal directory, the audit log, Test Access and the rule form. |

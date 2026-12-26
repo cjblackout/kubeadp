@@ -592,13 +592,17 @@ function Layout() {
           <div className="flex-1" />
           <SearchDialog />
           {runningCount > 0 && (
-            <div className={`flex items-center gap-2 px-3 py-1.5 rounded-full border ${runningPillClasses.surface}`}>
+            <div
+              title={`${runningCount} running`}
+              className={`flex shrink-0 items-center gap-2 whitespace-nowrap px-3 py-1.5 rounded-full border ${runningPillClasses.surface}`}
+            >
               <span className="relative flex h-2 w-2">
                 <span className={`animate-ping absolute inline-flex h-full w-full rounded-full ${runningPillClasses.ping} opacity-75`} />
                 <span className={`relative inline-flex rounded-full h-2 w-2 ${runningPillClasses.dot}`} />
               </span>
               <span className={`text-xs font-medium ${runningPillClasses.text}`}>
-                {runningCount} running
+                {runningCount}
+                <span className="hidden sm:inline"> running</span>
               </span>
             </div>
           )}
