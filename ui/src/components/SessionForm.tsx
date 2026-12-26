@@ -7,7 +7,9 @@ import api, {
   CreateAgentSessionRequest,
   engineDisplayName,
   type AssemblySkillInput,
+  type ConfigMapKeySelectorInput,
   type ContextItem,
+  type RunGrantsInput,
 } from '../api/client';
 import { useToast } from '../contexts/ToastContext';
 import { useNamespace } from '../contexts/NamespaceContext';
@@ -20,6 +22,9 @@ import Checkbox from './Checkbox';
 import { EngineTermsLink } from './EngineTermsFields';
 import TriSelect, { boolToTri, triToBool, TriValue } from './TriSelect';
 import ReferencePicker from './ReferencePicker';
+import Select from './Select';
+import SandboxGrantsEditor from './SandboxGrantsEditor';
+import InstructionsEditor from './InstructionsEditor';
 import ListEditor from './ListEditor';
 import ProjectPicker from './ProjectPicker';
 import ContextsEditor, { cleanContextItem } from './ContextsEditor';
@@ -65,10 +70,17 @@ export default function SessionForm({
   const { namespace: globalNamespace, isAllNamespaces } = useNamespace();
 
   const isEdit = mode === 'edit';
-  const effectiveNamespace =
+  const [effectiveNamespace, setEffectiveNamespace] = useState(
     initial?.namespace ??
-    propNamespace ??
-    (isAllNamespaces ? 'default' : globalNamespace || 'default');
+      propNamespace ??
+      (isAllNamespaces ? 'default' : globalNamespace || 'default'),
+  );
+  const pickNamespace = !isEdit && !propNamespace && !fixedAgent && isAllNamespaces;
+  const { data: namespacesData } = useQuery({
+    queryKey: ['namespaces'],
+    queryFn: () => api.getNamespaces(),
+    enabled: pickNamespace,
+  });
 
   // Agent selection (hidden when `agent` prop is provided)
   const storedAgentRef = initial?.rawSpec?.agentRef?.name ?? '';
@@ -79,10 +91,8 @@ export default function SessionForm({
 
   // The stored nested spec; new sessions start from an empty spec.
   const stored = (initial?.rawSpec ?? {}) as AgentSessionRawSpec;
-  const storedGrants = stored.grants ?? {};
   const storedHindsight = stored.hindsight ?? {};
   const storedRepo = stored.repo ?? {};
-  const storedInstructions = stored.instructions ?? {};
 
   // Session fields
   const [displayName, setDisplayName] = useState(initial?.displayName ?? '');
@@ -104,14 +114,10 @@ export default function SessionForm({
   const [repoURL, setRepoURL] = useState(storedRepo.url ?? '');
   const [repoRef, setRepoRef] = useState(storedRepo.ref ?? '');
   const [repoSecretName, setRepoSecretName] = useState(storedRepo.secretRef?.name ?? '');
-  const [instructionsName, setInstructionsName] = useState(storedInstructions.name ?? '');
-  const [instructionsKey, setInstructionsKey] = useState(storedInstructions.key ?? '');
-  const [instructionsOptional, setInstructionsOptional] = useState(storedInstructions.optional ?? false);
+  const [instructions, setInstructions] = useState<ConfigMapKeySelectorInput>(stored.instructions ?? {});
 
   // Sandbox Grants
-  const [grantsROPaths, setGrantsROPaths] = useState<string[]>(storedGrants.roPaths ?? []);
-  const [grantsRWPaths, setGrantsRWPaths] = useState<string[]>(storedGrants.rwPaths ?? []);
-  const [grantsEnv, setGrantsEnv] = useState<string[]>(storedGrants.env ?? []);
+  const [grants, setGrants] = useState<RunGrantsInput>(stored.grants ?? {});
 
   // Contexts, Skills, MCP Servers
   const [contexts, setContexts] = useState<ContextItem[]>((stored.contexts ?? []).map((c) => ({ ...c })));
@@ -268,7 +274,7 @@ export default function SessionForm({
   // The stored nested spec is carried along in every field so that editing one
   // field never drops its neighbours. Only what changed reaches the server.
   const buildSpec = (): AgentSessionRawSpec => {
-    const hasGrants = grantsROPaths.length || grantsRWPaths.length || grantsEnv.length;
+    const hasGrants = grants.roPaths?.length || grants.rwPaths?.length || grants.env?.length;
     const hasHindsight =
       triToBool(hindsightEnabled) !== undefined ||
       hindsightTag.trim() ||
@@ -305,17 +311,17 @@ export default function SessionForm({
         secretRef: text(repoSecretName) ? { name: repoSecretName.trim() } : undefined,
       }),
       instructions: filled({
-        ...storedInstructions,
-        name: text(instructionsName),
-        key: text(instructionsKey),
-        optional: instructionsOptional || undefined,
+        ...instructions,
+        name: text(instructions.name ?? ''),
+        key: text(instructions.key ?? ''),
+        optional: instructions.optional || undefined,
       }),
       grants: hasGrants
         ? {
-            ...storedGrants,
-            roPaths: list(grantsROPaths.map((p) => p.trim()).filter(Boolean)),
-            rwPaths: list(grantsRWPaths.map((p) => p.trim()).filter(Boolean)),
-            env: list(grantsEnv.map((v) => v.trim()).filter(Boolean)),
+            ...grants,
+            roPaths: list((grants.roPaths ?? []).map((p) => p.trim()).filter(Boolean)),
+            rwPaths: list((grants.rwPaths ?? []).map((p) => p.trim()).filter(Boolean)),
+            env: list((grants.env ?? []).map((v) => v.trim()).filter(Boolean)),
           }
         : undefined,
       contexts: cleanedContexts.length > 0 ? cleanedContexts : undefined,
@@ -471,6 +477,26 @@ export default function SessionForm({
                 <p className="mt-1 text-xs text-red-600 dark:text-red-400">{fieldErrors.displayName}</p>
               )}
             </div>
+            {pickNamespace && (
+              <div>
+                <label htmlFor="session-namespace" className={labelClass}>
+                  Namespace
+                </label>
+                <Select
+                  id="session-namespace"
+                  value={effectiveNamespace}
+                  onChange={(v) => {
+                    setEffectiveNamespace(v);
+                    setSelectedAgent('');
+                    setProject('');
+                    markDirty();
+                  }}
+                  options={(namespacesData?.namespaces || []).map((ns) => ({ value: ns, label: ns }))}
+                  placeholder="Select namespace..."
+                  required
+                />
+              </div>
+            )}
             {!fixedAgent && (
               <div>
                 <label htmlFor="session-agent" className={labelClass}>
@@ -723,58 +749,6 @@ export default function SessionForm({
       },
     },
     {
-      id: 'section-instructions',
-      title: 'Instructions',
-      description: 'A ConfigMap key with instructions for this session.',
-      render: () => (
-        <div className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label htmlFor="session-instructions-name" className={labelClass}>
-                Instructions ConfigMap
-              </label>
-              <input
-                id="session-instructions-name"
-                type="text"
-                value={instructionsName}
-                onChange={(e) => {
-                  setInstructionsName(e.target.value);
-                  markDirty();
-                }}
-                placeholder="session-instructions"
-                className={monoInputClass}
-              />
-            </div>
-            <div>
-              <label htmlFor="session-instructions-key" className={labelClass}>
-                Instructions Key
-              </label>
-              <input
-                id="session-instructions-key"
-                type="text"
-                value={instructionsKey}
-                onChange={(e) => {
-                  setInstructionsKey(e.target.value);
-                  markDirty();
-                }}
-                placeholder="instructions.md"
-                className={monoInputClass}
-              />
-            </div>
-          </div>
-          <Checkbox
-            id="session-instructions-optional"
-            checked={instructionsOptional}
-            onChange={(checked) => {
-              setInstructionsOptional(checked);
-              markDirty();
-            }}
-            label="Continue if Instructions Missing"
-          />
-        </div>
-      ),
-    },
-    {
       id: 'section-contexts',
       title: 'Contexts',
       description: 'Inline sources injected into the session context.',
@@ -785,6 +759,22 @@ export default function SessionForm({
             setContexts(next);
             markDirty();
           }}
+        />
+      ),
+    },
+    {
+      id: 'section-grants',
+      title: 'Sandbox Grants',
+      description: 'Additional paths and environment variables exposed inside the sandbox.',
+      hidden: !sandbox,
+      render: () => (
+        <SandboxGrantsEditor
+          value={grants}
+          onChange={(next) => {
+            setGrants(next);
+            markDirty();
+          }}
+          idPrefix="session-grants"
         />
       ),
     },
@@ -817,54 +807,18 @@ export default function SessionForm({
       ),
     },
     {
-      id: 'section-grants',
-      title: 'Sandbox Grants',
-      description: 'Additional paths and environment variables exposed inside the sandbox.',
-      hidden: !sandbox,
+      id: 'section-instructions',
+      title: 'Instructions',
+      description: 'A ConfigMap key with instructions for this session.',
       render: () => (
-        <div className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className={labelClass}>Read-Only Paths</label>
-              <ListEditor
-                values={grantsROPaths}
-                onChange={(items) => {
-                  setGrantsROPaths(items);
-                  markDirty();
-                }}
-                placeholder="/opt/tools"
-                addLabel="Add Path"
-                mono
-              />
-            </div>
-            <div>
-              <label className={labelClass}>Read-Write Paths</label>
-              <ListEditor
-                values={grantsRWPaths}
-                onChange={(items) => {
-                  setGrantsRWPaths(items);
-                  markDirty();
-                }}
-                placeholder="/workspace/cache"
-                addLabel="Add Path"
-                mono
-              />
-            </div>
-          </div>
-          <div>
-            <label className={labelClass}>Allowed Environment Variables</label>
-            <ListEditor
-              values={grantsEnv}
-              onChange={(items) => {
-                setGrantsEnv(items);
-                markDirty();
-              }}
-              placeholder="MY_VAR"
-              addLabel="Add Variable"
-              mono
-            />
-          </div>
-        </div>
+        <InstructionsEditor
+          value={instructions}
+          onChange={(next) => {
+            setInstructions(next);
+            markDirty();
+          }}
+          idPrefix="session-instructions"
+        />
       ),
     },
     {

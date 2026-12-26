@@ -654,7 +654,7 @@ export default function ConfigForm({ initial, onSuccess, onCancel }: ConfigFormP
               </div>
             </div>
             <div className="border border-stone-200 rounded-lg p-4 space-y-3">
-              <h4 className="text-xs font-semibold text-stone-700">Agent-to-Agent (A2A)</h4>
+              <h4 className="text-xs font-semibold text-stone-700">Messaging</h4>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <TriSelect id="cfg-wd-a2a-enabled" value={wdA2aEnabled} onChange={setWdA2aEnabled} label="Enabled" hint="Enable A2A messaging." effectiveDefault="Off" />
                 <TriSelect id="cfg-wd-a2a-mcp" value={wdA2aMcp} onChange={setWdA2aMcp} label="MCP Tools" hint="Expose A2A MCP tools." effectiveDefault="Off" />
@@ -727,7 +727,7 @@ export default function ConfigForm({ initial, onSuccess, onCancel }: ConfigFormP
     },
     {
       id: 'section-a2a',
-      title: 'Agent-to-Agent Audit',
+      title: 'Messaging Audit',
       description: 'Cluster-wide A2A audit logging and streaming.',
       render: () => (
         <div className="max-w-xs">

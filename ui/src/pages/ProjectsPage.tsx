@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery, useQueries, useQueryClient } from '@tanstack/react-query';
 import api, { Project } from '../api/client';
+import StatusBadge from '../components/StatusBadge';
 import { useNamespace } from '../contexts/NamespaceContext';
 import { useToast } from '../contexts/ToastContext';
 import { useFilterState, useSortState } from '../hooks/useFilterState';
@@ -139,15 +140,7 @@ export const ProjectsPage: React.FC = () => {
         mobileRole: 'state',
         sortValue: (r) => (r.project.valid ? 'Valid' : 'Pending'),
         render: ({ project }) => (
-          <span
-            className={`px-2 py-0.5 rounded-full text-xs font-medium whitespace-nowrap ${
-              project.valid
-                ? 'bg-emerald-50 text-emerald-700'
-                : 'bg-amber-50 text-amber-700'
-            }`}
-          >
-            {project.valid ? 'Valid' : 'Pending'}
-          </span>
+          <StatusBadge phase={project.valid ? 'Valid' : 'Pending'} tone={project.valid ? 'ok' : 'warn'} />
         ),
       },
       {

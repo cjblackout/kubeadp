@@ -10,7 +10,7 @@ const SECTIONS: Array<{ title: string; keys: string[] }> = [
   { title: 'Agent Defaults', keys: ['agentDefaults'] },
   { title: 'Job Execution', keys: ['workerDefaults'] },
   { title: 'Job Defaults', keys: ['jobDefaults'] },
-  { title: 'Agent-to-Agent Audit', keys: ['a2a'] },
+  { title: 'Messaging Audit', keys: ['a2a'] },
 ];
 
 /** Words of a field name that are not simply its words with capitals. */

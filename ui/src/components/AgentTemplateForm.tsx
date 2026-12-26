@@ -90,7 +90,7 @@ export default function AgentTemplateForm({
   const stored: AgentTemplateSpecInput = initial?.spec ?? {};
 
   const [selectedNamespace, setSelectedNamespace] = useState(
-    initial?.namespace || propNamespace || (isAllNamespaces ? '' : globalNamespace),
+    initial?.namespace || propNamespace || (isAllNamespaces ? 'default' : globalNamespace || 'default'),
   );
   const [name, setName] = useState(initial?.name || '');
   const [selectedTeam, setSelectedTeam] = useState(stored.teamRef?.name || '');
@@ -639,7 +639,7 @@ export default function AgentTemplateForm({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label htmlFor="name" className={labelClass}>
-                Name
+                Name {!isEdit && <span className="text-red-500">*</span>}
               </label>
               {isEdit ? (
                 <>
@@ -792,7 +792,7 @@ export default function AgentTemplateForm({
                   id="defaultModel"
                   value={defaultModel}
                   onChange={(e) => setDefaultModel(e.target.value)}
-                  placeholder="e.g. claude-sonnet-4-5"
+                  placeholder="e.g. gpt-5"
                   className={monoInputClass}
                 />
               </div>

@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery, useQueries, useQueryClient } from '@tanstack/react-query';
 import api, { Team } from '../api/client';
+import StatusBadge from '../components/StatusBadge';
 import { useNamespace } from '../contexts/NamespaceContext';
 import { useToast } from '../contexts/ToastContext';
 import { useFilterState, useSortState } from '../hooks/useFilterState';
@@ -150,11 +151,7 @@ function TeamsPage() {
         render: ({ team }) => {
           const health = teamHealth(team);
           return (
-            <div className="inline-flex items-center gap-1.5">
-              <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${health.badgeClass}`}>
-                {health.status}
-              </span>
-            </div>
+            <StatusBadge phase={health.status} tone={health.tone} />
           );
         },
       },

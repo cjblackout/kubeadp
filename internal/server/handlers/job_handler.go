@@ -122,13 +122,16 @@ func (h *JobHandler) listJobs(w http.ResponseWriter, r *http.Request, namespace 
 		return
 	}
 
-	// Filter by name and phase (in-memory)
+	// Filter by name, phase and state (in-memory)
 	var filteredItems []kubeadpv1alpha1.Job
 	for _, job := range jobList.Items {
 		if !MatchesResourceNameFilter(job.Name, job.Spec.DisplayName, filterOpts.Name) {
 			continue
 		}
 		if filterOpts.Phase != "" && !MatchesPhaseFilter(string(job.Status.Phase), filterOpts.Phase) {
+			continue
+		}
+		if filterOpts.State != "" && !MatchesPhaseFilter(jobState(&job), filterOpts.State) {
 			continue
 		}
 		filteredItems = append(filteredItems, job)

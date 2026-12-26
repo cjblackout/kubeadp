@@ -1,6 +1,6 @@
 import React from 'react';
 import type { CompactionInput } from '../api/client';
-import { inputClass, monoInputClass, selectClass } from '../lib/formStyles';
+import { inputClass, labelClass, monoInputClass, selectClass } from '../lib/formStyles';
 
 
 export type TriState = 'inherit' | 'on' | 'off';
@@ -20,8 +20,8 @@ interface FieldHeadingProps {
 
 function FieldHeading({ id, label, inherited, hint }: FieldHeadingProps) {
   return (
-    <div className="flex items-center gap-2 mb-1.5">
-      <label htmlFor={id} className="block text-sm font-medium text-stone-700">
+    <div className="flex items-baseline gap-2">
+      <label htmlFor={id} className={labelClass}>
         {label}
       </label>
       {inherited && (

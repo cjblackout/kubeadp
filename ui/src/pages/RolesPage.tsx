@@ -131,7 +131,7 @@ export default function RolesPage() {
         render: (item) => (
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <Link to={roleDetailPath(item)} className="text-primary-600 hover:underline truncate block">
+              <Link to={roleDetailPath(item)} className="text-stone-800 hover:text-primary-600 font-medium text-sm transition-colors truncate block">
                 {item.name}
               </Link>
               {item.system && (
@@ -140,9 +140,6 @@ export default function RolesPage() {
                 </span>
               )}
             </div>
-            {item.scope === 'namespace' && (
-              <span className="block text-xs text-stone-500 truncate">{item.namespace}</span>
-            )}
           </div>
         ),
       },

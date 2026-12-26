@@ -9,7 +9,7 @@ import { DashboardSkeleton } from '../components/Skeleton';
 import TimeAgo from '../components/TimeAgo';
 import { formatCost, formatTokens } from '../components/SessionPanel';
 import { useNamespace } from '../contexts/NamespaceContext';
-import { runningNumberClass, runningStatCardClasses, successRateColors } from '../utils/jobStatus';
+import { jobStateLabel, runningNumberClass, runningStatCardClasses, successRateColors } from '../utils/jobStatus';
 
 function DashboardPage() {
   const { namespace, isAllNamespaces } = useNamespace();
@@ -27,21 +27,21 @@ function DashboardPage() {
     },
   });
 
-  // Per-phase counts come from the server phase filter (limit 1: only the total
+  // Per-state counts come from the server state filter (limit 1: only the total
   // is needed), so the cards describe the whole cluster, not the 100 newest jobs.
-  const DASHBOARD_PHASES = ['Running', 'Queued', 'Completed', 'Failed'] as const;
-  const { data: phaseCounts, isLoading: phaseCountsLoading } = useQuery({
-    queryKey: ['dashboard-job-phases', isAllNamespaces ? 'all' : namespace],
+  const DASHBOARD_STATES = ['Running', 'Queued', 'Completed', 'Failed'] as const;
+  const { data: stateCounts, isLoading: stateCountsLoading } = useQuery({
+    queryKey: ['dashboard-job-states', isAllNamespaces ? 'all' : namespace],
     queryFn: async () => {
       const results = await Promise.all(
-        DASHBOARD_PHASES.map((phase) =>
+        DASHBOARD_STATES.map((state) =>
           isAllNamespaces
-            ? api.listAllJobs({ phase, limit: 1 })
-            : api.listJobs(namespace, { phase, limit: 1 }),
+            ? api.listAllJobs({ state, limit: 1 })
+            : api.listJobs(namespace, { state, limit: 1 }),
         ),
       );
-      return Object.fromEntries(DASHBOARD_PHASES.map((phase, i) => [phase, results[i].total])) as Record<
-        (typeof DASHBOARD_PHASES)[number],
+      return Object.fromEntries(DASHBOARD_STATES.map((state, i) => [state, results[i].total])) as Record<
+        (typeof DASHBOARD_STATES)[number],
         number
       >;
     },
@@ -118,10 +118,10 @@ function DashboardPage() {
 
   const jobStats = {
     total: jobsData?.total || 0,
-    running: phaseCounts?.Running || 0,
-    queued: phaseCounts?.Queued || 0,
-    completed: phaseCounts?.Completed || 0,
-    failed: phaseCounts?.Failed || 0,
+    running: stateCounts?.Running || 0,
+    queued: stateCounts?.Queued || 0,
+    completed: stateCounts?.Completed || 0,
+    failed: stateCounts?.Failed || 0,
   };
 
   // Compute aggregate stats from session data
@@ -177,7 +177,7 @@ function DashboardPage() {
     { label: 'Failed', value: jobStats.failed, color: 'bg-red-50/80 border-red-200 text-red-700', accent: 'text-red-900' },
   ];
 
-  const isLoading = jobsLoading || agentsLoading || phaseCountsLoading;
+  const isLoading = jobsLoading || agentsLoading || stateCountsLoading;
 
   return (
     <div className="space-y-8 animate-fade-in">
@@ -437,7 +437,7 @@ function DashboardPage() {
                         <p className="text-xs text-stone-400 mt-0.5">{job.namespace}</p>
                       </div>
                       <div className="flex items-center gap-3 shrink-0">
-                        <StatusBadge phase={job.phase || 'Pending'} />
+                        <StatusBadge phase={jobStateLabel(job)} />
                         <span className="text-[11px] text-stone-400 whitespace-nowrap">
                           <TimeAgo date={job.createdAt} />
                         </span>

@@ -1,7 +1,7 @@
 // Copyright Contributors to the kubeadp project
 import React, { useMemo, useState } from 'react';
 import type { AccessAPIGroup, AccessPolicyRule } from '../api/client';
-import { inputClass } from '../lib/formStyles';
+import { inputClass, labelClass } from '../lib/formStyles';
 
 /** The scope of a namespaced rule: this namespace, another namespace, or the whole cluster. */
 export type ScopeMode = 'this' | 'other' | 'cluster';
@@ -138,7 +138,7 @@ export function ChipMultiSelect({
 
   return (
     <div className="space-y-1.5">
-      <label htmlFor={id} className="block text-xs font-medium text-stone-700">{label}</label>
+      <label htmlFor={id} className={labelClass}>{label}</label>
       {selected.length > 0 && (
         <div className="flex flex-wrap gap-1.5">
           {selected.map((val) => (
@@ -192,7 +192,7 @@ export function ScopeControl({
   );
   return (
     <div className="space-y-2">
-      <span className="block text-xs font-medium text-stone-700">Scope</span>
+      <span className={labelClass}>Scope</span>
       <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Scope">
         {btn('this', 'This Namespace', 'border-primary-500 bg-primary-50 text-primary-700')}
         {btn('other', 'Other Namespace', 'border-primary-500 bg-primary-50 text-primary-700')}
@@ -495,7 +495,7 @@ export function RulesEditor({
             <ChipMultiSelect id={`${idPrefix}-resources`} label="Resources" options={suggestedResources} selected={resources} onChange={setResources} placeholder="Search or enter resource..." />
           </div>
           <fieldset className="space-y-2">
-            <legend className="text-xs font-medium text-stone-700">Verbs</legend>
+            <legend className={labelClass}>Verbs</legend>
             <div className="flex flex-wrap gap-2">
               {availableVerbs.map((verb) => (
                 <label key={verb} className={`inline-flex items-center gap-2 min-h-[40px] px-3 py-1.5 rounded-lg border text-sm cursor-pointer select-none transition-colors ${verbs.includes(verb) ? 'border-primary-500 bg-primary-50 text-primary-700' : 'border-stone-300 bg-white text-stone-700 hover:bg-stone-50'}`}>
@@ -506,7 +506,7 @@ export function RulesEditor({
             </div>
           </fieldset>
           <div>
-            <label htmlFor={`${idPrefix}-names`} className="block text-xs font-medium text-stone-700 mb-1">Resource Names (Optional)</label>
+            <label htmlFor={`${idPrefix}-names`} className={labelClass}>Resource Names <span className="font-normal text-stone-400">(optional)</span></label>
             <input id={`${idPrefix}-names`} type="text" value={resourceNames} onChange={(e) => setResourceNames(e.target.value)} placeholder="Leave empty for all names" className={inputClass} />
           </div>
           {scopeBlocker && <p className="text-xs text-amber-700">{scopeBlocker}</p>}

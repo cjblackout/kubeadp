@@ -68,11 +68,11 @@ describe('deletion confirmations', () => {
       </Routes>,
       { initialEntries: [`/projects/${NS}/backend`] },
     );
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Delete Project' })).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Delete' })).toBeInTheDocument());
     await guard(
       'Delete Project',
-      'Delete Project',
-      async (u) => u.click(screen.getByRole('button', { name: 'Delete Project' })),
+      'Delete',
+      async (u) => u.click(screen.getByRole('button', { name: 'Delete' })),
       spy,
     );
   });
@@ -85,11 +85,11 @@ describe('deletion confirmations', () => {
       </Routes>,
       { initialEntries: [`/teams/${NS}/platform`] },
     );
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Delete Team' })).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Delete' })).toBeInTheDocument());
     await guard(
       'Delete Team',
-      'Delete Team',
-      async (u) => u.click(screen.getByRole('button', { name: 'Delete Team' })),
+      'Delete',
+      async (u) => u.click(screen.getByRole('button', { name: 'Delete' })),
       spy,
     );
   });

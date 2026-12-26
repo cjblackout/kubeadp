@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import api, { CronJob } from '../api/client';
+import StatusBadge from '../components/StatusBadge';
 import TimeAgo from '../components/TimeAgo';
 import ResourceFilter from '../components/ResourceFilter';
 import MultiSelect from '../components/MultiSelect';
@@ -177,17 +178,7 @@ function CronJobsPage() {
         mobileRole: 'state',
         sortValue: (ct) => (ct.suspend ? 'Suspended' : 'Enabled'),
         render: (ct) =>
-          ct.suspend ? (
-            <span className="inline-flex items-center text-xs font-medium text-stone-500">
-              <span className="mr-1.5 inline-flex rounded-full h-1.5 w-1.5 bg-stone-400" />
-              Suspended
-            </span>
-          ) : (
-            <span className="inline-flex items-center text-xs font-medium text-emerald-700">
-              <span className="mr-1.5 inline-flex rounded-full h-1.5 w-1.5 bg-emerald-400" />
-              Enabled
-            </span>
-          ),
+          <StatusBadge phase={ct.suspend ? 'Suspended' : 'Enabled'} tone={ct.suspend ? 'neutral' : 'ok'} />,
       },
       {
         key: 'lastRun',

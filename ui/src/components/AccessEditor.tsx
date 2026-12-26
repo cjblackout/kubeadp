@@ -7,7 +7,7 @@ import type {
   AccessRule,
   AccessSpec,
 } from '../api/client';
-import { inputClass, selectClass } from '../lib/formStyles';
+import { inputClass, labelClass, selectClass } from '../lib/formStyles';
 
 export const MAX_ACCESS_ENTRIES = 12;
 
@@ -172,7 +172,7 @@ function ChipMultiSelect({
 
   return (
     <div className="space-y-1.5">
-      <label htmlFor={id} className="block text-xs font-medium text-stone-700">
+      <label htmlFor={id} className={labelClass}>
         {label}
       </label>
 
@@ -277,7 +277,7 @@ function ScopeControl({
 }: ScopeControlProps) {
   return (
     <div className="space-y-2">
-      <span className="block text-xs font-medium text-stone-700">Scope</span>
+      <span className={labelClass}>Scope</span>
       <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Scope">
         <button
           type="button"
@@ -741,7 +741,7 @@ export function AccessEditor({
                 <div>
                   <label
                     htmlFor={`${idPrefix}-role-select`}
-                    className="block text-xs font-medium text-stone-700 mb-1"
+                    className={labelClass}
                   >
                     Available Role
                   </label>
@@ -965,7 +965,7 @@ export function AccessEditor({
             </div>
 
             <fieldset className="space-y-2">
-              <legend className="text-xs font-medium text-stone-700">Verbs</legend>
+              <legend className={labelClass}>Verbs</legend>
               <div className="flex flex-wrap gap-2">
                 {availableVerbs.map((verb) => {
                   const checked = ruleVerbs.includes(verb);
@@ -994,9 +994,9 @@ export function AccessEditor({
             <div>
               <label
                 htmlFor={`${idPrefix}-rule-names`}
-                className="block text-xs font-medium text-stone-700 mb-1"
+                className={labelClass}
               >
-                Resource Names (Optional)
+                Resource Names <span className="font-normal text-stone-400">(optional)</span>
               </label>
               <input
                 id={`${idPrefix}-rule-names`}

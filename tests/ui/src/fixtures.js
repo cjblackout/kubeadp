@@ -255,7 +255,7 @@ function createFixtures() {
       completionTime: now,
       createdAt: now,
       worker: {
-        status: 'completed',
+        status: 'done',
         engine: 'claude-code',
         model: 'claude-sonnet-4-20250514',
         branch: 'main',
@@ -640,14 +640,14 @@ async function installMockRoutes(page, state) {
       return req.method() === 'PUT' ? json({ item: found }) : json(found);
     }
 
-    // Jobs. The fixture mirrors the server: a phase filter (comma separated,
+    // Jobs. The fixture mirrors the server: a state filter (comma separated,
     // case-insensitive) narrows the total, and limit/offset page the result
     // with the same 100-item cap the API enforces.
     if (p.endsWith('/jobs') && req.method() === 'GET') {
       let items = forNs(state.jobs);
-      const phase = url.searchParams.get('phase');
-      if (phase) {
-        const wanted = phase
+      const wantedState = url.searchParams.get('state');
+      if (wantedState) {
+        const wanted = wantedState
           .split(',')
           .map((s) => s.trim().toLowerCase())
           .filter(Boolean);

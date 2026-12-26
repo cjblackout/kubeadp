@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"net/url"
 	"testing"
+
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 )
 
 func TestParseFilterOptions(t *testing.T) {
@@ -220,5 +222,35 @@ func TestMatchesPhaseFilter(t *testing.T) {
 				t.Errorf("MatchesPhaseFilter(%q, %q) = %v, want %v", tt.phase, tt.filter, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestJobState(t *testing.T) {
+	tests := []struct {
+		phase  kubeadpv1alpha1.JobPhase
+		status string
+		want   string
+	}{
+		{kubeadpv1alpha1.JobPhaseRunning, "running", "Running"},
+		{kubeadpv1alpha1.JobPhaseCompleted, "done", "Completed"},
+		{kubeadpv1alpha1.JobPhaseCompleted, "failed", "Failed"},
+		{kubeadpv1alpha1.JobPhaseCompleted, "incomplete", "Failed"},
+		{kubeadpv1alpha1.JobPhaseCompleted, "self-terminated", "Failed"},
+		{kubeadpv1alpha1.JobPhaseCompleted, "quota-exhausted", "Failed"},
+		{kubeadpv1alpha1.JobPhaseCompleted, "killed", "Killed"},
+		{kubeadpv1alpha1.JobPhaseFailed, "lost", "Failed"},
+		// A retried job runs again although its last run failed.
+		{kubeadpv1alpha1.JobPhaseRunning, "failed", "Running"},
+	}
+	for _, tt := range tests {
+		job := &kubeadpv1alpha1.Job{}
+		job.Status.Phase = tt.phase
+		job.Status.Worker = &kubeadpv1alpha1.WorkerJobStatus{Status: tt.status}
+		if got := jobState(job); got != tt.want {
+			t.Errorf("jobState(%s, %s) = %s, want %s", tt.phase, tt.status, got, tt.want)
+		}
+	}
+	if got := jobState(&kubeadpv1alpha1.Job{}); got != "" {
+		t.Errorf("jobState of a new job = %q, want empty", got)
 	}
 }

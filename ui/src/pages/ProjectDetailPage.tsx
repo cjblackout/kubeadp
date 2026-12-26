@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import api, { Agent, Project, ProjectSpec, formatHosts, engineDisplayName } from '../api/client';
+import StatusBadge from '../components/StatusBadge';
+import AgentStatusBadge from '../components/AgentStatusBadge';
 import { EngineLabel, EngineLogo } from '../components/EngineLabel';
 import ContextList from '../components/ContextList';
 import type { ContextInfo, ProjectContextSpec } from '../api/client';
@@ -37,19 +39,6 @@ function specFromProject(project: Project): ProjectSpec {
       git: { repository: r.url, ref: r.defaultBranch },
     })),
   };
-}
-
-function agentStatusLabel(agent?: Agent): { label: string; className: string } {
-  if (!agent) {
-    return { label: 'Unknown', className: 'bg-stone-100 text-stone-600' };
-  }
-  if (agent.serverStatus?.suspended) {
-    return { label: 'Suspended', className: 'bg-amber-50 text-amber-700' };
-  }
-  if (agent.serverStatus?.ready) {
-    return { label: 'Ready', className: 'bg-emerald-50 text-emerald-700' };
-  }
-  return { label: 'Pending', className: 'bg-stone-100 text-stone-600' };
 }
 
 /** Maps a Project context spec (editable spec shape) to the read-only ContextInfo
@@ -215,15 +204,7 @@ export const ProjectDetailPage: React.FC = () => {
                 <h2 className="font-display text-xl font-bold text-stone-900 break-words">
                   {project.displayName || project.name}
                 </h2>
-                <span
-                  className={`px-2 py-0.5 rounded-full text-xs font-medium whitespace-nowrap ${
-                    project.valid
-                      ? 'bg-emerald-50 text-emerald-700'
-                      : 'bg-amber-50 text-amber-700'
-                  }`}
-                >
-                  {project.valid ? 'Valid' : 'Pending'}
-                </span>
+                <StatusBadge phase={project.valid ? 'Valid' : 'Pending'} tone={project.valid ? 'ok' : 'warn'} />
               </div>
               <p className="text-xs text-stone-400 mt-0.5 font-mono break-words">
                 {project.name} · {namespace}
@@ -236,7 +217,7 @@ export const ProjectDetailPage: React.FC = () => {
                 disabled={deleteMutation.isPending}
                 className="px-3 py-1.5 text-xs font-medium text-rose-700 bg-rose-50 hover:bg-rose-100 rounded-lg transition-colors disabled:opacity-50"
               >
-                {deleteMutation.isPending ? 'Deleting...' : 'Delete Project'}
+                {deleteMutation.isPending ? 'Deleting...' : 'Delete'}
               </button>
               <RawButton
                 queryKey={['project', namespace, name]}
@@ -499,7 +480,6 @@ export const ProjectDetailPage: React.FC = () => {
                       <tbody className="divide-y divide-stone-100">
                         {attachedAgentNames.map((agentName) => {
                           const agent = agentsByName.get(agentName);
-                          const st = agentStatusLabel(agent);
                           return (
                             <tr key={agentName}>
                               <td className="px-4 py-2.5 font-medium">
@@ -524,9 +504,14 @@ export const ProjectDetailPage: React.FC = () => {
                                 ) : '—'}
                               </td>
                               <td className="px-4 py-2.5">
-                                <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${st.className}`}>
-                                  {st.label}
-                                </span>
+                                {agent ? (
+                                  <AgentStatusBadge
+                                    suspended={agent.serverStatus?.suspended}
+                                    ready={agent.serverStatus?.ready}
+                                  />
+                                ) : (
+                                  '—'
+                                )}
                               </td>
                               <td className="px-4 py-2.5 text-right">
                                 <button
@@ -558,7 +543,7 @@ export const ProjectDetailPage: React.FC = () => {
         open={deleteOpen}
         title="Delete Project"
         variant="danger"
-        confirmLabel="Delete Project"
+        confirmLabel="Delete"
         busy={deleteMutation.isPending}
         onConfirm={() => deleteMutation.mutate()}
         onCancel={() => setDeleteOpen(false)}

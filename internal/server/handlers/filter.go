@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
 	"k8s.io/apimachinery/pkg/labels"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -16,6 +17,7 @@ import (
 type FilterOptions struct {
 	Name          string
 	Phase         string
+	State         string
 	LabelSelector labels.Selector
 	Limit         int
 	Offset        int
@@ -35,6 +37,7 @@ func ParseFilterOptions(r *http.Request) (*FilterOptions, error) {
 
 	// Parse phase filter
 	opts.Phase = r.URL.Query().Get("phase")
+	opts.State = r.URL.Query().Get("state")
 
 	// Parse label selector (format: key1=value1,key2=value2)
 	if labelStr := r.URL.Query().Get("labelSelector"); labelStr != "" {
@@ -107,6 +110,25 @@ func MatchesResourceNameFilter(name, displayName, filter string) bool {
 		return true
 	}
 	return displayName != "" && MatchesNameFilter(displayName, filter)
+}
+
+// jobState is the state of a job as the dashboard counts and filters it. The
+// phase Completed only says that the run has ended; its result decides whether
+// it completed, failed or was killed.
+func jobState(job *kubeadpv1alpha1.Job) string {
+	phase := string(job.Status.Phase)
+	if job.Status.Worker == nil {
+		return phase
+	}
+	switch job.Status.Worker.Status {
+	case "killed":
+		return "Killed"
+	case "failed", "incomplete", "self-terminated", "quota-exhausted", "lost":
+		if job.Status.Phase == kubeadpv1alpha1.JobPhaseCompleted {
+			return string(kubeadpv1alpha1.JobPhaseFailed)
+		}
+	}
+	return phase
 }
 
 // MatchesPhaseFilter checks if a phase matches the filter, supporting comma-separated values (e.g. "Running,Failed")

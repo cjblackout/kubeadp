@@ -17,7 +17,7 @@ import { DisplayName } from './DisplayName';
 import { resourceToYaml } from '../lib/yaml';
 import { formatConditionType, formatReason, formatStatus, formatConditionMessage } from '../lib/conditions';
 import { formatSeconds } from '../utils/time';
-import { sessionPhaseBadgeClasses } from '../utils/jobStatus';
+import StatusBadge from './StatusBadge';
 
 type View = 'terminal' | 'log' | 'message' | 'config' | 'access';
 
@@ -409,8 +409,8 @@ export default function SessionDrawer({
                     >
                       <path d="M9 5l7 7-7 7" />
                     </svg>
-                    <span className={`shrink-0 whitespace-nowrap text-xs px-2 py-0.5 rounded font-medium ${sessionPhaseBadgeClasses(s.phase)}`}>
-                      {phaseLabel(s.phase)}
+                    <span className="shrink-0 inline-flex">
+                      <StatusBadge phase={phaseLabel(s.phase)} />
                     </span>
                     {sessionRemoteControlVisible(s.remoteControl) && s.remoteControl && (
                       <span className="hidden sm:inline-flex shrink-0">

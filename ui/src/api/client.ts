@@ -186,7 +186,8 @@ export interface FilterParams {
 }
 
 export interface ListJobsParams extends FilterParams {
-  phase?: string;
+  /** Pending, Queued, Running, Completed, Failed or Killed; comma separated. */
+  state?: string;
 }
 
 /** A seed patch source; exactly one of text or configMapKeyRef is set. */
@@ -1651,7 +1652,7 @@ export const api = {
     const searchParams = new URLSearchParams();
     if (params?.name) searchParams.set('name', params.name);
     if (params?.labelSelector) searchParams.set('labelSelector', params.labelSelector);
-    if (params?.phase) searchParams.set('phase', params.phase);
+    if (params?.state) searchParams.set('state', params.state);
     if (params?.limit) searchParams.set('limit', params.limit.toString());
     if (params?.offset !== undefined) searchParams.set('offset', params.offset.toString());
     if (params?.sortOrder) searchParams.set('sortOrder', params.sortOrder);
@@ -1663,7 +1664,7 @@ export const api = {
     const searchParams = new URLSearchParams();
     if (params?.name) searchParams.set('name', params.name);
     if (params?.labelSelector) searchParams.set('labelSelector', params.labelSelector);
-    if (params?.phase) searchParams.set('phase', params.phase);
+    if (params?.state) searchParams.set('state', params.state);
     if (params?.limit) searchParams.set('limit', params.limit.toString());
     if (params?.offset !== undefined) searchParams.set('offset', params.offset.toString());
     if (params?.sortOrder) searchParams.set('sortOrder', params.sortOrder);

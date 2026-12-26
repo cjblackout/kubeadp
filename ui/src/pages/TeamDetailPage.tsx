@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import api, { Job, TeamSpec, formatHosts } from '../api/client';
+import AgentStatusBadge from '../components/AgentStatusBadge';
 import { EngineLabel } from '../components/EngineLabel';
 import Breadcrumbs from '../components/Breadcrumbs';
 import { ErrorState } from '../components/ErrorState';
@@ -206,7 +207,7 @@ function TeamDetailPage() {
                 disabled={deleteMutation.isPending}
                 className="px-3 py-1.5 text-xs font-medium text-rose-700 bg-rose-50 hover:bg-rose-100 rounded-lg transition-colors disabled:opacity-50"
               >
-                {deleteMutation.isPending ? 'Deleting...' : 'Delete Team'}
+                {deleteMutation.isPending ? 'Deleting...' : 'Delete'}
               </button>
               <RawButton
                 queryKey={['team', namespace, group]}
@@ -373,20 +374,7 @@ function TeamDetailPage() {
                                 </span>
                               </td>
                               <td className="px-5 py-3.5 whitespace-nowrap text-sm">
-                                <div className="inline-flex items-center gap-2">
-                                  <span
-                                    className={`inline-block w-2 h-2 rounded-full ${
-                                      m.suspended
-                                        ? 'bg-amber-500'
-                                        : m.ready
-                                          ? 'bg-emerald-500'
-                                          : 'bg-stone-300'
-                                    }`}
-                                  />
-                                  <span className="text-xs font-medium text-stone-700">
-                                    {m.suspended ? 'Suspended' : m.ready ? 'Ready' : 'Not Ready'}
-                                  </span>
-                                </div>
+                                <AgentStatusBadge suspended={m.suspended} ready={m.ready} />
                               </td>
                               <td className="px-5 py-3.5 whitespace-nowrap text-xs font-mono text-stone-500">
                                 {engine ? <EngineLabel engine={engine} /> : '—'}
@@ -516,7 +504,7 @@ function TeamDetailPage() {
         open={deleteOpen}
         title="Delete Team"
         variant="danger"
-        confirmLabel="Delete Team"
+        confirmLabel="Delete"
         busy={deleteMutation.isPending}
         onConfirm={() => deleteMutation.mutate()}
         onCancel={() => setDeleteOpen(false)}

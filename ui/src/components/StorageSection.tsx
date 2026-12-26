@@ -2,7 +2,7 @@ import React from 'react';
 import { useQuery } from '@tanstack/react-query';
 import api, { type DeletionPolicy, type StorageClassInfo } from '../api/client';
 import Select, { type SelectOption } from './Select';
-import { monoInputClass } from '../lib/formStyles';
+import { labelClass, monoInputClass } from '../lib/formStyles';
 
 
 const DELETION_POLICY_OPTIONS: SelectOption[] = [
@@ -102,8 +102,8 @@ function VolumeBlock({
       <h4 className="text-sm font-medium text-stone-900">{title}</h4>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div>
-          <div className="flex items-center gap-2 mb-1.5">
-            <label htmlFor={`storage-${idPrefix}-size`} className="block text-sm font-medium text-stone-700">
+          <div className="flex items-baseline gap-2">
+            <label htmlFor={`storage-${idPrefix}-size`} className={labelClass}>
               Size
             </label>
             {sizeInherited && (
@@ -122,8 +122,8 @@ function VolumeBlock({
           />
         </div>
         <div>
-          <div className="flex items-center gap-2 mb-1.5">
-            <label htmlFor={`storage-${idPrefix}-deletion-policy`} className="block text-sm font-medium text-stone-700">
+          <div className="flex items-baseline gap-2">
+            <label htmlFor={`storage-${idPrefix}-deletion-policy`} className={labelClass}>
               Deletion Policy
             </label>
             {deletionPolicyInherited && (
@@ -139,10 +139,10 @@ function VolumeBlock({
         </div>
       </div>
       <div>
-        <div className="flex items-center gap-2 mb-1.5">
+        <div className="flex items-baseline gap-2">
           <label
             htmlFor={`storage-${idPrefix}-class`}
-            className="block text-sm font-medium text-stone-700"
+            className={labelClass}
           >
             Storage Class
           </label>

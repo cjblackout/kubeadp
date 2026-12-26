@@ -321,10 +321,6 @@ function TeamPanel({ agent }: { agent: Agent }) {
           <ul className="space-y-1">
             {team.members.map((m) => (
               <li key={m.name} className="flex items-center gap-2 text-sm">
-                <span
-                  className={`inline-block w-2 h-2 rounded-full ${m.ready ? 'bg-emerald-500' : 'bg-stone-300'}`}
-                  title={m.ready ? 'Ready' : 'Not ready'}
-                />
                 <Link
                   to={`/agents/${agent.namespace}/${m.name}`}
                   className="font-medium text-stone-800 hover:text-primary-600 focus:outline-none focus:ring-2 focus:ring-primary-500 rounded"
@@ -336,7 +332,7 @@ function TeamPanel({ agent }: { agent: Agent }) {
                 >
                   {formatHosts(m.hosts)}
                 </span>
-                <span className="text-xs text-stone-400">{m.ready ? 'ready' : 'not ready'}</span>
+                <AgentStatusBadge suspended={m.suspended} ready={m.ready} />
               </li>
             ))}
           </ul>

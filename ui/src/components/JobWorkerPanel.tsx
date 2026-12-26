@@ -1,4 +1,5 @@
 import { type Job } from '../api/client';
+import { runStatusLabel } from '../utils/jobStatus';
 import { EngineLabel } from './EngineLabel';
 import { formatDateTime } from '../utils/time';
 
@@ -14,7 +15,7 @@ export function JobWorkerPanel({ job }: { job: Job }) {
   if (!w || !job.jobId) return null;
   const rows: [string, React.ReactNode][] = [
     ['Job ID', <span className="font-mono">{job.jobId}</span>],
-    ['Status', w.status ? w.status.charAt(0).toUpperCase() + w.status.slice(1) : '-'],
+    ['Status', w.status ? runStatusLabel(w.status) : '-'],
     ['Engine', w.engine ? <EngineLabel engine={w.engine} /> : '-'],
     ['Model', w.model || '-'],
     ['Started', fmt(w.startedAt)],

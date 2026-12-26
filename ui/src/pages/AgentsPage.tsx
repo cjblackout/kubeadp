@@ -160,7 +160,7 @@ function AgentsPage() {
         render: (a) =>
           agentHostsJobs(a) ? (
             <span className="text-xs font-mono text-stone-600 whitespace-nowrap">
-              {a.runningJobs ?? '—'} / {a.maxConcurrentJobs ?? '∞'} Jobs
+              {a.runningJobs ?? '—'} / {a.maxConcurrentJobs ?? '∞'}
             </span>
           ) : (
             <span className="text-stone-400 text-xs">—</span>
@@ -176,7 +176,7 @@ function AgentsPage() {
         render: (a) =>
           agentHostsSessions(a) ? (
             <span className="text-xs font-mono text-stone-600 whitespace-nowrap">
-              {a.sessionsCount ?? '—'} {a.sessionsCount === 1 ? 'Session' : 'Sessions'}
+              {a.sessionsCount ?? '—'}
             </span>
           ) : (
             <span className="text-stone-400 text-xs">—</span>

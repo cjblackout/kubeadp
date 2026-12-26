@@ -33,14 +33,14 @@ async function runSection(page, h, ctx) {
   await h.step('ui_confirm_project_delete', async () => {
     await gotoAndWaitReady(page, `${ctx.baseUrl}/projects/${ns}/web-app`);
     const before = deletePaths.length;
-    await page.getByRole('button', { name: 'Delete Project' }).first().click();
+    await page.getByRole('button', { name: 'Delete', exact: true }).first().click();
     const dlg = await dialogVisible('Delete Project', 'web-app');
     await cancel(dlg);
     await dlg.waitFor({ state: 'hidden', timeout: 10000 });
     h.assert(deletePaths.length === before, 'Expected no delete request after cancelling project deletion');
 
-    await page.getByRole('button', { name: 'Delete Project' }).first().click();
-    await page.getByRole('alertdialog').getByRole('button', { name: 'Delete Project' }).first().click();
+    await page.getByRole('button', { name: 'Delete', exact: true }).first().click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Delete', exact: true }).first().click();
     await page.waitForURL(`${ctx.baseUrl}/projects`, { timeout: 10000 });
     h.assert(deletePaths.length === before + 1, 'Expected exactly one project delete after confirmation');
   });
@@ -48,14 +48,14 @@ async function runSection(page, h, ctx) {
   await h.step('ui_confirm_team_delete', async () => {
     await gotoAndWaitReady(page, `${ctx.baseUrl}/teams/${ns}/core-team`);
     const before = deletePaths.length;
-    await page.getByRole('button', { name: 'Delete Team' }).first().click();
+    await page.getByRole('button', { name: 'Delete', exact: true }).first().click();
     const dlg = await dialogVisible('Delete Team', 'core-team');
     await cancel(dlg);
     await dlg.waitFor({ state: 'hidden', timeout: 10000 });
     h.assert(deletePaths.length === before, 'Expected no delete request after cancelling team deletion');
 
-    await page.getByRole('button', { name: 'Delete Team' }).first().click();
-    await page.getByRole('alertdialog').getByRole('button', { name: 'Delete Team' }).first().click();
+    await page.getByRole('button', { name: 'Delete', exact: true }).first().click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Delete', exact: true }).first().click();
     await page.waitForURL(`${ctx.baseUrl}/teams`, { timeout: 10000 });
     h.assert(deletePaths.length === before + 1, 'Expected exactly one team delete after confirmation');
   });

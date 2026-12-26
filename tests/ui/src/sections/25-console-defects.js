@@ -138,6 +138,31 @@ async function runSection(page, h, ctx) {
     await gotoAndWaitReady(page, `${ctx.baseUrl}/cronjobs/${ctx.ns}/tokyo-report/edit`);
     await page.getByText('Next 5 Executions (Asia/Tokyo)').first().waitFor();
   });
+
+  await h.step('ui_jobs_failed_run_is_not_completed', async () => {
+    // The phase Completed only says that the run has ended.
+    const pattern = '**/api/v1/jobs?*';
+    await page.route(pattern, async (route) => {
+      await route.fulfill({
+        json: {
+          jobs: [{
+            name: 'job-failed-run', namespace: ctx.ns, phase: 'Completed', createdAt: new Date().toISOString(),
+            agentRef: { name: 'worker-opencode' }, worker: { status: 'failed', engine: 'opencode' },
+          }],
+          total: 1,
+        },
+      });
+    });
+    try {
+      for (const path of ['/jobs', '/']) {
+        await gotoAndWaitReady(page, `${ctx.baseUrl}${path}`);
+        const row = page.locator('tr, li').filter({ hasText: 'job-failed-run' }).first();
+        await row.getByText('Failed', { exact: true }).first().waitFor({ state: 'visible', timeout: 10000 });
+      }
+    } finally {
+      await page.unroute(pattern);
+    }
+  });
 }
 
 module.exports = runSection;

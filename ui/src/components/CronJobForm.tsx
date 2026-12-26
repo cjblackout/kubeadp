@@ -75,7 +75,7 @@ export default function CronJobForm({
   const isEdit = mode === 'edit';
 
   const [namespace, setNamespace] = useState(
-    initial?.namespace || propNamespace || (isAllNamespaces ? '' : globalNamespace),
+    initial?.namespace || propNamespace || (isAllNamespaces ? 'default' : globalNamespace || 'default'),
   );
   const [name, setName] = useState(initial?.name || '');
   const [schedule, setSchedule] = useState(initial?.schedule || '0 9 * * 1-5');
@@ -735,13 +735,13 @@ export default function CronJobForm({
     {
       id: 'section-skills',
       title: 'Skills',
-      description: 'Git repositories with SKILL.md folders added to each Cron Job.',
+      description: 'Git repositories with SKILL.md folders added to every run.',
       render: () => <SkillsEditor items={skills} onChange={setSkills} />,
     },
     {
       id: 'section-mcp-servers',
       title: 'MCP Servers',
-      description: 'Model Context Protocol servers attached to each Cron Job.',
+      description: 'Model Context Protocol servers attached to every run.',
       render: () => (
         <MCPServersEditor
           items={mcpRowsToInputs(mcpServers)}
@@ -752,7 +752,7 @@ export default function CronJobForm({
     {
       id: 'section-instructions',
       title: 'Instructions',
-      description: 'A ConfigMap key with instructions for each Cron Job.',
+      description: 'A ConfigMap key with instructions for every run.',
       render: () => (
         <InstructionsEditor
           value={instructions}

@@ -55,7 +55,7 @@ describe('AgentsPage', () => {
     });
 
     const table = screen.getByRole('table', { name: 'Agents' });
-    expect(within(table).getByText('2 / 5 Jobs')).toBeInTheDocument();
+    expect(within(table).getByText('2 / 5')).toBeInTheDocument();
     expect(within(table).getByRole('link', { name: 'platform' })).toHaveAttribute(
       'href',
       '/teams/default/platform'

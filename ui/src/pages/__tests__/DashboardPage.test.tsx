@@ -72,21 +72,21 @@ describe('DashboardPage', () => {
     });
   });
 
-  it('counts job phases from the server totals, not the newest 100', async () => {
+  it('counts job states from the server totals, not the newest 100', async () => {
     // The server reports 250 jobs, but the dashboard only receives the 100
-    // newest. Those 100 hold 10 Running / 90 Completed; the per-phase totals
+    // newest. Those 100 hold 10 Running / 90 Completed; the per-state totals
     // for the whole cluster are 30 / 5 / 150 / 20 and must win in the cards.
-    const phaseTotals: Record<string, number> = { Running: 30, Queued: 5, Completed: 150, Failed: 20 };
+    const stateTotals: Record<string, number> = { Running: 30, Queued: 5, Completed: 150, Failed: 20 };
     server.use(
       http.get('/api/v1/jobs', ({ request }) => {
         const url = new URL(request.url);
-        const phase = url.searchParams.get('phase');
+        const state = url.searchParams.get('state');
         const limit = parseInt(url.searchParams.get('limit') || '20', 10);
-        if (phase) {
-          const total = phaseTotals[phase] ?? 0;
+        if (state) {
+          const total = stateTotals[state] ?? 0;
           const items =
             total > 0
-              ? [{ name: `sample-${phase}`, namespace: 'default', phase, createdAt: '2026-12-23T00:00:00Z' }]
+              ? [{ name: `sample-${state}`, namespace: 'default', phase: state, createdAt: '2026-12-23T00:00:00Z' }]
               : [];
           return HttpResponse.json({
             jobs: items.slice(0, limit),

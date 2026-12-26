@@ -141,7 +141,7 @@ export function AccessFormSection({
   return (
     <div className="space-y-3">
       <p className="text-xs text-stone-500">
-        Rights apply to this object&apos;s own Service Account only. Sessions and jobs do not inherit an agent&apos;s access.
+        Granted to the Service Account of this run only.
       </p>
       <AccessEditor
         namespace={namespace}

@@ -86,7 +86,7 @@ function parseListParams(url: URL) {
     limit: Number.isFinite(limit) ? Math.min(limit, 100) : 20,
     offset: parseInt(url.searchParams.get('offset') || '0', 10),
     sortOrder: url.searchParams.get('sortOrder') || 'desc',
-    phase: url.searchParams.get('phase'),
+    state: url.searchParams.get('state'),
   };
 }
 
@@ -101,9 +101,9 @@ function buildJobListResponse(jobs: Job[], url: URL) {
   const params = parseListParams(url);
   let filtered = filterByName(jobs, params.name);
   filtered = filterByLabels(filtered, params.labelSelector);
-  if (params.phase) {
-    // The server matches a comma-separated list of phases case-insensitively.
-    const wanted = params.phase.split(',').map((p) => p.trim().toLowerCase());
+  if (params.state) {
+    // The server matches a comma-separated list of states case-insensitively.
+    const wanted = params.state.split(',').map((p) => p.trim().toLowerCase());
     filtered = filtered.filter((t) => wanted.includes((t.phase || '').toLowerCase()));
   }
   filtered = sortByCreatedAt(filtered, params.sortOrder);
@@ -217,8 +217,9 @@ function computeTeams(namespace: string): Team[] {
 function buildAgentSessionListResponse(sessions: AgentSession[], url: URL) {
   const params = parseListParams(url);
   let filtered = filterByName(sessions, params.name);
-  if (params.phase) {
-    filtered = filtered.filter((s) => s.phase === params.phase);
+  const phase = url.searchParams.get('phase');
+  if (phase) {
+    filtered = filtered.filter((s) => s.phase === phase);
   }
   filtered = sortByCreatedAt(filtered, params.sortOrder);
   const { items, pagination } = paginateList(filtered, params.limit, params.offset);

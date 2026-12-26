@@ -11,7 +11,7 @@ describe('teamHealth', () => {
       conditions: [],
     });
     expect(res.status).toBe('Healthy');
-    expect(res.badgeClass).toContain('emerald');
+    expect(res.tone).toBe('ok');
   });
 
   it('returns Incomplete in amber when workers-only', () => {
@@ -23,7 +23,7 @@ describe('teamHealth', () => {
       conditions: [],
     });
     expect(res.status).toBe('Incomplete');
-    expect(res.badgeClass).toContain('amber');
+    expect(res.tone).toBe('warn');
     expect(res.reason).toContain('No orchestrator in this team');
   });
 
@@ -39,7 +39,7 @@ describe('teamHealth', () => {
       conditions: [],
     });
     expect(res.status).toBe('Unavailable');
-    expect(res.badgeClass).toContain('red');
+    expect(res.tone).toBe('error');
     expect(res.notReadyMembers).toEqual(['w1']);
   });
 });

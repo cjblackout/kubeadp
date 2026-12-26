@@ -181,7 +181,7 @@ async function runSection(page, h, ctx) {
     await page.goto(`${ctx.baseUrl}/projects/${ns}/web-app`, { waitUntil: 'domcontentloaded' });
     await page.getByRole('heading', { name: /^Web App$/ }).first().waitFor({ state: 'visible', timeout: 10000 });
     h.assert((await page.getByRole('link', { name: 'Projects', exact: true }).count()) > 0, 'Expected Projects breadcrumb link');
-    h.assert((await page.getByRole('button', { name: 'Delete Project' }).count()) > 0, 'Expected Delete Project');
+    h.assert((await page.getByRole('button', { name: 'Delete', exact: true }).count()) > 0, 'Expected Delete');
     h.assert((await page.getByRole('link', { name: 'Edit', exact: true }).count()) > 0, 'Expected an Edit link to the unified edit page');
     h.assert((await page.getByRole('button', { name: 'Settings' }).count()) === 0, 'Expected no separate Settings tab (one edit page)');
   });
@@ -200,9 +200,9 @@ async function runSection(page, h, ctx) {
   await h.step('ui_projects_delete_confirm', async () => {
     await page.goto(`${ctx.baseUrl}/projects/${ns}/web-app`, { waitUntil: 'domcontentloaded' });
     await page.getByRole('heading', { name: /Web App/ }).first().waitFor({ state: 'visible', timeout: 10000 });
-    await page.getByRole('button', { name: 'Delete Project' }).click();
+    await page.getByRole('button', { name: 'Delete', exact: true }).click();
     // Deleting a project asks for confirmation; confirm inside the dialog.
-    await page.getByRole('alertdialog').getByRole('button', { name: 'Delete Project' }).first().click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Delete', exact: true }).first().click();
     await page.waitForURL(`${ctx.baseUrl}/projects`, { timeout: 10000 });
     const webAppLink = page.locator(`a[href$="/projects/${ns}/web-app"]`);
     h.assert((await webAppLink.count()) === 0, 'Expected the deleted project to be gone from the list');

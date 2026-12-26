@@ -440,7 +440,7 @@ export function AdvancedWorkerFields({ value, onChange }: AdvancedWorkerProps) {
       </div>
 
       <div>
-        <p className={labelClass}>Agent-to-Agent (A2A)</p>
+        <p className={labelClass}>Messaging</p>
         <div className="space-y-4 rounded-lg border border-stone-200  p-4">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             {triSelect('worker-a2a-enabled', 'A2A', '', value.a2a?.enabled, (v) => setA2A({ enabled: v }))}
@@ -498,7 +498,7 @@ export function AdvancedOrchestratorFields({ value, onChange }: AdvancedOrchestr
   return (
     <div className="space-y-4">
       <div>
-        <p className={labelClass}>Agent-to-Agent (A2A)</p>
+        <p className={labelClass}>Messaging</p>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           {triSelect('orch-a2a-enabled', 'A2A', '', value.a2aEnabled, (v) => set({ a2aEnabled: v }))}
           {numberInput('orch-a2a-port', 'A2A Port', '', value.a2aPort, (v) => set({ a2aPort: num(v) }), 1)}

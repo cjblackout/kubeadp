@@ -2,6 +2,7 @@ import React from 'react';
 import { useQuery } from '@tanstack/react-query';
 import api, { retryUnlessClientError, type Job } from '../api/client';
 import { Markdown } from './Markdown';
+import { jobStateLabel } from '../utils/jobStatus';
 
 /** Why there is no report, in words. */
 function missingReport(job: Job): string {
@@ -14,9 +15,10 @@ function missingReport(job: Job): string {
     case 'Failed':
       return 'The job failed without a report.';
     default:
-      return job.worker?.status === 'killed'
-        ? 'The job was stopped before it wrote a report.'
-        : 'The job finished without a report.';
+      if (job.worker?.status === 'killed') return 'The job was stopped before it wrote a report.';
+      return jobStateLabel(job) === 'Completed'
+        ? 'The job finished without a report.'
+        : 'The job failed without a report.';
   }
 }
 
