@@ -976,6 +976,11 @@ spec:
   agentRef:
     name: stress-orch
   project: stress-orch
+  access:
+    roles:
+      - kind: ClusterRole
+        name: view
+        namespace: ${STRESS_NS}
 EOF
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
 
