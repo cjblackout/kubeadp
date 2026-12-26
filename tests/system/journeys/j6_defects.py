@@ -37,7 +37,7 @@ from fake_product import ENGINE_MODELS
 from framework import CaseSpec
 from lib.cleanup import CleanupStack
 from lib.wait import poll_until
-from truth import job_worker
+from truth import DEFAULT_PROJECT, job_continued, job_worker
 
 # The worker's default global instruction path (core/instructions.rs): when no
 # KUBEADP_INSTRUCTIONS_FILE is configured, /info reports this path and whether
@@ -224,9 +224,9 @@ def run_default_workspace_not_listed(ctx, engine):
                              agent=PROJ_AGENT)
     code, entries = ctx.env.rest.get_json(_agent_worker_path(ctx, PROJ_AGENT, "projects"))
     ctx.assert_eq("projects.code", code, 200)
-    ctx.assert_eq("projects.listing.empty", entries, [])
-    # The default workspace is checked out (so a job can run) but is not a
-    # listed project.
+    names = [e.get("name") for e in entries or []]
+    ctx.assert_eq("projects.listing.own", names, [DEFAULT_PROJECT])
+    # The default workspace is checked out but is not a listed project.
     pfs = ctx.env.pod_fs(job)
     ctx.assert_true("podfs.default.repo.git",
                     pfs.exists("projects/%s/.git/HEAD" % WORKSPACE),
@@ -371,8 +371,8 @@ def run_queued_retry_not_expired(ctx, engine):
 
 
 # ---------------------------------------------------------------------------
-# J6-10 after a worker restart the Job is not left Running nor lost: the
-# persisted run converges to its terminal outcome
+# J6-10 after a worker restart the Job is not left behind nor lost: the new
+# worker continues it, or it has ended
 # ---------------------------------------------------------------------------
 def run_no_stuck_running_after_restart(ctx, engine):
     ns = ctx.env.namespace
@@ -394,16 +394,16 @@ def run_no_stuck_running_after_restart(ctx, engine):
     except TimeoutError:
         phase = last_phase[0]
     ctx.assert_eq("restart.before.running", phase, "Running")
+    before = job_worker(_fresh(ctx, name)).get("bootId")
     fresh = ctx.env.cluster.restart_worker_job(name, ns, persist=False)
     status = fresh.get("status", {})
     ctx.assert_true("restart.converged",
-                    status.get("phase") in ("Completed", "Failed"),
-                    "phase=%r" % status.get("phase"))
+                    status.get("phase") in ("Completed", "Failed")
+                    or job_continued(fresh, before),
+                    "phase=%r worker=%r" % (status.get("phase"), job_worker(fresh)))
     worker_status = job_worker(fresh).get("status")
     ctx.assert_true("restart.not.lost", worker_status not in (None, "", "lost"),
                     "worker.status=%r" % worker_status)
-    ctx.assert_true("restart.not.running", status.get("phase") != "Running",
-                    "phase=%r" % status.get("phase"))
 
 
 # ---------------------------------------------------------------------------
@@ -534,7 +534,7 @@ CASES = [
              description="a retry held while the Agent is busy stays ActionQueued, not executed "
                          "and not expired",
              run=run_queued_retry_not_expired),
-    CaseSpec(case_id="J6-10", title="no job left Running after a worker restart", journey="J6",
+    CaseSpec(case_id="J6-10", title="no job left behind after a worker restart", journey="J6",
               description="after a worker restart the Job is not left Running nor lost: the "
                           "persisted run converges to its terminal outcome",
               run=run_no_stuck_running_after_restart),

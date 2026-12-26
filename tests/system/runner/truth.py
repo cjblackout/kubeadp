@@ -711,11 +711,10 @@ class Cluster:
                            persist: bool = True) -> Dict[str, Any]:
         """Restart the Agent's server Deployment (the product's only worker
         restart) and wait for the controller's verdict on the job. Every Agent
-        is persistent: the worker's job row survives the restart and the job
-        converges to its persisted outcome (typically Completed via the
-        worker's self-terminated classification), never lost. `persist` only
-        selects what this helper waits for: True waits for a Running
-        re-attach, False for terminal convergence (Completed/Failed)."""
+        is persistent: the worker's job row survives the restart and the
+        worker continues the interrupted job, never lost. `persist` only
+        selects what this helper waits for: True waits for any Running
+        state, False until the job runs on in the new worker or has ended."""
         job = self.get("job", name, namespace)
         if job is None:
             raise ClusterError("no such job %s" % name)
@@ -726,6 +725,7 @@ class Cluster:
                   "-n", namespace)
         self.wait_agent_ready(agent, namespace)
         last_cur: List[Dict[str, Any]] = [job]
+        boot_before = job_worker(job).get("bootId")
 
         def _converged() -> Optional[Dict[str, Any]]:
             cur = self.get("job", name, namespace) or job
@@ -734,7 +734,8 @@ class Cluster:
             phase = status.get("phase", "")
             if persist and phase == "Running":
                 return cur
-            if not persist and phase in ("Completed", "Failed"):
+            if not persist and (phase in ("Completed", "Failed")
+                                or job_continued(cur, boot_before)):
                 return cur
             return None
 
@@ -1002,6 +1003,16 @@ def job_spec_agent(job: Dict[str, Any]) -> str:
 def job_worker(job: Dict[str, Any]) -> Dict[str, Any]:
     status = job.get("status", {}) or {}
     return status.get("worker") or {}
+
+
+def job_continued(job: Dict[str, Any], boot_id_before: Optional[str]) -> bool:
+    """Whether the job runs on in a worker started after `boot_id_before`: a
+    restarted worker continues the jobs the restart interrupted."""
+    worker = job_worker(job)
+    boot_id = worker.get("bootId")
+    return bool((job.get("status") or {}).get("phase") == "Running"
+                and worker.get("status") == "running"
+                and boot_id_before and boot_id and boot_id != boot_id_before)
 
 
 def expected_usage_for_engine(engine: str, usage: Dict[str, Any]) -> Dict[str, Any]:

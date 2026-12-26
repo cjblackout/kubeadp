@@ -751,7 +751,10 @@ class FakeCluster:
         dot-dirs and non-repos all skipped."""
         out: List[Dict[str, Any]] = []
         for p in self._agent_projects(agent, namespace):
-            for repo in (p.get("spec") or {}).get("repos") or []:
+            # A Project without repositories works in a checkout of its own name.
+            repos = (p.get("spec") or {}).get("repos") or [
+                {"name": p["metadata"]["name"], "git": {"repository": "created in the workspace"}}]
+            for repo in repos:
                 name = repo.get("name", "")
                 if not name or name.startswith(".") or name in ("projects", "workspace"):
                     continue

@@ -287,6 +287,9 @@ def _serve_loop(hostname, port):
                 return
             if path in ("/session/status", "/api/session/active"):
                 self._json(200, {"data": {}})
+            elif path == "/api/integration":
+                self._json(200, {"data": [{"id": p, "methods": [{"id": "key"}, {"id": "chatgpt-headless"}]}
+                                          for p in ("openai", "anthropic", "google")]})
             elif path.startswith("/api/session/") and path.endswith("/message"):
                 mid = compacted.get(path.split("/")[-2])
                 self._json(200, {"data": [
