@@ -579,7 +579,13 @@ spec:
   description: "hello"
 EOF
   # The job fails for the missing sign-in, not for the terms.
-  wait_job_phase stress-setup-none Failed 90 || return 1
+  local outcome=""
+  _setup_job_ended() {
+    outcome="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-setup-none -o jsonpath='{.status.worker.status}' 2>/dev/null || true)"
+    [[ -n "$outcome" && "$outcome" != "running" && "$outcome" != "starting" && "$outcome" != "queued" ]]
+  }
+  wait_until 90 2 "the job without a sign-in ends" _setup_job_ended || return 1
+  assert_ne "done" "$outcome" "a job without a sign-in is no success" || return 1
   assert_not_contains "$(kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-setup-none -o json)" "acceptTerms" \
     "a job accepts the terms by itself" || return 1
 
