@@ -61,7 +61,7 @@ spec:
   projects:
   - name: stress-accept-${eng}
   teamRef:
-    name: default
+    name: stress-agents
   engine: ${eng}
   workspaceDir: /workspace
 YAML
@@ -92,7 +92,7 @@ spec:
   projects:
   - name: stress-reject-unknown-engine
   teamRef:
-    name: default
+    name: stress-agents
   engine: unknown-engine
   workspaceDir: /workspace" "Unsupported value"
 }

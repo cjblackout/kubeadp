@@ -26,6 +26,14 @@ CronJobs without a model:
 kubectl get cronjobs.kubeadp.io -A -o json | jq -r '.items[] | select(.spec.jobTemplate.spec.model | not) | [.metadata.namespace, .metadata.name] | @tsv'
 ```
 
+## Left-Over Default Projects
+
+Earlier versions created a Project `default` for Agents without one. An Agent now names its Team and its Projects itself and nothing is created for it. Delete a left-over Project that no Agent uses:
+
+```bash
+kubectl get projects.kubeadp.io -A -o json | jq -r '.items[] | select(.metadata.name == "default" and .spec.description == "Created for Agents without a Project") | [.metadata.namespace, .metadata.name] | @tsv'
+```
+
 ## Terms of Service of the Engine
 
 Jobs accept the terms of their engine. A session accepts them with `AgentSession.spec.acceptTerms`, which is mandatory and `true` by default; with `false` an Antigravity session does not start. Sharing usage data with the provider is separate and off by default (`Agent.spec.engineTerms.dataSharing`). See [Engine setup](../features/engine-setup.md).

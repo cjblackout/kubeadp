@@ -35,7 +35,7 @@ spec:
   projects:
   - name: ${1}
   teamRef:
-    name: default
+    name: stress-agents
   workspaceDir: /workspace
   engine: opencode
   config: ${cfg}
@@ -130,7 +130,7 @@ spec:
   projects:
   - name: ${1}
   teamRef:
-    name: default
+    name: stress-agents
   workspaceDir: /workspace
   engine: claude-code
   quota:

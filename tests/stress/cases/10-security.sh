@@ -816,7 +816,7 @@ metadata:
 spec:
   hosts: [jobs]
   projects: [{ name: stress-orch }]
-  teamRef: { name: default }
+  teamRef: { name: stress-agents }
   workspaceDir: /workspace
   config: $(mock_config)
 EOF
@@ -836,7 +836,7 @@ spec:
       from:
         team: stress-team
       to:
-        team: default
+        team: stress-agents
       actions:
         - jobs:start
 ---

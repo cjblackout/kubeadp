@@ -95,7 +95,7 @@ case_rest_cov_04_project_repo_branches() {
 
   local proj="stress-br-proj" repo="stress-br-repo" agent="stress-br-agent" pod
 
-  ensure_team "default"
+  ensure_team "stress-agents"
   # A dedicated Project (with one repository) and a dedicated ready worker
   # attached to it, so the endpoint's project/repo/ready-agent checks all pass.
   {
@@ -121,7 +121,7 @@ spec:
   projects:
   - name: ${proj}
   teamRef:
-    name: default
+    name: stress-agents
   workspaceDir: /workspace
   engine: opencode
   config: $(mock_config)

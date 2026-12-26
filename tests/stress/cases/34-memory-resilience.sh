@@ -14,7 +14,7 @@ _memres_ensure_orch() {
   local orch="$1" proj="$2"
   ensure_memory_mock || return 1
   ensure_hindsight_api_key_secret || return 1
-  ensure_team "default"
+  ensure_team "stress-agents"
   ensure_project "$proj"
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
@@ -27,7 +27,7 @@ spec:
   projects:
   - name: ${proj}
   teamRef:
-    name: default
+    name: stress-agents
   workspaceDir: /workspace
   engine: opencode
   config: $(mock_config)

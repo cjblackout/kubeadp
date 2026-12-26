@@ -108,7 +108,7 @@ case_read_03_job_reads_its_own_worktree() {
   cleanup_init
   trap cleanup_run RETURN
   ensure_mock_llm
-  ensure_team "default"
+  ensure_team "stress-agents"
   ensure_worker_agent "stress-worker" "opencode" "/workspace" || return 1
   local marker="p8self.txt" job="read-self"
   cleanup_k8s jobs.kubeadp.io "$job" "$STRESS_NS"
@@ -133,7 +133,7 @@ case_read_04_other_agent_job_needs_a_rule() {
   cleanup_init
   trap cleanup_run RETURN
   ensure_mock_llm
-  ensure_team "default"
+  ensure_team "stress-agents"
   ensure_worker_agent "stress-worker" "opencode" "/workspace" || return 1
   ensure_worker_agent "stress-worker-b" "opencode" "/workspace" "stress-other-team" || return 1
   local self_job="read-self" peer_job="read-peer" peer_marker="p8peer.txt"
@@ -162,7 +162,7 @@ case_read_05_read_task_rule_allows_cross_agent_read() {
   cleanup_init
   trap cleanup_run RETURN
   ensure_mock_llm
-  ensure_team "default"
+  ensure_team "stress-agents"
   ensure_worker_agent "stress-worker" "opencode" "/workspace" || return 1
   ensure_worker_agent "stress-worker-b" "opencode" "/workspace" "stress-other-team" || return 1
   local self_job="read-self" peer_job="read-peer" peer_marker="p8peer.txt"

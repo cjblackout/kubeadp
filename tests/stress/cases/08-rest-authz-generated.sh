@@ -17,7 +17,7 @@ _authz_resolve() {
   p="${p//\{name\}/stress-worker}"
   p="${p//\{id\}/stress-job-simple}"
   p="${p//\{pod\}/$_AUTHZ_POD}"
-  p="${p//\{group\}/default}"
+  p="${p//\{group\}/stress-agents}"
   p="${p//\{agent\}/stress-worker}"
   p="${p//\{repo\}/repo-a}"
   p="${p//\{kind\}/Agent}"

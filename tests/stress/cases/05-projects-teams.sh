@@ -224,7 +224,7 @@ case_projects_07_project_url_context_in_worktree() {
   cleanup_k8s jobs.kubeadp.io stress-job-proj-url "$STRESS_NS"
   cleanup_k8s agents.kubeadp.io stress-agent-url "$STRESS_NS"
   cleanup_k8s projects.kubeadp.io stress-proj-url "$STRESS_NS"
-  ensure_team "default"
+  ensure_team "stress-agents"
   ensure_mock_llm || return 1
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
@@ -250,7 +250,7 @@ spec:
   projects:
   - name: stress-proj-url
   teamRef:
-    name: default
+    name: stress-agents
   workspaceDir: /workspace
   config: $(mock_config)
 EOF

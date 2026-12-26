@@ -9,7 +9,7 @@ metadata:
   name: team-agent
 spec:
   teamRef:
-    name: default
+    name: local
   templateRef:
     name: team-base
   profile: "Team shared agent"

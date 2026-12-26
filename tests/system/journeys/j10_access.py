@@ -158,7 +158,7 @@ def _job_spec(agent: str) -> dict:
 
 def _agent_spec(name: str, engine: str) -> dict:
     return {"name": name, "engine": engine, "workspaceDir": "/ws",
-            "teamRef": {"name": "default"}, "projects": [{"name": DEFAULT_PROJECT}]}
+            "teamRef": {"name": "journeys"}, "projects": [{"name": DEFAULT_PROJECT}]}
 
 
 # ---------------------------------------------------------------------------

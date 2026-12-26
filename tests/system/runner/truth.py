@@ -207,7 +207,7 @@ class Cluster:
                         "-o", "name", allow_fail=True)
         return out is not None and out.strip() != ""
 
-    def _ensure_team(self, namespace: str, name: str = "default") -> str:
+    def _ensure_team(self, namespace: str, name: str = "journeys") -> str:
         """Ensure a Team exists in `namespace` so Agent.spec.teamRef is valid."""
         self.apply({
             "apiVersion": "kubeadp.io/v1alpha1",
@@ -506,7 +506,7 @@ class Cluster:
                                 "name": sa},
                     "subjects": [{"kind": "ServiceAccount", "name": sa,
                                   "namespace": namespace}]})
-        team_name = (spec.get("teamRef") or {}).get("name") or "default"
+        team_name = (spec.get("teamRef") or {}).get("name") or "journeys"
         self._ensure_team(namespace, team_name)
         if not spec.get("projects"):
             spec["projects"] = [{"name": self._ensure_project(namespace)}]

@@ -57,7 +57,7 @@ BASE_MANIFESTS = {
     "Agent": {
         "spec": {
             "projects": [{"name": "stress-agent-min"}],
-            "teamRef": {"name": "default"},
+            "teamRef": {"name": "stress-agents"},
             "workspaceDir": "/workspace",
         }
     },
@@ -626,7 +626,7 @@ _PLACEHOLDER_VALUES = [
     ("name", "stress-worker"),
     ("id", "stress-job-simple"),
     ("pod", "$_AUTHZ_POD"),
-    ("group", "default"),
+    ("group", "stress-agents"),
     ("agent", "stress-worker"),
     ("repo", "repo-a"),
     ("kind", "Agent"),

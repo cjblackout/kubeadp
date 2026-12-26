@@ -285,7 +285,7 @@ spec:
   projects:
   - name: ${susp_agent}
   teamRef:
-    name: default
+    name: stress-agents
   workspaceDir: /workspace
   suspend: true
 EOF
@@ -298,11 +298,11 @@ EOF
   # Team and Project conditions: a suspended member is reported but does not
   # count for the readiness of its Team.
   _team_lists_suspended_member() {
-    [[ "$(kctl -n "$STRESS_NS" get teams.kubeadp.io default -o "jsonpath={.status.members[?(@.agent==\"${susp_agent}\")].suspended}" 2>/dev/null || true)" == "true" ]]
+    [[ "$(kctl -n "$STRESS_NS" get teams.kubeadp.io stress-agents -o "jsonpath={.status.members[?(@.agent==\"${susp_agent}\")].suspended}" 2>/dev/null || true)" == "true" ]]
   }
-  wait_until 30 2 "team default lists ${susp_agent} as suspended" _team_lists_suspended_member || return 1
+  wait_until 30 2 "team stress-agents lists ${susp_agent} as suspended" _team_lists_suspended_member || return 1
   local team_reason
-  team_reason="$(kctl -n "$STRESS_NS" get teams.kubeadp.io default -o 'jsonpath={.status.conditions[?(@.type=="Ready")].message}' 2>/dev/null || true)"
+  team_reason="$(kctl -n "$STRESS_NS" get teams.kubeadp.io stress-agents -o 'jsonpath={.status.conditions[?(@.type=="Ready")].message}' 2>/dev/null || true)"
   assert_not_contains "$team_reason" "$susp_agent" "the Ready condition does not wait for a suspended member" || return 1
   assert_condition_live projects.kubeadp.io stress-worker "$STRESS_NS" Valid True || return 1
 }
@@ -383,7 +383,7 @@ spec:
   projects:
   - name: ${sb_agent}
   teamRef:
-    name: default
+    name: stress-agents
   workspaceDir: /workspace
   suspend: true
   standby:
@@ -463,7 +463,7 @@ spec:
   projects:
   - name: ${h_agent}
   teamRef:
-    name: default
+    name: stress-agents
   workspaceDir: /workspace
   suspend: true
 EOF

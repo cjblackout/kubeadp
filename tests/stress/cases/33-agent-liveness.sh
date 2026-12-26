@@ -50,7 +50,7 @@ case_liveness_01_three_busy_jobs_no_restart() {
 
   # A dedicated worker agent with the tight default CPU quota: three busy
   # loops saturate it while the jobs run.
-  ensure_team default
+  ensure_team "stress-agents"
   ensure_project "$agent"
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
@@ -62,7 +62,7 @@ spec:
   projects:
   - name: ${agent}
   teamRef:
-    name: default
+    name: stress-agents
   workspaceDir: /workspace
   engine: opencode
   config: $(mock_config)

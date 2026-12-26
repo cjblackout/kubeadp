@@ -120,324 +120,324 @@ case_crds_016_a2apolicy_cel_an_a2a_principal_selector_must_2() {
 # CRD Agent enum field spec.extraPorts[].protocol: all values valid, bogus value rejected
 case_crds_017_agent_enum_extraports_protocol() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace", "extraPorts": [{"name": "gen-port", "port": 9100, "protocol": "TCP"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace", "extraPorts": [{"name": "gen-port", "port": 9100, "protocol": "TCP"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value TCP accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace", "extraPorts": [{"name": "gen-port", "port": 9100, "protocol": "UDP"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace", "extraPorts": [{"name": "gen-port", "port": 9100, "protocol": "UDP"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value UDP accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace", "extraPorts": [{"name": "gen-port", "port": 9100, "protocol": "NotAValue"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace", "extraPorts": [{"name": "gen-port", "port": 9100, "protocol": "NotAValue"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_reject "enum value NotAValue rejected" NotAValue || return 1
 }
 
 # CRD Agent enum field spec.hosts[]: all values valid, bogus value rejected
 case_crds_018_agent_enum_hosts() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace", "hosts": ["jobs"]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace", "hosts": ["jobs"]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value jobs accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace", "hosts": ["sessions"]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace", "hosts": ["sessions"]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value sessions accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace", "hosts": ["NotAValue"]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace", "hosts": ["NotAValue"]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_reject "enum value NotAValue rejected" NotAValue || return 1
 }
 
 # CRD Agent enum field spec.persistence.deletionPolicy: all values valid, bogus value rejected
 case_crds_019_agent_enum_persistence_deletionpolicy() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace", "persistence": {"deletionPolicy": "Delete", "sessions": {"size": "1Gi"}, "workspace": {"size": "1Gi"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace", "persistence": {"deletionPolicy": "Delete", "sessions": {"size": "1Gi"}, "workspace": {"size": "1Gi"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value Delete accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace", "persistence": {"deletionPolicy": "Retain", "sessions": {"size": "1Gi"}, "workspace": {"size": "1Gi"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace", "persistence": {"deletionPolicy": "Retain", "sessions": {"size": "1Gi"}, "workspace": {"size": "1Gi"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value Retain accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace", "persistence": {"deletionPolicy": "NotAValue", "sessions": {"size": "1Gi"}, "workspace": {"size": "1Gi"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace", "persistence": {"deletionPolicy": "NotAValue", "sessions": {"size": "1Gi"}, "workspace": {"size": "1Gi"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_reject "enum value NotAValue rejected" NotAValue || return 1
 }
 
 # CRD Agent enum field spec.persistence.sessions.deletionPolicy: all values valid, bogus value rejected
 case_crds_020_agent_enum_persistence_sessions_deletionp() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace", "persistence": {"sessions": {"size": "1Gi", "deletionPolicy": "Delete"}, "workspace": {"size": "1Gi"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace", "persistence": {"sessions": {"size": "1Gi", "deletionPolicy": "Delete"}, "workspace": {"size": "1Gi"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value Delete accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace", "persistence": {"sessions": {"size": "1Gi", "deletionPolicy": "Retain"}, "workspace": {"size": "1Gi"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace", "persistence": {"sessions": {"size": "1Gi", "deletionPolicy": "Retain"}, "workspace": {"size": "1Gi"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value Retain accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace", "persistence": {"sessions": {"size": "1Gi", "deletionPolicy": "NotAValue"}, "workspace": {"size": "1Gi"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace", "persistence": {"sessions": {"size": "1Gi", "deletionPolicy": "NotAValue"}, "workspace": {"size": "1Gi"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_reject "enum value NotAValue rejected" NotAValue || return 1
 }
 
 # CRD Agent enum field spec.persistence.workspace.deletionPolicy: all values valid, bogus value rejected
 case_crds_021_agent_enum_persistence_workspace_deletion() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace", "persistence": {"sessions": {"size": "1Gi"}, "workspace": {"size": "1Gi", "deletionPolicy": "Delete"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace", "persistence": {"sessions": {"size": "1Gi"}, "workspace": {"size": "1Gi", "deletionPolicy": "Delete"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value Delete accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace", "persistence": {"sessions": {"size": "1Gi"}, "workspace": {"size": "1Gi", "deletionPolicy": "Retain"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace", "persistence": {"sessions": {"size": "1Gi"}, "workspace": {"size": "1Gi", "deletionPolicy": "Retain"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value Retain accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace", "persistence": {"sessions": {"size": "1Gi"}, "workspace": {"size": "1Gi", "deletionPolicy": "NotAValue"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace", "persistence": {"sessions": {"size": "1Gi"}, "workspace": {"size": "1Gi", "deletionPolicy": "NotAValue"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_reject "enum value NotAValue rejected" NotAValue || return 1
 }
 
 # CRD Agent enum field spec.plugins[].target: all values valid, bogus value rejected
 case_crds_022_agent_enum_plugins_target() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace", "plugins": [{"name": "gen-plugin", "target": "server"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace", "plugins": [{"name": "gen-plugin", "target": "server"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value server accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace", "plugins": [{"name": "gen-plugin", "target": "tui"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace", "plugins": [{"name": "gen-plugin", "target": "tui"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value tui accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace", "plugins": [{"name": "gen-plugin", "target": "NotAValue"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace", "plugins": [{"name": "gen-plugin", "target": "NotAValue"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_reject "enum value NotAValue rejected" NotAValue || return 1
 }
 
 # CRD Agent enum field spec.quota.provider.enforcement: all values valid, bogus value rejected
 case_crds_023_agent_enum_quota_provider_enforcement() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace", "quota": {"provider": {"enforcement": "Off"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace", "quota": {"provider": {"enforcement": "Off"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value Off accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace", "quota": {"provider": {"enforcement": "Audit"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace", "quota": {"provider": {"enforcement": "Audit"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value Audit accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace", "quota": {"provider": {"enforcement": "Warn"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace", "quota": {"provider": {"enforcement": "Warn"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value Warn accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace", "quota": {"provider": {"enforcement": "Strict"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace", "quota": {"provider": {"enforcement": "Strict"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_ok "enum value Strict accepted" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace", "quota": {"provider": {"enforcement": "NotAValue"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace", "quota": {"provider": {"enforcement": "NotAValue"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-enum"}}'
   _gen_reject "enum value NotAValue rejected" NotAValue || return 1
 }
 
 # CRD Agent duration field spec.podSpec.extraVolumes[].projected.sources[].serviceAccountToken.expirationSeconds valid/invalid
 case_crds_024_agent_dur_podspec_extravolumes_projected() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace", "podSpec": {"extraVolumes": [{"name": "gen-vol", "projected": {"sources": [{"serviceAccountToken": {"path": "token", "expirationSeconds": 3600}}]}}]}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-dur"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace", "podSpec": {"extraVolumes": [{"name": "gen-vol", "projected": {"sources": [{"serviceAccountToken": {"path": "token", "expirationSeconds": 3600}}]}}]}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-dur"}}'
   _gen_ok "duration field spec.podSpec.extraVolumes[].projected.sources[].serviceAccountToken.expirationSeconds accepts valid value" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace", "podSpec": {"extraVolumes": [{"name": "gen-vol", "projected": {"sources": [{"serviceAccountToken": {"path": "token", "expirationSeconds": "forever"}}]}}]}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-dur"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace", "podSpec": {"extraVolumes": [{"name": "gen-vol", "projected": {"sources": [{"serviceAccountToken": {"path": "token", "expirationSeconds": "forever"}}]}}]}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-dur"}}'
   _gen_reject "duration field spec.podSpec.extraVolumes[].projected.sources[].serviceAccountToken.expirationSeconds rejects invalid value" expirationSeconds || return 1
 }
 
 # CRD Agent duration field spec.podSpec.lifecycle.postStart.sleep valid/invalid
 case_crds_025_agent_dur_podspec_lifecycle_poststart_sl() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace", "podSpec": {"lifecycle": {"postStart": {"sleep": {"seconds": 5}}}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-dur"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace", "podSpec": {"lifecycle": {"postStart": {"sleep": {"seconds": 5}}}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-dur"}}'
   _gen_ok "duration field spec.podSpec.lifecycle.postStart.sleep accepts valid value" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace", "podSpec": {"lifecycle": {"postStart": {"sleep": {"seconds": "forever"}}}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-dur"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace", "podSpec": {"lifecycle": {"postStart": {"sleep": {"seconds": "forever"}}}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-dur"}}'
   _gen_reject "duration field spec.podSpec.lifecycle.postStart.sleep rejects invalid value" sleep || return 1
 }
 
 # CRD Agent duration field spec.podSpec.lifecycle.preStop.sleep valid/invalid
 case_crds_026_agent_dur_podspec_lifecycle_prestop_slee() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace", "podSpec": {"lifecycle": {"preStop": {"sleep": {"seconds": 5}}}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-dur"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace", "podSpec": {"lifecycle": {"preStop": {"sleep": {"seconds": 5}}}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-dur"}}'
   _gen_ok "duration field spec.podSpec.lifecycle.preStop.sleep accepts valid value" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace", "podSpec": {"lifecycle": {"preStop": {"sleep": {"seconds": "forever"}}}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-dur"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace", "podSpec": {"lifecycle": {"preStop": {"sleep": {"seconds": "forever"}}}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-dur"}}'
   _gen_reject "duration field spec.podSpec.lifecycle.preStop.sleep rejects invalid value" sleep || return 1
 }
 
 # CRD Agent duration field spec.quota.windowSeconds valid/invalid
 case_crds_027_agent_dur_quota_windowseconds() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace", "quota": {"maxJobStarts": 5, "windowSeconds": 300}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-dur"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace", "quota": {"maxJobStarts": 5, "windowSeconds": 300}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-dur"}}'
   _gen_ok "duration field spec.quota.windowSeconds accepts valid value" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace", "quota": {"maxJobStarts": 5, "windowSeconds": "forever"}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-dur"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace", "quota": {"maxJobStarts": 5, "windowSeconds": "forever"}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-dur"}}'
   _gen_reject "duration field spec.quota.windowSeconds rejects invalid value" windowSeconds || return 1
 }
 
 # CRD Agent duration field spec.standby.idleTimeout valid/invalid
 case_crds_028_agent_dur_standby_idletimeout() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace", "standby": {"idleTimeout": "30s"}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-dur"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace", "standby": {"idleTimeout": "30s"}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-dur"}}'
   _gen_ok "duration field spec.standby.idleTimeout accepts valid value" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace", "standby": {"idleTimeout": "forever"}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-dur"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace", "standby": {"idleTimeout": "forever"}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-dur"}}'
   _gen_reject "duration field spec.standby.idleTimeout rejects invalid value" idleTimeout || return 1
 }
 
 # CRD Agent duration field spec.worker.a2a.inboxTtlSecs valid/invalid
 case_crds_029_agent_dur_worker_a2a_inboxttlsecs() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace", "worker": {"a2a": {"inboxTtlSecs": 600}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-dur"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace", "worker": {"a2a": {"inboxTtlSecs": 600}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-dur"}}'
   _gen_ok "duration field spec.worker.a2a.inboxTtlSecs accepts valid value" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace", "worker": {"a2a": {"inboxTtlSecs": "forever"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-dur"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace", "worker": {"a2a": {"inboxTtlSecs": "forever"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-dur"}}'
   _gen_reject "duration field spec.worker.a2a.inboxTtlSecs rejects invalid value" inboxTtlSecs || return 1
 }
 
 # CRD Agent duration field spec.worker.maxRuntime valid/invalid
 case_crds_030_agent_dur_worker_maxruntime() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace", "worker": {"maxRuntime": "30m"}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-dur"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace", "worker": {"maxRuntime": "30m"}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-dur"}}'
   _gen_ok "duration field spec.worker.maxRuntime accepts valid value" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace", "worker": {"maxRuntime": 42}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-dur"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace", "worker": {"maxRuntime": 42}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-dur"}}'
   _gen_reject "duration field spec.worker.maxRuntime rejects invalid value" maxRuntime || return 1
 }
 
 # CRD Agent CEL rule: spec.sessions and deprecated spec.orchestrator cannot both be set
 case_crds_031_agent_cel_spec_sessions_and_deprecated_s() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule spec.sessions and deprecated spec.orchestrator cannot both be set" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace", "sessions": {}, "orchestrator": {}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace", "sessions": {}, "orchestrator": {}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_reject "CEL rule violated: spec.sessions and deprecated spec.orchestrator cannot both be set" 'spec.sessions and deprecated spec.orchestrator cannot both be set' || return 1
 }
 
 # CRD Agent CEL rule: spec.sessions requires sessions in spec.hosts
 case_crds_032_agent_cel_spec_sessions_requires_session() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule spec.sessions requires sessions in spec.hosts" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace", "hosts": ["jobs"], "sessions": {}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace", "hosts": ["jobs"], "sessions": {}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_reject "CEL rule violated: spec.sessions requires sessions in spec.hosts" 'spec.sessions requires sessions in spec.hosts' || return 1
 }
 
 # CRD Agent CEL rule: spec.config and spec.configRef are mutually exclusive
 case_crds_033_agent_cel_spec_config_and_spec_configref() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule spec.config and spec.configRef are mutually exclusive" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace", "config": {"opencode": {}}, "configRef": {"configMapRef": {"name": "gen-cm"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace", "config": {"opencode": {}}, "configRef": {"configMapRef": {"name": "gen-cm"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_reject "CEL rule violated: spec.config and spec.configRef are mutually exclusive" 'spec.config and spec.configRef are mutually exclusive' || return 1
 }
 
 # CRD Agent CEL rule: either configMapRef or secretRef must be specified
 case_crds_034_agent_cel_either_configmapref_or_secretr() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule either configMapRef or secretRef must be specified" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace", "caBundle": {}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace", "caBundle": {}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_reject "CEL rule violated: either configMapRef or secretRef must be specified" 'either configMapRef or secretRef must be specified' || return 1
 }
 
 # CRD Agent CEL rule: only one of configMapRef or secretRef can be specified
 case_crds_035_agent_cel_only_one_of_configmapref_or_se() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule only one of configMapRef or secretRef can be specified" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace", "caBundle": {"configMapRef": {"name": "gen-a"}, "secretRef": {"name": "gen-b"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace", "caBundle": {"configMapRef": {"name": "gen-a"}, "secretRef": {"name": "gen-b"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_reject "CEL rule violated: only one of configMapRef or secretRef can be specified" 'only one of configMapRef or secretRef can be specified' || return 1
 }
 
 # CRD Agent CEL rule: keepTokens must be smaller than thresholdTokens
 case_crds_036_agent_cel_keeptokens_must_be_smaller_tha() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule keepTokens must be smaller than thresholdTokens" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace", "compaction": {"keepTokens": 2000, "thresholdTokens": 1000}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace", "compaction": {"keepTokens": 2000, "thresholdTokens": 1000}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_reject "CEL rule violated: keepTokens must be smaller than thresholdTokens" 'keepTokens must be smaller than thresholdTokens' || return 1
 }
 
 # CRD Agent CEL rule: either configMapRef or secretRef must be specified
 case_crds_037_agent_cel_either_configmapref_or_secretr_2() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule either configMapRef or secretRef must be specified" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace", "configRef": {}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace", "configRef": {}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_reject "CEL rule violated: either configMapRef or secretRef must be specified" 'either configMapRef or secretRef must be specified' || return 1
 }
 
 # CRD Agent CEL rule: only one of configMapRef or secretRef can be specified
 case_crds_038_agent_cel_only_one_of_configmapref_or_se_2() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule only one of configMapRef or secretRef can be specified" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace", "configRef": {"configMapRef": {"name": "gen-a"}, "secretRef": {"name": "gen-b"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace", "configRef": {"configMapRef": {"name": "gen-a"}, "secretRef": {"name": "gen-b"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_reject "CEL rule violated: only one of configMapRef or secretRef can be specified" 'only one of configMapRef or secretRef can be specified' || return 1
 }
 
 # CRD Agent CEL rule: env can only be set when secretRef.key is specified
 case_crds_039_agent_cel_env_can_only_be_set_when_secre() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule env can only be set when secretRef.key is specified" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace", "credentials": [{"name": "gen-cred", "secretRef": {"name": "gen-secret"}, "env": "GEN_VAR"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace", "credentials": [{"name": "gen-cred", "secretRef": {"name": "gen-secret"}, "env": "GEN_VAR"}]}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_reject "CEL rule violated: env can only be set when secretRef.key is specified" 'env can only be set when secretRef.key is specified' || return 1
 }
 
 # CRD Agent CEL rule: portEnd must be >= portStart
 case_crds_040_agent_cel_portend_must_be_portstart() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule portEnd must be >= portStart" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace", "hosts": ["sessions"], "sessions": {"preview": {"portStart": 9000, "portEnd": 8000}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace", "hosts": ["sessions"], "sessions": {"preview": {"portStart": 9000, "portEnd": 8000}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_reject "CEL rule violated: portEnd must be >= portStart" 'portEnd must be >= portStart' || return 1
 }
 
 # CRD Agent CEL rule: at most 100 preview ports
 case_crds_041_agent_cel_at_most_100_preview_ports() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule at most 100 preview ports" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace", "hosts": ["sessions"], "sessions": {"preview": {"portStart": 9000, "portEnd": 9200}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace", "hosts": ["sessions"], "sessions": {"preview": {"portStart": 9000, "portEnd": 9200}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_reject "CEL rule violated: at most 100 preview ports" 'at most 100 preview ports' || return 1
 }
 
 # CRD Agent CEL rule: size must be a valid resource quantity (e.g. '1Gi', '512Mi') when set
 case_crds_042_agent_cel_size_must_be_a_valid_resource() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule size must be a valid resource quantity (e.g. '1Gi', '512Mi') when set" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace", "persistence": {"sessions": {"size": "1gib"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace", "persistence": {"sessions": {"size": "1gib"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_reject "CEL rule violated: size must be a valid resource quantity (e.g. '1Gi', '512Mi') when set" 'size must be a valid resource quantity (e.g. '"'"'1Gi'"'"', '"'"'512Mi'"'"') when set' || return 1
 }
 
 # CRD Agent CEL rule: size must be a valid resource quantity (e.g. '1Gi', '512Mi') when set
 case_crds_043_agent_cel_size_must_be_a_valid_resource_2() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule size must be a valid resource quantity (e.g. '1Gi', '512Mi') when set" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace", "persistence": {"workspace": {"size": "1gib"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace", "persistence": {"workspace": {"size": "1gib"}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_reject "CEL rule violated: size must be a valid resource quantity (e.g. '1Gi', '512Mi') when set" 'size must be a valid resource quantity (e.g. '"'"'1Gi'"'"', '"'"'512Mi'"'"') when set' || return 1
 }
 
 # CRD Agent CEL rule: spec.quota.maxJobStarts and spec.quota.windowSeconds must be set together
 case_crds_044_agent_cel_spec_quota_maxjobstarts_and_sp() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule spec.quota.maxJobStarts and spec.quota.windowSeconds must be set together" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace", "quota": {"maxJobStarts": 5}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace", "quota": {"maxJobStarts": 5}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_reject "CEL rule violated: spec.quota.maxJobStarts and spec.quota.windowSeconds must be set together" 'spec.quota.maxJobStarts and spec.quota.windowSeconds must be set together' || return 1
 }
 
 # CRD Agent CEL rule: spec.quota requires either the (maxJobStarts, windowSeconds) pair or a provider
 case_crds_045_agent_cel_spec_quota_requires_either_the() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule spec.quota requires either the (maxJobStarts, windowSeconds) pair or a provider" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace", "quota": {}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace", "quota": {}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_reject "CEL rule violated: spec.quota requires either the (maxJobStarts, windowSeconds) pair or a provider" 'spec.quota requires either the (maxJobStarts, windowSeconds) pair or a provider' || return 1
 }
 
 # CRD Agent CEL rule: portEnd must be >= portStart
 case_crds_046_agent_cel_portend_must_be_portstart_2() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule portEnd must be >= portStart" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace", "hosts": ["sessions"], "sessions": {"preview": {"portStart": 9000, "portEnd": 8000}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace", "hosts": ["sessions"], "sessions": {"preview": {"portStart": 9000, "portEnd": 8000}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_reject "CEL rule violated: portEnd must be >= portStart" 'portEnd must be >= portStart' || return 1
 }
 
 # CRD Agent CEL rule: at most 100 preview ports
 case_crds_047_agent_cel_at_most_100_preview_ports_2() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule at most 100 preview ports" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace", "hosts": ["sessions"], "sessions": {"preview": {"portStart": 9000, "portEnd": 9200}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace", "hosts": ["sessions"], "sessions": {"preview": {"portStart": 9000, "portEnd": 9200}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_reject "CEL rule violated: at most 100 preview ports" 'at most 100 preview ports' || return 1
 }
 
 # CRD Agent CEL rule: exactly one of value or secretKeyRef must be specified
 case_crds_048_agent_cel_exactly_one_of_value_or_secret() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule exactly one of value or secretKeyRef must be specified" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace", "worker": {"proxy": {"http": {"value": "http://gen-proxy:3128", "secretKeyRef": {"name": "gen-secret", "key": "gen-key"}}}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace", "worker": {"proxy": {"http": {"value": "http://gen-proxy:3128", "secretKeyRef": {"name": "gen-secret", "key": "gen-key"}}}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_reject "CEL rule violated: exactly one of value or secretKeyRef must be specified" 'exactly one of value or secretKeyRef must be specified' || return 1
 }
 
 # CRD Agent CEL rule: exactly one of value or secretKeyRef must be specified
 case_crds_049_agent_cel_exactly_one_of_value_or_secret_2() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule exactly one of value or secretKeyRef must be specified" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace", "worker": {"proxy": {"https": {"value": "http://gen-proxy:3128", "secretKeyRef": {"name": "gen-secret", "key": "gen-key"}}}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace", "worker": {"proxy": {"https": {"value": "http://gen-proxy:3128", "secretKeyRef": {"name": "gen-secret", "key": "gen-key"}}}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_reject "CEL rule violated: exactly one of value or secretKeyRef must be specified" 'exactly one of value or secretKeyRef must be specified' || return 1
 }
 
 # CRD Agent CEL rule: exactly one of value or secretKeyRef must be specified
 case_crds_050_agent_cel_exactly_one_of_value_or_secret_3() {
   [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace"}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_ok "valid base accepted for rule exactly one of value or secretKeyRef must be specified" || return 1
-  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "default"}, "workspaceDir": "/workspace", "worker": {"proxy": {"noProxy": {"value": "http://gen-proxy:3128", "secretKeyRef": {"name": "gen-secret", "key": "gen-key"}}}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
+  _gen_apply $STRESS_NS '{"spec": {"projects": [{"name": "stress-agent-min"}], "teamRef": {"name": "stress-agents"}, "workspaceDir": "/workspace", "worker": {"proxy": {"noProxy": {"value": "http://gen-proxy:3128", "secretKeyRef": {"name": "gen-secret", "key": "gen-key"}}}}}, "apiVersion": "kubeadp.io/v1alpha1", "kind": "Agent", "metadata": {"namespace": "${STRESS_NS}", "name": "gen-cel"}}'
   _gen_reject "CEL rule violated: exactly one of value or secretKeyRef must be specified" 'exactly one of value or secretKeyRef must be specified' || return 1
 }
 

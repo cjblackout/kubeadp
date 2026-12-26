@@ -686,7 +686,7 @@ class FakeCluster:
 
     def create_agent(self, name: str, namespace: str, spec: Dict[str, Any]) -> Dict[str, Any]:
         spec = dict(spec or {})
-        spec.setdefault("teamRef", {"name": "default"})
+        spec.setdefault("teamRef", {"name": "journeys"})
         if not spec.get("projects"):
             if not self.get("project", DEFAULT_PROJECT, namespace):
                 self.apply({"apiVersion": "kubeadp.io/v1alpha1", "kind": "Project",

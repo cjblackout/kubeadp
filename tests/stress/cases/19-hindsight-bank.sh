@@ -108,7 +108,7 @@ ensure_hindsight_agent() {
       -p '{"spec":{"hindsight":{"bank":null}}}' >/dev/null
     return
   fi
-  ensure_team "default"
+  ensure_team "stress-agents"
   ensure_project "$HINDSIGHT_PROJECT_A"
   ensure_project "$HINDSIGHT_PROJECT_B"
   ensure_hindsight_api_key_secret
@@ -123,7 +123,7 @@ spec:
   - name: ${HINDSIGHT_PROJECT_A}
   - name: ${HINDSIGHT_PROJECT_B}
   teamRef:
-    name: default
+    name: stress-agents
   workspaceDir: /workspace
   engine: opencode
   config: $(mock_config)
@@ -515,7 +515,7 @@ _run_hindsight_session_turn_case() {
   local engine="$1" standin="${2:-}"
   ensure_memory_mock || return 1
   ensure_hindsight_api_key_secret || return 1
-  ensure_team "default"
+  ensure_team "stress-agents"
   ensure_project "$HINDSIGHT_PROJECT_A"
   memory_mock_reset || return 1
   cleanup_init
@@ -538,7 +538,7 @@ spec:
   projects:
   - name: ${HINDSIGHT_PROJECT_A}
   teamRef:
-    name: default
+    name: stress-agents
   workspaceDir: /workspace
   engine: ${engine}
   config: $(mock_config)

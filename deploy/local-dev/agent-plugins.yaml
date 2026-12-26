@@ -11,7 +11,7 @@ metadata:
   name: plugin-test-agent
 spec:
   teamRef:
-    name: default
+    name: local
   projects:
   - name: plugins
   kubeadpImage: ghcr.io/cjblackout/kubeadp-agent:dev

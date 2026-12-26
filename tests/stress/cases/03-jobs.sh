@@ -346,7 +346,7 @@ case_jobs_29_no_duplicate_worker_job() {
 
   local cfg
   cfg=`mock_config`
-  ensure_team "default"
+  ensure_team "stress-agents"
   ensure_project "$agent"
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
@@ -358,7 +358,7 @@ spec:
   projects:
   - name: ${agent}
   teamRef:
-    name: default
+    name: stress-agents
   workspaceDir: /workspace
   persistence:
     sessions:
@@ -425,7 +425,7 @@ spec:
   projects:
   - name: stress-worker-par
   teamRef:
-    name: default
+    name: stress-agents
   workspaceDir: /workspace
   engine: opencode
   config: $(mock_config)
@@ -899,7 +899,7 @@ _repo_agent() {
   shift
   cleanup_k8s agents.kubeadp.io "$name" "$STRESS_NS"
   cleanup_k8s projects.kubeadp.io "$name" "$STRESS_NS"
-  ensure_team "default"
+  ensure_team "stress-agents"
   {
     cat <<EOF
 apiVersion: kubeadp.io/v1alpha1
@@ -925,7 +925,7 @@ spec:
   projects:
   - name: ${name}
   teamRef:
-    name: default
+    name: stress-agents
   workspaceDir: /workspace
   suspend: true
 EOF

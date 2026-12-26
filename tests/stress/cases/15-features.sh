@@ -44,7 +44,7 @@ case_features_04_agent_scope() {
   require_agent_ready "stress-worker" || return $?
   local orig_team
   orig_team="$(kctl -n "$STRESS_NS" get agents.kubeadp.io stress-worker -o jsonpath='{.spec.teamRef.name}' 2>/dev/null || true)"
-  [[ -z "$orig_team" ]] && orig_team="default"
+  [[ -z "$orig_team" ]] && orig_team="stress-agents"
   cleanup_init
   trap cleanup_run RETURN
   # LIFO order: restore stress-worker's teamRef FIRST so TeamReconciler removes the finalizer,

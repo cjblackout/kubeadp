@@ -11,7 +11,7 @@ metadata:
   namespace: test
 spec:
   teamRef:
-    name: default
+    name: local
   templateRef:
     name: team-base
   profile: "Development agent with VS Code in browser"

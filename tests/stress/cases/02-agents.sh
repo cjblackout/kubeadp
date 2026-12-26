@@ -7,7 +7,7 @@ _check_worker_features() {
 
 # Create a live worker agent backed by mock-llm and verify Ready + status.worker.features
 case_agents_01_worker_create_ready() {
-  ensure_team "default"
+  ensure_team "stress-agents"
   ensure_project "stress-worker"
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
@@ -19,7 +19,7 @@ spec:
   projects:
   - name: stress-worker
   teamRef:
-    name: default
+    name: stress-agents
   workspaceDir: /workspace
   config: $(mock_config)
   maxConcurrentJobs: 2
@@ -79,7 +79,7 @@ EOF
 
 # Verify AgentTemplate merge (Agent wins scalars, named lists are combined)
 case_agents_04_template_merge() {
-  ensure_team "default"
+  ensure_team "stress-agents"
   ensure_project "stress-agent-merged"
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
@@ -111,7 +111,7 @@ spec:
   projects:
   - name: stress-agent-merged
   teamRef:
-    name: default
+    name: stress-agents
   templateRef:
     name: stress-tpl-merge
   workspaceDir: /agent-ws
@@ -146,7 +146,7 @@ _template_reason_is() { [[ "$(_template_condition "$1")" == "$2" ]]; }
 # A template is for one engine, one role and, when it says so, one team or project
 case_agents_18_template_rules() {
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
-  ensure_team "default"
+  ensure_team "stress-agents"
   cleanup_init
   trap cleanup_run RETURN
   local t a
@@ -174,7 +174,7 @@ metadata: {name: stress-tpl-project}
 spec: {engine: opencode, projectRef: {name: another-project}}
 EOF
   _template_agent() { # name template extra-spec
-    printf 'apiVersion: kubeadp.io/v1alpha1\nkind: Agent\nmetadata: {name: stress-tpl-%s-agent}\nspec: {suspend: true, teamRef: {name: default}, templateRef: {name: %s}, projects: [{name: stress-tpl-%s-agent}]%s}\n' "$1" "$2" "$1" "$3" |
+    printf 'apiVersion: kubeadp.io/v1alpha1\nkind: Agent\nmetadata: {name: stress-tpl-%s-agent}\nspec: {suspend: true, teamRef: {name: stress-agents}, templateRef: {name: %s}, projects: [{name: stress-tpl-%s-agent}]%s}\n' "$1" "$2" "$1" "$3" |
       kctl -n "$STRESS_NS" apply -f - >/dev/null
   }
   for a in engine role team project missing valid; do ensure_project "stress-tpl-${a}-agent"; done
@@ -406,7 +406,7 @@ spec:
   projects:
   - name: stress-agent-engine-explicit
   teamRef:
-    name: default
+    name: stress-agents
   workspaceDir: /workspace
   engine: claude-code
   suspend: true
@@ -499,7 +499,7 @@ spec:
   projects:
   - name: ${retain}
   teamRef:
-    name: default
+    name: stress-agents
   workspaceDir: /workspace
   persistence:
     deletionPolicy: Retain
@@ -548,7 +548,7 @@ spec:
   projects:
   - name: ${del}
   teamRef:
-    name: default
+    name: stress-agents
   workspaceDir: /workspace
   persistence:
     sessions:
@@ -608,7 +608,7 @@ for t in data.get("teams") or []:
 }
 
 case_agents_14_rest_patch_changes_only_named_fields() {
-  ensure_team "default"
+  ensure_team "stress-agents"
   local name="stress-patch-agent" base="/api/v1/namespaces/${STRESS_NS}/agents"
   ensure_project "$name"
   cleanup_init
@@ -616,7 +616,7 @@ case_agents_14_rest_patch_changes_only_named_fields() {
   cleanup_k8s agents.kubeadp.io "$name" "$STRESS_NS"
 
   rest_call admin POST "$base" \
-    '{"metadata":{"name":"'"$name"'"},"spec":{"projects":[{"name":"'"$name"'"}],"teamRef":{"name":"default"},"workspaceDir":"/workspace","suspend":true,"profile":"before","maxConcurrentJobs":2,"extraPorts":[{"name":"web","port":8080}]}}'
+    '{"metadata":{"name":"'"$name"'"},"spec":{"projects":[{"name":"'"$name"'"}],"teamRef":{"name":"stress-agents"},"workspaceDir":"/workspace","suspend":true,"profile":"before","maxConcurrentJobs":2,"extraPorts":[{"name":"web","port":8080}]}}'
   assert_eq "201" "$REST_STATUS" "create from a manifest" || return 1
   assert_eq "true/8080" \
     "$(kctl -n "$STRESS_NS" get agents.kubeadp.io "$name" -o jsonpath='{.spec.suspend}/{.spec.extraPorts[0].port}')" \
@@ -724,7 +724,7 @@ metadata:
 spec:
   suspend: true
   teamRef:
-    name: ${STRESS_TEAM:-default}
+    name: ${STRESS_TEAM:-stress-agents}
   projects:
   - name: ${agent}
   workspaceDir: /workspace
@@ -772,7 +772,7 @@ spec:
   projects:
   - name: ${mixed}
   teamRef:
-    name: default
+    name: stress-agents
   workspaceDir: /workspace
   persistence:
     sessions:

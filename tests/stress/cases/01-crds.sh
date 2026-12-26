@@ -26,7 +26,7 @@ spec:
   projects:
   - name: stress-agent-min
   teamRef:
-    name: default
+    name: stress-agents
   workspaceDir: /workspace
   suspend: true
 ---
@@ -217,7 +217,7 @@ spec:
   projects:
   - name: stress-quota-prov-only
   teamRef:
-    name: default
+    name: stress-agents
   workspaceDir: /workspace
   suspend: true
   quota:
@@ -237,7 +237,7 @@ metadata:
   namespace: ${STRESS_NS}
 spec:
   teamRef:
-    name: default
+    name: stress-agents
   workspaceDir: \"\"
   suspend: true
 " "workspaceDir" || return 1
@@ -464,7 +464,7 @@ spec:
   projects:
   - name: stress-worker
   teamRef:
-    name: default
+    name: stress-agents
   workspaceDir: /workspace
   suspend: true
   config:
@@ -538,7 +538,7 @@ metadata:
   namespace: ${STRESS_NS}
 spec:
   teamRef:
-    name: default
+    name: stress-agents
   workspaceDir: /workspace
   suspend: true
   quota:
@@ -556,7 +556,7 @@ metadata:
   namespace: ${STRESS_NS}
 spec:
   teamRef:
-    name: default
+    name: stress-agents
   workspaceDir: /workspace
   suspend: true
   quota:
@@ -580,7 +580,7 @@ spec:
   projects:
   - name: stress-quota-min-zero
   teamRef:
-    name: default
+    name: stress-agents
   workspaceDir: /workspace
   suspend: true
   quota:

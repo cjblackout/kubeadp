@@ -301,7 +301,7 @@ mock_config() {
 }
 
 ensure_team() {
-  local name="${1:-default}"
+  local name="${1:-stress-agents}"
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: Team
@@ -326,7 +326,7 @@ EOF
 }
 
 ensure_worker_agent() {
-  local name="${1:-stress-worker}" engine="${2:-opencode}" workspace_dir="${3:-/workspace}" team="${4:-default}"
+  local name="${1:-stress-worker}" engine="${2:-opencode}" workspace_dir="${3:-/workspace}" team="${4:-stress-agents}"
   if [[ "$STRESS_DRY_RUN" != "1" ]] && kctl -n "$STRESS_NS" get agents.kubeadp.io "$name" >/dev/null 2>&1; then
     return 0
   fi
