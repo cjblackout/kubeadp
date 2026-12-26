@@ -19,6 +19,7 @@ pub async fn run() -> Result<()> {
         .context("failed to load kubeadp-agent configuration")?;
 
     crate::daemon::prepare_jobs(&config);
+    crate::daemon::spawn_shared_timers(&config);
     crate::daemon::spawn_job_timers(&config);
 
     let listen: SocketAddr = std::env::var("AGENT_RUN_API_LISTEN")

@@ -194,61 +194,9 @@ pub fn prepare_jobs(config: &Config) {
     }
 }
 
-/// Starts the background work of an agent with jobs. Must be called inside a
-/// tokio runtime.
-pub fn spawn_job_timers(config: &Config) {
-    // Periodic access-credential sweep: the token of a finished or deleted
-    // job is dropped at most a minute after the run ends.
-    {
-        let sweep_config: Arc<crate::core::config::Config> = Arc::new(config.clone());
-        tokio::spawn(async move {
-            let mut ticker = tokio::time::interval(std::time::Duration::from_secs(60));
-            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-            loop {
-                ticker.tick().await;
-                let cfg = std::sync::Arc::clone(&sweep_config);
-                let _ = tokio::task::spawn_blocking(move || {
-                    let a = crate::core::access_token::sweep_jobs(&cfg.state_root);
-                    let c = crate::core::run_creds::sweep_job_creds(&cfg.state_root);
-                    a + c
-                })
-                .await;
-            }
-        });
-    }
-
-    // Opt-in max-runtime enforcement: no limit is set anywhere by default, so
-    // this never changes the unbounded behavior of ordinary runs -- when a
-    // job carries no limit (per-job or default) each pass is a few cheap
-    // SELECTs every 10 s and does nothing. A job with a limit -- whether that
-    // came from `start --max-runtime` or the server default -- is terminated
-    // the same way `kill` does once its wall time exceeds the limit, and the
-    // persisted start anchor means a restart does not reset the clock.
-    {
-        let enforcer_config: Arc<crate::core::config::Config> = Arc::new(config.clone());
-        tokio::spawn(async move {
-            let mut ticker = tokio::time::interval(std::time::Duration::from_secs(10));
-            loop {
-                ticker.tick().await;
-                let cfg = std::sync::Arc::clone(&enforcer_config);
-                if let Ok(killed) = tokio::task::spawn_blocking(move || {
-                    crate::core::max_runtime::enforce_once(&cfg)
-                })
-                .await
-                {
-                    for id in killed {
-                        tracing::info!(
-                            component = "worker",
-                            job = %id,
-                            reason = "max_runtime_exceeded",
-                            "job terminated: exceeded max runtime"
-                        );
-                    }
-                }
-            }
-        });
-    }
-
+/// Starts the background work every agent has, whatever it hosts. Must be called
+/// inside a tokio runtime.
+pub fn spawn_shared_timers(config: &Config) {
     if let Err(e) = crate::core::storage_usage::spawn_timer(config.clone()) {
         tracing::warn!(
             component = "worker",
@@ -304,6 +252,62 @@ pub fn spawn_job_timers(config: &Config) {
                 })
                 .await;
                 tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+            }
+        });
+    }
+}
+
+/// Starts the background work of an agent with jobs. Must be called inside a
+/// tokio runtime.
+pub fn spawn_job_timers(config: &Config) {
+    // Periodic access-credential sweep: the token of a finished or deleted
+    // job is dropped at most a minute after the run ends.
+    {
+        let sweep_config: Arc<crate::core::config::Config> = Arc::new(config.clone());
+        tokio::spawn(async move {
+            let mut ticker = tokio::time::interval(std::time::Duration::from_secs(60));
+            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                ticker.tick().await;
+                let cfg = std::sync::Arc::clone(&sweep_config);
+                let _ = tokio::task::spawn_blocking(move || {
+                    let a = crate::core::access_token::sweep_jobs(&cfg.state_root);
+                    let c = crate::core::run_creds::sweep_job_creds(&cfg.state_root);
+                    a + c
+                })
+                .await;
+            }
+        });
+    }
+
+    // Opt-in max-runtime enforcement: no limit is set anywhere by default, so
+    // this never changes the unbounded behavior of ordinary runs -- when a
+    // job carries no limit (per-job or default) each pass is a few cheap
+    // SELECTs every 10 s and does nothing. A job with a limit -- whether that
+    // came from `start --max-runtime` or the server default -- is terminated
+    // the same way `kill` does once its wall time exceeds the limit, and the
+    // persisted start anchor means a restart does not reset the clock.
+    {
+        let enforcer_config: Arc<crate::core::config::Config> = Arc::new(config.clone());
+        tokio::spawn(async move {
+            let mut ticker = tokio::time::interval(std::time::Duration::from_secs(10));
+            loop {
+                ticker.tick().await;
+                let cfg = std::sync::Arc::clone(&enforcer_config);
+                if let Ok(killed) = tokio::task::spawn_blocking(move || {
+                    crate::core::max_runtime::enforce_once(&cfg)
+                })
+                .await
+                {
+                    for id in killed {
+                        tracing::info!(
+                            component = "worker",
+                            job = %id,
+                            reason = "max_runtime_exceeded",
+                            "job terminated: exceeded max runtime"
+                        );
+                    }
+                }
             }
         });
     }

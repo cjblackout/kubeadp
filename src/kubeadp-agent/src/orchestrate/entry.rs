@@ -951,7 +951,8 @@ fn run_supervisor(config_path: Option<PathBuf>, hosts: crate::daemon::Hosts) {
     let _http_thread = match crate::orchestrate::http_server::spawn_http_server_with_state(
         api_state,
         http_shutdown.clone(),
-        hosts.jobs.then(|| Arc::new(core_config.clone())),
+        Arc::new(core_config.clone()),
+        hosts,
     ) {
         Ok(t) => Some(t),
         Err(e) => {

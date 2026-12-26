@@ -268,12 +268,13 @@ pub fn listen_addr_from_env() -> String {
 
 /// Runs the HTTP server on a dedicated background thread (tokio multi-thread
 /// runtime) so the supervisor's blocking session loop never starves handlers.
-/// `jobs` is the configuration of an agent that also hosts jobs: their
-/// background work runs on the same runtime.
+/// The background work of the agent, with `hosts.jobs` also that of its jobs,
+/// runs on the same runtime.
 pub fn spawn_http_server_with_state(
     api_state: Arc<SessionsApiState>,
     shutdown: Arc<AtomicBool>,
-    jobs: Option<Arc<crate::core::config::Config>>,
+    config: Arc<crate::core::config::Config>,
+    hosts: Hosts,
 ) -> Result<std::thread::JoinHandle<()>> {
     let listen = listen_addr_from_env();
     let listen_log = listen.clone();
@@ -304,7 +305,9 @@ pub fn spawn_http_server_with_state(
                 }
             };
             rt.block_on(async move {
-                if let Err(e) = run_server_with_state(api_state, shutdown, &listen, jobs).await {
+                if let Err(e) =
+                    run_server_with_state(api_state, shutdown, &listen, config, hosts).await
+                {
                     tracing::error!(
                         component = "orchestrator",
                         error = %format!("{e:#}"),
@@ -328,21 +331,22 @@ async fn run_server_with_state(
     api_state: Arc<SessionsApiState>,
     shutdown: Arc<AtomicBool>,
     listen: &str,
-    jobs: Option<Arc<crate::core::config::Config>>,
+    config: Arc<crate::core::config::Config>,
+    hosts: Hosts,
 ) -> Result<()> {
     crate::daemon::spawn_liveness(None);
-    let app = match &jobs {
-        Some(config) => {
-            crate::daemon::spawn_job_timers(config);
-            build_router_for(api_state, Arc::clone(config), Hosts::BOTH)?
-        }
-        None => build_router_with_state(api_state)?,
+    crate::daemon::spawn_shared_timers(&config);
+    let app = if hosts.jobs {
+        crate::daemon::spawn_job_timers(&config);
+        build_router_for(api_state, Arc::clone(&config), Hosts::BOTH)?
+    } else {
+        build_router_with_state(api_state)?
     };
 
     let listeners = crate::server::bind::bind_listen(listen)
         .with_context(|| format!("failed to bind sessions HTTP API on {listen}"))?;
-    if let Some(config) = &jobs {
-        crate::core::quota::tap::spawn_opencode_tap_if_enabled(config).await;
+    if hosts.jobs {
+        crate::core::quota::tap::spawn_opencode_tap_if_enabled(&config).await;
     }
 
     let mut server_tasks = Vec::new();
