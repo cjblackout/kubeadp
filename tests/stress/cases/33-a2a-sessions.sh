@@ -42,7 +42,7 @@ data:
       process.exit(0);
     }
     // As a job the program gets its task on stdin and reports one result.
-    if (process.argv.includes("stream-json")) {
+    if (process.argv.includes("-p")) {
       require("readline").createInterface({ input: process.stdin }).once("line", (line) => {
         const seconds = Number((line.match(/sleep (\d+)/) || [])[1] || 0);
         setTimeout(() => {
@@ -119,8 +119,13 @@ data:
     const path = require("path");
     const { execFileSync } = require("child_process");
     if (/^[a-z]/.test(process.argv[1] || "")) process.exit(1);
+    // kubeadp starts a session interactively when the help names this option.
+    if (process.argv.includes("--help")) {
+      console.log("--conversation <id>");
+      process.exit(0);
+    }
     // As a job the program gets its task on stdin and reports one result.
-    if (process.argv.includes("stream-json")) {
+    if (process.argv.includes("--print")) {
       require("readline").createInterface({ input: process.stdin }).once("line", (line) => {
         const seconds = Number((line.match(/sleep (\d+)/) || [])[1] || 0);
         setTimeout(() => {
