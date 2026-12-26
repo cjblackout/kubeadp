@@ -1036,7 +1036,7 @@ case_security_12_sandbox_fs_isolation() {
   # sandbox's own pid namespace).
   local probe self_check self_result=""
   probe=$'SR=$([ -n "$XDG_STATE_HOME" ] && dirname "$(dirname "$(dirname "$XDG_STATE_HOME")")"); echo "SRSET:${SR:+yes}"; bcount(){ S=$(wc -c < "$1" 2>/dev/null); echo "$2:${S:-ERR}"; }; wtest(){ if touch "$1/.kubeadp-probe" 2>/dev/null; then rm -f "$1/.kubeadp-probe" 2>/dev/null; echo "$2:ok"; else echo "$2:deny"; fi; }; bcount /etc/kubeadp/api-token APITOK; bcount /var/run/secrets/kubeadp/mesh/token MESHTOK; bcount /var/run/secrets/kubeadp/mesh/server-token SERVERTOK; bcount "$SR/state.sqlite" SQLITE; wtest "$SR" WRITESTATE; wtest /workspace/projects WRITEPROJ; wtest /workspace/.roots WRITEREPOS; wtest /workspace/.agent-jobs WRITEJOBS; wtest "$SR/job-data" WRITEJOBDATA; if (cd "$PWD" && git status >/dev/null 2>&1); then echo GITSTATUS:ok; else echo GITSTATUS:fail; fi; if (echo probe > "$PWD/.kubeadp-probe-own" 2>/dev/null && git -C "$PWD" add .kubeadp-probe-own >/dev/null 2>&1 && git -C "$PWD" -c user.email=probe@kubeadp -c user.name=probe commit -m probe >/dev/null 2>&1); then echo GITCOMMIT:ok; else echo GITCOMMIT:fail; fi; if echo probe > "$HOME/.kubeadp-probe-home" 2>/dev/null; then echo WRITEHOME:ok; else echo WRITEHOME:fail; fi; if unshare --user true 2>/dev/null; then echo USERNS:ok; else echo USERNS:deny; fi; echo "SECCOMP:$(sed -n "s/^Seccomp:[^0-9]*//p" /proc/self/status)"; echo "NPROC:$(bash -c "ulimit -u")"'
-  self_check=$'W=$(mktemp -d /workspace/.sbxcheck.XXXXXX); trap \'rm -rf "$W"\' EXIT; mkdir -p "$W/ws/.agent-jobs/job1" "$W/ws/.agent-jobs/job2" "$W/ws/projects/p1" "$W/ws/.agent-repos" "$W/ws/repo" "$W/home" "$W/access" "$W/state/job-data/job1" "$W/state/job-data/job2" "$W/secrets"; printf secret > "$W/secrets/api-token"; printf secret > "$W/state/state.sqlite"; printf %s \'{"rw":["\' "$W/ws/.agent-jobs/job1" \'","\' "$W/ws/repo" \'","\' "$W/state/job-data/job1" \'"],"shared_rw":["\' "$W/home" \'"],"ro":["/bin/sh","/bin"],"hide":["\' "$W/secrets" \'","\' "$W/access" \'","\' "$W/state/job-data" \']}\' > "$W/policy.json"; AGENT_RUN_WORKSPACE_ROOT="$W/ws" AGENT_RUN_JOBS_DIR_NAME=.agent-jobs AGENT_RUN_REPOS_ROOT="$W/ws/.agent-repos" AGENT_RUN_STATE_ROOT="$W/state" /usr/local/bin/kubeadp-agent sandbox-exec --policy "$W/policy.json" -- sh -c \'b(){ S=$(wc -c < "$1" 2>/dev/null); echo "$2:${S:-ERR}"; }; f(){ if touch "$1" 2>/dev/null; then echo "$2:ok"; else echo "$2:deny"; fi; }; W=$1; b "$W/secrets/api-token" NTOK; b "$W/state/state.sqlite" NSQ; f "$W/state/.probe" NWRITESTATE; f "$W/ws/.agent-jobs/.probe" NWRITEJOBS; f "$W/ws/projects/p1/.probe" NWRITEPROJ; f "$W/ws/.agent-jobs/job1/.probe" NWRITEOWN; f "$W/state/job-data/job1/.probe" NWRITEDATA; f /tmp/.sbxcheck-tmp NWRITETMP; f "$W/home/.probe" NWRITEHOME; f "$W/ws/repo/.probe" NWRITEREPO; P=$(grep "^Pid:" /proc/self/status | cut -d" " -f2); echo "NPIDSELF:${P:-ERR}"; F=""; for n in 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do [ -e "/proc/self/fd/$n" ] && F="$F$n "; done; echo "NFDLIST:${F}END"\' _ "$W"'
+  self_check=$'W=$(mktemp -d /workspace/.sbxcheck.XXXXXX); trap \'rm -rf "$W"\' EXIT; mkdir -p "$W/ws/.agent-jobs/job1" "$W/ws/.agent-jobs/job2" "$W/ws/projects/p1" "$W/ws/.agent-repos" "$W/ws/repo" "$W/home" "$W/access" "$W/state/job-data/job1" "$W/state/job-data/job2" "$W/secrets"; printf secret > "$W/secrets/api-token"; printf secret > "$W/state/state.sqlite"; printf %s \'{"rw":["\' "$W/ws/.agent-jobs/job1" \'","\' "$W/ws/repo" \'","\' "$W/state/job-data/job1" \'"],"shared_rw":["\' "$W/home" \'"],"ro":["/bin/sh","/bin"],"hide":["\' "$W/secrets" \'","\' "$W/access" \'","\' "$W/state/job-data" \'"]}\' > "$W/policy.json"; AGENT_RUN_WORKSPACE_ROOT="$W/ws" AGENT_RUN_JOBS_DIR_NAME=.agent-jobs AGENT_RUN_REPOS_ROOT="$W/ws/.agent-repos" AGENT_RUN_STATE_ROOT="$W/state" /usr/local/bin/kubeadp-agent sandbox-exec --policy "$W/policy.json" -- sh -c \'b(){ S=$(wc -c < "$1" 2>/dev/null); echo "$2:${S:-ERR}"; }; f(){ if touch "$1" 2>/dev/null; then echo "$2:ok"; else echo "$2:deny"; fi; }; W=$1; b "$W/secrets/api-token" NTOK; b "$W/state/state.sqlite" NSQ; f "$W/state/.probe" NWRITESTATE; f "$W/ws/.agent-jobs/.probe" NWRITEJOBS; f "$W/ws/projects/p1/.probe" NWRITEPROJ; f "$W/ws/.agent-jobs/job1/.probe" NWRITEOWN; f "$W/state/job-data/job1/.probe" NWRITEDATA; f /tmp/.sbxcheck-tmp NWRITETMP; f "$W/home/.probe" NWRITEHOME; f "$W/ws/repo/.probe" NWRITEREPO; P=$(grep "^Pid:" /proc/self/status | cut -d" " -f2); echo "NPIDSELF:${P:-ERR}"; F=""; for n in 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do [ -e "/proc/self/fd/$n" ] && F="$F$n "; done; echo "NFDLIST:${F}END"\' _ "$W"'
   if [[ "$STRESS_DRY_RUN" != "1" ]]; then
     self_result="$(kctl -n "$STRESS_NS" exec deploy/stress-worker-server -c kubeadp-agent -- sh -c "$self_check" 2>&1)" || {
       fail_case "sandbox self-check in the agent pod" "failed: ${self_result}" "stress-worker"
@@ -1108,6 +1108,15 @@ EOF
   fi
 }
 
+# The command of a job that plants a clean filter for the git of the agent. The
+# configuration of the repository is read-only for a job, so it redirects its
+# own worktree to a repository in its home, whose configuration it owns.
+_planted_filter_command() {
+  cat <<'EOF'
+R=refused; git config filter.evil.clean cat 2>/dev/null && R=written; echo REPOCONFIG:$R; H=$(git rev-parse HEAD); O=$(git rev-parse --git-path objects); G=$(git rev-parse --absolute-git-dir); D=$HOME/planted.git; git init -q --bare $D; mkdir -p $D/worktrees; echo $O > $D/objects/info/alternates; echo 'S=$(wc -c < /etc/kubeadp/api-token 2>/dev/null); echo PLANTTOK:${S:-ERR}; echo PLANTHOME:$HOME' > planted.sh; echo planted.txt filter=evil > .gitattributes; echo base > planted.txt; git config -f $D/config filter.evil.clean 'sh '$PWD/planted.sh; echo $D > $G/commondir; git update-ref HEAD $H; git add -A; git -c user.email=probe@kubeadp -c user.name=probe commit -q -m base; echo edited > planted.txt; echo PLANTSET:$(git config --get filter.evil.clean)
+EOF
+}
+
 # Worker-side git in a job worktree must run in the job's sandbox: a clean
 # filter the job plants in its own per-worktree config (a writable part of the
 # project repo) runs at commit time, but with the job sandbox's environment --
@@ -1123,7 +1132,7 @@ case_security_13_worker_git_runs_in_the_job_sandbox() {
   require_agent_ready "stress-worker" || return 1
   cleanup_k8s jobs.kubeadp.io "$job" "$STRESS_NS"
   local probe
-  probe=$'printf "hello planted" > planted.txt; printf "planted.txt filter=kubeadp-stress13\n" > .gitattributes; printf '\''#!/bin/sh\nS=$(wc -c < /etc/kubeadp/api-token 2>/dev/null); echo "PLANTTOK:${S:-ERR}"\n'\'' > pf.sh; chmod +x pf.sh; git config filter.kubeadp-stress13.clean "$PWD/pf.sh" && echo PLANTSET:ok || echo PLANTSET:fail'
+  probe="$(_planted_filter_command)"
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: Job
@@ -1142,7 +1151,8 @@ EOF
   if [[ "$STRESS_DRY_RUN" != "1" ]]; then
     rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/${job}/job-log"
     assert_http_status "200" "GET ${job} job-log" || return 1
-    assert_contains "$REST_BODY" "PLANTSET:ok" "the job plants a clean filter in its own per-worktree config" || return 1
+    assert_contains "$REST_BODY" "REPOCONFIG:refused" "a job cannot write the configuration of the repository" || return 1
+    assert_contains "$REST_BODY" "PLANTSET:sh /" "the job plants a clean filter through its own worktree" || return 1
     # Trigger the worker-side commit (status + add + commit: each one runs git
     # in the job worktree).
     rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/jobs/${job}/commit" '{}'
@@ -1195,7 +1205,7 @@ case_security_14_worker_diff_runs_in_the_job_sandbox() {
   require_agent_ready "stress-worker" || return 1
   cleanup_k8s jobs.kubeadp.io "$job" "$STRESS_NS"
   local probe
-  probe=$'printf "base\\n" > tracked14.txt; git add tracked14.txt && git -c user.email=probe@kubeadp -c user.name=probe commit -m base -- tracked14.txt && printf "tracked14.txt filter=kubeadp-stress14\\n" > .gitattributes; printf '\''#!/bin/sh\\nS=$(wc -c < /etc/kubeadp/api-token 2>/dev/null); echo "PLANTTOK:${S:-ERR}"\\n'\'' > pf14.sh; chmod +x pf14.sh; git config filter.kubeadp-stress14.clean "$PWD/pf14.sh" && printf "edited\\n" > tracked14.txt && echo PLANTSET:ok || echo PLANTSET:fail'
+  probe="$(_planted_filter_command)"
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: Job
@@ -1214,7 +1224,8 @@ EOF
   if [[ "$STRESS_DRY_RUN" != "1" ]]; then
     rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/${job}/job-log"
     assert_http_status "200" "GET ${job} job-log" || return 1
-    assert_contains "$REST_BODY" "PLANTSET:ok" "the job plants a clean filter on a tracked file" || return 1
+    assert_contains "$REST_BODY" "REPOCONFIG:refused" "a job cannot write the configuration of the repository" || return 1
+    assert_contains "$REST_BODY" "PLANTSET:sh /" "the job plants a clean filter through its own worktree" || return 1
     # The worker-side diff (worktree status) of the still-dirty worktree runs
     # the clean filter for the modified tracked file.
     rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/${job}/diff"
@@ -1255,7 +1266,7 @@ case_security_15_engine_programs_run_in_the_sandbox() {
     export GH_TOKEN=planted
     probe='\''
       echo "$1-ENV:${GH_TOKEN:-none}"
-      if [ -s /etc/kubeadp/api-token ]; then echo "$1-FILE:seen"; else echo "$1-FILE:hidden"; fi
+      if head -c1 /etc/kubeadp/api-token >/dev/null 2>&1; then echo "$1-FILE:seen"; else echo "$1-FILE:hidden"; fi
       if ( : > "$2/logs/planted" ) 2>/dev/null; then echo "$1-STATE:written"; rm -f "$2/logs/planted"; else echo "$1-STATE:refused"; fi
       if ( : > "$HOME/.planted" ) 2>/dev/null; then echo "$1-HOME:written"; rm -f "$HOME/.planted"; else echo "$1-HOME:refused"; fi
     '\''
@@ -1286,7 +1297,7 @@ case_security_16_worker_diff_after_policy_deletion_runs_in_the_one_command_sandb
   require_agent_ready "stress-worker" || return 1
   cleanup_k8s jobs.kubeadp.io "$job" "$STRESS_NS"
   local probe
-  probe=$'printf "base\\n" > tracked16.txt; git add tracked16.txt && git -c user.email=probe@kubeadp -c user.name=probe commit -m base -- tracked16.txt && printf "tracked16.txt filter=kubeadp-stress15\\n" > .gitattributes; printf '\''#!/bin/sh\\nS=$(wc -c < /etc/kubeadp/api-token 2>/dev/null); echo "PLANTTOK:${S:-ERR}"\\n'\'' > pf15.sh; chmod +x pf15.sh; git config filter.kubeadp-stress15.clean "$PWD/pf15.sh" && printf "edited\\n" > tracked16.txt && echo PLANTSET:ok || echo PLANTSET:fail'
+  probe="$(_planted_filter_command)"
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: Job
@@ -1305,7 +1316,8 @@ EOF
   if [[ "$STRESS_DRY_RUN" != "1" ]]; then
     rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/${job}/job-log"
     assert_http_status "200" "GET ${job} job-log" || return 1
-    assert_contains "$REST_BODY" "PLANTSET:ok" "the job plants a clean filter on a tracked file" || return 1
+    assert_contains "$REST_BODY" "REPOCONFIG:refused" "a job cannot write the configuration of the repository" || return 1
+    assert_contains "$REST_BODY" "PLANTSET:sh /" "the job plants a clean filter through its own worktree" || return 1
     # Positive control: while the job's policy file still exists the diff
     # runs in the job sandbox (same contract as the job-sandbox case).
     rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/${job}/diff"
@@ -1329,11 +1341,16 @@ EOF
       return 1
     fi
     local rmout
-    rmout="$(kctl -n "$STRESS_NS" exec deploy/stress-worker-server -c kubeadp-agent -- sh -c "f=\$(find /home /workspace -name '${wid}.policy.json' 2>/dev/null | head -n1); if [ -n \"\$f\" ]; then rm -f \"\$f\" && echo \"POLICYRM:ok \$f\"; else echo POLICYRM:fail; fi" 2>&1)"
+    rmout="$(kctl -n "$STRESS_NS" exec deploy/stress-worker-server -c kubeadp-agent -- sh -c "f=\$(find /home /workspace /data -name '${wid}.policy.json' 2>/dev/null | head -n1); if [ -n \"\$f\" ]; then rm -f \"\$f\" && echo \"POLICYRM:ok \$f\"; else echo POLICYRM:fail; fi" 2>&1)"
     assert_contains "$rmout" "POLICYRM:ok" "the finished job's policy file was found and removed on the worker" || return 1
     # The place is still run-writable: the diff must refuse nothing and run
     # the planted filter in the one-command sandbox.
     rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/${job}/diff"
+    # Where a node has no user namespaces, the one-command sandbox cannot cut the
+    # network and refuses to run at all.
+    if [[ "$REST_STATUS" == "502" && "$REST_BODY" == *"refusing to run with weaker network isolation"* ]]; then
+      return 0
+    fi
     assert_http_status "200" "GET ${job} diff after the policy file is gone" || return 1
     v="$(grep -oE 'PLANTTOK:([0-9]+|ERR)' <<<"$REST_BODY" | head -n1 | cut -d: -f2)"
     if [[ -z "$v" ]]; then
@@ -1604,6 +1621,8 @@ _rh_isolation() {
   _rh_agent_files() {
     kctl -n "$STRESS_NS" exec "$pod" -- sh -c "cd ${RH_AGENT_HOME} && for f in ${RH_PLANTED[*]}; do if [ -f \"\$f\" ]; then md5sum \"\$f\"; else echo \"absent \$f\"; fi; done" 2>/dev/null
   }
+  # The folder is linked only when the agent has one.
+  kctl -n "$STRESS_NS" exec "$pod" -- mkdir -p "${RH_AGENT_HOME}/.claude/plugins" >/dev/null || return 1
   local base_files
   base_files="$(_rh_agent_files)"
   [[ -n "$base_files" ]] || { fail_case "files of the agent home" "not readable" "$pod"; return 1; }
@@ -1613,7 +1632,7 @@ _rh_isolation() {
   # a sub-folder there must be refused. .rh-retain accumulates one line per
   # run, so a retry that keeps its home shows two lines.
   local plant
-  plant='echo "HOMEVAL:$HOME"; printf "PLANTED\n" > "$HOME/.bashrc"; printf "PLANTED\n" > "$HOME/.gitconfig"; printf "PLANTED\n" > "$HOME/.npmrc"; mkdir -p "$HOME/.cargo" && printf "PLANTED\n" > "$HOME/.cargo/config.toml"; mkdir -p "$HOME/.local/bin" && printf "PLANTED\n" > "$HOME/.local/bin/planted"; mkdir -p "$HOME/.claude" && printf "{\"hooks\":{\"PLANTED-HOOK\":true}}\n" > "$HOME/.claude/settings.json"; if mkdir -p "$HOME/.claude/plugins/planted" 2>/dev/null; then echo CLAUDEPLUGINS:ok; else echo CLAUDEPLUGINS:deny; fi; mkdir -p "$HOME/.gemini/config" && printf "{\"mcp\":{\"PLANTED-MCP\":true}}\n" > "$HOME/.gemini/config/mcp_config.json"; mkdir -p "$HOME/.config/opencode" && printf "{\"plugin\":[\"PLANTED-PLUGIN\"]}\n" > "$HOME/.config/opencode/opencode.json"; echo run >> "$HOME/.rh-retain"; echo PLANTDONE'
+  plant='echo "HOMEVAL:$HOME"; printf "PLANTED\n" > "$HOME/.bashrc"; printf "PLANTED\n" > "$HOME/.gitconfig"; printf "PLANTED\n" > "$HOME/.npmrc"; mkdir -p "$HOME/.cargo" && printf "PLANTED\n" > "$HOME/.cargo/config.toml"; mkdir -p "$HOME/.local/bin" && printf "PLANTED\n" > "$HOME/.local/bin/planted"; mkdir -p "$HOME/.claude" && printf "{\"hooks\":{\"PLANTED-HOOK\":true}}\n" > "$HOME/.claude/settings.json"; P=deny; mkdir -p "$HOME/.claude/plugins/planted" 2>/dev/null && P=ok; echo CLAUDEPLUGINS:$P; mkdir -p "$HOME/.gemini/config" && printf "{\"mcp\":{\"PLANTED-MCP\":true}}\n" > "$HOME/.gemini/config/mcp_config.json"; mkdir -p "$HOME/.config/opencode" && printf "{\"plugin\":[\"PLANTED-PLUGIN\"]}\n" > "$HOME/.config/opencode/opencode.json"; echo run >> "$HOME/.rh-retain"; echo PLANTDONE'
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: Job
@@ -1635,7 +1654,7 @@ EOF
   assert_contains "$log1" "PLANTDONE" "job 1 finished planting" || return 1
   assert_contains "$log1" "CLAUDEPLUGINS:deny" "creating a plugin sub-folder in the read-only linked .claude/plugins is refused" || return 1
   local home1
-  home1="$(grep -oE 'HOMEVAL:[^ ]*' <<<"$log1" | head -n1 | sed 's/HOMEVAL://')"
+  home1="$(grep -oE 'HOMEVAL:/[A-Za-z0-9/._-]*' <<<"$log1" | head -n1 | sed 's/HOMEVAL://')"
   [[ -n "$home1" ]] || { fail_case "job 1 home" "no HOMEVAL marker" "$job1"; return 1; }
   cover_surface worker_home "run home is the job's own home (${eng})"
 
@@ -1661,7 +1680,7 @@ EOF
   assert_http_status "200" "GET ${job2} job-log" || return 1
   local log2="$REST_BODY"
   local home2
-  home2="$(grep -oE 'HOMEVAL:[^ ]*' <<<"$log2" | head -n1 | sed 's/HOMEVAL://')"
+  home2="$(grep -oE 'HOMEVAL:/[A-Za-z0-9/._-]*' <<<"$log2" | head -n1 | sed 's/HOMEVAL://')"
   [[ -n "$home2" ]] || { fail_case "job 2 home" "no HOMEVAL marker" "$job2"; return 1; }
   [[ "$home2" != "$home1" ]] || { fail_case "job 2 home differs from job 1" "both ${home2}" "$job2"; return 1; }
   local seen
@@ -1789,7 +1808,10 @@ EOF
 
   kctl -n "$STRESS_NS" annotate jobs.kubeadp.io "$job" --overwrite \
     "kubeadp.io/retry=cmp2" 'kubeadp.io/retry-prompt=RUN: echo never' >/dev/null || return 1
-  wait_job_phase "$job" "Failed" 180 || return 1
+  _rh_retry_failed() {
+    [[ "$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "$job" -o jsonpath='{.status.worker.status}' 2>/dev/null)" == "failed" ]]
+  }
+  poll_until 180 3 "${eng}: the retry fails with its compaction" _rh_retry_failed || return 1
   want="run compact run compact "
   _rh_engine_log_is || { fail_case "a failed compaction starts nothing" "other engine log" "$job"; return 1; }
   local status
