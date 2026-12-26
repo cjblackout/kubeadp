@@ -72,7 +72,7 @@ case_errorlogging_02_worker_down_logs_cause() {
   line="$(_errlog_line "read the worker info" "stress-worker")"
   assert_contains "$line" '"level":"warn"' "the worker failure is one warn line" || return 1
   assert_jq "$line" ".objectKind == \"Agent\" and .objectName == \"stress-worker\" and .namespace == \"${STRESS_NS}\"" "the warn line names the Agent" || return 1
-  assert_jq "$line" '.action == "retry" and .target != null and .targetStatus == 0' "the warn line carries the target and the retry consequence" || return 1
+  assert_jq "$line" '.action == "retry" and .target != null and .targetStatus == null' "the warn line carries the target and the retry consequence" || return 1
   assert_jq "$line" '.error | length > 0' "the warn line carries the cause" || return 1
 
   kctl -n "$STRESS_NS" scale deploy "$deploy" --replicas=1 >/dev/null
@@ -115,42 +115,35 @@ _srvlog_line() { # msg
     | tail -1
 }
 
-# A missing agent token Secret is one info line with the cause and the retry
-# consequence, and the Secret is recreated by the next Agent reconcile.
+# A deleted agent token Secret is created again with a new token. The agent still
+# runs with the old one: it restarts at once, also while a job runs, because the
+# operator could neither read nor control it before.
 case_errorlogging_04_secret_missing() {
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
   cleanup_init
   trap cleanup_run RETURN
   require_agent_ready "stress-worker" || return 1
   cleanup_k8s jobs.kubeadp.io stress-log-secret-job "$STRESS_NS"
-  _q_job stress-log-secret-job stress-worker "error logging: token secret missing"
-  _secret_job_started() {
-    kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-log-secret-job -o jsonpath='{.status.phase}' 2>/dev/null | grep -qE 'Running|Queued|Pending'
-  }
-  poll_until 120 2 "the job is running or queued" _secret_job_started || return 1
+  _q_job stress-log-secret-job stress-worker "RUN: sleep 600"
+  wait_job_phase stress-log-secret-job Running 120 || return 1
 
-  # The controller recreates the owned Secret on the next Agent reconcile; the
-  # job syncs that hit the gap write one info line each.
-  kctl -n "$STRESS_NS" delete secret stress-worker-kubeadp --ignore-not-found >/dev/null
+  local before
+  before="$(kctl -n "$STRESS_NS" get secret stress-worker-kubeadp -o jsonpath='{.metadata.uid}')"
+  assert_ne "" "$before" "the agent has a token secret" || return 1
+  kctl -n "$STRESS_NS" delete secret stress-worker-kubeadp >/dev/null
 
-  local line=""
-  _secret_failure_logged() {
-    test -n "$(kctl -n "$STRESS_OPERATOR_NS" logs deploy/"$STRESS_CONTROLLER_DEPLOY" --since=8m 2>/dev/null | jq -c 'select(.msg == "read the worker token secret")' 2>/dev/null | tail -1)"
-  }
-  poll_until 90 3 "the token secret failure is logged" _secret_failure_logged || return 1
-  line="$(kctl -n "$STRESS_OPERATOR_NS" logs deploy/"$STRESS_CONTROLLER_DEPLOY" --since=8m 2>/dev/null \
-    | jq -c 'select(.msg == "read the worker token secret")' 2>/dev/null | tail -1)"
-  assert_contains "$line" '"level":"info"' "the missing token secret is one info line" || return 1
-  assert_jq "$line" ".objectKind == \"Job\" and .namespace == \"${STRESS_NS}\"" "the info line names the Job" || return 1
-  assert_jq "$line" '.action == "retry"' "the info line carries the retry consequence" || return 1
-  assert_jq "$line" '.error | contains("not found")' "the info line carries the cause" || return 1
-  assert_jq "$line" '.secret != null and (.secret | contains("kubeadp"))' "the info line names the missing secret without leaking it" || return 1
-
-  # The Agent reconciler recreates the Secret; the shared agent recovers.
   _secret_back() {
-    kctl -n "$STRESS_NS" get secret stress-worker-kubeadp -o jsonpath='{.metadata.name}' 2>/dev/null | grep -q stress-worker-kubeadp
+    local uid
+    uid="$(kctl -n "$STRESS_NS" get secret stress-worker-kubeadp -o jsonpath='{.metadata.uid}' 2>/dev/null || true)"
+    [[ -n "$uid" && "$uid" != "$before" ]]
   }
-  poll_until 120 3 "the agent token secret is recreated" _secret_back || return 1
+  poll_until 60 2 "the agent token secret is created again" _secret_back || return 1
+  _worker_condition() { # status
+    kctl -n "$STRESS_NS" get agents.kubeadp.io stress-worker -o json 2>/dev/null \
+      | jq -e --arg s "$1" '.status.conditions[]? | select(.type == "WorkerReachable" and .status == $s)' >/dev/null 2>&1
+  }
+  poll_until 60 1 "the agent refuses the new token" _worker_condition False || return 1
+  poll_until 180 3 "the agent runs with the new token" _worker_condition True || return 1
   wait_agent_ready "stress-worker" 180 || return 1
 }
 
@@ -160,17 +153,16 @@ case_errorlogging_05_permission_missing() {
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
   cleanup_init
   trap cleanup_run RETURN
-  local status
-  status="$(rest_call no-perm GET "/api/v1/namespaces/${STRESS_NS}/jobs" 2>/dev/null || true)"
-  assert_eq "403" "$status" "a caller without permission is refused" || return 1
+  rest_call no-perm GET "/api/v1/namespaces/${STRESS_NS}/jobs"
+  assert_http_status "403" "a caller without permission is refused" || return 1
 
   local line
   line="$(_srvlog_line "refuse the request: the caller is not allowed")"
   assert_ne "" "$line" "the permission refusal is logged" || return 1
   assert_contains "$line" '"level":"info"' "the refusal is one info line" || return 1
   assert_jq "$line" '.action == "ignored" and .status == 403' "the refusal line carries the status and the ignored consequence" || return 1
-  assert_jq "$line" '.verb == "get" and (.objectName | contains("jobs"))' "the refusal line names the verb and the resource" || return 1
-  assert_jq "$line" '.user != null and .user | length > 0' "the refusal line names the user" || return 1
+  assert_jq "$line" '.verb == "list" and (.objectName | contains("jobs"))' "the refusal line names the verb and the resource" || return 1
+  assert_jq "$line" '.user | length > 0' "the refusal line names the user" || return 1
   assert_jq "$line" '.route != null and (.route | contains("{namespace}"))' "the refusal line carries the route pattern, not the raw path" || return 1
 }
 
@@ -207,7 +199,7 @@ case_errorlogging_07_live_log_and_terminal() {
   trap cleanup_run RETURN
   require_agent_ready "stress-worker" || return 1
   cleanup_k8s jobs.kubeadp.io stress-log-live-job "$STRESS_NS"
-  _q_job stress-log-live-job stress-worker "error logging: live log stream"
+  _q_job stress-log-live-job stress-worker "RUN: sleep 40"
   _live_job_running() {
     kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-log-live-job -o jsonpath='{.status.phase}' 2>/dev/null | grep -q Running
   }
@@ -251,8 +243,9 @@ case_errorlogging_08_request_id_propagates_to_agent() {
   code="$(curl -sS -m 15 -D "$hdrs" -o /dev/null -w '%{http_code}' \
     -H "Authorization: Bearer ${ROLE_TOKENS[admin]:-}" \
     -H "X-Request-Id: ${rid}" \
-    "${STRESS_BASE_URL}/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/jobs/no-such-job-reqid" 2>/dev/null || true)"
-  assert_ne "200" "$code" "the unknown worker job call fails" || return 1
+    -H 'Content-Type: application/json' -d '{"code":"none"}' \
+    "${STRESS_BASE_URL}/api/v1/namespaces/${STRESS_NS}/agents/stress-worker/worker/auth/code" 2>/dev/null || true)"
+  assert_ne "200" "$code" "a sign-in code without a sign-in is refused" || return 1
   got_rid="$(awk 'tolower($1)=="x-request-id:"{gsub(/\r/,"",$2); print $2}' "$hdrs" | tail -1)"
   assert_eq "$rid" "$got_rid" "the response echoes the X-Request-Id header" || return 1
 

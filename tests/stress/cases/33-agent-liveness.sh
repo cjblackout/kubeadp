@@ -74,7 +74,8 @@ spec:
         memory: ${STRESS_POD_MEMORY_REQUEST}
       limits:
         cpu: ${STRESS_POD_CPU_LIMIT}
-        memory: ${STRESS_POD_MEMORY_LIMIT}
+        # Three OpenCode programs at once: this case is about the CPU.
+        memory: 3Gi
     extraEnv:
     - name: OPENAI_API_KEY
       value: "mock-key"
