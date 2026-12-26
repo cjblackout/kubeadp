@@ -3,6 +3,39 @@
 # create/view/edit/delete, and make a role 'Available for Access' so the
 # operator may grant it to runs).
 
+# Whoever manages roles in the dashboard needs the rights of Kubernetes for it:
+# the server acts as the caller. The accounts of the suite do not have them.
+_roles_admin() {
+  local name="kubeadp-stress-roles-admin"
+  cleanup_k8s clusterrolebinding "$name"
+  cleanup_k8s clusterrole "$name"
+  cleanup_k8s serviceaccount stress-roles-admin "$STRESS_NS"
+  kctl apply -f - >/dev/null <<EOF || return 1
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: stress-roles-admin, namespace: ${STRESS_NS} }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: { name: ${name} }
+rules:
+- apiGroups: ["kubeadp.io"]
+  resources: ["roles", "clusterroles", "roles/available", "clusterroles/available"]
+  verbs: ["*"]
+- apiGroups: ["rbac.authorization.k8s.io"]
+  resources: ["roles", "clusterroles", "rolebindings", "clusterrolebindings"]
+  verbs: ["*"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: { name: ${name} }
+subjects:
+- { kind: ServiceAccount, name: stress-roles-admin, namespace: ${STRESS_NS} }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: ${name} }
+EOF
+  ROLE_TOKENS[roles-admin]="$(kctl -n "$STRESS_NS" create token stress-roles-admin --duration=1h)" || return 1
+}
+
 # Verify the full Roles flow: create + edit + release a Role, a run gets the
 # binding, switching the release off keeps a running run but refuses a new one,
 # two roles of the same name in two namespaces stay independent, a caller
@@ -11,6 +44,7 @@ case_roles_01_release_and_revoke() {
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
   cleanup_init
   trap cleanup_run RETURN
+  _roles_admin || return 1
   local role="stress-roles-edit"
   # kctl refuses reads outside the namespace of the suite: use kubectl for ns2.
   local ns2="${STRESS_NS}-role2"
@@ -33,12 +67,12 @@ case_roles_01_release_and_revoke() {
 
   # Create the role only through the dashboard API (kubectl-create then POST of
   # the same name would be a 409 conflict).
-  rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/roles" \
+  rest_call roles-admin POST "/api/v1/namespaces/${STRESS_NS}/roles" \
     "{\"name\":\"${role}\",\"rules\":[{\"apiGroups\":[\"\"],\"resources\":[\"configmaps\"],\"verbs\":[\"get\"]}]}"
   assert_http_status "201" "POST roles ${role}" || return 1
 
   # Release it: the grant Role + RoleBinding appear in the same namespace only.
-  rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/roles/${role}/available" '{"available":true}'
+  rest_call roles-admin POST "/api/v1/namespaces/${STRESS_NS}/roles/${role}/available" '{"available":true}'
   assert_http_status "200" "release ${role}" || return 1
   kctl -n "$STRESS_NS" get role "kubeadp-grant-${role}" >/dev/null 2>&1 || {
     fail_case "grant Role created" "kubeadp-grant-${role} missing" "$role"; return 1; }
@@ -73,7 +107,7 @@ EOF
 
   # Switch the release off: the running run keeps the binding, a new run is
   # refused with the Roles-page text.
-  rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/roles/${role}/available" '{"available":false}'
+  rest_call roles-admin POST "/api/v1/namespaces/${STRESS_NS}/roles/${role}/available" '{"available":false}'
   assert_http_status "200" "un-release ${role}" || return 1
   poll_until 60 2 "running run keeps its binding" _check_role_binding_state "$run1" "granted" "Role is no longer available for access" || {
     fail_case "running run keeps its binding after un-release" "$(kctl -n "$STRESS_NS" get jobs.kubeadp.io ${run1} -o jsonpath='{.status.access}' 2>/dev/null)" "$role"; return 1; }
@@ -123,10 +157,10 @@ EOF
 
   # Two same-named roles in two namespaces do not influence each other: release
   # the ${ns2} role and confirm its grant lands only there.
-  rest_call admin POST "/api/v1/namespaces/${ns2}/roles" \
+  rest_call roles-admin POST "/api/v1/namespaces/${ns2}/roles" \
     "{\"name\":\"${role}\",\"rules\":[{\"apiGroups\":[\"\"],\"resources\":[\"secrets\"],\"verbs\":[\"get\"]}]}"
   assert_http_status "201" "POST roles ${role} in ${ns2}" || return 1
-  rest_call admin POST "/api/v1/namespaces/${ns2}/roles/${role}/available" '{"available":true}'
+  rest_call roles-admin POST "/api/v1/namespaces/${ns2}/roles/${role}/available" '{"available":true}'
   assert_http_status "200" "release ${role} in ${ns2}" || return 1
   kubectl -n "$ns2" get role "kubeadp-grant-${role}" >/dev/null 2>&1 || {
     fail_case "grant Role created in ${ns2}" "kubeadp-grant-${role} missing" "$role"; return 1; }
@@ -134,14 +168,14 @@ EOF
   # Edit the rules through the API and delete the role; the grant objects are
   # gone afterwards.
   local rv
-  rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/roles/${role}"
+  rest_call roles-admin GET "/api/v1/namespaces/${STRESS_NS}/roles/${role}"
   assert_http_status "200" "GET role ${role}" || return 1
   rv="$(jq -r .resourceVersion <<<"$REST_BODY")"
-  rest_call admin PUT "/api/v1/namespaces/${STRESS_NS}/roles/${role}" \
+  rest_call roles-admin PUT "/api/v1/namespaces/${STRESS_NS}/roles/${role}" \
     "{\"name\":\"${role}\",\"rules\":[{\"apiGroups\":[\"\"],\"resources\":[\"configmaps\",\"secrets\"],\"verbs\":[\"get\"]}],\"resourceVersion\":\"${rv}\"}"
   assert_http_status "200" "edit rules of ${role}" || return 1
 
-  rest_call admin DELETE "/api/v1/namespaces/${STRESS_NS}/roles/${role}"
+  rest_call roles-admin DELETE "/api/v1/namespaces/${STRESS_NS}/roles/${role}"
   assert_http_in "204 200" "delete role ${role}" || return 1
   if kctl -n "$STRESS_NS" get role "kubeadp-grant-${role}" >/dev/null 2>&1; then
     fail_case "deleting the role removes its grant Role" "kubeadp-grant-${role} still present" "$role"; return 1
@@ -161,6 +195,7 @@ case_roles_02_clusterrole_and_preservation() {
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
   cleanup_init
   trap cleanup_run RETURN
+  _roles_admin || return 1
 
   local cr="stress-roles-cluster"
   local grant_cr="kubeadp-grant-${cr}"
@@ -170,32 +205,32 @@ case_roles_02_clusterrole_and_preservation() {
   cleanup_k8s clusterrole "$cr"
 
   # Create the ClusterRole only through the dashboard API.
-  rest_call admin POST "/api/v1/clusterroles" \
+  rest_call roles-admin POST "/api/v1/clusterroles" \
     "{\"name\":\"${cr}\",\"rules\":[{\"apiGroups\":[\"apps\"],\"resources\":[\"deployments\"],\"verbs\":[\"get\",\"list\"]}]}"
   assert_http_status "201" "POST clusterroles ${cr}" || return 1
 
   # It is listed and can be read back.
-  rest_call admin GET "/api/v1/clusterroles"
+  rest_call roles-admin GET "/api/v1/clusterroles"
   assert_http_status "200" "GET clusterroles" || return 1
   jq -e ".items[] | select(.name == \"${cr}\")" <<<"$REST_BODY" >/dev/null || {
     fail_case "clusterrole listed" "kubeadp ClusterRole ${cr} missing from list" "REST"; return 1; }
 
-  rest_call admin GET "/api/v1/clusterroles/${cr}"
+  rest_call roles-admin GET "/api/v1/clusterroles/${cr}"
   assert_http_status "200" "GET clusterrole ${cr}" || return 1
 
   # Edit the rules and add a nonResourceURLs rule: it must survive the round
   # trip (the console re-sends rules it cannot display).
   local rv edit
   rv="$(jq -r .resourceVersion <<<"$REST_BODY")"
-  edit="{\"name\":\"${cr}\",\"resourceVersion\":\"${rv}\",\"rules\":[{\"apiGroups\":[\"apps\"],\"resources\":[\"deployments\"],\"verbs\":[\"get\",\"list\"]},{\"nonResourceURLs\":[\"/healthz\"]}]}"
-  rest_call admin PUT "/api/v1/clusterroles/${cr}" "$edit"
+  edit="{\"name\":\"${cr}\",\"resourceVersion\":\"${rv}\",\"rules\":[{\"apiGroups\":[\"apps\"],\"resources\":[\"deployments\"],\"verbs\":[\"get\",\"list\"]},{\"nonResourceURLs\":[\"/healthz\"],\"verbs\":[\"get\"]}]}"
+  rest_call roles-admin PUT "/api/v1/clusterroles/${cr}" "$edit"
   assert_http_status "200" "edit rules of ${cr}" || return 1
-  rest_call admin GET "/api/v1/clusterroles/${cr}"
+  rest_call roles-admin GET "/api/v1/clusterroles/${cr}"
   jq -e ".rules[] | select(.nonResourceURLs == [\"/healthz\"])" <<<"$REST_BODY" >/dev/null || {
     fail_case "nonResourceURLs preserved" "the nonResourceURLs rule was lost on edit" "REST"; return 1; }
 
   # Release it for Access: the grant ClusterRole and ClusterRoleBinding appear.
-  rest_call admin POST "/api/v1/clusterroles/${cr}/available" '{"available":true}'
+  rest_call roles-admin POST "/api/v1/clusterroles/${cr}/available" '{"available":true}'
   assert_http_status "200" "release ${cr}" || return 1
   kctl get clusterrole "$grant_cr" >/dev/null 2>&1 || {
     fail_case "grant ClusterRole created" "kubeadp-grant-${cr} missing" "$cr"; return 1; }
@@ -203,7 +238,7 @@ case_roles_02_clusterrole_and_preservation() {
     fail_case "grant ClusterRoleBinding created" "kubeadp-grant-bind-${cr} missing" "$cr"; return 1; }
 
   # Deleting the ClusterRole removes it and its grant objects.
-  rest_call admin DELETE "/api/v1/clusterroles/${cr}"
+  rest_call roles-admin DELETE "/api/v1/clusterroles/${cr}"
   assert_http_in "204 200" "delete clusterrole ${cr}" || return 1
   if kctl get clusterrole "$grant_cr" >/dev/null 2>&1; then
     fail_case "deleting removes the grant ClusterRole" "kubeadp-grant-${cr} still present" "$cr"; return 1
@@ -213,16 +248,16 @@ case_roles_02_clusterrole_and_preservation() {
   fi
 
   # System ClusterRoles are read-only: updating one is refused.
-  rest_call admin GET "/api/v1/clusterroles"
+  rest_call roles-admin GET "/api/v1/clusterroles"
   local system_cr sys_rv sys_rules sys_body
   system_cr="$(jq -r '.items[] | select(.system == true and (.name | startswith("system:"))) | .name' <<<"$REST_BODY" | head -1)"
   if [[ -n "$system_cr" ]]; then
-    rest_call admin GET "/api/v1/clusterroles/${system_cr}"
+    rest_call roles-admin GET "/api/v1/clusterroles/${system_cr}"
     assert_http_status "200" "GET system clusterrole ${system_cr}" || return 1
     sys_rv="$(jq -r .resourceVersion <<<"$REST_BODY")"
     sys_rules="$(jq -c '.rules' <<<"$REST_BODY")"
     sys_body="{\"name\":\"${system_cr}\",\"resourceVersion\":\"${sys_rv}\",\"rules\":${sys_rules}}"
-    rest_call admin PUT "/api/v1/clusterroles/${system_cr}" "$sys_body"
+    rest_call roles-admin PUT "/api/v1/clusterroles/${system_cr}" "$sys_body"
     assert_http_status "403" "update system clusterrole refused" || return 1
   fi
 
