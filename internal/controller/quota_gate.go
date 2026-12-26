@@ -4,6 +4,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"slices"
@@ -89,6 +90,9 @@ type QuotaGate struct {
 	// provider account key (shared across all Agents and Jobs in the cluster).
 	// The mirrored snapshot fetch times provide the restart-safe floor.
 	heldRefresh map[string]time.Time
+	// cause is the last real reason why a quota could not be read, per
+	// agent/account key: a rate-limited read says nothing about it.
+	cause map[string]error
 	// subm tracks in-flight submission reads so concurrent admission calls
 	// for the same Agent and account share one provider refresh, submSnap
 	// the last read result per key, submErr the error of the last failed
@@ -115,6 +119,7 @@ func NewQuotaGate() *QuotaGate {
 	return &QuotaGate{
 		refresh:      make(map[string]quotaRefreshState),
 		heldRefresh:  make(map[string]time.Time),
+		cause:        make(map[string]error),
 		subm:         make(map[string]*submissionState),
 		submSnap:     make(map[string]*kubeadp.QuotaSnapshot),
 		submErr:      make(map[string]error),
@@ -245,8 +250,7 @@ func (g *QuotaGate) SubmissionRead(ctx context.Context, worker *kubeadp.Client, 
 		Engine:     engine,
 		AccountKey: accountKey,
 	})
-	if err != nil {
-		s.err = err
+	if s.err = g.readCause(key, err); s.err != nil {
 		return nil, s.err, false
 	}
 	// The worker may answer with its cached snapshot, which can be older
@@ -600,6 +604,7 @@ func (g *QuotaGate) Check(ctx context.Context, worker *kubeadp.Client, agent *ku
 	// Refresh before deciding: at most once per minRefreshInterval per agent/account key.
 	if g.refreshDue(ctx, refreshKey, provider) {
 		out, err := worker.RefreshQuota(ctx, kubeadp.RefreshQuotaRequest{Engine: "", AccountKey: accountKey})
+		err = g.readCause(refreshKey, err)
 		if err == nil && out != nil {
 			dec.Refreshed = true
 			g.rememberRefresh(refreshKey)
@@ -801,6 +806,26 @@ func (g *QuotaGate) rememberRefresh(accountKey string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.refresh[accountKey] = quotaRefreshState{at: time.Now()}
+}
+
+// readCause returns the reason of a failed read. The worker refuses a read that
+// follows another one too closely; the reason of the earlier read is returned
+// then, when there is one. A successful read forgets it.
+func (g *QuotaGate) readCause(key string, err error) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if errors.Is(err, kubeadp.ErrRateLimited) {
+		if cause := g.cause[key]; cause != nil {
+			return cause
+		}
+		return err
+	}
+	if err == nil {
+		delete(g.cause, key)
+	} else {
+		g.cause[key] = err
+	}
+	return err
 }
 
 // forgetRefresh releases a refresh claim after a failed refresh so a later

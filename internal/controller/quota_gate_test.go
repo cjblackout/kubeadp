@@ -886,3 +886,29 @@ func TestQuotaGateCheck_TemplateAgentUsesStatusEngine(t *testing.T) {
 		t.Fatalf("expected the claude-code snapshot (5%% remaining) to be evaluated and the start refused in Strict, got %+v", dec)
 	}
 }
+
+// A read the worker refuses because it follows another one too closely keeps
+// the real reason of the earlier read.
+func TestReadCauseSurvivesRateLimit(t *testing.T) {
+	g := NewQuotaGate()
+	limited := &kubeadp.APIError{Status: 429, Code: "rate_limited", Message: "quota refresh rate-limited"}
+	refused := &kubeadp.APIError{Status: 502, Message: "invalid x-api-key"}
+	if err := g.readCause("a", limited); err != error(limited) {
+		t.Fatalf("no earlier reason: got %v", err)
+	}
+	if err := g.readCause("a", refused); err != error(refused) {
+		t.Fatalf("a real reason: got %v", err)
+	}
+	if err := g.readCause("a", limited); err != error(refused) {
+		t.Fatalf("the earlier reason is lost: got %v", err)
+	}
+	if err := g.readCause("b", limited); err != error(limited) {
+		t.Fatalf("the reason of another account: got %v", err)
+	}
+	if err := g.readCause("a", nil); err != nil {
+		t.Fatalf("a successful read: got %v", err)
+	}
+	if err := g.readCause("a", limited); err != error(limited) {
+		t.Fatalf("a successful read forgets the reason: got %v", err)
+	}
+}
