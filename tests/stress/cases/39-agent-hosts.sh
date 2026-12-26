@@ -451,24 +451,30 @@ EOF
   assert_eq "${ag}-s1" "$t_sess" "GET /tasks/<session-name> resolves session" || return 1
   assert_eq "$job_id" "$t_job" "GET /tasks/<job-id> resolves job" || return 1
 
-  # Check audit rows via GET /api/v1/a2a/v1/audit (internal/server/server.go:444)
-  local a1 a2
-  a1="$(curl -sfS -H "Authorization: Bearer ${token}" "${STRESS_BASE_URL}/api/v1/a2a/v1/audit?namespace=${STRESS_NS}&limit=200" | jq -r --arg id "$msg_j2s" '[.entries[]? | select(.messageId==$id)] | length')"
-  a2="$(curl -sfS -H "Authorization: Bearer ${token}" "${STRESS_BASE_URL}/api/v1/a2a/v1/audit?namespace=${STRESS_NS}&limit=200" | jq -r --arg id "$msg_s2j" '[.entries[]? | select(.messageId==$id)] | length')"
-  assert_eq "1" "$a1" "audit contains job->session messageId once" || return 1
-  assert_eq "1" "$a2" "audit contains session->job messageId once" || return 1
-
-  # Re-send the same messageIds and verify receiver log/inbox count stays 1
+  # The same messageIds again: nothing is delivered twice.
   curl -sS -o /dev/null -X POST "${STRESS_BASE_URL}/api/v1/a2a/v1/messages" \
     -H "Authorization: Bearer ${token}" -H 'Content-Type: application/json' --data-binary "$p1" || true
   curl -sS -o /dev/null -X POST "${STRESS_BASE_URL}/api/v1/a2a/v1/messages" \
     -H "Authorization: Bearer ${token}" -H 'Content-Type: application/json' --data-binary "$p2" || true
 
-  local c_j2s c_s2j
-  c_j2s="$(kctl -n "$STRESS_NS" exec "$pod" -- sh -c 'grep -rn "hello-from-job-marker" "${AGENT_RUN_STATE_ROOT:-/data/sessions}" 2>/dev/null | wc -l | tr -d " "')"
-  c_s2j="$(kctl -n "$STRESS_NS" exec "$pod" -- sh -c 'grep -rn "hello-from-session-marker" "${AGENT_RUN_STATE_ROOT:-/data/sessions}" 2>/dev/null | wc -l | tr -d " "')"
-  assert_eq "1" "$c_j2s" "job->session delivered exactly once after duplicate send" || return 1
-  assert_eq "1" "$c_s2j" "session->job delivered exactly once after duplicate send" || return 1
+  # The audit has a row for each step of a message: relayed by the server,
+  # queued by the agent, injected into the run. The agent reports every 30 s.
+  local audit
+  _hosts_audit_count() { # messageId outcome -> rows of the agent
+    jq -r --arg id "$1" --arg o "$2" '[.rows[]? | select(.messageId==$id and .outcome==$o and .channel!="server")] | length' <<<"$audit"
+  }
+  _hosts_both_injected() {
+    audit="$(curl -sfS -H "Authorization: Bearer ${token}" "${STRESS_BASE_URL}/api/v1/a2a/v1/audit?namespace=${STRESS_NS}&limit=200")" || return 1
+    [[ "$(_hosts_audit_count "$msg_j2s" injected)" -ge 1 && "$(_hosts_audit_count "$msg_s2j" injected)" -ge 1 ]]
+  }
+  poll_until 150 5 "both messages are injected into their runs" _hosts_both_injected || return 1
+  local id
+  for id in "$msg_j2s" "$msg_s2j"; do
+    assert_eq "1" "$(_hosts_audit_count "$id" queued)" "${id} is queued once although it was sent twice" || return 1
+    assert_eq "1" "$(_hosts_audit_count "$id" injected)" "${id} is injected once although it was sent twice" || return 1
+    assert_jq "$audit" ".rows | any(.messageId == \"${id}\" and .channel == \"server\" and .fromRun.agent == \"${ag}\" and .toRun.agent == \"${ag}\")" \
+      "the server records the relay of ${id} with both runs" || return 1
+  done
   return 0
 }
 
