@@ -10,6 +10,8 @@ source "${SCRIPT_DIR}/lib/common.sh"
 source "${SCRIPT_DIR}/lib/k8s.sh"
 # shellcheck source=lib/rest.sh
 source "${SCRIPT_DIR}/lib/rest.sh"
+# shellcheck source=lib/side-server.sh
+source "${SCRIPT_DIR}/lib/side-server.sh"
 # shellcheck source=lib/assert.sh
 source "${SCRIPT_DIR}/lib/assert.sh"
 # shellcheck source=lib/report.sh

@@ -16,9 +16,10 @@ case_suspend_01_session_not_running_on_suspended_agent() {
   local orch="stress-susp-orch" sess="stress-susp-sess" team="stress-susp-team"
   cleanup_init
   trap cleanup_run RETURN
+  # Runs last: a team with members is not deleted.
+  cleanup_k8s teams.kubeadp.io "$team" "$STRESS_NS"
   cleanup_k8s agentsessions.kubeadp.io "$sess" "$STRESS_NS"
   cleanup_k8s agents.kubeadp.io "$orch" "$STRESS_NS"
-  cleanup_k8s teams.kubeadp.io "$team" "$STRESS_NS"
 
   ensure_mock_llm || return 1
   ensure_team "$team"

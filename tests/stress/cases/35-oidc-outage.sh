@@ -16,26 +16,19 @@
 # recover after the provider returns, or emits >60 log lines/minute on outage.
 case_oidc_01_outage_recovery_and_no_log_flood() {
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
-  if [[ -z "${KUBEADP_OIDC_CLIENT_ID:-}" && -z "${KUBEADP_OIDC_DISCOVERY:-}" && -z "${KUBEADP_OIDC_ISSUER:-}" ]]; then
-    CASE_FAIL_REASON="SKIPPED-BECAUSE(OIDC not configured on server under test)"
-    return 42
-  fi
-  local idp_deploy="${STRESS_OIDC_DEPLOY:-}" idp_ns="${STRESS_OIDC_NS:-$STRESS_NS}"
-  if [[ -z "$idp_deploy" ]]; then
-    CASE_FAIL_REASON="SKIPPED-BECAUSE(STRESS_OIDC_DEPLOY not set for controlled outage)"
-    return 42
-  fi
-  if [[ "$idp_ns" != "$STRESS_NS" ]]; then
-    CASE_FAIL_REASON="SKIPPED-BECAUSE(STRESS_OIDC_NS must equal ${STRESS_NS} to respect kctl namespace guard)"
-    return 42
-  fi
-
+  local STRESS_BASE_URL="$STRESS_BASE_URL" STRESS_SERVER_SVC="$STRESS_SERVER_SVC"
+  local STRESS_SERVER_DEPLOY="$STRESS_SERVER_DEPLOY" STRESS_OPERATOR_NS="$STRESS_OPERATOR_NS"
+  local -x CURL_CA_BUNDLE="${CURL_CA_BUNDLE:-}"
+  local side_dir
+  side_dir="$(mktemp -d)"
   cleanup_init
   trap cleanup_run RETURN
-  cleanup_register "kctl -n '${idp_ns}' scale deploy '${idp_deploy}' --replicas=1 >/dev/null 2>&1 || true"
+  cleanup_register "rm -rf '${side_dir}'"
+  use_side_server "$side_dir" || return 1
+  local idp_deploy="$SIDE_OIDC" idp_ns="$STRESS_NS"
 
   local srv_restarts_before log_start_ts
-  srv_restarts_before="$(kctl -n "$STRESS_OPERATOR_NS" get pods -l 'app.kubernetes.io/name=kubeadp,app.kubernetes.io/component=server' \
+  srv_restarts_before="$(kctl -n "$STRESS_OPERATOR_NS" get pods -l "app=${SIDE_SERVER}" \
     -o jsonpath='{.items[0].status.containerStatuses[0].restartCount}' 2>/dev/null || echo "0")"
   log_start_ts="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
@@ -73,7 +66,7 @@ case_oidc_01_outage_recovery_and_no_log_flood() {
 
   # 6. Server did not crash and /healthz stays 200.
   local srv_restarts_during
-  srv_restarts_during="$(kctl -n "$STRESS_OPERATOR_NS" get pods -l 'app.kubernetes.io/name=kubeadp,app.kubernetes.io/component=server' \
+  srv_restarts_during="$(kctl -n "$STRESS_OPERATOR_NS" get pods -l "app=${SIDE_SERVER}" \
     -o jsonpath='{.items[0].status.containerStatuses[0].restartCount}' 2>/dev/null || echo "0")"
   assert_eq "$srv_restarts_before" "$srv_restarts_during" "kubeadp-server did not restart during OIDC outage" || return 1
   rest_call none GET "/healthz"

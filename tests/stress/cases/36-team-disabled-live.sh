@@ -37,12 +37,13 @@ case_teamoff_01_live_refusal_names_team_and_restores_without_restart() {
   local sa="stress-teamoff-sa" sb="stress-teamoff-sb"
   cleanup_init
   trap cleanup_run RETURN
+  # Runs last: a team with members is not deleted.
+  cleanup_k8s teams.kubeadp.io "$team" "$STRESS_NS"
   cleanup_register "kctl -n '${STRESS_NS}' patch teams.kubeadp.io '${team}' --type=merge -p '{\"spec\":{\"a2a\":{\"enabled\":true}}}' >/dev/null 2>&1 || true"
   cleanup_k8s agentsessions.kubeadp.io "$sa" "$STRESS_NS"
   cleanup_k8s agentsessions.kubeadp.io "$sb" "$STRESS_NS"
   cleanup_k8s agents.kubeadp.io "$oa" "$STRESS_NS"
   cleanup_k8s agents.kubeadp.io "$ob" "$STRESS_NS"
-  cleanup_k8s teams.kubeadp.io "$team" "$STRESS_NS"
 
   ensure_mock_llm || return 1
   ensure_team "$team"
