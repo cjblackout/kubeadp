@@ -346,6 +346,8 @@ func isStreamingPath(p string) bool {
 		strings.HasSuffix(p, "/export") ||
 		strings.HasSuffix(p, "/terminal") ||
 		strings.HasSuffix(p, "/directory") ||
+		// Limited by the client of the agent.
+		strings.HasSuffix(p, "/worker/auth/start") ||
 		strings.HasPrefix(p, "/api/v1/system/logs/")
 }
 

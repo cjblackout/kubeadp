@@ -386,6 +386,60 @@ pub fn wait_ready(
     ))
 }
 
+/// How long a server may take until it knows the provider of a login.
+const LOGIN_READY_LIMIT: Duration = Duration::from_secs(45);
+/// How long a provider may be known without the wanted method. The methods come
+/// one after the other; a method that is still missing then does not exist.
+const LOGIN_METHOD_SETTLE: Duration = Duration::from_secs(15);
+
+/// Whether the list of `GET /api/integration` names the provider, and the
+/// method with it. `None` when the provider is not listed.
+fn login_method_listed(body: &str, provider: &str, method: &str) -> Option<bool> {
+    let value: serde_json::Value = serde_json::from_str(body).ok()?;
+    let entry = value
+        .get("data")?
+        .as_array()?
+        .iter()
+        .find(|e| e.get("id").and_then(|i| i.as_str()) == Some(provider))?;
+    let methods = entry.get("methods").and_then(|m| m.as_array());
+    Some(methods.is_some_and(|all| {
+        all.iter()
+            .any(|m| m.get("id").and_then(|i| i.as_str()) == Some(method))
+    }))
+}
+
+/// Waits until the server can start a login. opencode answers requests before
+/// it has loaded its providers, and a login that comes too early ends with
+/// "Integration not found". `alive` tells whether the server still runs.
+/// Returns `false` when it ended or never listed the provider: the login then
+/// reports the reason itself.
+pub(super) fn wait_login_ready(
+    port: u16,
+    password: &str,
+    provider: &str,
+    method: &str,
+    mut alive: impl FnMut() -> bool,
+) -> bool {
+    let end = Instant::now() + LOGIN_READY_LIMIT;
+    let mut listed_since = None;
+    while alive() && Instant::now() < end {
+        if let Ok(answer) = http(port, "GET", "/api/integration", None, Some(password)) {
+            match login_method_listed(&answer.body, provider, method) {
+                Some(true) => return true,
+                Some(false) => {
+                    let since = *listed_since.get_or_insert_with(Instant::now);
+                    if since.elapsed() >= LOGIN_METHOD_SETTLE {
+                        return true;
+                    }
+                }
+                None => {}
+            }
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    false
+}
+
 /// Builds the `opencode serve` command that compacts a job's stored
 /// conversation, launched exactly as a retry of this job would be launched --
 /// through [`crate::core::runner::sandboxed`] -- so it runs under the same
@@ -1609,6 +1663,33 @@ mod tests {
                 tokens_after: None,
             }
         );
+    }
+
+    /// The states of a real server while it starts: no provider, a provider
+    /// with some of its methods, the full list.
+    #[test]
+    fn a_login_waits_for_the_provider_and_its_method() {
+        let srv = canned_server(vec![
+            ok_json(r#"{"code":"service_starting"}"#),
+            ok_json(r#"{"location":{"directory":"/workspace"},"data":[]}"#),
+            ok_json(r#"{"data":[{"id":"openai","name":"OpenAI","methods":[{"id":"key"}]}]}"#),
+            ok_json(
+                r#"{"data":[{"id":"openai","methods":[{"id":"key"},{"id":"chatgpt-headless"}]}]}"#,
+            ),
+        ]);
+        assert!(wait_login_ready(
+            srv.port,
+            "pw",
+            "openai",
+            "chatgpt-headless",
+            || true
+        ));
+        assert_eq!(srv.seen.lock().unwrap().len(), 4);
+    }
+
+    #[test]
+    fn a_login_does_not_wait_for_a_server_that_ended() {
+        assert!(!wait_login_ready(1, "pw", "openai", "key", || false));
     }
 
     #[test]

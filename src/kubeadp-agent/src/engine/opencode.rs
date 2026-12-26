@@ -85,6 +85,8 @@ fn session_name_from_workdir(workdir: &std::path::Path) -> String {
 /// the flow completes; `cancel` kills it.
 struct OpencodeAuthFlow {
     child: std::process::Child,
+    /// The server the login talks to; it ends with the login.
+    _server: Option<LoginServer>,
     /// The child's pid, mirrored because the slot may outlive the parked
     /// `Child` handle (the reaper reaps the zombie).
     pid: u32,
@@ -318,6 +320,63 @@ fn auth_json_entry(value: &serde_json::Value) -> Option<serde_json::Value> {
         }
         _ => None,
     }
+}
+
+const SERVER_PASSWORD_ENV: &str = "OPENCODE_SERVER_PASSWORD";
+
+/// The opencode server of one login.
+struct LoginServer {
+    child: std::process::Child,
+    _tracked: crate::core::reaper::TrackedChild,
+    port: u16,
+    password: String,
+}
+
+impl Drop for LoginServer {
+    fn drop(&mut self) {
+        kill_child_tree(&mut self.child);
+    }
+}
+
+/// Starts a server for a login and waits until it knows the provider and the
+/// method. `None` when that does not happen: the login then starts a server of
+/// its own and reports what is wrong.
+fn start_login_server(
+    config: &Config,
+    program: &Path,
+    login_env: &std::collections::HashMap<String, String>,
+    provider: &str,
+    method: &str,
+) -> Option<LoginServer> {
+    let port = serve::pick_free_port().ok()?;
+    let password = serve::generate_password();
+    let mut env = login_env.clone();
+    env.insert(SERVER_PASSWORD_ENV.to_string(), password.clone());
+    env.insert("OPENCODE_DISABLE_AUTOUPDATE".to_string(), "1".to_string());
+    let mut cmd =
+        crate::core::program::engine_program_with_env(program, &config.home, &[], &env).ok()?;
+    cmd.args(["serve", "--hostname", "127.0.0.1", "--port"])
+        .arg(port.to_string())
+        .env_clear()
+        .envs(crate::core::auth::auth_flow_env(&config.home, config))
+        .envs(&env)
+        .current_dir(&config.home)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    crate::core::runner::detached_session(&mut cmd);
+    let child = crate::core::spawn::spawn_command_tracked(&mut cmd, "opencode auth server").ok()?;
+    let mut server = LoginServer {
+        _tracked: crate::core::reaper::TrackedChild::new(child.id()),
+        child,
+        port,
+        password,
+    };
+    let (port, password) = (server.port, server.password.clone());
+    serve::wait_login_ready(port, &password, provider, method, || {
+        matches!(server.child.try_wait(), Ok(None))
+    })
+    .then_some(server)
 }
 
 /// Moves the credential of a finished login to `auth.json`.
@@ -1028,25 +1087,28 @@ impl Engine for OpenCodeEngine {
         // where it goes to `auth.json`, the file every new job starts from.
         let login_dir = opencode_login_dir(home);
         let _ = std::fs::remove_dir_all(&login_dir);
-        let login_env = opencode_login_env(&login_dir);
+        let mut login_env = opencode_login_env(&login_dir);
+        let server = start_login_server(config, &program, &login_env, provider, method);
+        if let Some(server) = &server {
+            login_env.insert(SERVER_PASSWORD_ENV.to_string(), server.password.clone());
+        }
         let mut cmd =
             crate::core::program::engine_program_with_env(&program, home, &[], &login_env)
                 .map_err(|e| EngineError::Internal(format!("opencode auth login: {e}")))?;
-        cmd.args([
-            "auth",
-            "login",
-            provider,
-            "--method",
-            method,
-            "--standalone",
-        ])
-        .env_clear()
-        .envs(crate::core::auth::auth_flow_env(home, config))
-        .envs(&login_env)
-        .current_dir(home)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped());
+        cmd.args(["auth", "login", provider, "--method", method]);
+        match &server {
+            Some(server) => cmd
+                .arg("--server")
+                .arg(format!("http://127.0.0.1:{}", server.port)),
+            None => cmd.arg("--standalone"),
+        };
+        cmd.env_clear()
+            .envs(crate::core::auth::auth_flow_env(home, config))
+            .envs(&login_env)
+            .current_dir(home)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
         crate::core::runner::detached_session(&mut cmd);
         let mut child = crate::core::spawn::spawn_command_tracked(&mut cmd, "opencode auth")
             .map_err(|e| {
@@ -1163,7 +1225,11 @@ impl Engine for OpenCodeEngine {
         };
 
         // Park the flow; a parallel start that won the slot first wins.
-        let flow = OpencodeAuthFlow { child, pid };
+        let flow = OpencodeAuthFlow {
+            child,
+            _server: server,
+            pid,
+        };
         {
             let mut taken = None;
             {
