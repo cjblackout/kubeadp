@@ -484,10 +484,12 @@ func executeWorkerAction(ctx context.Context, wc *kubeadp.Client, jobID string, 
 	switch req.Type {
 	case "retry":
 		return "retried", wc.RetryWithOptions(ctx, jobID, req.Prompt, kubeadp.RetryOptions{
-			Hindsight:      req.Hindsight,
-			HindsightQuery: req.HindsightQuery,
-			Compact:        req.Compact,
-			Credentials:    retryCreds,
+			Model:             req.Model,
+			Hindsight:         req.Hindsight,
+			HindsightQuery:    req.HindsightQuery,
+			HindsightTurnSync: req.HindsightTurnSync,
+			Compact:           req.Compact,
+			Credentials:       retryCreds,
 		})
 	case "kill":
 		return "killed", wc.Kill(ctx, jobID)
@@ -496,7 +498,7 @@ func executeWorkerAction(ctx context.Context, wc *kubeadp.Client, jobID string, 
 	case "pause":
 		return "paused", wc.Pause(ctx, jobID, true)
 	case "resume":
-		return "resumed", wc.Pause(ctx, jobID, false)
+		return "resumed", wc.Resume(ctx, jobID, strings.TrimSpace(req.Prompt))
 	case "message":
 		res, err := wc.Message(ctx, jobID, req.Prompt)
 		if err != nil {

@@ -937,6 +937,7 @@ impl Engine for AntigravityEngine {
         // stops the running attempt, but the `idle_turn` step never needs to
         // kill -- the live-channel path is the only RUNNING case.)
         let args = crate::core::args::RetryArgs {
+            model: None,
             job_id: run.id.clone(),
             prompt: Some(wake.to_string()),
             ..Default::default()

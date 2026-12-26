@@ -1884,6 +1884,11 @@ func (in *JobActionRequest) DeepCopyInto(out *JobActionRequest) {
 		*out = new(bool)
 		**out = **in
 	}
+	if in.HindsightTurnSync != nil {
+		in, out := &in.HindsightTurnSync, &out.HindsightTurnSync
+		*out = new(bool)
+		**out = **in
+	}
 	if in.Only != nil {
 		in, out := &in.Only, &out.Only
 		*out = make([]string, len(*in))

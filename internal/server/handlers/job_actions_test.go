@@ -209,6 +209,7 @@ func TestJobActionHandlersAppendActionRequests(t *testing.T) {
 			}},
 		{"interrupt", func(h *JobActionHandler) http.HandlerFunc { return h.Interrupt }, "interrupt", ``, "interrupt", nil},
 		{"pause", func(h *JobActionHandler) http.HandlerFunc { return h.Pause }, "pause", `{"paused":true}`, "pause", nil},
+		{"pause without a body", func(h *JobActionHandler) http.HandlerFunc { return h.Pause }, "pause", ``, "pause", nil},
 		{"unpause", func(h *JobActionHandler) http.HandlerFunc { return h.Pause }, "pause", `{"paused":false}`, "resume", nil},
 		{"resume", func(h *JobActionHandler) http.HandlerFunc { return h.Resume }, "resume", `{"prompt":"go"}`, "resume", nil},
 		{"fork", func(h *JobActionHandler) http.HandlerFunc { return h.Fork }, "fork", ``, "fork", nil},

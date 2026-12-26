@@ -42,6 +42,20 @@ func TestJobActionRejectsMalformedAndOversizedJSON(t *testing.T) {
 		}
 	})
 
+	t.Run("Discard rejects a field it does not have", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/namespaces/default/jobs/job-1/discard", bytes.NewBufferString(`{"files":["a"],"paths":["b"]}`))
+		rctx := chi.NewRouteContext()
+		rctx.URLParams.Add("namespace", "default")
+		rctx.URLParams.Add("name", "job-1")
+		req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+
+		w := httptest.NewRecorder()
+		h.Discard(w, req)
+		if w.Code != http.StatusBadRequest || !bytes.Contains(w.Body.Bytes(), []byte("paths")) {
+			t.Fatalf("expected 400 that names the field, got %d: %s", w.Code, w.Body.String())
+		}
+	})
+
 	t.Run("Retry rejects oversized JSON body", func(t *testing.T) {
 		big := append([]byte(`{"prompt":"`), bytes.Repeat([]byte("a"), maxActionBodyBytes+10)...)
 		big = append(big, []byte(`"}`)...)

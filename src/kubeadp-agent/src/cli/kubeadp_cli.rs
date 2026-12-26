@@ -1157,7 +1157,7 @@ fn run_job_command(
                 yes,
                 &format!("Discard untracked files from job \"{}\"?", args.job_id),
             )?;
-            let body = json!({ "paths": args.paths });
+            let body = json!({ "files": args.paths });
             let v =
                 client.post_json(&format!("{}/discard", job_path(&args.job_id)), Some(&body))?;
             println!("{}", serde_json::to_string_pretty(&v)?);
@@ -1167,7 +1167,7 @@ fn run_job_command(
                 yes,
                 &format!("Clean worktree and metadata for job \"{}\"?", args.job_id),
             )?;
-            let body = json!({ "force": args.force });
+            let body = json!({ "force": args.force, "purge_log": args.purge_log });
             let v = client.post_json(&format!("{}/clean", job_path(&args.job_id)), Some(&body))?;
             println!("{}", serde_json::to_string_pretty(&v)?);
         }
@@ -1208,20 +1208,7 @@ fn run_job_command(
             } else {
                 None
             };
-            let mut body = json!({});
-            let obj = body.as_object_mut().expect("object literal");
-            if let Some(p) = &args.retry.prompt {
-                obj.insert("prompt".to_string(), json!(resolve_prompt(p, &cwd)?));
-            }
-            if let Some(h) = &args.retry.hindsight {
-                obj.insert("hindsight".to_string(), json!(h));
-            }
-            if let Some(q) = &args.retry.hindsight_query {
-                obj.insert("hindsightQuery".to_string(), json!(q));
-            }
-            if let Some(ts) = &args.retry.hindsight_turn_sync {
-                obj.insert("hindsightTurnSync".to_string(), json!(ts));
-            }
+            let body = retry_body(&args.retry, &cwd)?;
             let v = client.post_json(
                 &format!("{}/retry", job_path(&args.retry.job_id)),
                 Some(&body),
@@ -1256,8 +1243,21 @@ fn run_job_command(
             println!("{}", serde_json::to_string_pretty(&v)?);
         }
         JobCommand::Pause(args) => {
-            let action = if args.paused { "pause" } else { "resume" };
-            let v = client.post_json(&format!("{}/{}", job_path(&args.job_id), action), None)?;
+            let (action, mut body) = if args.paused {
+                ("pause", json!({ "paused": true }))
+            } else {
+                ("resume", json!({}))
+            };
+            if let Some(prompt) = &args.prompt {
+                if args.paused {
+                    anyhow::bail!("--prompt goes with --paused false: a paused job starts no turn");
+                }
+                body["prompt"] = json!(resolve_prompt(prompt, &std::env::current_dir()?)?);
+            }
+            let v = client.post_json(
+                &format!("{}/{}", job_path(&args.job_id), action),
+                Some(&body),
+            )?;
             println!("{}", serde_json::to_string_pretty(&v)?);
         }
         JobCommand::Fork(args) => {
@@ -2048,6 +2048,29 @@ fn run_auth_command(
     }
 }
 
+fn retry_body(args: &RetryArgs, caller_cwd: &Path) -> anyhow::Result<Value> {
+    let mut body = json!({});
+    if let Some(prompt) = &args.prompt {
+        body["prompt"] = json!(resolve_prompt(prompt, caller_cwd)?);
+    }
+    if let Some(model) = &args.model {
+        body["model"] = json!(model);
+    }
+    if let Some(flag) = &args.hindsight {
+        body["hindsight"] = json!(flag);
+    }
+    if let Some(query) = &args.hindsight_query {
+        body["hindsight_query"] = json!(query);
+    }
+    if let Some(sync) = args.hindsight_turn_sync {
+        body["hindsight_turn_sync"] = json!(sync);
+    }
+    if let Some(compact) = args.compact_before_retry {
+        body["compact"] = json!(compact.as_bool());
+    }
+    Ok(body)
+}
+
 fn gc_body(args: &GcArgs) -> Value {
     let mut body = json!({});
     let obj = body.as_object_mut().expect("object literal");
@@ -2556,6 +2579,32 @@ mod tests {
         assert!(out.contains("boom"));
         assert!(out.contains("job status: Running"));
         assert!(!out.contains("\u{1b}"));
+    }
+
+    /// The names are those of the retry route; it refuses any other.
+    #[test]
+    fn retry_body_carries_every_option() {
+        let args = RetryArgs {
+            model: Some("m".to_string()),
+            job_id: "j".to_string(),
+            hindsight: Some(crate::core::args::HindsightFlag::Off),
+            hindsight_query: Some("q".to_string()),
+            hindsight_turn_sync: Some(true),
+            compact_before_retry: Some(crate::core::args::CompactFlag::Off),
+            prompt: Some("go on".to_string()),
+            credentials: None,
+        };
+        assert_eq!(
+            retry_body(&args, Path::new("/")).unwrap(),
+            json!({
+                "prompt": "go on",
+                "model": "m",
+                "hindsight": "off",
+                "hindsight_query": "q",
+                "hindsight_turn_sync": true,
+                "compact": false,
+            })
+        );
     }
 
     #[test]

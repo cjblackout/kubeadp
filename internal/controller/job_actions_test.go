@@ -376,9 +376,9 @@ func TestExecuteWorkerActionEmitsNewFields(t *testing.T) {
 	}{
 		{
 			name:         "retry hindsight",
-			req:          kubeadpv1alpha1.JobActionRequest{Type: "retry", Prompt: "p", Hindsight: "on", HindsightQuery: "q"},
+			req:          kubeadpv1alpha1.JobActionRequest{Type: "retry", Prompt: "p", Model: "m", Hindsight: "on", HindsightQuery: "q", HindsightTurnSync: ptr.To(true)},
 			wantMethod:   http.MethodPost,
-			bodyContains: []string{`"hindsight":"on"`, `"hindsight_query":"q"`, `"prompt":"p"`},
+			bodyContains: []string{`"hindsight":"on"`, `"hindsight_query":"q"`, `"hindsight_turn_sync":true`, `"model":"m"`, `"prompt":"p"`},
 		},
 		{
 			name:         "clean force purge",

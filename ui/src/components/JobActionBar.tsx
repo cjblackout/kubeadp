@@ -25,7 +25,7 @@ interface JobActionBarProps {
   hasUncommitted?: boolean;
   /** The effective Compact Before Retry value (job spec.compaction.beforeRetry or the agent default). */
   compactBeforeRetry?: boolean;
-  /** The model of the job; a fork keeps it unless another one is chosen. */
+  /** The model of the job; a retry or a fork keeps it unless another one is chosen. */
   model?: string;
 }
 
@@ -68,7 +68,7 @@ const CAPABILITY: Partial<Record<string, string>> = {
   resume: 'job.resume',
 };
 
-type TextDialog = 'retry' | 'fork' | 'message' | 'commit' | 'export';
+type TextDialog = 'retry' | 'resume' | 'fork' | 'message' | 'commit' | 'export';
 
 const DIALOGS: Record<TextDialog, { title: string; label: string; submit: string; placeholder: string; missing: string }> = {
   retry: {
@@ -77,6 +77,13 @@ const DIALOGS: Record<TextDialog, { title: string; label: string; submit: string
     submit: 'Retry',
     placeholder: 'Fix the failing test and run it again',
     missing: 'This job succeeded: say what it has to do next.',
+  },
+  resume: {
+    title: 'Resume Job',
+    label: 'Prompt',
+    submit: 'Resume',
+    placeholder: 'Go on with the second part',
+    missing: 'Prompt is required.',
   },
   fork: {
     title: 'Fork Job',
@@ -122,14 +129,14 @@ export default function JobActionBar({ namespace, name, agentName, jobId, engine
   const [text, setText] = useState('');
   const [files, setFiles] = useState<string[]>([]);
   const [compactFirst, setCompactFirst] = useState(true);
-  const [forkModel, setForkModel] = useState('');
+  const [chosenModel, setChosenModel] = useState('');
   const [problem, setProblem] = useState<string | null>(null);
 
   const open = (next: TextDialog | 'discard') => {
     setText(next === 'export' ? `Export ${name}` : '');
     setFiles([]);
     setCompactFirst(compactBeforeRetry);
-    setForkModel(model);
+    setChosenModel(model);
     setProblem(null);
     setDialog(next);
   };
@@ -152,16 +159,16 @@ export default function JobActionBar({ namespace, name, agentName, jobId, engine
 
   const requests: Record<JobAction, () => Promise<unknown>> = {
     // The value is sent only when it differs from what happens anyway.
-    retry: () => api.retryJob(namespace, name, text.trim(), compactFirst === compactBeforeRetry ? undefined : compactFirst),
+    retry: () => api.retryJob(namespace, name, text.trim(), compactFirst === compactBeforeRetry ? undefined : compactFirst, chosenModel || undefined),
     kill: () => api.killJob(namespace, name),
     commit: () => api.commitJob(namespace, name, text.trim()),
     discard: () => api.discardJob(namespace, name, files),
     review: () => api.reviewJob(namespace, name),
     interrupt: () => api.interruptJob(namespace, name),
     compact: () => api.compactJob(namespace, name),
-    fork: () => api.forkJob(namespace, name, text.trim() || undefined, forkModel && forkModel !== model ? forkModel : undefined),
+    fork: () => api.forkJob(namespace, name, text.trim() || undefined, chosenModel || undefined),
     pause: () => api.pauseJob(namespace, name, true),
-    resume: () => api.resumeJob(namespace, name),
+    resume: () => api.resumeJob(namespace, name, text.trim() || undefined),
     unrevert: () => api.unrevertJob(namespace, name),
     clean: () => api.cleanJob(namespace, name),
     message: () => api.messageJob(namespace, name, text.trim()),
@@ -196,7 +203,7 @@ export default function JobActionBar({ namespace, name, agentName, jobId, engine
       },
     );
 
-  const mayBeEmpty = dialog === 'fork' || (dialog === 'retry' && workerStatus !== 'done');
+  const mayBeEmpty = dialog === 'fork' || dialog === 'resume' || (dialog === 'retry' && workerStatus !== 'done');
   const submit = () => {
     if (dialog === 'discard') {
       if (files.length === 0) setProblem('Choose at least one file.');
@@ -208,7 +215,7 @@ export default function JobActionBar({ namespace, name, agentName, jobId, engine
       setProblem(DIALOGS[dialog].missing);
       return;
     }
-    if (dialog === 'fork' && model && !forkModel) {
+    if ((dialog === 'fork' || dialog === 'retry') && model && !chosenModel) {
       setProblem('Model is required.');
       return;
     }
@@ -241,7 +248,7 @@ export default function JobActionBar({ namespace, name, agentName, jobId, engine
     ...action('retry', 'Retry', () => open('retry')),
     ...action('interrupt', 'Interrupt', now('interrupt'), { show: !isCompleted }),
     ...action('pause', 'Pause', now('pause'), { show: !isCompleted && workerStatus !== 'paused' }),
-    ...action('resume', 'Resume', now('resume'), { show: workerStatus === 'paused' }),
+    ...action('resume', 'Resume', () => open('resume'), { show: workerStatus === 'paused' }),
     ...action('compact', 'Compact', now('compact')),
     ...action('fork', 'Fork', () => open('fork')),
     ...action('review', 'Review', now('review')),
@@ -275,6 +282,8 @@ export default function JobActionBar({ namespace, name, agentName, jobId, engine
           description={
             dialog === 'retry'
               ? 'The job goes on in its own worktree and conversation.'
+              : dialog === 'resume'
+                ? 'The job goes on in its own worktree and conversation, with the messages it got while paused.'
               : dialog === 'fork'
                 ? 'A new job starts from the files of this one, with its settings.'
               : dialog === 'export'
@@ -291,7 +300,7 @@ export default function JobActionBar({ namespace, name, agentName, jobId, engine
             id="job-action-text"
             label={DIALOGS[dialog].label}
             required={!mayBeEmpty}
-            hint={!mayBeEmpty ? undefined : dialog === 'fork' ? 'Empty: the prompt of this job.' : 'Empty: the last prompt is sent again.'}
+            hint={!mayBeEmpty ? undefined : dialog === 'fork' ? 'Empty: the prompt of this job.' : dialog === 'resume' ? 'Empty: the job goes on where it stopped.' : 'Empty: the last prompt is sent again.'}
           >
             <textarea
               id="job-action-text"
@@ -302,8 +311,8 @@ export default function JobActionBar({ namespace, name, agentName, jobId, engine
               className={inputClass}
             />
           </FormField>
-          {dialog === 'fork' && agentName && (
-            <ModelPicker id="job-fork-model" namespace={namespace} agent={agentName} value={forkModel} onChange={setForkModel} />
+          {(dialog === 'fork' || dialog === 'retry') && agentName && (
+            <ModelPicker id="job-action-model" namespace={namespace} agent={agentName} value={chosenModel} onChange={setChosenModel} />
           )}
           {dialog === 'retry' && (
             <Checkbox

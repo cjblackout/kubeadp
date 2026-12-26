@@ -168,6 +168,9 @@ pub async fn interrupt_run(
 pub struct PauseBody {
     #[serde(default)]
     paused: bool,
+    /// Prompt for the turn that follows a resume (jobs only).
+    #[serde(default)]
+    prompt: String,
 }
 
 /// `POST /api/v1/runs/{id}/pause` -- pause/resume a run. `{"paused": true}`
@@ -401,7 +404,14 @@ pub async fn pause_job(
         &registry,
         &job_id,
         "pause",
-        move |engine, run| async move { engine.pause(&run, paused).await },
+        move |engine, run| async move {
+            match body.prompt.trim() {
+                prompt if !paused && !prompt.is_empty() => {
+                    engine.resume_with_prompt(&run, prompt).await
+                }
+                _ => engine.pause(&run, paused).await,
+            }
+        },
     )
     .await;
     match result {

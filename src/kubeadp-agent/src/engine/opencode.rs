@@ -662,6 +662,7 @@ impl Engine for OpenCodeEngine {
                     return Err(EngineError::unsupported(self.id(), "a2a.inject.idle_turn"));
                 }
                 let args = crate::core::args::RetryArgs {
+                    model: None,
                     job_id: run.id.clone(),
                     prompt: Some(joined.to_string()),
                     ..Default::default()

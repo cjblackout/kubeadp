@@ -695,10 +695,15 @@ func (c *Client) Kill(ctx context.Context, jobID string) error {
 
 // RetryOptions carries the optional fields of a retry request.
 type RetryOptions struct {
+	// Model replaces the model of the job. Empty keeps it.
+	Model string
 	// Hindsight toggles hindsight for the retry (on|off).
 	Hindsight string
 	// HindsightQuery is a hindsight search query for the retry.
 	HindsightQuery string
+	// HindsightTurnSync stores the turns of the retry as they end. Nil keeps
+	// the setting of the job.
+	HindsightTurnSync *bool
 	// Compact compacts the conversation before the retry is started. A false
 	// value starts the retry without compaction. Nil uses the compaction rules
 	// of the Job and Agent.
@@ -720,11 +725,17 @@ func (c *Client) RetryWithOptions(ctx context.Context, jobID string, prompt stri
 	if prompt != "" {
 		body["prompt"] = prompt
 	}
+	if opts.Model != "" {
+		body["model"] = opts.Model
+	}
 	if opts.Hindsight != "" {
 		body["hindsight"] = opts.Hindsight
 	}
 	if opts.HindsightQuery != "" {
 		body["hindsight_query"] = opts.HindsightQuery
+	}
+	if opts.HindsightTurnSync != nil {
+		body["hindsight_turn_sync"] = *opts.HindsightTurnSync
 	}
 	if opts.Compact != nil {
 		body["compact"] = *opts.Compact

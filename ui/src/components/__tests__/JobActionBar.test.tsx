@@ -63,6 +63,14 @@ describe('JobActionBar retry', () => {
     await waitFor(() => expect(JSON.parse(lastRequest())).toEqual({ prompt: 'Try another way' }));
   });
 
+  it('resumes with the prompt that was typed', async () => {
+    renderBar('paused');
+    choose('Resume');
+    fireEvent.change(screen.getByLabelText(/^Prompt/), { target: { value: 'Second part' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Resume' }));
+    await waitFor(() => expect(JSON.parse(lastRequest())).toEqual({ prompt: 'Second part' }));
+  });
+
   it('hides worker actions when unbound or lost', () => {
     window.fetch = vi.fn(async () => new Response('{}', { status: 200 })) as unknown as typeof fetch;
     const { rerender } = render(

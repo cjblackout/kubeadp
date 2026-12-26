@@ -606,7 +606,8 @@ emulation touches only the run's own worktree and state rows.
   paused duration from `max_runtime` and stall timers. Text sent while paused
   accumulates in the run's queue (§3.7). Resuming requires a free slot (same
   rules as retry) and continues the same conversation in the same worktree with
-  a short continuation prompt plus the held messages, delivered in order once.
+  a short continuation prompt, the optional `prompt` of the resume and the held
+  messages, delivered in order once. A `prompt` for a job that runs is refused.
   Pause on a paused job and resume on a running job are idempotent no-ops; pause
   on a finished job is refused with `409`. Orchestrator sessions keep their
   existing supervisor stop/start pause behavior.
@@ -1136,7 +1137,7 @@ DELETE /api/v1/jobs/{job_id}/clean           clean (?force, ?purge_log)
 POST   /api/v1/jobs/{job_id}/kill            kill
 PUT    /api/v1/jobs/{job_id}/access-token    operator: renew the run's API token (§6.6a)
 DELETE /api/v1/jobs/{job_id}/access-token    operator: revoke the run's API token
-POST   /api/v1/jobs/{job_id}/retry           retry (a job that ended before its opencode or Claude Code conversation started runs again from the beginning)
+POST   /api/v1/jobs/{job_id}/retry           retry; optional "prompt", "model", "compact", "hindsight*" (a job that ended before its opencode or Claude Code conversation started runs again from the beginning)
 POST   /api/v1/jobs/{job_id}/repair          repair
 POST   /api/v1/jobs/{job_id}/commit          commit
 POST   /api/v1/jobs/{job_id}/discard         discard
@@ -1151,7 +1152,7 @@ GET    /api/v1/projects                      list projects
 GET    /api/v1/projects/{name}/branches      list branches for project
 GET    /api/v1/jobs/{job_id}/events          SSE (§5.3)
 POST   /api/v1/jobs/{job_id}/interrupt       interrupt job run (§5.4)
-POST   /api/v1/jobs/{job_id}/pause           pause/resume job run {"paused": true|false} (§5.4)
+POST   /api/v1/jobs/{job_id}/pause           pause/resume job run {"paused": true|false, "prompt": "..."} (§5.4)
 POST   /api/v1/jobs/{job_id}/message         queue/deliver message {"message": "..."} (§5.4)
 POST   /api/v1/jobs/{job_id}/compact         compact job context (§5.4)
 POST   /api/v1/jobs/{job_id}/fork            fork job worktree into new run (§5.4)
