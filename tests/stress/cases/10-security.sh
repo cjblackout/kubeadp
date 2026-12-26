@@ -785,7 +785,7 @@ case_security_10_jobs_run_token_path() {
   # A user-started job records no starter in the origin labels.
   if [[ "$STRESS_DRY_RUN" != "1" ]]; then
     local labels
-    labels="$(kctl -n "$STRESS_NS" get job stress-job-runpath -o jsonpath='{.metadata.labels}' 2>/dev/null || true)"
+    labels="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io stress-job-runpath -o jsonpath='{.metadata.labels}')" || return 1
     if grep -q 'kubeadp.io/origin' <<<"$labels"; then
       fail_case "user-started job has no starter label" "found an origin label" "$labels"
       return 1
@@ -1349,7 +1349,7 @@ EOF
     # Delete the finished job's sandbox policy file on the worker (the
     # retention path that makes the policy go away in production).
     local wid
-    wid="$(kctl -n "$STRESS_NS" get job "$job" -o jsonpath='{.status.jobId}')"
+    wid="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "$job" -o jsonpath='{.status.jobId}')"
     if [[ -z "$wid" ]]; then
       fail_case "the finished job exposes its worker job id" "status.jobId is empty" "$job"
       return 1

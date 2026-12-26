@@ -87,6 +87,13 @@ kctl() {
       get|describe|logs|wait|port-forward|version|api-resources|auth)
         [[ -z "$verb" ]] && verb="$a"
         ;;
+      job|jobs|cronjob|cronjobs|job/*|jobs/*|cronjob/*|cronjobs/*)
+        # Without its group the name means the batch resource of Kubernetes.
+        if [[ "$verb" =~ ^(get|describe|delete|patch|annotate|label|wait)$ ]]; then
+          fail_case "a resource with its group (${a%%/*}.kubeadp.io)" "$a" "kctl $verb $a"
+          return 1
+        fi
+        ;;
       -n|--namespace)
         i=$(( i + 1 ))
         target_ns="${args[$i]:-}"
