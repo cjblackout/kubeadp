@@ -20,7 +20,8 @@ HINDSIGHT_STANDINS_CM="stress-hindsight-standins"
 # Ensure the mock memory API deployment and service are up.
 ensure_memory_mock() {
   if [[ "$STRESS_DRY_RUN" != "1" ]] && kctl -n "$STRESS_NS" get deploy "$HINDSIGHT_MOCK" >/dev/null 2>&1; then
-    return 0
+    wait_pod_ready "app=${HINDSIGHT_MOCK}" 120
+    return
   fi
   kctl -n "$STRESS_NS" create configmap memory-mock-script \
     --from-file=mock.py="${SCRIPT_DIR}/mock-hindsight/mock.py" \
@@ -486,14 +487,10 @@ case_hindsight_14_mock_unreachable_waiting() {
   cleanup_init
   trap cleanup_run RETURN
 
-  kctl -n "$STRESS_NS" scale deploy/"$HINDSIGHT_MOCK" --replicas=0 >/dev/null
-  if ! run_hindsight_job "$name" "RUN: echo ${marker} > hm6.txt" "$HINDSIGHT_PROJECT_A"; then
-    kctl -n "$STRESS_NS" scale deploy/"$HINDSIGHT_MOCK" --replicas=1 >/dev/null
-    return 1
-  fi
+  stop_mock "$HINDSIGHT_MOCK" || return 1
+  run_hindsight_job "$name" "RUN: echo ${marker} > hm6.txt" "$HINDSIGHT_PROJECT_A" || return 1
 
   if ! wait_job_memory_jq "$name" '(.status.hindsightMemory.waitingItems // 0) >= 1' 90; then
-    kctl -n "$STRESS_NS" scale deploy/"$HINDSIGHT_MOCK" --replicas=1 >/dev/null
     fail_case "waitingItems >= 1 while API is down" "(not observed)" "job hindsightMemory did not report waiting item"
     return 1
   fi

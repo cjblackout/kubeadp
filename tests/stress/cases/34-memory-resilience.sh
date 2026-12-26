@@ -79,7 +79,6 @@ case_memres_01_session_turn_saved_once_after_outage() {
   local marker="memres-outage-turn-${RANDOM}"
   cleanup_init
   trap cleanup_run RETURN
-  cleanup_register "kctl -n '${STRESS_NS}' scale deploy/${HINDSIGHT_MOCK} --replicas=1 >/dev/null 2>&1 || true"
   cleanup_k8s agentsessions.kubeadp.io "$sess" "$STRESS_NS"
   cleanup_k8s agents.kubeadp.io "$orch" "$STRESS_NS"
   cleanup_k8s projects.kubeadp.io "$proj" "$STRESS_NS"
@@ -104,13 +103,7 @@ EOF
   _memres_wait_session_running "$sess" || return 1
 
   # Scale the memory service down before sending the session turn.
-  kctl -n "$STRESS_NS" scale deploy/"$HINDSIGHT_MOCK" --replicas=0 >/dev/null
-  _memres_mock_down() {
-    local ready
-    ready="$(kctl -n "$STRESS_NS" get deploy "$HINDSIGHT_MOCK" -o jsonpath='{.status.readyReplicas}' 2>/dev/null || true)"
-    [[ -z "$ready" || "$ready" == "0" ]]
-  }
-  poll_until 60 2 "hindsight-mock scaled to zero" _memres_mock_down || return 1
+  stop_mock "$HINDSIGHT_MOCK" || return 1
 
   local body
   body="$(jq -cn --arg t "$marker" '{text: $t}')"

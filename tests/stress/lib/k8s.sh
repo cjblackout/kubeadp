@@ -243,6 +243,15 @@ _check_agent_ready() {
   [[ "$status" == "true" ]]
 }
 
+# Takes a mock server down and returns when nothing answers any more. The case
+# brings it back; so does its cleanup.
+stop_mock() {
+  [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
+  cleanup_register "kctl -n '${STRESS_NS}' scale deploy '$1' --replicas=1 >/dev/null 2>&1 || true"
+  kctl -n "$STRESS_NS" scale deploy "$1" --replicas=0 >/dev/null || return 1
+  kctl -n "$STRESS_NS" wait --for=delete pod -l "app=$1" --timeout=60s >/dev/null
+}
+
 wait_pod_ready() {
   local selector="$1" timeout_s="${2:-120}"
   poll_until "$timeout_s" 2 "pod $selector ready" _check_pod_ready "$selector" || return 1
