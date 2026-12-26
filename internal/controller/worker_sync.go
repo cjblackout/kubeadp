@@ -25,6 +25,11 @@ import (
 	"github.com/cjblackout/kubeadp/internal/logging"
 )
 
+// workerTokenRefusedReason is the reason of WorkerReachable when the agent runs
+// with another token than its Secret holds, for example after the Secret was
+// deleted and created again.
+const workerTokenRefusedReason = "WorkerTokenRefused"
+
 // syncAgentWorker reads info, capabilities, models, quota, projects, auth status,
 // and auth status from the worker via the internal/kubeadp client and mirrors
 // them into agent.Status.Worker.
@@ -93,11 +98,16 @@ func (r *AgentReconciler) syncAgentWorker(ctx context.Context, agent *kubeadpv1a
 		})
 		logging.Fail(logger, logging.LevelWarn, "agent-worker-unreachable:"+agent.Namespace+"/"+agent.Name, "read the worker info", err,
 			logging.Object("Agent", agent.Namespace, agent.Name), logging.Target(agent.Status.URL, 0), logging.Action("retry"), logging.NextRetry(dec.RequeueAfter))
+		reason, message := "WorkerUnreachable", err.Error()
+		if kubeadp.IsUnauthorized(err) {
+			reason = workerTokenRefusedReason
+			message = "The agent refuses the token of its Secret; it restarts with the current one"
+		}
 		meta.SetStatusCondition(&agent.Status.Conditions, metav1.Condition{
 			Type:    kubeadpv1alpha1.ConditionTypeWorkerReachable,
 			Status:  metav1.ConditionFalse,
-			Reason:  "WorkerUnreachable",
-			Message: err.Error(),
+			Reason:  reason,
+			Message: message,
 		})
 		if dec.SyncStale {
 			meta.SetStatusCondition(&agent.Status.Conditions, metav1.Condition{

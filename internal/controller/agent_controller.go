@@ -782,8 +782,8 @@ func (r *AgentReconciler) reconcileDeployment(ctx context.Context, agent *kubead
 // Agents only: orchestrator sessions survive pod restarts. Updates are applied
 // anyway when the pods are not running (ReadyReplicas 0), when replicas change
 // (suspend/resume/standby transitions), when the kubeadp.io/update-now
-// annotation forces them, when maxWait is 0 or already elapsed, and when no
-// jobs are running.
+// annotation forces them, when maxWait is 0 or already elapsed, when the agent
+// refuses the token of its Secret, and when no jobs are running.
 func (r *AgentReconciler) evaluateUpdateHold(ctx context.Context, agent *kubeadpv1alpha1.Agent, agentCfg agentConfig, desired *appsv1.Deployment, existing *appsv1.Deployment) (deploymentUpdateHold, error) {
 	hold := deploymentUpdateHold{MaxWait: effectiveUpdateMaxWait(agentCfg.updatePolicy)}
 
@@ -797,6 +797,13 @@ func (r *AgentReconciler) evaluateUpdateHold(ctx context.Context, agent *kubeadp
 		return hold, nil
 	}
 	if _, forced := agent.Annotations[UpdateNowAnnotationKey]; forced {
+		return hold, nil
+	}
+
+	// An agent that refuses the token cannot be read or controlled before it
+	// restarts: its jobs would never be seen to finish.
+	if cond := meta.FindStatusCondition(agent.Status.Conditions, kubeadpv1alpha1.ConditionTypeWorkerReachable); cond != nil &&
+		cond.Status == metav1.ConditionFalse && cond.Reason == workerTokenRefusedReason {
 		return hold, nil
 	}
 

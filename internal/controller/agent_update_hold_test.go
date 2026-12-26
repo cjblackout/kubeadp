@@ -496,3 +496,39 @@ func TestUpdateHoldIgnoresChangesOutsideThePodTemplate(t *testing.T) {
 		t.Fatalf("a change outside the pod template must not wait: %+v", cond)
 	}
 }
+
+// TestUpdateHoldAppliesWhenTokenRefused: an agent that refuses the token of its
+// Secret restarts at once, or it would stay out of reach until maxWait.
+func TestUpdateHoldAppliesWhenTokenRefused(t *testing.T) {
+	agent := &kubeadpv1alpha1.Agent{
+		ObjectMeta: metav1.ObjectMeta{Name: "hold-token", Namespace: "default"},
+		Spec: kubeadpv1alpha1.AgentSpec{
+			TeamRef:      &kubeadpv1alpha1.TeamReference{Name: "default"},
+			WorkspaceDir: "/workspace",
+		},
+	}
+	env := newHoldTestEnv(t, agent)
+	env.createRunningJob(t, "hold-job-token")
+	env.changeImage(t, "example.test/agent:v2")
+
+	ctx := context.Background()
+	var stored kubeadpv1alpha1.Agent
+	if err := env.client.Get(ctx, env.request.NamespacedName, &stored); err != nil {
+		t.Fatalf("get agent: %v", err)
+	}
+	apimeta.SetStatusCondition(&stored.Status.Conditions, metav1.Condition{
+		Type:    kubeadpv1alpha1.ConditionTypeWorkerReachable,
+		Status:  metav1.ConditionFalse,
+		Reason:  workerTokenRefusedReason,
+		Message: "refused",
+	})
+	if err := env.client.Status().Update(ctx, &stored); err != nil {
+		t.Fatalf("store the condition: %v", err)
+	}
+	if _, err := env.reconciler.Reconcile(ctx, env.request); err != nil {
+		t.Fatalf("reconcile: %v", err)
+	}
+	if got := env.deploymentImage(t); got != "example.test/agent:v2" {
+		t.Fatalf("the update still waits for the job: image=%q", got)
+	}
+}
