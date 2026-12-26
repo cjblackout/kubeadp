@@ -318,6 +318,7 @@ run_one_case() {
   file="$(shopt -s extdebug; declare -F "$cid" | awk '{print $3}')"
   [[ -z "${LAST_CASE_FILE:-}" || "$file" == "$LAST_CASE_FILE" ]] || drop_other_agents
   LAST_CASE_FILE="$file"
+  ensure_port_forward || true
   log_info "START $cid"
   t0="$(date +%s%3N)"
   (

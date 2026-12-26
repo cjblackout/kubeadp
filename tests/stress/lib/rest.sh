@@ -43,6 +43,17 @@ start_port_forward() {
   log_info "Port-forward active at $STRESS_BASE_URL (PID $PF_PID)"
 }
 
+# The port-forward ends with every break of the connection to the cluster: it is
+# started again before the next case, so one break does not fail all that follow.
+ensure_port_forward() {
+  [[ -n "$PF_PID" && "$STRESS_DRY_RUN" != "1" ]] || return 0
+  curl -sf -m 10 -o /dev/null "${STRESS_BASE_URL}/healthz" && return 0
+  log_info "Port-forward lost, starting it again"
+  stop_port_forward
+  STRESS_BASE_URL=""
+  start_port_forward
+}
+
 stop_port_forward() {
   if [[ -n "$PF_PID" ]] && kill -0 "$PF_PID" 2>/dev/null; then
     kill "$PF_PID" 2>/dev/null || true

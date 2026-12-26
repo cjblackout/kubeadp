@@ -987,6 +987,20 @@ case_jobs_45_project_name_collides_with_repository() {
 # counts as limit=1 + total instead of counting the newest page
 case_jobs_46_phase_totals() {
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then return 0; fi
+  # The phase Completed only says that a run has ended: the state filter, which
+  # the dashboard counts and lists by, tells the failed runs from the good ones.
+  local state want
+  for state in Completed Failed; do
+    want="$(kctl -n "$STRESS_NS" get jobs.kubeadp.io -o json | jq --arg s "$state" '
+      [.items[] | (.status.worker.status // "") as $w
+        | select($w != "killed")
+        | if .status.phase == "Completed" and ($w | IN("failed", "incomplete", "self-terminated", "quota-exhausted", "lost"))
+          then "Failed" else .status.phase end
+        | select(. == $s)] | length')"
+    rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs?state=${state}&limit=1"
+    assert_http_status "200" "list the jobs in state ${state}" || return 1
+    assert_eq "$(jq -r '.total' <<<"$REST_BODY")" "$want" "total of the jobs in state ${state}" || return 1
+  done
   local completed_total
   rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs?phase=Completed&limit=1"
   assert_http_status "200" "list completed jobs with limit=1" || return 1
