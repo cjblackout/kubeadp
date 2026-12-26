@@ -187,6 +187,16 @@ EOF
   esac
 }
 
+# Removes the agent with its jobs and sessions when the case ends: the test
+# cluster has ten volumes, an agent takes two of them.
+_hosts_cleanup() {
+  [[ "$STRESS_DRY_RUN" == "1" ]] && return 0
+  local ag="$1" run
+  cleanup_k8s agents.kubeadp.io "$ag" "$STRESS_NS"
+  for run in s1 s2 s-block; do cleanup_k8s agentsessions.kubeadp.io "${ag}-${run}" "$STRESS_NS"; done
+  for run in j1 j2 j3 busy; do cleanup_k8s jobs.kubeadp.io "${ag}-${run}" "$STRESS_NS"; done
+}
+
 # Case (a): one agent without spec.hosts, for each of the three engines:
 # three jobs and two sessions running at the same time (single read confirms
 # all five are simultaneously running as CRs and in the daemon HTTP API).
@@ -198,8 +208,11 @@ case_hosts_02_three_jobs_two_sessions_all_engines() {
   fi
   local team="hosts-team"
   local eng
+  cleanup_init
+  trap cleanup_run RETURN
   for eng in opencode claude-code antigravity; do
     local ag="hosts-all-${eng}"
+    _hosts_cleanup "$ag"
     local extra
     extra="$(_hosts_engine_spec_extra "$eng")"
     kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
@@ -263,6 +276,7 @@ EOF
       [[ "$j" -ge 3 && "$s" -ge 2 ]]
     }
     poll_until 60 3 "${ag} API lists all 3 jobs and 2 sessions" _hosts_check_22 || return 1
+    cleanup_run
   done
   return 0
 }
@@ -274,6 +288,9 @@ case_hosts_03_pod_restart_continues_both() {
   ensure_team "hosts-team" || return 1
   ensure_project "hosts-proj" || return 1
   local ag="hosts-restart-both"
+  cleanup_init
+  trap cleanup_run RETURN
+  _hosts_cleanup "$ag"
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: Agent
@@ -358,6 +375,10 @@ case_hosts_04_same_agent_a2a_roundtrip() {
   ensure_team "hosts-team" || return 1
   ensure_project "hosts-proj" || return 1
   local ag="hosts-a2a-both"
+  cleanup_init
+  trap cleanup_run RETURN
+  _hosts_cleanup "$ag"
+  [[ "$STRESS_DRY_RUN" == "1" ]] || cleanup_k8s a2apolicies.kubeadp.io hosts-same-agent-allow "$STRESS_NS"
   local msg_j2s="hosts-j2s-$(date +%s)"
   local msg_s2j="hosts-s2j-$(date +%s)"
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
@@ -460,6 +481,9 @@ case_hosts_05_isolation_job_vs_session() {
   ensure_team "hosts-team" || return 1
   ensure_project "hosts-proj" || return 1
   local ag="hosts-iso-both"
+  cleanup_init
+  trap cleanup_run RETURN
+  _hosts_cleanup "$ag"
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: Agent
@@ -564,6 +588,9 @@ case_hosts_06_add_remove_hosts_with_running_job() {
   ensure_team "hosts-team" || return 1
   ensure_project "hosts-proj" || return 1
   local ag="hosts-mutate-job"
+  cleanup_init
+  trap cleanup_run RETURN
+  _hosts_cleanup "$ag"
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: Agent
@@ -629,9 +656,13 @@ case_hosts_07_upgrade_migration_from_kubeadp_role() {
   ensure_team "hosts-team" || return 1
   ensure_project "hosts-proj" || return 1
   local role want
+  cleanup_init
+  trap cleanup_run RETURN
   for role in worker orchestrator; do
     if [[ "$role" == "worker" ]]; then want="jobs"; else want="sessions"; fi
     local ag="hosts-mig-${role}"
+    _hosts_cleanup "$ag"
+    [[ "$STRESS_DRY_RUN" == "1" ]] || cleanup_k8s deployments "${ag}-server" "$STRESS_NS"
     kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: apps/v1
 kind: Deployment
