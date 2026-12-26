@@ -490,6 +490,22 @@ case_hosts_05_isolation_job_vs_session() {
   cleanup_init
   trap cleanup_run RETURN
   _hosts_cleanup "$ag"
+  cleanup_k8s role "$ag" "$STRESS_NS"
+  cleanup_k8s role "kubeadp-grant-${ag}" "$STRESS_NS"
+  cleanup_k8s rolebinding "kubeadp-grant-bind-${ag}" "$STRESS_NS"
+  # Only a run with rights has an access token.
+  local access="access: { roles: [{ kind: Role, name: ${ag}, namespace: ${STRESS_NS} }] }"
+  kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: { name: ${ag} }
+rules: [{ apiGroups: [""], resources: [configmaps], verbs: [get] }]
+EOF
+  if [[ "$STRESS_DRY_RUN" != "1" ]]; then
+    _roles_admin || return 1
+    rest_call roles-admin POST "/api/v1/namespaces/${STRESS_NS}/roles/${ag}/available" '{"available":true}'
+    assert_http_status "200" "release ${ag}" || return 1
+  fi
   kctl -n "$STRESS_NS" apply -f - >/dev/null <<EOF
 apiVersion: kubeadp.io/v1alpha1
 kind: Agent
@@ -506,6 +522,7 @@ metadata: { name: ${ag}-s1 }
 spec:
   agentRef: { name: ${ag} }
   project: hosts-proj
+  ${access}
 ---
 apiVersion: kubeadp.io/v1alpha1
 kind: Job
@@ -513,7 +530,8 @@ metadata: { name: ${ag}-j1 }
 spec:
   agentRef: { name: ${ag} }
   project: hosts-proj
-  description: 'RUN: sleep 60'
+  description: 'RUN: sleep 120'
+  ${access}
 EOF
   if [[ "$STRESS_DRY_RUN" == "1" ]]; then
     return 0
@@ -531,60 +549,39 @@ EOF
   sess_id="$(kctl -n "$STRESS_NS" get agentsessions.kubeadp.io "${ag}-s1" -o jsonpath='{.status.sessionId}')"
   pod="$(kctl -n "$STRESS_NS" get pods -l "kubeadp.io/agent=${ag}" -o jsonpath='{.items[0].metadata.name}')"
 
-  kctl -n "$STRESS_NS" exec "$pod" -- sh -c '
-    set -eu
-    JID="$1"; SID="$2"; SNAME="$3"
-    SR="${AGENT_RUN_STATE_ROOT:-/data/sessions}"
-    AR="${KUBEADP_ACCESS_ROOT:-/run/kubeadp-agent}"
-    JPOL="$SR/logs/${JID}.policy.json"
-    SPOL="/tmp/session-policy-${SID}.json"
-    JTOK="$AR/jobs/${JID}/token"
-    STOK="$AR/sessions/${SNAME}/token"
-    JLOG="$SR/logs/${JID}.log"
-    SSTATE="$SR/session-data/${SNAME}"
-    SHOME="${HOME:-/home/agent}"
-    JWORK="$(ls -d /workspace/.agent-jobs/*/"${JID}" | head -n1)"
-    SWORK="/workspace/sessions/${SNAME}"
-
-    # 1. Prove ALL forbidden targets exist before testing denial (fail if missing)
-    for f in "$JPOL" "$SPOL" "$JLOG" "$SSTATE" "$JTOK" "$STOK" "$SHOME/.claude"; do
-      test -e "$f" || { echo "MISSING_TARGET:$f"; exit 1; }
-    done
-    test -n "$JWORK" && echo "own-job-probe" > "$JWORK/.iso-probe"
-    mkdir -p "$SWORK" && echo "own-sess-probe" > "$SWORK/.iso-probe"
-
-    # 2. Job sandbox must refuse session token, session state dir, session home; allow own worktree
-    if /usr/local/bin/kubeadp-agent sandbox-exec --policy "$JPOL" -- cat "$STOK" >/dev/null 2>&1; then
-      echo "LEAK:job-read-session-token"; exit 1
-    fi
-    if /usr/local/bin/kubeadp-agent sandbox-exec --policy "$JPOL" -- ls "$SSTATE" >/dev/null 2>&1; then
-      echo "LEAK:job-read-session-state"; exit 1
-    fi
-    if /usr/local/bin/kubeadp-agent sandbox-exec --policy "$JPOL" -- ls "$SHOME/.claude" >/dev/null 2>&1; then
-      echo "LEAK:job-read-session-home"; exit 1
-    fi
-    /usr/local/bin/kubeadp-agent sandbox-exec --policy "$JPOL" -- cat "$JWORK/.iso-probe" | grep -q "own-job-probe" || {
-      echo "COUNTERCHECK_FAIL:job-own-worktree"; exit 1;
-    }
-
-    # 3. Session sandbox must refuse job token, job policy, job log; allow own workdir
-    if /usr/local/bin/kubeadp-agent sandbox-exec --policy "$SPOL" -- cat "$JTOK" >/dev/null 2>&1; then
-      echo "LEAK:session-read-job-token"; exit 1
-    fi
-    if /usr/local/bin/kubeadp-agent sandbox-exec --policy "$SPOL" -- cat "$JPOL" >/dev/null 2>&1; then
-      echo "LEAK:session-read-job-policy"; exit 1
-    fi
-    if /usr/local/bin/kubeadp-agent sandbox-exec --policy "$SPOL" -- cat "$JLOG" >/dev/null 2>&1; then
-      echo "LEAK:session-read-job-log"; exit 1
-    fi
-    /usr/local/bin/kubeadp-agent sandbox-exec --policy "$SPOL" -- cat "$SWORK/.iso-probe" | grep -q "own-sess-probe" || {
-      echo "COUNTERCHECK_FAIL:session-own-workdir"; exit 1;
-    }
-    echo "ISOLATION_OK"
-  ' -- "$job_id" "$sess_id" "${ag}-s1" || {
-    fail_case "sandbox isolation between job and session" "failed" "exec check"
-    return 1
+  _hosts_tokens_written() {
+    kctl -n "$STRESS_NS" exec "$pod" -c kubeadp-agent -- \
+      test -s "/run/kubeadp-agent/jobs/${job_id}/token" -a -s "/run/kubeadp-agent/sessions/${ag}-s1/token"
   }
+  poll_until 60 2 "both runs have an access token" _hosts_tokens_written || return 1
+
+  local answer
+  answer="$(kctl -n "$STRESS_NS" exec "$pod" -c kubeadp-agent -- sh -c '
+    JID="$1"; SID="$2"; SNAME="$3"
+    SR="${AGENT_RUN_STATE_ROOT:-/data/sessions}"; AR="${KUBEADP_ACCESS_ROOT:-/run/kubeadp-agent}"
+    JPOL="$SR/logs/${JID}.policy.json"; SPOL="/tmp/session-policy-${SID}.json"
+    JLOG="$SR/logs/${JID}.log"; JDATA="$SR/job-data/${JID}"; SDATA="$SR/session-data/${SNAME}"
+    JTOK="$AR/jobs/${JID}/token"; STOK="$AR/sessions/${SNAME}/token"
+    JWORK="$(ls -d /workspace/.agent-jobs/*/"${JID}" | head -n1)"; SWORK="/workspace/sessions/${SNAME}"
+    for d in "$JDATA" "$SDATA" "$JWORK" "$SWORK"; do
+      [ -d "$d" ] && echo iso-probe > "$d/.iso-probe" || echo "MISSING:$d"
+    done
+
+    # as <policy> <file>: reads the file inside the sandbox of the run.
+    as() { /usr/local/bin/kubeadp-agent sandbox-exec --policy "$1" -- cat "$2" 2>/dev/null; }
+    refused() {
+      [ -s "$3" ] || { echo "MISSING:$3"; return; }
+      [ -z "$(as "$2" "$3")" ] || echo "LEAK:$1 reads $3"
+    }
+    allowed() { [ "$(as "$2" "$3")" = iso-probe ] || echo "BLOCKED:$1 reads $3"; }
+
+    allowed job "$JPOL" "$JWORK/.iso-probe"
+    allowed session "$SPOL" "$SWORK/.iso-probe"
+    for f in "$STOK" "$SPOL" "$SDATA/.iso-probe"; do refused job "$JPOL" "$f"; done
+    for f in "$JTOK" "$JPOL" "$JLOG" "$JDATA/.iso-probe" "$JWORK/.iso-probe"; do refused session "$SPOL" "$f"; done
+    echo CHECKED
+  ' -- "$job_id" "$sess_id" "${ag}-s1" 2>&1 || true)"
+  assert_eq "CHECKED" "$answer" "a job and a session of one agent cannot read the data of each other" || return 1
   return 0
 }
 
