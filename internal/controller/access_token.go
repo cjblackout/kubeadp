@@ -356,7 +356,10 @@ func reconcileRunAccessToken(
 	}
 	bootID := agentBootID(agent)
 	if !accessTokenRenewalDue(run.obj.GetAnnotations(), bootID, time.Now()) {
-		return nil
+		// The delivery is recorded; a condition lost in a refused status write
+		// comes back.
+		run.setIssued()
+		return save()
 	}
 
 	spec, err := issueRunAccessToken(ctx, c, run.obj.GetNamespace(), run.saName)

@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"maps"
 	"os"
 	"reflect"
 	"sort"
@@ -15,6 +16,7 @@ import (
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -284,6 +286,16 @@ func TestReconcileRunCredsDeliverRenewAndKeepAnnotationWhenUnreachable(t *testin
 	got, ok := fw.JobRunCreds("wjob-1")
 	if !ok || len(got.Items) != 1 || got.Items[0].ValueB64 == nil || *got.Items[0].ValueB64 != base64.StdEncoding.EncodeToString([]byte("value-v1")) {
 		t.Fatalf("delivered = %+v ok=%v", got, ok)
+	}
+
+	// A condition lost in a refused status write comes back without a new delivery.
+	recorded := maps.Clone(job.Annotations)
+	job.Status.Conditions = nil
+	if err := reconcileRunCreds(context.Background(), c, jobRunCredsRun(job), agent, worker, save); err != nil {
+		t.Fatalf("reconcile after the lost condition: %v", err)
+	}
+	if !meta.IsStatusConditionTrue(job.Status.Conditions, kubeadpv1alpha1.RunCredentialsCondition) || !maps.Equal(recorded, job.Annotations) {
+		t.Fatalf("conditions = %+v, annotations = %v, want delivered and %v", job.Status.Conditions, job.Annotations, recorded)
 	}
 
 	// Update secret (RV changes) -> renewed automatically.

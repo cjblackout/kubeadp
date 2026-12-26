@@ -390,6 +390,21 @@ func TestReconcileSessionAccessTokenDelivers(t *testing.T) {
 	if strings.Contains(cond.Message, testRunToken) {
 		t.Fatalf("the token value must never appear in a condition message")
 	}
+
+	// A condition lost in a refused status write comes back without a new token.
+	issued := time.Now().Add(-time.Minute).UTC().Format(time.RFC3339)
+	session.Annotations[accessTokenIssuedAtAnnotation] = issued
+	session.Status.Conditions = nil
+	if err := r.reconcileSessionAccessToken(context.Background(), session, agent, worker); err != nil {
+		t.Fatalf("reconcile after the lost condition: %v", err)
+	}
+	cond = findCondition(session.Status.Conditions, AccessTokenCondition)
+	if cond == nil || cond.Status != metav1.ConditionTrue {
+		t.Fatalf("AccessToken condition = %+v, want True again", cond)
+	}
+	if got := session.Annotations[accessTokenIssuedAtAnnotation]; got != issued {
+		t.Fatalf("a new token was issued at %q, want the one of %q", got, issued)
+	}
 }
 
 func TestSessionApplyBodyEmbedsToken(t *testing.T) {

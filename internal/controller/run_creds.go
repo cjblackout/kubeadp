@@ -782,7 +782,13 @@ func reconcileRunCreds(
 	bootID := agentBootID(agent)
 	ann := run.obj.GetAnnotations()
 	if ann[runCredsHashAnnotation] == res.Hash && (bootID == "" || ann[runCredsBootIDAnnotation] == bootID) {
-		return nil
+		// The delivery is recorded; a condition lost in a refused status write
+		// comes back.
+		if meta.IsStatusConditionTrue(*run.conditions, kubeadpv1alpha1.RunCredentialsCondition) {
+			return nil
+		}
+		run.setCondition(metav1.ConditionTrue, runCredsReasonDelivered, "Per-run credentials were delivered")
+		return saveStatus()
 	}
 
 	callCtx, cancel := context.WithTimeout(ctx, runCredsCallTimeout)
