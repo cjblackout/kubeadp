@@ -1,3 +1,4 @@
+import { DisplayName } from '../components/DisplayName';
 import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery, useQueries, useQueryClient } from '@tanstack/react-query';
@@ -118,11 +119,8 @@ export const ProjectsPage: React.FC = () => {
               to={`/projects/${ns}/${project.name}`}
               className="text-stone-800 hover:text-primary-600 font-medium text-sm transition-colors"
             >
-              {project.displayName || project.name}
+              <DisplayName name={project.name} displayName={project.displayName} />
             </Link>
-            {project.displayName && project.displayName !== project.name && (
-              <span className="ml-2 text-xs font-mono text-stone-400">{project.name}</span>
-            )}
           </div>
         ),
       },

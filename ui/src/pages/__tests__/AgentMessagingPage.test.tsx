@@ -219,14 +219,14 @@ describe('AgentMessagingPage', () => {
 
   it('shows a conflict instead of overwriting when the policy changed', async () => {
     vi.spyOn(a2aApi, 'updatePolicy').mockRejectedValue(
-      new ApiError(409, 'The A2APolicy was modified by someone else. Reload and try again.'),
+      new ApiError(409, 'The A2APolicy was modified by another user. Reload the page and repeat the change.'),
     );
     show();
     fireEvent.click((await screen.findAllByRole('button', { name: 'Edit rule' }))[0]);
     const dialog = screen.getByRole('dialog', { name: 'Edit Rule' });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save Changes' }));
     expect(
-      await within(dialog).findByText('The A2APolicy was modified by someone else. Reload and try again.'),
+      await within(dialog).findByText('The A2APolicy was modified by another user. Reload the page and repeat the change.'),
     ).toBeInTheDocument();
     expect(screen.queryByText(/Rule orchestrator-jobs saved/)).toBeNull();
   });

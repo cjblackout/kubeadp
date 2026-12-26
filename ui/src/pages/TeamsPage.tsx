@@ -1,3 +1,4 @@
+import { DisplayName } from '../components/DisplayName';
 import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery, useQueries, useQueryClient } from '@tanstack/react-query';
@@ -125,11 +126,8 @@ function TeamsPage() {
               to={`/teams/${ns}/${team.group}`}
               className="text-stone-800 hover:text-primary-600 font-medium text-sm transition-colors"
             >
-              {team.displayName || team.group}
+              <DisplayName name={team.group} displayName={team.displayName} />
             </Link>
-            {team.displayName && team.displayName !== team.group && (
-              <span className="ml-2 text-xs font-mono text-stone-400">{team.group}</span>
-            )}
           </div>
         ),
       },

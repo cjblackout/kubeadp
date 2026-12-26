@@ -280,8 +280,8 @@ export default function RuleForm({
     [rule, name, target],
   );
 
-  const sentence = (attrs: Attr[]) => (attrs.length === 0 ? 'everyone' : attrs.map(chipText).join(' and '));
-  const what = allChecked ? 'everything' : actions.map((id) => ACTIONS.find((a) => a.id === id)?.label ?? id).join(', ');
+  const sentence = (attrs: Attr[]) => (attrs.length === 0 ? 'any principal' : attrs.map(chipText).join(' and '));
+  const what = allChecked ? 'all actions' : actions.map((id) => ACTIONS.find((a) => a.id === id)?.label ?? id).join(', ');
 
   const sections: FormSectionConfig[] = [
     {

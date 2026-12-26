@@ -1023,7 +1023,7 @@ async function installMockRoutes(page, state) {
     if (/\/a2apolicies\/[^/]+$/.test(p) && req.method() === 'PUT') {
       if (state.a2aPutConflict) {
         return json(
-          { error: 'Conflict', message: 'The A2APolicy was modified by someone else. Reload and try again.' },
+          { error: 'Conflict', message: 'The A2APolicy was modified by another user. Reload the page and repeat the change.' },
           409,
         );
       }

@@ -474,14 +474,6 @@ export default function AgentForm({
         hosts: ['agent-hosts-jobs', 'Hosted Workloads'],
         ...AGENT_SETTINGS_FIELDS,
       })}
-      summary={[
-        engineDisplayName(engine),
-        runs.jobs && runs.sessions ? 'jobs and sessions' : runs.jobs ? 'jobs' : 'sessions',
-        projects.join(', '),
-        team && `team ${team}`,
-      ]
-        .filter(Boolean)
-        .join(' · ')}
       formError={mutation.error ? message(mutation.error) : null}
     />
   );

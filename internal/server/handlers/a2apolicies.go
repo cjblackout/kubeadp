@@ -228,7 +228,7 @@ func (h *A2APoliciesHandler) Update(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if req.Generation > 0 && req.Generation != policy.Generation {
-		writeError(w, http.StatusConflict, "Conflict", "The A2APolicy was modified by someone else. Reload and try again.")
+		writeError(w, http.StatusConflict, "Conflict", "The A2APolicy was modified by another user. Reload the page and repeat the change.")
 		return
 	}
 

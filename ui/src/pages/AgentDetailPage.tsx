@@ -1,3 +1,4 @@
+import FactChip from '../components/FactChip';
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { useParams, Link, useNavigate, useLocation, useSearchParams } from 'react-router-dom';
 import { formatDateTime, formatISODate } from '../utils/time';
@@ -424,7 +425,6 @@ function AgentDetailPage() {
     <div className="animate-fade-in">
       <Breadcrumbs items={[
         { label: 'Agents', to: '/agents' },
-        { label: namespace!, isNamespace: true },
         { label: name! },
       ]} />
 
@@ -445,6 +445,9 @@ function AgentDetailPage() {
                   suspended={agent.serverStatus?.suspended}
                   ready={agent.serverStatus?.ready}
                 />
+              </div>
+              <div className="mt-1.5">
+                <FactChip label="Namespace">{agent.namespace}</FactChip>
               </div>
               {(() => {
                 const blockingConditions = (agent.conditions ?? []).filter(

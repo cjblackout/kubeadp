@@ -75,11 +75,6 @@ export const JOB_SPEC_FIELDS: Record<string, [string, string]> = {
   model: ['job-model', 'Model'],
 };
 
-/** "agent · project · branch · model", beside the submit button. */
-export function jobSpecSummary({ agent, options }: JobSpecState): string {
-  return [agent.split('/')[1], options.project, options.gitRef, options.model].filter(Boolean).join(' · ');
-}
-
 interface JobSpecSectionsOptions {
   value: JobSpecState;
   onChange: (next: JobSpecState) => void;

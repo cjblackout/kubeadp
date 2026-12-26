@@ -1,3 +1,4 @@
+import FactChip from '../components/FactChip';
 import React, { useState } from 'react';
 import { useParams, Link, useNavigate, useLocation } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
@@ -104,7 +105,6 @@ function AgentTemplateDetailPage() {
     <div className="animate-fade-in">
       <Breadcrumbs items={[
         { label: 'Templates', to: '/templates' },
-        { label: namespace!, isNamespace: true },
         { label: name! },
       ]} />
 
@@ -114,7 +114,9 @@ function AgentTemplateDetailPage() {
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-0 flex-1">
               <h2 className="font-display text-xl font-bold text-stone-900 break-words">{tmpl.name}</h2>
-              <p className="text-xs text-stone-400 mt-0.5 font-mono break-words">{tmpl.namespace}</p>
+              <div className="mt-1.5">
+                <FactChip label="Namespace">{tmpl.namespace}</FactChip>
+              </div>
             </div>
             <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto sm:shrink-0">
               <CreateButton items={[{ label: 'Agent', to: `/agents/create?template=${tmpl.namespace}/${tmpl.name}` }]} />

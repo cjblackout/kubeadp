@@ -395,7 +395,7 @@ func (h *AgentSessionHandler) UpdateAccess(w http.ResponseWriter, r *http.Reques
 	})
 	if err != nil {
 		if errors.Is(err, errGenerationConflict) {
-			writeError(w, http.StatusConflict, "Conflict", "This session was modified by someone else. Reload and try again.")
+			writeError(w, http.StatusConflict, "Conflict", "This session was modified by another user. Reload the page and repeat the change.")
 			return
 		}
 		if apierrors.IsNotFound(err) {

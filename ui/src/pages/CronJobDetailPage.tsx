@@ -1,3 +1,4 @@
+import FactChip from '../components/FactChip';
 import React, { useState } from 'react';
 import { useParams, Link, useNavigate, useLocation } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -175,7 +176,6 @@ function CronJobDetailPage() {
     <div className="animate-fade-in">
       <Breadcrumbs items={[
         { label: 'Cron Jobs', to: '/cronjobs' },
-        { label: namespace!, isNamespace: true },
         { label: name! },
       ]} />
 
@@ -198,7 +198,9 @@ function CronJobDetailPage() {
                   </span>
                 )}
               </div>
-              <p className="text-stone-400 mt-0.5 font-mono text-xs break-words">{cronJob.namespace}</p>
+              <div className="mt-1.5">
+                <FactChip label="Namespace">{cronJob.namespace}</FactChip>
+              </div>
             </div>
             <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto sm:shrink-0">
               <button

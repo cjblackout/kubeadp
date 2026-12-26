@@ -76,7 +76,6 @@ export default function TeamForm({ mode, initial, namespace: fixedNamespace, onS
         isEdit
           ? [
               { label: 'Teams', to: '/teams' },
-              { label: namespace, isNamespace: true },
               { label: name, to: `/teams/${namespace}/${name}` },
               { label: 'Edit' },
             ]
@@ -124,7 +123,6 @@ export default function TeamForm({ mode, initial, namespace: fixedNamespace, onS
       isDirty={isEdit ? changes.length > 0 : Boolean(name || spec.displayName)}
       changes={changes}
       open={openFields(errors, { name: ['name', 'Name'] })}
-      summary={`${namespace}/${name} · ${messages ? 'messaging between members allowed' : 'messaging between members disabled'}`}
       formError={mutation.error?.message ?? null}
     />
   );

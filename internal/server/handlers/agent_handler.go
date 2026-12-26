@@ -491,7 +491,7 @@ func (h *AgentHandler) Update(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if submitted.Generation > 0 && submitted.Generation != existing.Generation {
-		writeError(w, http.StatusConflict, "Conflict", "This agent was modified by someone else. Reload and try again.")
+		writeError(w, http.StatusConflict, "Conflict", "This agent was modified by another user. Reload the page and repeat the change.")
 		return
 	}
 

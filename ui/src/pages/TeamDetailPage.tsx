@@ -1,3 +1,5 @@
+import { DisplayName, displayNameText } from '../components/DisplayName';
+import FactChip from '../components/FactChip';
 import React, { useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -136,8 +138,7 @@ function TeamDetailPage() {
       <Breadcrumbs
         items={[
           { label: 'Teams', to: '/teams' },
-          { label: namespace, isNamespace: true },
-          { label: team.group },
+          { label: displayNameText(team.group, team.displayName) },
         ]}
       />
 
@@ -148,13 +149,12 @@ function TeamDetailPage() {
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
                 <h2 className="font-display text-xl font-bold text-stone-900 break-words">
-                  {team.group}
+                  <DisplayName name={team.group} displayName={team.displayName} />
                 </h2>
               </div>
-              <p className="text-xs text-stone-400 mt-0.5 font-mono break-words">
-                {team.members.length} member{team.members.length === 1 ? '' : 's'} · {namespace}
-                {team.displayName && team.displayName !== team.group ? ` · ${team.displayName}` : ''}
-              </p>
+              <div className="mt-1.5">
+                <FactChip label="Namespace">{namespace}</FactChip>
+              </div>
             </div>
             <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto sm:shrink-0">
               <ActionIconButton label="Refresh" onClick={() => refetch()}>

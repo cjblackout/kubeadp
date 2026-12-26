@@ -377,7 +377,7 @@ func (h *JobHandler) UpdateAccess(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if errors.Is(err, errGenerationConflict) {
-			writeError(w, http.StatusConflict, "Conflict", "This job was modified by someone else. Reload and try again.")
+			writeError(w, http.StatusConflict, "Conflict", "This job was modified by another user. Reload the page and repeat the change.")
 			return
 		}
 		if apierrors.IsNotFound(err) {
@@ -437,7 +437,7 @@ func (h *JobHandler) PatchDisplayName(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if errors.Is(err, errGenerationConflict) {
-			writeError(w, http.StatusConflict, "Conflict", "This job was modified by someone else. Reload and try again.")
+			writeError(w, http.StatusConflict, "Conflict", "This job was modified by another user. Reload the page and repeat the change.")
 			return
 		}
 		if apierrors.IsNotFound(err) {

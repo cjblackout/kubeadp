@@ -259,7 +259,6 @@ export default function AgentMessagingPage() {
           return (
             <span className="block min-w-0">
               <span className="block font-mono text-[13px] font-medium text-stone-900">Default</span>
-              <span className="block text-[11px] text-stone-500">default deny</span>
             </span>
           );
         }
@@ -455,15 +454,12 @@ export default function AgentMessagingPage() {
               <Link to={to} className="block truncate font-mono text-[13px] text-stone-900 hover:text-primary-600 hover:underline">
                 <DisplayName name={e.name} displayName={e.displayName} />
               </Link>
-              {e.agent && e.agent !== e.name && (
-                <span className="block truncate font-mono text-[11px] text-stone-500">{e.agent}</span>
-              )}
             </span>
           );
         },
       },
       { key: 'type', label: 'Type', mobileRole: 'meta', mobileLabel: 'Type', sortValue: (e) => e.kind ?? '', render: (e) => (e.kind ?? (e.agent ? 'agent' : '—')) },
-      { key: 'agent', label: 'Agent', hideBelow: 'lg', mobileRole: 'hidden', render: (e) => <span className="text-[13px] text-stone-700">{e.agent || '—'}</span> },
+      { key: 'agent', label: 'Agent', hideBelow: 'lg', mobileRole: 'meta', mobileLabel: 'Agent', render: (e) => <span className="text-[13px] text-stone-700">{e.agent || '—'}</span> },
       {
         key: 'team',
         label: 'Team',

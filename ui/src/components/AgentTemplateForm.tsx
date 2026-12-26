@@ -299,7 +299,6 @@ export default function AgentTemplateForm({
         initial
           ? [
               { label: 'Templates', to: '/templates' },
-              { label: initial.namespace, isNamespace: true },
               { label: initial.name, to: `/templates/${initial.namespace}/${initial.name}` },
               { label: 'Edit' },
             ]
@@ -317,10 +316,6 @@ export default function AgentTemplateForm({
         scope: [scope === 'team' ? 'template-team' : 'template-project', scope === 'team' ? 'Team' : 'Project'],
         ...AGENT_SETTINGS_FIELDS,
       })}
-      summary={[
-        engineDisplayName(engine),
-        scope === 'team' ? `for team ${team}` : scope === 'project' ? `for project ${project}` : `for every agent in ${namespace}`,
-      ].join(' · ')}
       formError={mutation.error?.message ?? null}
     />
   );

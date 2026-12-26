@@ -45,7 +45,7 @@ func updateObject(ctx context.Context, c client.Client, obj client.Object, sameS
 			}
 			if sameSpec && obj.GetGeneration() != generation {
 				changed = apierrors.NewConflict(schema.GroupResource{Group: "kubeadp.io"}, key.Name,
-					errors.New("it was modified by someone else, reload and try again"))
+					errors.New("it was modified by another user, reload and try again"))
 				return nil
 			}
 		}

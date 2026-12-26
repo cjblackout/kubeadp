@@ -567,7 +567,6 @@ export default function SessionForm({
           model: ['session-model', 'Model'],
           acceptTerms: ['session-accept-terms', 'Terms of Service'],
         })}
-        summary={[agentName, state.project, state.model].filter(Boolean).join(' · ')}
         formError={mutation.error ? message(mutation.error) : null}
         compact={compact}
       />

@@ -12,7 +12,6 @@ import {
   jobSpecErrors,
   jobSpecFromStored,
   jobSpecSections,
-  jobSpecSummary,
   jobSpecToRequest,
 } from './JobSpecForm';
 import NameField, { nameError } from './NameField';
@@ -118,7 +117,6 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
         isSubmitting={createMutation.isPending}
         isDirty={!!(name || state.prompt || state.displayName)}
         open={openFields(errors, { ...JOB_SPEC_FIELDS, name: ['name', 'Name'] })}
-        summary={jobSpecSummary(state)}
         formError={createMutation.error?.message ?? null}
       />
       {accessConfirmDialog}

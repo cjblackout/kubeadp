@@ -1,3 +1,5 @@
+import { DisplayName } from '../components/DisplayName';
+import FactChip from '../components/FactChip';
 import React, { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -204,7 +206,6 @@ export const ProjectDetailPage: React.FC = () => {
       <Breadcrumbs
         items={[
           { label: 'Projects', to: '/projects' },
-          { label: namespace, isNamespace: true },
           { label: project.displayName || project.name },
         ]}
       />
@@ -216,13 +217,13 @@ export const ProjectDetailPage: React.FC = () => {
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
                 <h2 className="font-display text-xl font-bold text-stone-900 break-words">
-                  {project.displayName || project.name}
+                  <DisplayName name={project.name} displayName={project.displayName} />
                 </h2>
                 <StatusBadge phase={project.valid ? 'Valid' : 'Pending'} tone={project.valid ? 'ok' : 'warn'} />
               </div>
-              <p className="text-xs text-stone-400 mt-0.5 font-mono break-words">
-                {project.name} · {namespace}
-              </p>
+              <div className="mt-1.5">
+                <FactChip label="Namespace">{namespace}</FactChip>
+              </div>
             </div>
             <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto sm:shrink-0">
               <DeleteIconButton onClick={() => setDeleteOpen(true)} disabled={deleteMutation.isPending} />

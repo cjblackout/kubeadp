@@ -1,3 +1,4 @@
+import FactChip from '../components/FactChip';
 import React, { useState } from 'react';
 import { useParams, Link, useNavigate, useLocation } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -260,7 +261,6 @@ function JobDetailPage() {
     <div className="animate-fade-in">
       <Breadcrumbs items={[
         { label: 'Jobs', to: '/jobs' },
-        { label: namespace!, isNamespace: true },
         { label: displayNameText(job.name, job.displayName) },
       ]} />
 
@@ -275,7 +275,9 @@ function JobDetailPage() {
                 </h2>
                 <StatusBadge phase={jobStateLabel(job)} />
               </div>
-              <p className="text-sm text-stone-400 mt-0.5 font-mono text-xs">{job.namespace}</p>
+              <div className="mt-1.5">
+                <FactChip label="Namespace">{job.namespace}</FactChip>
+              </div>
             </div>
             <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto sm:shrink-0">
             <JobActionBar

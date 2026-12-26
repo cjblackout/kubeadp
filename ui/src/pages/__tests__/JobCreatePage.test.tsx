@@ -87,7 +87,6 @@ describe('JobCreatePage', () => {
     type('name', 'my-job');
     openSection('section-limits');
     type('job-timeout', '2');
-    expect(screen.getByTestId('form-summary')).toHaveTextContent('opencode-agent · web');
     create();
     await waitFor(() => expect(bodies).toHaveLength(1));
     expect(bodies[0]).toMatchObject({

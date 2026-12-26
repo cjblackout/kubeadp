@@ -91,7 +91,7 @@ async function runSection(page, h, ctx) {
     await h.allowExpectedError({ status: 409, urlPattern: /\/a2apolicies\// }, async () => {
       await page.getByRole('button', { name: 'Save Changes' }).click();
       await page
-        .getByText('The A2APolicy was modified by someone else. Reload and try again.')
+        .getByText('The A2APolicy was modified by another user. Reload the page and repeat the change.')
         .first()
         .waitFor();
     });

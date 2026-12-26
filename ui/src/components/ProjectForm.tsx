@@ -21,8 +21,6 @@ export interface ProjectFormProps {
   onCancel: () => void;
 }
 
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
-
 export default function ProjectForm({ mode, initial, namespace: fixedNamespace, onSuccess, onCancel }: ProjectFormProps) {
   const queryClient = useQueryClient();
   const { addToast } = useToast();
@@ -177,7 +175,6 @@ export default function ProjectForm({ mode, initial, namespace: fixedNamespace, 
     },
   ];
 
-  const contexts = (spec.repos?.length ?? 0) + inputs.contexts.length;
   return (
     <FormShell
       kind="project"
@@ -188,7 +185,6 @@ export default function ProjectForm({ mode, initial, namespace: fixedNamespace, 
         initial
           ? [
               { label: 'Projects', to: '/projects' },
-              { label: namespace, isNamespace: true },
               { label: initial.name, to: `/projects/${namespace}/${initial.name}` },
               { label: 'Edit' },
             ]
@@ -202,7 +198,6 @@ export default function ProjectForm({ mode, initial, namespace: fixedNamespace, 
       isDirty={isEdit ? changes.length > 0 : Boolean(name || spec.displayName)}
       changes={changes}
       open={openFields(errors, { name: ['name', 'Name'] })}
-      summary={`${namespace}/${name} · ${contexts ? plural(contexts, 'context') : 'empty repository'}`}
       formError={mutation.error?.message ?? null}
     />
   );

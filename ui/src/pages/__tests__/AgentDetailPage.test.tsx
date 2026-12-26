@@ -208,7 +208,8 @@ describe('AgentDetailPage', () => {
     await waitFor(() => {
       const breadcrumb = screen.getByLabelText('Breadcrumb');
       expect(breadcrumb.textContent).toContain('Agents');
-      expect(breadcrumb.textContent).toContain('default');
+      expect(breadcrumb.textContent).not.toContain('default');
+      expect(screen.getByTestId('fact-namespace')).toHaveTextContent('Namespacedefault');
       expect(breadcrumb.textContent).toContain('opencode-agent');
     });
   });

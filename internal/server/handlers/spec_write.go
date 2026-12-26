@@ -85,7 +85,7 @@ func applySpecPatch[T any, P interface {
 		return nil, false
 	}
 	if req.Generation > 0 && req.Generation != current.GetGeneration() {
-		writeError(w, http.StatusConflict, "Conflict", "The "+kind+" was modified by someone else. Reload and try again.")
+		writeError(w, http.StatusConflict, "Conflict", "The "+kind+" was modified by another user. Reload the page and repeat the change.")
 		return nil, false
 	}
 

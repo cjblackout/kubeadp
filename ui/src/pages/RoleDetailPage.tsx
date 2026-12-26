@@ -1,4 +1,5 @@
 // Copyright Contributors to the kubeadp project
+import FactChip from '../components/FactChip';
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -68,7 +69,6 @@ function RoleDetailPage() {
     );
   }
 
-  const scopeLabel = item.scope === 'cluster' ? 'Cluster' : item.namespace || globalNs;
   const users = item.usedBy ?? [];
   const userList = (
     <ul className="divide-y divide-stone-100">
@@ -96,7 +96,6 @@ function RoleDetailPage() {
       <Breadcrumbs
         items={[
           { label: 'Roles', to: '/roles' },
-          ...(isCluster ? [] : [{ label: item.namespace || globalNs, isNamespace: true }]),
           { label: item.name },
         ]}
       />
@@ -119,11 +118,11 @@ function RoleDetailPage() {
                   </span>
                 )}
               </div>
-              <p className="text-xs text-stone-400 mt-1 font-mono break-words">
-                {scopeLabel} · {item.rules.length} rule{item.rules.length === 1 ? '' : 's'} ·{' '}
-                {users.length}
-                {item.usedByIncomplete ? '+' : ''} user{users.length === 1 ? '' : 's'}
-              </p>
+              {!isCluster && (
+                <div className="mt-1.5">
+                  <FactChip label="Namespace">{item.namespace || globalNs}</FactChip>
+                </div>
+              )}
             </div>
             <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto sm:shrink-0">
               <ActionIconButton label="Refresh" onClick={() => refetch()}>

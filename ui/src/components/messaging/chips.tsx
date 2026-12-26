@@ -188,15 +188,12 @@ export function ConditionCell({ value }: { value?: string | null }) {
 }
 
 export function RuleName({ policy, rule }: { policy: A2APolicyItem; rule: A2APolicyRule }) {
-  const differs = `${policy.namespace}/${policy.name}` !== rule.name;
   return (
     <span className="block min-w-0">
       <span className="block truncate font-mono text-[13px] text-stone-900">{rule.name}</span>
-      {differs && (
-        <span className="block truncate font-mono text-[11px] text-stone-500">
-          {policy.namespace}/{policy.name}
-        </span>
-      )}
+      <span className="block truncate text-[11px] text-stone-500">
+        Namespace: <span className="font-mono">{policy.namespace}</span>
+      </span>
     </span>
   );
 }

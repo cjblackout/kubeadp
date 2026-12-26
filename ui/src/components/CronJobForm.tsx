@@ -5,7 +5,7 @@ import { useNamespace } from '../contexts/NamespaceContext';
 import { useToast } from '../contexts/ToastContext';
 import { number, specChanges, specPatch, text } from '../forms/spec';
 import { inputClass, invalidClass, monoInputClass } from '../lib/formStyles';
-import { describeCronExpression, validateCronExpression } from '../utils/cron';
+import { validateCronExpression } from '../utils/cron';
 import { useAccessConfirm } from './AccessFormSection';
 import { useAgent } from './AgentPicker';
 import Checkbox from './Checkbox';
@@ -18,7 +18,6 @@ import {
   jobSpecErrors,
   jobSpecFromStored,
   jobSpecSections,
-  jobSpecSummary,
   jobSpecToRequest,
 } from './JobSpecForm';
 import { nameError } from './NameField';
@@ -273,7 +272,6 @@ export default function CronJobForm({ mode, initial, namespace: fixedNamespace, 
     ...optional,
   ];
 
-  const when = describeCronExpression(schedule);
   return (
     <>
       <FormShell
@@ -285,7 +283,6 @@ export default function CronJobForm({ mode, initial, namespace: fixedNamespace, 
           initial
             ? [
                 { label: 'Cron Jobs', to: '/cronjobs' },
-                { label: initial.namespace, isNamespace: true },
                 { label: initial.name, to: `/cronjobs/${initial.namespace}/${initial.name}` },
                 { label: 'Edit' },
               ]
@@ -306,7 +303,6 @@ export default function CronJobForm({ mode, initial, namespace: fixedNamespace, 
           startingDeadlineSeconds: ['startingDeadlineSeconds', 'Start Deadline'],
           maxRetainedJobs: ['maxRetainedJobs', 'Retained Jobs'],
         })}
-        summary={[when, jobSpecSummary(job)].filter(Boolean).join(' · ')}
         formError={mutation.error?.message ?? null}
       />
       {accessConfirmDialog}

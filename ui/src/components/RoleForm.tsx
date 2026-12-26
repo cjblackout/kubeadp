@@ -297,7 +297,6 @@ export default function RoleForm({ mode, initial, namespace: propNamespace, onSu
   const breadcrumbs = isEdit && initial
     ? [
         { label: 'Roles', to: '/roles' },
-        ...(initial.scope === 'cluster' ? [] : [{ label: initial.namespace || formNamespace, isNamespace: true }]),
         { label: initial.name, to: initial.scope === 'cluster' ? `/roles/cluster/${initial.name}` : `/roles/${initial.namespace}/${initial.name}` },
         { label: 'Edit' },
       ]
@@ -319,7 +318,6 @@ export default function RoleForm({ mode, initial, namespace: propNamespace, onSu
         changes={changes}
         subtitle="Kubernetes permissions for sessions, jobs and cron jobs."
         open={openFields(errors, { name: ['role-name', 'Name'], rules: ['role-rules', 'Rules'] })}
-        summary={`${scope === 'cluster' ? 'Cluster-wide' : `Namespace ${selectedNamespace}`} · ${rules.length} ${rules.length === 1 ? 'rule' : 'rules'}`}
         formError={mutation.error && !isConflictError(mutation.error) ? mutation.error.message : null}
       />
       <ConfirmDialog

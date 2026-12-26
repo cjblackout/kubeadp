@@ -284,7 +284,7 @@ func (h *CronJobHandler) Update(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if submitted.Generation > 0 && submitted.Generation != existing.Generation {
-			writeError(w, http.StatusConflict, "Conflict", "This cron job was modified by someone else. Reload and try again.")
+			writeError(w, http.StatusConflict, "Conflict", "This cron job was modified by another user. Reload the page and repeat the change.")
 			return
 		}
 
@@ -313,7 +313,7 @@ func (h *CronJobHandler) Update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.Generation != nil && *req.Generation != existing.Generation {
-		writeError(w, http.StatusConflict, "Conflict", "This cron job was modified by someone else. Reload and try again.")
+		writeError(w, http.StatusConflict, "Conflict", "This cron job was modified by another user. Reload the page and repeat the change.")
 		return
 	}
 
