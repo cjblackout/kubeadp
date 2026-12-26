@@ -1631,8 +1631,6 @@ _rh_isolation() {
   pod="$(_rh_pod "$name")"
   [[ -n "$pod" ]] || { fail_case "${name} pod" "empty" "get pod"; return 1; }
 
-  # Only the files job 1 plants are compared: the agent and the shared folders
-  # change other files of the agent home all the time.
   # The folder is linked only when the agent has one.
   kctl -n "$STRESS_NS" exec "$pod" -- mkdir -p "${RH_AGENT_HOME}/.claude/plugins" >/dev/null || return 1
 
