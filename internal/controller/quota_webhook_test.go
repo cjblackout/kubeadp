@@ -164,7 +164,7 @@ func TestWebhook_StrictViolation_DeniesWithNextStart(t *testing.T) {
 	if !strings.Contains(msg, "five-hour minimum") {
 		t.Fatalf("denial should name the violated window, got %q", msg)
 	}
-	if !strings.Contains(msg, "The next start is possible at") {
+	if !strings.Contains(msg, ". The next start is possible at") {
 		t.Fatalf("denial should say when the next start is possible, got %q", msg)
 	}
 	if strings.Contains(msg, "quota-override") {

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	admissionv1 "k8s.io/api/admission/v1"
@@ -161,7 +162,7 @@ func (w *JobQuotaWebhook) Handle(ctx context.Context, req cradmission.Request) c
 		if mode == kubeadpv1alpha1.QuotaEnforcementStrict {
 			return cradmission.Denied(msg)
 		}
-		return cradmission.Allowed("").WithWarnings(msg + " The job is held until the quota allows again or the annotation kubeadp.io/quota-override=true is set.")
+		return cradmission.Allowed("").WithWarnings(asSentence(msg) + " The job is held until the quota allows again or the annotation kubeadp.io/quota-override=true is set.")
 	}
 
 	evals, _, violations := EvaluateQuota(provider, snap, now)
@@ -171,9 +172,9 @@ func (w *JobQuotaWebhook) Handle(ctx context.Context, req cradmission.Request) c
 
 	message := quotaBlockedMessage(agent.Name, evals, now)
 	if mode == kubeadpv1alpha1.QuotaEnforcementStrict {
-		return cradmission.Denied(message + nextStartSuffix(provider, snap, now))
+		return cradmission.Denied(asSentence(message) + nextStartSuffix(provider, snap, now))
 	}
-	return cradmission.Allowed("").WithWarnings(message + " The job is held until the quota allows again or the annotation kubeadp.io/quota-override=true is set.")
+	return cradmission.Allowed("").WithWarnings(asSentence(message) + " The job is held until the quota allows again or the annotation kubeadp.io/quota-override=true is set.")
 }
 
 // decodeJob decodes the Job from the admission request's object. The API
@@ -202,6 +203,11 @@ func (w *JobQuotaWebhook) providerFor(ctx context.Context, agent *kubeadpv1alpha
 		}
 	}
 	return nil
+}
+
+// asSentence ends a message with a full stop, so that another sentence can follow.
+func asSentence(message string) string {
+	return strings.TrimRight(message, ". ") + "."
 }
 
 // nextStartSuffix appends when the next start is possible, based on the

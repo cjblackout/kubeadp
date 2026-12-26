@@ -1393,7 +1393,7 @@ func (r *JobReconciler) admitJobProviderQuota(ctx context.Context, job *kubeadpv
 		if agent.Status.Quota != nil && agent.Status.Quota.BlockedMessage != "" {
 			detail = agent.Status.Quota.BlockedMessage
 		}
-		detail += nextStartSuffix(provider, dec.Snapshot, r.now())
+		detail = asSentence(detail) + nextStartSuffix(provider, dec.Snapshot, r.now())
 		if r.Recorder != nil {
 			r.Recorder.Eventf(job, nil, corev1.EventTypeWarning, "QuotaDenied", "ProviderQuotaDenied",
 				"Provider quota denied job start (can use %d%%): %s", dec.CanUsePercent, detail)

@@ -463,7 +463,7 @@ func quotaWindowDisplayName(name string) string {
 // and the next pace step.
 func windowViolationParts(agentName string, e QuotaWindowEvaluation, now time.Time) (parts []string, nextStart time.Time) {
 	if e.ProviderStatus == kubeadp.QuotaProviderStatusRejected {
-		return []string{fmt.Sprintf("Agent %q is over its %s quota: the provider reports the window exhausted", agentName, quotaWindowDisplayName(e.Name))}, time.Time{}
+		return []string{fmt.Sprintf("Agent %q is over its %s quota: the window is used up", agentName, quotaWindowDisplayName(e.Name))}, time.Time{}
 	}
 	if e.Pacing && e.PaceHeadroom == 0 {
 		allowed := weeklyAllowedUsed(e.ResetsAt, now)

@@ -83,8 +83,14 @@ def run_strict_deny(ctx, engine):
     first = ctx.env.create_job(ctx.case.case_id, engine, USAGE, "scenario:%s" % USAGE, agent=agent_name)
     f1 = _fresh(ctx, first["metadata"]["name"])
     ctx.assert_eq("first.phase", f1.get("status", {}).get("phase"), "Completed")
-    # The second job is admitted against the ledger (2304) and denied.
-    second = ctx.env.create_job(ctx.case.case_id, engine, NOOP, "scenario:%s" % NOOP, agent=agent_name)
+    # The second job is checked against the ledger (2304) and denied: on
+    # creation when the operator knows the usage already, else before the start.
+    try:
+        second = ctx.env.create_job(ctx.case.case_id, engine, NOOP, "scenario:%s" % NOOP, agent=agent_name)
+    except Exception as exc:
+        ctx.assert_in("second.refused.webhook", "quota.kubeadp.io", str(exc))
+        ctx.assert_in("second.refused.reason", "five-hour quota", str(exc))
+        return
     crd = _fresh(ctx, second["metadata"]["name"])
     status = crd.get("status", {})
     ctx.assert_eq("second.phase", status.get("phase"), "Failed")

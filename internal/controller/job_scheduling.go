@@ -207,7 +207,7 @@ func (r *JobReconciler) admitRetry(ctx context.Context, job *kubeadpv1alpha1.Job
 				dec.WouldDeny && dec.Mode == kubeadpv1alpha1.QuotaEnforcementWarn
 			if !dec.Allowed {
 				detail := fmt.Sprintf("Provider quota denied retry (can use %d%%): %s", dec.CanUsePercent, strings.Join(dec.Reasons, "; "))
-				detail += nextStartSuffix(cfg.quota.Provider, dec.Snapshot, r.now())
+				detail = asSentence(detail) + nextStartSuffix(cfg.quota.Provider, dec.Snapshot, r.now())
 				if r.Recorder != nil {
 					r.Recorder.Eventf(job, nil, corev1.EventTypeWarning, "QuotaDenied", "Retry",
 						"Provider quota denied retry (can use %d%%): %s", dec.CanUsePercent, strings.Join(dec.Reasons, "; "))
