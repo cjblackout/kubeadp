@@ -48,6 +48,7 @@ var _ = Describe("CronJobController", func() {
 				JobTemplate: kubeadpv1alpha1.JobTemplateSpec{
 					Spec: kubeadpv1alpha1.JobSpec{
 						AgentRef:    &kubeadpv1alpha1.AgentReference{Name: testAgentName},
+						Project:     testProjectName,
 						Description: &description,
 					},
 				},
@@ -195,6 +196,7 @@ var _ = Describe("CronJobController", func() {
 					},
 					Spec: kubeadpv1alpha1.JobSpec{
 						AgentRef:    &kubeadpv1alpha1.AgentReference{Name: testAgentName},
+						Project:     testProjectName,
 						Description: &description,
 					},
 				}
@@ -332,11 +334,12 @@ var _ = Describe("CronJobController", func() {
 			By("Adding trigger annotation")
 			// Re-fetch to get latest version
 			Expect(k8sClient.Get(ctx, lookup, created)).Should(Succeed())
+			before := client.MergeFrom(created.DeepCopy())
 			if created.Annotations == nil {
 				created.Annotations = make(map[string]string)
 			}
 			created.Annotations[kubeadpv1alpha1.CronJobTriggerAnnotation] = "true"
-			Expect(k8sClient.Update(ctx, created)).Should(Succeed())
+			Expect(k8sClient.Patch(ctx, created, before)).Should(Succeed())
 
 			By("Verifying a Job is created immediately")
 			Eventually(func() int {
@@ -376,11 +379,12 @@ var _ = Describe("CronJobController", func() {
 			triggerCronJob := func() {
 				created := &kubeadpv1alpha1.CronJob{}
 				Expect(k8sClient.Get(ctx, lookup, created)).Should(Succeed())
+				before := client.MergeFrom(created.DeepCopy())
 				if created.Annotations == nil {
 					created.Annotations = make(map[string]string)
 				}
 				created.Annotations[kubeadpv1alpha1.CronJobTriggerAnnotation] = "true"
-				Expect(k8sClient.Update(ctx, created)).Should(Succeed())
+				Expect(k8sClient.Patch(ctx, created, before)).Should(Succeed())
 			}
 			triggerCronJob()
 			Eventually(func() int {
@@ -437,11 +441,12 @@ var _ = Describe("CronJobController", func() {
 			triggerCronJob := func() {
 				created := &kubeadpv1alpha1.CronJob{}
 				Expect(k8sClient.Get(ctx, lookup, created)).Should(Succeed())
+				before := client.MergeFrom(created.DeepCopy())
 				if created.Annotations == nil {
 					created.Annotations = make(map[string]string)
 				}
 				created.Annotations[kubeadpv1alpha1.CronJobTriggerAnnotation] = "true"
-				Expect(k8sClient.Update(ctx, created)).Should(Succeed())
+				Expect(k8sClient.Patch(ctx, created, before)).Should(Succeed())
 			}
 			triggerCronJob()
 			Eventually(func() int {
@@ -494,11 +499,12 @@ var _ = Describe("CronJobController", func() {
 			triggerCronJob := func() {
 				created := &kubeadpv1alpha1.CronJob{}
 				Expect(k8sClient.Get(ctx, lookup, created)).Should(Succeed())
+				before := client.MergeFrom(created.DeepCopy())
 				if created.Annotations == nil {
 					created.Annotations = make(map[string]string)
 				}
 				created.Annotations[kubeadpv1alpha1.CronJobTriggerAnnotation] = "true"
-				Expect(k8sClient.Update(ctx, created)).Should(Succeed())
+				Expect(k8sClient.Patch(ctx, created, before)).Should(Succeed())
 			}
 			triggerCronJob()
 			Eventually(func() int {
@@ -545,11 +551,12 @@ var _ = Describe("CronJobController", func() {
 			triggerCronJob := func() {
 				created := &kubeadpv1alpha1.CronJob{}
 				Expect(k8sClient.Get(ctx, lookup, created)).Should(Succeed())
+				before := client.MergeFrom(created.DeepCopy())
 				if created.Annotations == nil {
 					created.Annotations = make(map[string]string)
 				}
 				created.Annotations[kubeadpv1alpha1.CronJobTriggerAnnotation] = "true"
-				Expect(k8sClient.Update(ctx, created)).Should(Succeed())
+				Expect(k8sClient.Patch(ctx, created, before)).Should(Succeed())
 			}
 			triggerCronJob()
 			Eventually(func() int {
@@ -618,11 +625,12 @@ var _ = Describe("CronJobController", func() {
 
 			By("Setting the trigger annotation while suspended")
 			Expect(k8sClient.Get(ctx, lookup, created)).Should(Succeed())
+			before := client.MergeFrom(created.DeepCopy())
 			if created.Annotations == nil {
 				created.Annotations = make(map[string]string)
 			}
 			created.Annotations[kubeadpv1alpha1.CronJobTriggerAnnotation] = "true"
-			Expect(k8sClient.Update(ctx, created)).Should(Succeed())
+			Expect(k8sClient.Patch(ctx, created, before)).Should(Succeed())
 
 			By("Verifying the annotation is consumed and no Job is created")
 			Eventually(func() bool {
@@ -645,12 +653,14 @@ var _ = Describe("CronJobController", func() {
 
 			By("Resuming and triggering again")
 			Expect(k8sClient.Get(ctx, lookup, created)).Should(Succeed())
+			before = client.MergeFrom(created.DeepCopy())
 			suspend = false
 			created.Spec.Suspend = &suspend
-			Expect(k8sClient.Update(ctx, created)).Should(Succeed())
+			Expect(k8sClient.Patch(ctx, created, before)).Should(Succeed())
 			Expect(k8sClient.Get(ctx, lookup, created)).Should(Succeed())
-			created.Annotations[kubeadpv1alpha1.CronJobTriggerAnnotation] = "true"
-			Expect(k8sClient.Update(ctx, created)).Should(Succeed())
+			before = client.MergeFrom(created.DeepCopy())
+			created.Annotations = map[string]string{kubeadpv1alpha1.CronJobTriggerAnnotation: "true"}
+			Expect(k8sClient.Patch(ctx, created, before)).Should(Succeed())
 
 			By("Verifying exactly one Job is created (no leaked trigger)")
 			Eventually(func() int {
@@ -793,11 +803,12 @@ var _ = Describe("CronJobController", func() {
 
 			By("Triggering Job creation via annotation")
 			Expect(k8sClient.Get(ctx, lookup, created)).Should(Succeed())
+			before := client.MergeFrom(created.DeepCopy())
 			if created.Annotations == nil {
 				created.Annotations = make(map[string]string)
 			}
 			created.Annotations[kubeadpv1alpha1.CronJobTriggerAnnotation] = "true"
-			Expect(k8sClient.Update(ctx, created)).Should(Succeed())
+			Expect(k8sClient.Patch(ctx, created, before)).Should(Succeed())
 
 			By("Waiting for child Job to be created")
 			jobList := &kubeadpv1alpha1.JobList{}

@@ -34,6 +34,9 @@ var _ = Describe("AgentController", func() {
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
 					WorkspaceDir: "/workspace",
+					Hosts:        []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
+					TeamRef:      &kubeadpv1alpha1.TeamReference{Name: testTeamName},
+					Projects:     []kubeadpv1alpha1.ProjectReference{{Name: testProjectName}},
 					Port:         4096,
 				},
 			}
@@ -106,6 +109,9 @@ var _ = Describe("AgentController", func() {
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
 					WorkspaceDir: "/workspace",
+					Hosts:        []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
+					TeamRef:      &kubeadpv1alpha1.TeamReference{Name: testTeamName},
+					Projects:     []kubeadpv1alpha1.ProjectReference{{Name: testProjectName}},
 					Port:         4096,
 				},
 			}
@@ -167,6 +173,9 @@ var _ = Describe("AgentController", func() {
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
 					WorkspaceDir: "/workspace",
+					Hosts:        []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
+					TeamRef:      &kubeadpv1alpha1.TeamReference{Name: testTeamName},
+					Projects:     []kubeadpv1alpha1.ProjectReference{{Name: testProjectName}},
 					Port:         4096,
 					ExtraPorts: []kubeadpv1alpha1.ExtraPort{
 						{Name: "webapp", Port: 3000},
@@ -221,6 +230,9 @@ var _ = Describe("AgentController", func() {
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
 					WorkspaceDir: "/workspace",
+					Hosts:        []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
+					TeamRef:      &kubeadpv1alpha1.TeamReference{Name: testTeamName},
+					Projects:     []kubeadpv1alpha1.ProjectReference{{Name: testProjectName}},
 					Port:         4096,
 				},
 			}
@@ -289,65 +301,6 @@ var _ = Describe("AgentController", func() {
 	// NOTE: Context hash annotation mechanics (computation, different content types)
 	// are tested in server_builder_test.go and e2e/agent_test.go.
 	// Integration test verifies that updating context triggers a hash change via reconciler.
-	Context("When updating Agent context content", func() {
-		It("Should update the Deployment pod template hash annotation", func() {
-			agentName := "test-context-hash-agent"
-
-			agent := &kubeadpv1alpha1.Agent{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      agentName,
-					Namespace: agentNamespace,
-				},
-				Spec: kubeadpv1alpha1.AgentSpec{
-					WorkspaceDir: "/workspace",
-					Port:         4096,
-				},
-			}
-			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
-
-			deploymentName := ServerDeploymentName(agentName)
-			var initialHash string
-			Eventually(func() string {
-				var deployment appsv1.Deployment
-				if err := k8sClient.Get(ctx, types.NamespacedName{
-					Name:      deploymentName,
-					Namespace: agentNamespace,
-				}, &deployment); err != nil {
-					return ""
-				}
-				if deployment.Spec.Template.Annotations == nil {
-					return ""
-				}
-				initialHash = deployment.Spec.Template.Annotations[ContextHashAnnotationKey]
-				return initialHash
-			}, timeout, interval).ShouldNot(BeEmpty())
-
-			By("Updating context content should change the hash")
-			var updatedAgent kubeadpv1alpha1.Agent
-			Expect(k8sClient.Get(ctx, types.NamespacedName{
-				Name:      agentName,
-				Namespace: agentNamespace,
-			}, &updatedAgent)).Should(Succeed())
-			Expect(k8sClient.Update(ctx, &updatedAgent)).Should(Succeed())
-
-			Eventually(func() string {
-				var deployment appsv1.Deployment
-				if err := k8sClient.Get(ctx, types.NamespacedName{
-					Name:      deploymentName,
-					Namespace: agentNamespace,
-				}, &deployment); err != nil {
-					return initialHash
-				}
-				if deployment.Spec.Template.Annotations == nil {
-					return initialHash
-				}
-				return deployment.Spec.Template.Annotations[ContextHashAnnotationKey]
-			}, timeout, interval).ShouldNot(Equal(initialHash))
-
-			Expect(k8sClient.Delete(ctx, &updatedAgent)).Should(Succeed())
-		})
-	})
-
 	// NOTE: Session persistence PVC properties (access modes, size, volume mounts,
 	// AGENT_RUN_STATE_ROOT env var) are thoroughly tested in server_builder_test.go
 	// (unit tests) and e2e/server_test.go (E2E tests). Integration tests focus on
@@ -363,6 +316,9 @@ var _ = Describe("AgentController", func() {
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
 					WorkspaceDir: "/workspace",
+					Hosts:        []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
+					TeamRef:      &kubeadpv1alpha1.TeamReference{Name: testTeamName},
+					Projects:     []kubeadpv1alpha1.ProjectReference{{Name: testProjectName}},
 					Port:         4096,
 					Persistence: &kubeadpv1alpha1.PersistenceConfig{
 						Sessions: &kubeadpv1alpha1.VolumePersistence{
@@ -396,35 +352,6 @@ var _ = Describe("AgentController", func() {
 		})
 	})
 
-	Context("When creating an Agent without session persistence", func() {
-		It("Should NOT create a PVC", func() {
-			agentName := "test-no-persist-agent"
-
-			agent := &kubeadpv1alpha1.Agent{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      agentName,
-					Namespace: agentNamespace,
-				},
-				Spec: kubeadpv1alpha1.AgentSpec{
-					WorkspaceDir: "/workspace",
-					Port:         4096,
-				},
-			}
-			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
-
-			pvcName := ServerSessionPVCName(agentName)
-			Consistently(func() error {
-				var pvc corev1.PersistentVolumeClaim
-				return k8sClient.Get(ctx, types.NamespacedName{
-					Name:      pvcName,
-					Namespace: agentNamespace,
-				}, &pvc)
-			}, timeout/2, interval).ShouldNot(Succeed())
-
-			Expect(k8sClient.Delete(ctx, agent)).Should(Succeed())
-		})
-	})
-
 	Context("When suspending an Agent", func() {
 		It("Should scale Deployment to 0 replicas and set Suspended status", func() {
 			agentName := "test-suspend-agent"
@@ -437,6 +364,9 @@ var _ = Describe("AgentController", func() {
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
 					WorkspaceDir: "/workspace",
+					Hosts:        []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
+					TeamRef:      &kubeadpv1alpha1.TeamReference{Name: testTeamName},
+					Projects:     []kubeadpv1alpha1.ProjectReference{{Name: testProjectName}},
 					Port:         4096,
 				},
 			}
@@ -544,6 +474,9 @@ var _ = Describe("AgentController", func() {
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
 					WorkspaceDir: "/workspace",
+					Hosts:        []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
+					TeamRef:      &kubeadpv1alpha1.TeamReference{Name: testTeamName},
+					Projects:     []kubeadpv1alpha1.ProjectReference{{Name: testProjectName}},
 					Port:         4096,
 					Standby: &kubeadpv1alpha1.StandbyConfig{
 						IdleTimeout: metav1.Duration{Duration: 1 * time.Second},
@@ -597,6 +530,7 @@ var _ = Describe("AgentController", func() {
 				},
 				Spec: kubeadpv1alpha1.JobSpec{
 					AgentRef: &kubeadpv1alpha1.AgentReference{Name: agentName},
+					Project:  testProjectName,
 				},
 			}
 			Expect(k8sClient.Create(ctx, job)).Should(Succeed())
@@ -647,6 +581,9 @@ var _ = Describe("AgentController", func() {
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
 					WorkspaceDir: "/workspace",
+					Hosts:        []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
+					TeamRef:      &kubeadpv1alpha1.TeamReference{Name: testTeamName},
+					Projects:     []kubeadpv1alpha1.ProjectReference{{Name: testProjectName}},
 					Port:         4096,
 					Standby: &kubeadpv1alpha1.StandbyConfig{
 						// Use 5 minutes so staleness stays at default (2 minutes),
@@ -719,6 +656,9 @@ var _ = Describe("AgentController", func() {
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
 					WorkspaceDir: "/workspace",
+					Hosts:        []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
+					TeamRef:      &kubeadpv1alpha1.TeamReference{Name: testTeamName},
+					Projects:     []kubeadpv1alpha1.ProjectReference{{Name: testProjectName}},
 					Port:         4096,
 					Standby: &kubeadpv1alpha1.StandbyConfig{
 						IdleTimeout: metav1.Duration{Duration: 30 * time.Second},
@@ -763,6 +703,9 @@ var _ = Describe("AgentController", func() {
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
 					WorkspaceDir: "/workspace",
+					Hosts:        []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
+					TeamRef:      &kubeadpv1alpha1.TeamReference{Name: testTeamName},
+					Projects:     []kubeadpv1alpha1.ProjectReference{{Name: testProjectName}},
 					Port:         4096,
 					Persistence: &kubeadpv1alpha1.PersistenceConfig{
 						Workspace: &kubeadpv1alpha1.VolumePersistence{
@@ -791,7 +734,8 @@ var _ = Describe("AgentController", func() {
 			By("Agent with configured port")
 			agentWithPort := &kubeadpv1alpha1.Agent{
 				Spec: kubeadpv1alpha1.AgentSpec{
-					Port: 9090,
+					Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
+					Port:  9090,
 				},
 			}
 			Expect(GetServerPort(agentWithPort)).To(Equal(int32(9090)))
@@ -799,7 +743,8 @@ var _ = Describe("AgentController", func() {
 			By("Agent with zero port (should use default)")
 			agentWithZeroPort := &kubeadpv1alpha1.Agent{
 				Spec: kubeadpv1alpha1.AgentSpec{
-					Port: 0,
+					Hosts: []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
+					Port:  0,
 				},
 			}
 			Expect(GetServerPort(agentWithZeroPort)).To(Equal(DefaultServerPort))
@@ -836,6 +781,9 @@ var _ = Describe("AgentController", func() {
 				},
 				Spec: kubeadpv1alpha1.AgentSpec{
 					WorkspaceDir: "/workspace",
+					Hosts:        []kubeadpv1alpha1.AgentHost{kubeadpv1alpha1.AgentHostJobs},
+					TeamRef:      &kubeadpv1alpha1.TeamReference{Name: testTeamName},
+					Projects:     []kubeadpv1alpha1.ProjectReference{{Name: testProjectName}},
 					Port:         4096,
 					Plugins: []kubeadpv1alpha1.PluginSpec{
 						{Name: "@kubeadp/plugin-test", Target: "server"},
@@ -880,45 +828,6 @@ var _ = Describe("AgentController", func() {
 				}
 				return false
 			}, timeout, interval).Should(BeTrue(), "expected plugins volume in Deployment")
-		})
-	})
-
-	Context("When creating an Agent with git sync contexts", func() {
-		It("Should create a Deployment with git-sync sidecar for HotReload policy", func() {
-			agentName := "test-gitsync-agent"
-
-			By("Creating an Agent with git context using sync HotReload")
-			agent := &kubeadpv1alpha1.Agent{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      agentName,
-					Namespace: agentNamespace,
-				},
-				Spec: kubeadpv1alpha1.AgentSpec{
-					WorkspaceDir: "/workspace",
-					Port:         4096,
-				},
-			}
-			Expect(k8sClient.Create(ctx, agent)).Should(Succeed())
-
-			By("Verifying Deployment has git-sync sidecar container")
-			deploymentName := ServerDeploymentName(agentName)
-			Eventually(func() bool {
-				var deployment appsv1.Deployment
-				if err := k8sClient.Get(ctx, types.NamespacedName{
-					Name:      deploymentName,
-					Namespace: agentNamespace,
-				}, &deployment); err != nil {
-					return false
-				}
-
-				// git-sync sidecar is a regular container, not an init container
-				for _, c := range deployment.Spec.Template.Spec.Containers {
-					if c.Name == "git-sync-0" {
-						return true
-					}
-				}
-				return false
-			}, timeout, interval).Should(BeTrue(), "expected git-sync sidecar container in Deployment")
 		})
 	})
 })

@@ -1,7 +1,5 @@
 // Copyright Contributors to the kubeadp project
 
-//go:build !integration
-
 package controller
 
 import (
