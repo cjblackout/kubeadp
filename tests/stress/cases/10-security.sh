@@ -1177,18 +1177,12 @@ EOF
     # in the job worktree).
     rest_call admin POST "/api/v1/namespaces/${STRESS_NS}/jobs/${job}/commit" '{}'
     assert_http_in "200 202" "POST commit" || return 1
-    # Wait until the commit action has run: the committed-fallback note appears
-    # only once the worktree is clean again.
-    local i
-    for i in $(seq 1 60); do
-      rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/${job}/diff"
-      assert_http_status "200" "GET ${job} diff" || return 1
-      if grep -q '"note":"no uncommitted changes' <<<"$REST_BODY"; then
-        break
-      fi
-      sleep 2
-    done
-    assert_contains "$REST_BODY" '"note":"no uncommitted changes' "the commit action committed the worktree" || return 1
+    _committed() {
+      [[ "$(kctl -n "$STRESS_NS" get jobs.kubeadp.io "$job" -o jsonpath='{.status.actions[?(@.type=="commit")].result}')" == "committed" ]]
+    }
+    wait_until 120 2 "the commit action committed the worktree" _committed || return 1
+    rest_call admin GET "/api/v1/namespaces/${STRESS_NS}/jobs/${job}/diff"
+    assert_http_status "200" "GET ${job} diff" || return 1
     # The planted filter must have run: its output replaced the file content in
     # the committed blob (a missing marker means the filter was never applied
     # and the check proved nothing).
