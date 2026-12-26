@@ -6,6 +6,7 @@ import ConfirmDialog from './ConfirmDialog';
 import { useToast } from '../contexts/ToastContext';
 import DropdownMenu, { type DropdownMenuItem } from './DropdownMenu';
 import { detailIconButtonClasses } from './EditIconButton';
+import Checkbox from './Checkbox';
 
 interface JobActionBarProps {
   namespace: string;
@@ -308,15 +309,7 @@ export default function JobActionBar({ namespace, name, agentName, jobId, engine
               className="w-full text-xs font-mono p-2 border border-stone-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-primary-500"
             />
             {showPromptModal === 'retry' && (
-              <label className="flex items-center gap-2 text-xs text-stone-700">
-                <input
-                  type="checkbox"
-                  checked={retryCompact}
-                  onChange={(e) => setRetryCompact(e.target.checked)}
-                 
-                />
-                Compact First
-              </label>
+              <Checkbox checked={retryCompact} onChange={(on) => setRetryCompact(on)} label="Compact First" />
             )}
             <div className="flex justify-end gap-2">
               <button

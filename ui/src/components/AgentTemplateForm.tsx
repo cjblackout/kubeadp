@@ -733,22 +733,8 @@ export default function AgentTemplateForm({
             <fieldset>
               <legend className={labelClass}>Hosts</legend>
               <div className="mt-1 flex items-center gap-6">
-                <label className="inline-flex items-center gap-2 text-sm text-stone-700 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={hosts.includes('jobs')}
-                    onChange={() => toggleHost('jobs')}
-                  />
-                  Jobs
-                </label>
-                <label className="inline-flex items-center gap-2 text-sm text-stone-700 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={hosts.includes('sessions')}
-                    onChange={() => toggleHost('sessions')}
-                  />
-                  Sessions
-                </label>
+                <Checkbox checked={hosts.includes('jobs')} onChange={() => toggleHost('jobs')} label="Jobs" />
+                <Checkbox checked={hosts.includes('sessions')} onChange={() => toggleHost('sessions')} label="Sessions" />
               </div>
               <p className="mt-1 text-xs text-stone-500">
                 Leave both unchecked for no default.

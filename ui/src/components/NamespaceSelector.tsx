@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { useDropdownPosition } from '../hooks/useDropdownPosition';
+import { menuClass } from '../lib/menuStyles';
 
 interface NamespaceSelectorProps {
   value: string;
@@ -101,7 +102,7 @@ function NamespaceSelector({ value, onChange, namespaces, allNamespacesValue }: 
             ref={menuRef}
             style={dropdownStyle}
             data-portal="true"
-            className="bg-white border border-stone-200 rounded-lg shadow-lg py-1 animate-fade-in overflow-hidden"
+            className={`${menuClass} py-1`}
           >
             <div className="px-3 py-1.5 text-[10px] font-display font-medium text-stone-400">
               Namespace

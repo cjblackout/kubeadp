@@ -10,7 +10,6 @@ import CreateButton from '../components/CreateButton';
 import { DisplayName } from '../components/DisplayName';
 import EmptyState, { SessionIcon } from '../components/EmptyState';
 import { EngineLabel } from '../components/EngineLabel';
-import MultiSelect from '../components/MultiSelect';
 import ResourceFilter from '../components/ResourceFilter';
 import ResourceTable, { DeleteActionIcon, EditActionIcon, ResourceColumn, RowActionButton, RowActionLink } from '../components/ResourceTable';
 import StatusBadge from '../components/StatusBadge';
@@ -33,9 +32,9 @@ export default function SessionsPage() {
   const { namespace, isAllNamespaces } = useNamespace();
   const { addToast } = useToast();
   const queryClient = useQueryClient();
-  const [filters, setFilters] = useFilterState();
-  const [stateFilter, setStateFilter] = useListParam('state');
-  const [agentFilter, setAgentFilter] = useListParam('agent');
+  const [filters] = useFilterState();
+  const [stateFilter] = useListParam('state');
+  const [agentFilter] = useListParam('agent');
   const [sort, toggleSort] = useSortState('created', 'desc');
   const [deleteTarget, setDeleteTarget] = useState<AgentSession | null>(null);
 
@@ -180,8 +179,6 @@ export default function SessionsPage() {
     );
   };
 
-  const hasOptions = states.length > 1 || agentNames.length > 1 || stateFilter.length > 0 || agentFilter.length > 0;
-
   return (
     <div className="animate-fade-in">
       <div className="sm:flex sm:items-center sm:justify-between gap-4 mb-6">
@@ -194,33 +191,13 @@ export default function SessionsPage() {
 
       <div className="mb-4">
         <ResourceFilter
-          filters={filters}
-          onFilterChange={setFilters}
-          childrenActive={stateFilter.length > 0 || agentFilter.length > 0}
-          onClear={() => {
-            setStateFilter([]);
-            setAgentFilter([]);
-          }}
           placeholder="Filter sessions by name"
           hideLabels
-        >
-          {hasOptions && (
-            <>
-              <MultiSelect
-                options={states.map((v) => ({ value: v, label: v }))}
-                selected={stateFilter}
-                onChange={setStateFilter}
-                label="State"
-              />
-              <MultiSelect
-                options={agentNames.map((v) => ({ value: v, label: v }))}
-                selected={agentFilter}
-                onChange={setAgentFilter}
-                label="Agent"
-              />
-            </>
-          )}
-        </ResourceFilter>
+          selects={[
+            { param: 'state', label: 'State', options: states.map((v) => ({ value: v, label: v })) },
+            { param: 'agent', label: 'Agent', options: agentNames.map((v) => ({ value: v, label: v })) },
+          ]}
+        />
       </div>
 
       <ResourceTable

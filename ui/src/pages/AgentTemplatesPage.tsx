@@ -28,7 +28,7 @@ function AgentTemplatesPage() {
   const queryClient = useQueryClient();
   const { addToast } = useToast();
   const [currentPage, setCurrentPage] = useState(1);
-  const [filters, setFilters] = useFilterState();
+  const [filters] = useFilterState();
   const [sort, toggleSort] = useSortState('name', 'asc');
   const [deleteTarget, setDeleteTarget] = useState<AgentTemplate | null>(null);
 
@@ -148,8 +148,6 @@ function AgentTemplatesPage() {
 
       <div className="mb-4">
         <ResourceFilter
-          filters={filters}
-          onFilterChange={setFilters}
           placeholder="Filter templates by name"
         />
       </div>

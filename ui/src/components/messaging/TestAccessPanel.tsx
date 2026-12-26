@@ -8,6 +8,7 @@ import { a2aApi, type A2ADirectoryEntry, type A2APolicyAction } from '../../api/
 import { inputClass, labelClass } from '../ProjectSpecForm';
 import { EffectBadge } from './chips';
 import { ACTIONS, decisionInfo, type DecisionInfo } from './model';
+import { menuClass, menuItemClass } from '../../lib/menuStyles';
 
 /** A searchable picker over directory entries. */
 function PrincipalPicker({
@@ -55,7 +56,7 @@ function PrincipalPicker({
         aria-label={label}
       />
       {open && options.length > 0 && (
-        <ul className="absolute z-10 mt-1 max-h-56 w-full overflow-y-auto rounded-lg border border-stone-200 bg-white shadow-lg" role="listbox">
+        <ul className={`absolute z-10 mt-1 w-full ${menuClass} max-h-56 !overflow-y-auto py-1 text-sm`} role="listbox">
           {options.map((o) => (
             <li key={o.key} role="option" aria-selected={o.key === value}>
               <button
@@ -66,7 +67,7 @@ function PrincipalPicker({
                   setQuery('');
                   setOpen(false);
                 }}
-                className="flex w-full flex-col px-3 py-1.5 text-left text-sm text-stone-700 hover:bg-stone-50"
+                className={`flex flex-col ${menuItemClass({ selected: o.key === value })}`}
               >
                 <span className="font-mono text-[13px]">{o.label}</span>
                 {(o.displayName || o.kind || o.team) && (

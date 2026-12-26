@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { useDropdownPosition } from '../hooks/useDropdownPosition';
+import { menuClass, menuGroupClass, menuItemClass, menuSearchClass, menuTextClass } from '../lib/menuStyles';
 
 export interface SelectOption {
   value: string;
@@ -250,7 +251,7 @@ function Select({
             ref={listRef}
             style={dropdownStyle}
             data-portal="true"
-            className="bg-white border border-stone-200 rounded-lg shadow-lg animate-fade-in overflow-hidden"
+            className={menuClass}
           >
             {showSearch && (
               <div className="px-2 pt-2 pb-1">
@@ -260,13 +261,13 @@ function Select({
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   placeholder="Search"
-                  className="w-full px-2.5 py-1.5 text-sm border border-stone-200 rounded-md bg-stone-50 focus:bg-white focus:border-primary-300 focus:ring-1 focus:ring-primary-100 focus:outline-none text-stone-600 placeholder:text-stone-400 transition-colors"
+                  className={`${menuSearchClass} ${menuTextClass(size)}`}
                 />
               </div>
             )}
             <div className="overflow-y-auto py-1" style={{ maxHeight: maxListHeight }}>
               {filteredOptions.length === 0 ? (
-                <div className="px-3 py-2 text-sm text-stone-400">
+                <div className={`px-3 py-2 text-stone-400 ${menuTextClass(size)}`}>
                   {options.length === 0 ? 'No options' : 'No matches'}
                 </div>
               ) : (
@@ -280,7 +281,7 @@ function Select({
                     return (
                       <React.Fragment key={option.value}>
                         {showGroup && (
-                          <div className="px-3 pt-2 pb-1 text-[10px] font-semibold text-stone-400">
+                          <div className={menuGroupClass}>
                             {option.group}
                           </div>
                         )}
@@ -291,15 +292,11 @@ function Select({
                           disabled={option.disabled}
                           onMouseEnter={() => setHighlightedIndex(idx)}
                           onClick={() => !option.disabled && handleSelect(option.value)}
-                          className={`w-full text-left px-3 py-1.5 text-sm flex items-center justify-between gap-2 transition-colors ${
-                            option.disabled
-                              ? 'text-stone-300 cursor-not-allowed'
-                              : isSelected
-                                ? 'bg-primary-50 dark:bg-primary-900/30 text-primary-700 dark:text-primary-300 font-medium'
-                                : isHighlighted
-                                  ? 'bg-stone-100 text-stone-800'
-                                  : 'text-stone-600 hover:bg-stone-50'
-                          }`}
+                          className={`flex items-center justify-between gap-2 ${menuTextClass(size)} ${menuItemClass({
+                            selected: isSelected,
+                            highlighted: isHighlighted,
+                            disabled: option.disabled,
+                          })}`}
                         >
                           <span className="inline-flex items-center gap-1.5 min-w-0">
                             {option.icon}

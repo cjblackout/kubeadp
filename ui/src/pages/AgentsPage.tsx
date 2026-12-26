@@ -7,7 +7,6 @@ import AgentStatusBadge from '../components/AgentStatusBadge';
 import TimeAgo from '../components/TimeAgo';
 import EmptyState, { AgentIcon } from '../components/EmptyState';
 import ResourceFilter from '../components/ResourceFilter';
-import MultiSelect from '../components/MultiSelect';
 import ConfirmDialog from '../components/ConfirmDialog';
 import ResourceTable, {
   ResourceColumn,
@@ -42,9 +41,9 @@ function AgentsPage() {
   const queryClient = useQueryClient();
   const { addToast } = useToast();
   const [currentPage, setCurrentPage] = useState(1);
-  const [templateFilter, setTemplateFilter] = useListParam('template');
-  const [statusFilter, setStatusFilter] = useListParam('status');
-  const [filters, setFilters] = useFilterState();
+  const [templateFilter] = useListParam('template');
+  const [statusFilter] = useListParam('status');
+  const [filters] = useFilterState();
   const [sort, toggleSort] = useSortState('name', 'asc');
   const [deleteTarget, setDeleteTarget] = useState<Agent | null>(null);
 
@@ -260,30 +259,12 @@ function AgentsPage() {
 
       <div className="mb-4">
         <ResourceFilter
-          filters={filters}
-          onFilterChange={setFilters}
-          childrenActive={statusFilter.length > 0 || templateFilter.length > 0}
-          onClear={() => {
-            setStatusFilter([]);
-            setTemplateFilter([]);
-          }}
           placeholder="Filter agents by name"
-        >
-          <MultiSelect
-            options={STATUS_OPTIONS}
-            selected={statusFilter}
-            onChange={setStatusFilter}
-            label="State"
-          />
-          {templateOptions.length > 0 && (
-            <MultiSelect
-              options={templateOptions}
-              selected={templateFilter}
-              onChange={setTemplateFilter}
-              label="Template"
-            />
-          )}
-        </ResourceFilter>
+          selects={[
+            { param: 'status', label: 'State', options: STATUS_OPTIONS },
+            { param: 'template', label: 'Template', options: templateOptions },
+          ]}
+        />
       </div>
 
       <ResourceTable

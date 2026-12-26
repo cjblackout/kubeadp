@@ -214,7 +214,8 @@ describe('AccessTab', () => {
       <AccessTab ownerKind="agentsessions" namespace="team-a" name="sess-1" generation={2} />,
     );
     await user.click(await screen.findByRole('button', { name: 'Edit Access' }));
-    await user.selectOptions(screen.getByLabelText('Available Role'), 'ClusterRole::cluster-admin');
+    await user.click(screen.getByLabelText('Available Role'));
+    await user.click(screen.getByRole('option', { name: /^cluster-admin \(/ }));
 
     const rolesSection = within(screen.getByRole('region', { name: 'Roles' }));
     expect(rolesSection.getByRole('radio', { name: 'This Namespace' })).toHaveAttribute('aria-checked', 'true');
@@ -251,7 +252,8 @@ describe('AccessTab', () => {
       />,
     );
     await user.click(await screen.findByRole('button', { name: 'Edit Access' }));
-    await user.selectOptions(screen.getByLabelText('Available Role'), 'Role:team-a:configmap-reader');
+    await user.click(screen.getByLabelText('Available Role'));
+    await user.click(screen.getByRole('option', { name: /^configmap-reader \(/ }));
     await user.click(screen.getByRole('button', { name: 'Add Role' }));
 
     expect(screen.getByText('This role is already in the list with the same scope.')).toBeInTheDocument();
@@ -266,7 +268,8 @@ describe('AccessTab', () => {
       <AccessTab ownerKind="jobs" namespace="team-a" name="job-1" generation={5} />,
     );
     await user.click(await screen.findByRole('button', { name: 'Edit Access' }));
-    await user.selectOptions(screen.getByLabelText('Available Role'), 'Role:team-a:configmap-reader');
+    await user.click(screen.getByLabelText('Available Role'));
+    await user.click(screen.getByRole('option', { name: /^configmap-reader \(/ }));
     await user.click(screen.getByRole('button', { name: 'Add Role' }));
     await user.click(screen.getByRole('button', { name: 'Save Access' }));
 

@@ -52,7 +52,7 @@ function TeamsPage() {
   const { namespace, isAllNamespaces } = useNamespace();
   const queryClient = useQueryClient();
   const { addToast } = useToast();
-  const [filters, setFilters] = useFilterState();
+  const [filters] = useFilterState();
   const [sort, toggleSort] = useSortState('name', 'asc');
   const [deleteTarget, setDeleteTarget] = useState<TeamRow | null>(null);
 
@@ -231,8 +231,6 @@ function TeamsPage() {
 
       <div className="mb-4">
         <ResourceFilter
-          filters={filters}
-          onFilterChange={setFilters}
           placeholder="Filter teams by name or namespace"
         />
       </div>

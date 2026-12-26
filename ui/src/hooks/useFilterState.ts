@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 
 export interface FilterState {
@@ -134,6 +134,41 @@ export function useStringParam(paramName: string): [string, (value: string) => v
   );
 
   return [value, setValue];
+}
+
+/**
+ * The choices of a filter whose parameters live in the URL. They take effect
+ * with `apply`; `clear` removes all of them.
+ */
+export function useFilterDraft(keys: string[]) {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const applied: Record<string, string> = {};
+  for (const k of keys) applied[k] = searchParams.get(k) || '';
+  const [draft, setDraft] = useState(applied);
+  const signature = JSON.stringify(applied);
+  useEffect(() => setDraft(JSON.parse(signature)), [signature]);
+
+  const commit = (next: Record<string, string>) => {
+    const params = new URLSearchParams(searchParams);
+    params.delete('page');
+    for (const k of keys) {
+      if (next[k]) params.set(k, next[k]);
+      else params.delete(k);
+    }
+    setSearchParams(params, { replace: true });
+  };
+
+  return {
+    value: (key: string) => draft[key] || '',
+    set: (key: string, value: string) => setDraft((d) => ({ ...d, [key]: value })),
+    apply: () => commit(draft),
+    clear: () => {
+      setDraft({});
+      commit({});
+    },
+    canApply: keys.some((k) => (draft[k] || '') !== applied[k]),
+    canClear: keys.some((k) => draft[k] || applied[k]),
+  };
 }
 
 export default useFilterState;

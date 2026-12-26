@@ -15,22 +15,22 @@ import EmptyState from '../components/EmptyState';
 import ResourceFilter from '../components/ResourceFilter';
 import TimeAgo from '../components/TimeAgo';
 import ConfirmDialog from '../components/ConfirmDialog';
-import { useFilterState, useSortState } from '../hooks/useFilterState';
+import { useFilterState, useListParam, useSortState, useStringParam } from '../hooks/useFilterState';
 import { useToast } from '../contexts/ToastContext';
 import { roleDetailPath, roleEditPath, roleUserPath } from '../utils/roleRoutes';
 import { describeRoleDeletion } from '../components/RoleRuleRows';
 import CreateButton from '../components/CreateButton';
 
-type ScopeFilter = 'all' | 'namespace' | 'cluster';
 
 export default function RolesPage() {
   const { namespace, isAllNamespaces } = useNamespace();
   const queryClient = useQueryClient();
   const { addToast } = useToast();
-  const [filters, setFilters] = useFilterState();
+  const [filters] = useFilterState();
   const [sort, toggleSort] = useSortState('name', 'asc');
-  const [scopeFilter, setScopeFilter] = useState<ScopeFilter>('all');
-  const [showSystem, setShowSystem] = useState(false);
+  const [scopeFilter] = useListParam('scope');
+  const [systemParam] = useStringParam('system');
+  const showSystem = systemParam === '1';
   const [deleteTarget, setDeleteTarget] = useState<RoleItem | null>(null);
   const [deleting, setDeleting] = useState(false);
 
@@ -106,7 +106,7 @@ export default function RolesPage() {
     const name = filters.name.trim().toLowerCase();
     return rows
       .filter((it) => (name ? it.name.toLowerCase().includes(name) : true))
-      .filter((it) => (scopeFilter === 'all' ? true : it.scope === scopeFilter))
+      .filter((it) => (scopeFilter.length === 0 ? true : scopeFilter.includes(it.scope)))
       .filter((it) => (showSystem ? true : !it.system))
       .sort((a, b) => {
         const dir = sort.order === 'asc' ? 1 : -1;
@@ -119,7 +119,7 @@ export default function RolesPage() {
       });
   }, [
     isAllNamespaces, perNsQueries, singleQuery.data, clusterQuery.data,
-    filters.name, scopeFilter, showSystem, sort.key, sort.order,
+    filters.name, scopeFilter.join(','), showSystem, sort.key, sort.order,
   ]);
 
   const columns = useMemo<ResourceColumn<RoleItem>[]>(
@@ -259,35 +259,21 @@ export default function RolesPage() {
         <CreateButton items={[{ label: 'Role', to: '/roles/create' }]} />
       </header>
 
-      <div className="flex flex-wrap items-center gap-3">
-        <div className="w-full">
-          <ResourceFilter filters={filters} onFilterChange={setFilters} placeholder="Filter by role name"
-            childrenActive={scopeFilter !== 'all' || showSystem}
-            onClear={() => {
-              setScopeFilter('all');
-              setShowSystem(false);
-            }}
-          />
-        </div>
-        <select
-          aria-label="Filter by scope"
-          value={scopeFilter}
-          onChange={(e) => setScopeFilter(e.target.value as ScopeFilter)}
-          className="rounded-lg border border-stone-200 bg-white pl-3 pr-9 py-2 text-sm"
-        >
-          <option value="all">All Scopes</option>
-          <option value="namespace">Namespace Roles</option>
-          <option value="cluster">Cluster Roles</option>
-        </select>
-        <label className="flex items-center gap-2 text-sm text-stone-700 cursor-pointer select-none">
-          <input
-            type="checkbox"
-            checked={showSystem}
-            onChange={(e) => setShowSystem(e.target.checked)}
-          />
-          System Roles
-        </label>
-      </div>
+      <ResourceFilter
+        placeholder="Filter by role name"
+        hideLabels
+        selects={[
+          {
+            param: 'scope',
+            label: 'Scope',
+            options: [
+              { value: 'namespace', label: 'Namespace' },
+              { value: 'cluster', label: 'Cluster' },
+            ],
+          },
+        ]}
+        toggles={[{ param: 'system', label: 'System Roles' }]}
+      />
 
       {permissionNotes.length > 0 && (
         <div className="space-y-1">

@@ -101,6 +101,7 @@ describe('AgentMessagingPage', () => {
     const toggle = await screen.findByText('Show Job Rules (2)');
     expect(screen.queryByText('lineage-1-mesh')).toBeNull();
     fireEvent.click(toggle.closest('label')!);
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
     expect(await screen.findByText('lineage-1-mesh')).toBeInTheDocument();
     expect(screen.getByText('lineage-2-mesh')).toBeInTheDocument();
   });

@@ -15,6 +15,7 @@ import { inputClass, labelClass } from './ProjectSpecForm';
 import RulesEditor from './RulesEditor';
 import ConfirmDialog from './ConfirmDialog';
 import { RoleRuleRows } from './RoleRuleRows';
+import Checkbox from './Checkbox';
 
 export interface RoleFormProps {
   mode: 'create' | 'edit';
@@ -234,23 +235,17 @@ export default function RoleForm({ mode, initial, namespace: propNamespace, onSu
               {isEdit && <p className="mt-1 text-xs text-stone-400">Immutable after creation.</p>}
             </div>
             <div>
-              <span className={labelClass}>Scope</span>
-              <div className="flex gap-4 mt-2">
-                {(['namespace', 'cluster'] as const).map((s) => (
-                  <label key={s} className="inline-flex items-center gap-2 text-sm text-stone-700">
-                    <input
-                      type="radio"
-                      name="role-scope"
-                      value={s}
-                      checked={scope === s}
-                      disabled={isEdit}
-                      onChange={() => setScope(s)}
-                      className="text-primary-600 focus:ring-primary-500"
-                    />
-                    {s === 'namespace' ? 'Namespace' : 'Cluster'}
-                  </label>
-                ))}
-              </div>
+              <label htmlFor="role-scope" className={labelClass}>Scope</label>
+              <Select
+                id="role-scope"
+                value={scope}
+                onChange={(v) => setScope(v as typeof scope)}
+                disabled={isEdit}
+                options={[
+                  { value: 'namespace', label: 'Namespace' },
+                  { value: 'cluster', label: 'Cluster' },
+                ]}
+              />
               {isEdit && <p className="mt-1 text-xs text-stone-400">Scope cannot be changed after creation.</p>}
             </div>
           </div>
@@ -303,18 +298,7 @@ export default function RoleForm({ mode, initial, namespace: propNamespace, onSu
       hasError: false,
       render: () => (
         <div className="space-y-2">
-          <label className="inline-flex items-center gap-3">
-            <input
-              type="checkbox"
-              checked={availableForAccess}
-              disabled={!canToggleAvailable}
-              onChange={(e) => setAvailableForAccess(e.target.checked)}
-              className="text-primary-600 focus:ring-primary-500"
-            />
-            <span className="text-sm font-medium text-stone-700">
-              Let sessions, jobs and cron jobs request this role
-            </span>
-          </label>
+          <Checkbox checked={availableForAccess} disabled={!canToggleAvailable} onChange={(on) => setAvailableForAccess(on)} label="Let sessions, jobs and cron jobs request this role" />
           {!canToggleAvailable && (
             <p className="text-xs text-amber-700">
               This release was created outside the console and cannot be removed here.

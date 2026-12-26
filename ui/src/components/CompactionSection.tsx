@@ -1,6 +1,7 @@
 import React from 'react';
 import type { CompactionInput } from '../api/client';
-import { inputClass, labelClass, monoInputClass, selectClass } from '../lib/formStyles';
+import { inputClass, labelClass, monoInputClass } from '../lib/formStyles';
+import Select from './Select';
 
 
 export type TriState = 'inherit' | 'on' | 'off';
@@ -98,18 +99,12 @@ export function CompactionSection({
               inherited={showInherited && value.auto === undefined}
               hint={inherited.auto === undefined ? 'On' : inherited.auto ? 'On' : 'Off'}
             />
-            <select
+            <Select
               id="compaction-auto"
               value={triStateOf(value.auto)}
-              onChange={(e) => patch({ auto: triStateToBool(e.target.value as TriState) })}
-              className={selectClass}
-            >
-              {TRISTATE_OPTIONS.map((o) => (
-                <option key={o.value} value={o.value}>
-                  {o.label}
-                </option>
-              ))}
-            </select>
+              onChange={(v) => patch({ auto: triStateToBool(v as TriState) })}
+              options={TRISTATE_OPTIONS}
+            />
             <p className="text-xs text-stone-500 mt-1">
               Compacts automatically before the context is full. On by default.
             </p>
@@ -145,18 +140,12 @@ export function CompactionSection({
             inherited={beforeRetryInherited}
             hint={inherited.beforeRetry === undefined ? 'On' : inherited.beforeRetry ? 'On' : 'Off'}
           />
-          <select
+          <Select
             id="compaction-before-retry"
             value={triStateOf(value.beforeRetry)}
-            onChange={(e) => patch({ beforeRetry: triStateToBool(e.target.value as TriState) })}
-            className={selectClass}
-          >
-            {TRISTATE_OPTIONS.map((o) => (
-              <option key={o.value} value={o.value}>
-                {o.label}
-              </option>
-            ))}
-          </select>
+            onChange={(v) => patch({ beforeRetry: triStateToBool(v as TriState) })}
+            options={TRISTATE_OPTIONS}
+          />
           <p className="text-xs text-stone-500 mt-1">
             Compacts the conversation before the job is retried. On by default.
           </p>

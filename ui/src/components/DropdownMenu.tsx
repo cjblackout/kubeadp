@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useDropdownPosition } from '../hooks/useDropdownPosition';
+import { menuClass } from '../lib/menuStyles';
 
 export interface DropdownMenuItem {
   label: string;
@@ -119,7 +120,7 @@ export default function DropdownMenu({
             aria-label={menuLabel}
             style={style}
             data-portal="true"
-            className="w-48 max-h-[400px] overflow-y-auto rounded-lg bg-white border border-stone-200 shadow-lg py-1"
+            className={`w-48 ${menuClass} py-1`}
           >
             {items.map((item, idx) => (
               <button
@@ -136,7 +137,7 @@ export default function DropdownMenu({
                   buttonRef.current?.focus();
                   item.onSelect();
                 }}
-                className={`w-full text-left px-3 py-2 text-sm hover:bg-stone-100 focus:bg-stone-100 focus:outline-none aria-disabled:opacity-50 aria-disabled:cursor-not-allowed ${
+                className={`w-full text-left px-3 py-1.5 text-sm transition-colors hover:bg-stone-50 focus:bg-stone-100 focus:outline-none aria-disabled:opacity-50 aria-disabled:cursor-not-allowed ${
                   item.danger ? 'text-red-600' : 'text-stone-700'
                 }`}
               >

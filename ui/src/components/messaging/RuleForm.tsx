@@ -24,6 +24,7 @@ import {
   type SelAttribute,
   type SelAttrKind,
 } from './model';
+import Checkbox from '../Checkbox';
 
 export const DURATION = /^([0-9]+(ms|s|m|h))+$/;
 export const DNS_NAME = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/;
@@ -358,29 +359,10 @@ export default function RuleForm({
       title: 'Actions',
       render: () => (
         <div className="space-y-3 pt-1">
-          <label className="flex items-center gap-2 text-sm text-stone-700">
-            <input
-              type="checkbox"
-             
-              checked={allChecked}
-              onChange={() => setActions([])}
-            />
-            <span>
-              Select All <span className="text-stone-400">(Default)</span>
-            </span>
-          </label>
+          <Checkbox checked={allChecked} onChange={() => setActions([])} label={<><span> Select All <span className="text-stone-400">(Default)</span> </span></>} />
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             {ACTIONS.map((a) => (
-              <label key={a.id} className="flex items-center gap-2 text-sm text-stone-700">
-                <input
-                  type="checkbox"
-                 
-                  checked={allChecked || actions.includes(a.id)}
-                  onChange={() => toggleAction(a.id)}
-                />
-                <span className="font-mono text-[13px]">{a.id}</span>
-                <span className="text-stone-400">{a.label}</span>
-              </label>
+              <Checkbox key={a.id} checked={allChecked || actions.includes(a.id)} onChange={() => toggleAction(a.id)} label={<><span className="font-mono text-[13px]">{a.id}</span> <span className="text-stone-400">{a.label}</span></>} />
             ))}
           </div>
         </div>

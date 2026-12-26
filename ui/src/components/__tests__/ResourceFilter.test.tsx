@@ -1,98 +1,58 @@
-import { describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { describe, it, expect } from 'vitest';
+import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { useLocation } from 'react-router-dom';
 import ResourceFilter from '../ResourceFilter';
+import { renderWithProviders } from '../../test/utils';
+
+function Url() {
+  return <output>{decodeURIComponent(useLocation().search)}</output>;
+}
+
+const selects = [{ param: 'state', label: 'State', options: [{ value: 'Running', label: 'Running' }, { value: 'Failed', label: 'Failed' }] }];
+
+function setup(entry = '/', props: React.ComponentProps<typeof ResourceFilter> = {}) {
+  renderWithProviders(<><ResourceFilter {...props} /><Url /></>, { initialEntries: [entry] });
+  return { user: userEvent.setup(), url: () => screen.getByRole('status').textContent };
+}
 
 describe('ResourceFilter', () => {
-  const defaultProps = {
-    filters: { name: '', labelSelector: '' },
-    onFilterChange: vi.fn(),
-  };
-
-  it('renders name and label input fields', () => {
-    render(<ResourceFilter {...defaultProps} />);
-    expect(screen.getByPlaceholderText('Filter by name')).toBeInTheDocument();
+  it('has a name and a label field, and always Apply and Clear', () => {
+    setup('/', { placeholder: 'Filter jobs' });
+    expect(screen.getByPlaceholderText('Filter jobs')).toBeInTheDocument();
     expect(screen.getByPlaceholderText('Label selector (e.g. app=myapp)')).toBeInTheDocument();
-  });
-
-  it('uses custom placeholder', () => {
-    render(<ResourceFilter {...defaultProps} placeholder="Search jobs..." />);
-    expect(screen.getByPlaceholderText('Search jobs...')).toBeInTheDocument();
-  });
-
-  it('renders Apply button', () => {
-    render(<ResourceFilter {...defaultProps} />);
-    expect(screen.getByText('Apply')).toBeInTheDocument();
-  });
-
-  it('always shows Clear, disabled without a filter', () => {
-    render(<ResourceFilter {...defaultProps} />);
+    expect(screen.getByText('Apply')).toBeDisabled();
     expect(screen.getByText('Clear')).toBeDisabled();
   });
 
-  it('enables Clear when filters have values', () => {
-    render(<ResourceFilter {...defaultProps} filters={{ name: 'test', labelSelector: '' }} />);
-    expect(screen.getByText('Clear')).toBeEnabled();
+  it('leaves out the label field and dropdowns without options', () => {
+    setup('/', { hideLabels: true, selects: [{ param: 'agent', label: 'Agent', options: [] }] });
+    expect(screen.queryByPlaceholderText(/Label selector/)).toBeNull();
+    expect(screen.queryByText('Agent:')).toBeNull();
   });
 
-  it('calls onFilterChange when Apply button is clicked', async () => {
-    const onFilterChange = vi.fn();
-    const user = userEvent.setup();
-    render(<ResourceFilter {...defaultProps} onFilterChange={onFilterChange} />);
-
-    const nameInput = screen.getByPlaceholderText('Filter by name');
-    await user.type(nameInput, 'my-job');
+  it('applies text, dropdowns and switches together', async () => {
+    const { user, url } = setup('/?page=3&sort=age', { selects, toggles: [{ param: 'system', label: 'System' }] });
+    await user.type(screen.getByPlaceholderText('Filter by name'), 'my-job');
+    await user.click(screen.getByRole('button', { name: /State:/ }));
+    await user.click(screen.getByRole('button', { name: 'Failed' }));
+    await user.click(screen.getByLabelText('System'));
+    expect(url()).toBe('?page=3&sort=age');
     await user.click(screen.getByText('Apply'));
-
-    expect(onFilterChange).toHaveBeenCalledWith({
-      name: 'my-job',
-      labelSelector: '',
-    });
+    expect(url()).toBe('?sort=age&name=my-job&state=Failed&system=1');
   });
 
-  it('calls onFilterChange on Enter key press', async () => {
-    const onFilterChange = vi.fn();
-    const user = userEvent.setup();
-    render(<ResourceFilter {...defaultProps} onFilterChange={onFilterChange} />);
-
-    const nameInput = screen.getByPlaceholderText('Filter by name');
-    await user.type(nameInput, 'search{Enter}');
-
-    expect(onFilterChange).toHaveBeenCalledWith({
-      name: 'search',
-      labelSelector: '',
-    });
+  it('applies with Enter', async () => {
+    const { user, url } = setup();
+    await user.type(screen.getByPlaceholderText('Filter by name'), 'search{Enter}');
+    expect(url()).toBe('?name=search');
   });
 
-  it('clears filters when Clear is clicked', async () => {
-    const onFilterChange = vi.fn();
-    const user = userEvent.setup();
-    render(
-      <ResourceFilter
-        filters={{ name: 'existing', labelSelector: 'app=test' }}
-        onFilterChange={onFilterChange}
-      />
-    );
-
+  it('clears everything it shows', async () => {
+    const { user, url } = setup('/?name=a&labels=app=b&state=Failed&sort=age', { selects });
+    expect(screen.getByPlaceholderText('Filter by name')).toHaveValue('a');
     await user.click(screen.getByText('Clear'));
-
-    expect(onFilterChange).toHaveBeenCalledWith({
-      name: '',
-      labelSelector: '',
-    });
-  });
-
-  it('syncs local state when external filters change', () => {
-    const { rerender } = render(
-      <ResourceFilter {...defaultProps} filters={{ name: 'initial', labelSelector: '' }} />
-    );
-
-    const nameInput = screen.getByPlaceholderText('Filter by name') as HTMLInputElement;
-    expect(nameInput.value).toBe('initial');
-
-    rerender(
-      <ResourceFilter {...defaultProps} filters={{ name: 'updated', labelSelector: '' }} />
-    );
-    expect(nameInput.value).toBe('updated');
+    expect(url()).toBe('?sort=age');
+    expect(screen.getByPlaceholderText('Filter by name')).toHaveValue('');
   });
 });

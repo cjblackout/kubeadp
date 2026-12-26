@@ -7,11 +7,12 @@ import type {
   AccessRule,
   AccessSpec,
 } from '../api/client';
-import { inputClass, labelClass, selectClass } from '../lib/formStyles';
+import { inputClass, labelClass } from '../lib/formStyles';
+import Checkbox from './Checkbox';
+import Select from './Select';
+import { ChipMultiSelect, ScopeControl, type ScopeMode } from './RulesEditor';
 
 export const MAX_ACCESS_ENTRIES = 12;
-
-export type ScopeMode = 'this' | 'other' | 'cluster';
 
 const DEFAULT_VERBS = ['get', 'list', 'watch', 'create', 'update', 'patch', 'delete'];
 
@@ -109,250 +110,6 @@ function splitList(raw: string): string[] {
 
 function displayGroup(g: string): string {
   return g === '' ? 'core' : g;
-}
-
-interface ChipMultiSelectProps {
-  id: string;
-  label: string;
-  options: string[];
-  selected: string[];
-  onChange: (next: string[]) => void;
-  formatOption?: (value: string) => string;
-  placeholder?: string;
-  allowCustom?: boolean;
-}
-
-function ChipMultiSelect({
-  id,
-  label,
-  options,
-  selected,
-  onChange,
-  formatOption = (v) => v,
-  placeholder = 'Search or type a value',
-  allowCustom = true,
-}: ChipMultiSelectProps) {
-  const [search, setSearch] = useState('');
-  const [open, setOpen] = useState(false);
-
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return options.filter(
-      (opt) =>
-        !selected.includes(opt) &&
-        (!q || opt.toLowerCase().includes(q) || formatOption(opt).toLowerCase().includes(q)),
-    );
-  }, [options, selected, search, formatOption]);
-
-  const addValue = (rawVal: string) => {
-    const val = rawVal === 'core' ? '' : rawVal.trim();
-    if (rawVal.trim() === '' && rawVal !== 'core') return;
-    if (!selected.includes(val)) {
-      onChange([...selected, val]);
-    }
-    setSearch('');
-  };
-
-  const removeValue = (val: string) => {
-    onChange(selected.filter((item) => item !== val));
-  };
-
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Enter' && search.trim() !== '') {
-      e.preventDefault();
-      if (filtered.length > 0) {
-        addValue(filtered[0]);
-      } else if (allowCustom) {
-        addValue(search.trim());
-      }
-    } else if (e.key === 'Escape') {
-      setOpen(false);
-    }
-  };
-
-  return (
-    <div className="space-y-1.5">
-      <label htmlFor={id} className={labelClass}>
-        {label}
-      </label>
-
-      {selected.length > 0 && (
-        <div className="flex flex-wrap gap-1.5">
-          {selected.map((val) => (
-            <span
-              key={val === '' ? '__core__' : val}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-primary-50 text-primary-700 border border-primary-200"
-            >
-              <span>{formatOption(val)}</span>
-              <button
-                type="button"
-                onClick={() => removeValue(val)}
-                aria-label={`Remove ${formatOption(val)}`}
-                className="min-w-[20px] min-h-[20px] inline-flex items-center justify-center rounded-full hover:bg-primary-100 focus:outline-none focus:ring-2 focus:ring-primary-500"
-              >
-                ×
-              </button>
-            </span>
-          ))}
-        </div>
-      )}
-
-      <div className="relative">
-        <input
-          id={id}
-          type="text"
-          value={search}
-          onFocus={() => setOpen(true)}
-          onBlur={() => setTimeout(() => setOpen(false), 150)}
-          onChange={(e) => {
-            setSearch(e.target.value);
-            setOpen(true);
-          }}
-          onKeyDown={handleKeyDown}
-          placeholder={placeholder}
-          className={inputClass}
-        />
-
-        {open && (filtered.length > 0 || (allowCustom && search.trim() !== '')) && (
-          <div
-            role="listbox"
-            aria-label={`${label} options`}
-            className="absolute z-20 mt-1 w-full max-h-48 overflow-y-auto rounded-lg border border-stone-200 bg-white shadow-lg py-1"
-          >
-            {filtered.slice(0, 50).map((opt) => (
-              <button
-                key={opt === '' ? '__core__' : opt}
-                type="button"
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                  addValue(opt);
-                }}
-                className="w-full min-h-[40px] text-left px-3 py-2 text-sm text-stone-800 hover:bg-stone-100 focus:bg-stone-100 focus:outline-none"
-              >
-                {formatOption(opt)}
-              </button>
-            ))}
-            {allowCustom &&
-              search.trim() !== '' &&
-              !options.includes(search.trim()) &&
-              !selected.includes(search.trim() === 'core' ? '' : search.trim()) && (
-                <button
-                  type="button"
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    addValue(search.trim());
-                  }}
-                  className="w-full min-h-[40px] text-left px-3 py-2 text-sm text-primary-700 hover:bg-primary-50 border-t border-stone-100 focus:outline-none"
-                >
-                  Use custom value &ldquo;{search.trim()}&rdquo;
-                </button>
-              )}
-          </div>
-        )}
-      </div>
-    </div>
-  );
-}
-
-interface ScopeControlProps {
-  idPrefix: string;
-  ownerNamespace: string;
-  mode: ScopeMode;
-  otherNamespace: string;
-  onModeChange: (next: ScopeMode) => void;
-  onOtherNamespaceChange: (next: string) => void;
-  allowCluster: boolean;
-  disabled?: boolean;
-}
-
-function ScopeControl({
-  idPrefix,
-  ownerNamespace,
-  mode,
-  otherNamespace,
-  onModeChange,
-  onOtherNamespaceChange,
-  allowCluster,
-  disabled = false,
-}: ScopeControlProps) {
-  return (
-    <div className="space-y-2">
-      <span className={labelClass}>Scope</span>
-      <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Scope">
-        <button
-          type="button"
-          role="radio"
-          aria-checked={mode === 'this'}
-          disabled={disabled}
-          onClick={() => onModeChange('this')}
-          className={`min-h-[40px] px-3 py-2 rounded-lg border text-sm font-medium transition-colors disabled:opacity-50 ${
-            mode === 'this'
-              ? 'border-primary-500 bg-primary-50 text-primary-700'
-              : 'border-stone-300 bg-white text-stone-700 hover:bg-stone-50'
-          }`}
-        >
-          This Namespace
-        </button>
-        <button
-          type="button"
-          role="radio"
-          aria-checked={mode === 'other'}
-          disabled={disabled}
-          onClick={() => onModeChange('other')}
-          className={`min-h-[40px] px-3 py-2 rounded-lg border text-sm font-medium transition-colors disabled:opacity-50 ${
-            mode === 'other'
-              ? 'border-primary-500 bg-primary-50 text-primary-700'
-              : 'border-stone-300 bg-white text-stone-700 hover:bg-stone-50'
-          }`}
-        >
-          Other Namespace
-        </button>
-        {allowCluster && (
-          <button
-            type="button"
-            role="radio"
-            aria-checked={mode === 'cluster'}
-            disabled={disabled}
-            onClick={() => onModeChange('cluster')}
-            className={`min-h-[40px] px-3 py-2 rounded-lg border text-sm font-medium transition-colors disabled:opacity-50 ${
-              mode === 'cluster'
-                ? 'border-amber-500 bg-amber-50 text-amber-800'
-                : 'border-stone-300 bg-white text-stone-700 hover:bg-stone-50'
-            }`}
-          >
-            Whole Cluster
-          </button>
-        )}
-      </div>
-
-      {mode === 'this' && (
-        <p className="text-xs text-stone-500">
-          Applies in namespace {ownerNamespace}.
-        </p>
-      )}
-      {mode === 'other' && (
-        <div>
-          <label htmlFor={`${idPrefix}-other-ns`} className="sr-only">
-            Target Namespace
-          </label>
-          <input
-            id={`${idPrefix}-other-ns`}
-            type="text"
-            disabled={disabled}
-            value={otherNamespace}
-            onChange={(e) => onOtherNamespaceChange(e.target.value)}
-            placeholder="Enter namespace name"
-            className={inputClass}
-          />
-        </div>
-      )}
-      {mode === 'cluster' && (
-        <p className="text-xs text-amber-700">
-          Applies across every namespace in the cluster.
-        </p>
-      )}
-    </div>
-  );
 }
 
 export interface AccessEditorProps {
@@ -745,27 +502,22 @@ export function AccessEditor({
                   >
                     Available Role
                   </label>
-                  <select
+                  <Select
                     id={`${idPrefix}-role-select`}
                     value={selectedRoleKey}
-                    onChange={(e) => {
-                      const nextKey = e.target.value;
+                    onChange={(nextKey) => {
                       setSelectedRoleKey(nextKey);
                       setRoleError(null);
                       // Always default to This Namespace so a ClusterRole never silently becomes cluster-wide.
                       setRoleScopeMode('this');
                       setRoleOtherNs('');
                     }}
-                    className={selectClass}
-                  >
-                    <option value="">Select role…</option>
-                    {roles.map((r) => (
-                      <option key={roleKey(r)} value={roleKey(r)}>
-                        {r.name} ({r.kind}
-                        {r.namespace ? ` in ${r.namespace}` : ''})
-                      </option>
-                    ))}
-                  </select>
+                    placeholder="Select role"
+                    options={roles.map((r) => ({
+                      value: roleKey(r),
+                      label: `${r.name} (${r.kind}${r.namespace ? ` in ${r.namespace}` : ''})`,
+                    }))}
+                  />
                 </div>
 
                 {selectedRole?.kind === 'ClusterRole' && (
@@ -970,22 +722,7 @@ export function AccessEditor({
                 {availableVerbs.map((verb) => {
                   const checked = ruleVerbs.includes(verb);
                   return (
-                    <label
-                      key={verb}
-                      className={`inline-flex items-center gap-2 min-h-[40px] px-3 py-1.5 rounded-lg border text-sm cursor-pointer select-none transition-colors ${
-                        checked
-                          ? 'border-primary-500 bg-primary-50 text-primary-700'
-                          : 'border-stone-300 bg-white text-stone-700 hover:bg-stone-50'
-                      }`}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={() => toggleVerb(verb)}
-                       
-                      />
-                      <span>{verb}</span>
-                    </label>
+                    <Checkbox key={verb} checked={checked} onChange={() => toggleVerb(verb)} label={verb} />
                   );
                 })}
               </div>

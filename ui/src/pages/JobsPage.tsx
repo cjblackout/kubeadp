@@ -11,7 +11,6 @@ import TimeAgo from '../components/TimeAgo';
 import { DisplayName, displayNameText } from '../components/DisplayName';
 import { formatTokens, formatCost } from '../components/SessionPanel';
 import ResourceFilter from '../components/ResourceFilter';
-import MultiSelect from '../components/MultiSelect';
 import ConfirmDialog from '../components/ConfirmDialog';
 import EmptyState, { JobIcon } from '../components/EmptyState';
 import ResourceTable, {
@@ -45,11 +44,11 @@ function JobsPage() {
   const { addToast } = useToast();
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
-  const [stateFilter, setStateFilter] = useListParam('state');
-  const [agentFilter, setAgentFilter] = useListParam('agent');
-  const [cronJobFilter, setCronJobFilter] = useListParam('cronjob');
+  const [stateFilter] = useListParam('state');
+  const [agentFilter] = useListParam('agent');
+  const [cronJobFilter] = useListParam('cronjob');
   const [sort, toggleSort] = useSortState('created', 'desc');
-  const [filters, setFilters] = useFilterState();
+  const [filters] = useFilterState();
   const [selectedJobs, setSelectedJobs] = useState<Set<string>>(new Set());
   const [batchAction, setBatchAction] = useState<'delete' | 'stop' | null>(null);
   const [batchProcessing, setBatchProcessing] = useState(false);
@@ -368,39 +367,13 @@ function JobsPage() {
 
       <div className="mb-4">
         <ResourceFilter
-          filters={filters}
-          onFilterChange={setFilters}
-          childrenActive={stateFilter.length > 0 || agentFilter.length > 0 || cronJobFilter.length > 0}
-          onClear={() => {
-            setStateFilter([]);
-            setAgentFilter([]);
-            setCronJobFilter([]);
-          }}
           placeholder="Filter jobs by name"
-        >
-          <MultiSelect
-            options={STATE_OPTIONS}
-            selected={stateFilter}
-            onChange={setStateFilter}
-            label="State"
-          />
-          {agentOptions.length > 0 && (
-            <MultiSelect
-              options={agentOptions}
-              selected={agentFilter}
-              onChange={setAgentFilter}
-              label="Agent"
-            />
-          )}
-          {cronJobOptions.length > 0 && (
-            <MultiSelect
-              options={cronJobOptions}
-              selected={cronJobFilter}
-              onChange={setCronJobFilter}
-              label="Cron Job"
-            />
-          )}
-        </ResourceFilter>
+          selects={[
+            { param: 'state', label: 'State', options: STATE_OPTIONS },
+            { param: 'agent', label: 'Agent', options: agentOptions },
+            { param: 'cronjob', label: 'Cron Job', options: cronJobOptions },
+          ]}
+        />
       </div>
 
       <ResourceTable

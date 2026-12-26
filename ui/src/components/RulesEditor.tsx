@@ -2,6 +2,8 @@
 import React, { useMemo, useState } from 'react';
 import type { AccessAPIGroup, AccessPolicyRule } from '../api/client';
 import { inputClass, labelClass } from '../lib/formStyles';
+import { menuClass, menuItemClass } from '../lib/menuStyles';
+import Checkbox from './Checkbox';
 
 /** The scope of a namespaced rule: this namespace, another namespace, or the whole cluster. */
 export type ScopeMode = 'this' | 'other' | 'cluster';
@@ -152,13 +154,14 @@ export function ChipMultiSelect({
       <div className="relative">
         <input id={id} type="text" value={search} onFocus={() => setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 150)} onChange={(e) => { setSearch(e.target.value); setOpen(true); }} onKeyDown={handleKeyDown} placeholder={placeholder} className={inputClass} />
         {open && (filtered.length > 0 || (allowCustom && search.trim() !== '')) && (
-          <div role="listbox" aria-label={`${label} options`} className="absolute z-20 mt-1 w-full max-h-48 overflow-y-auto rounded-lg border border-stone-200 bg-white shadow-lg py-1">
+          <div role="listbox" aria-label={`${label} options`} className={`absolute z-20 mt-1 w-full ${menuClass}`}><div className="max-h-48 overflow-y-auto py-1 text-sm">
             {filtered.slice(0, 50).map((opt) => (
-              <button key={opt === '' ? '__core__' : opt} type="button" onMouseDown={(e) => { e.preventDefault(); addValue(opt); }} className="w-full min-h-[40px] text-left px-3 py-2 text-sm text-stone-800 hover:bg-stone-100 focus:bg-stone-100 focus:outline-none">{formatOption(opt)}</button>
+              <button key={opt === '' ? '__core__' : opt} type="button" onMouseDown={(e) => { e.preventDefault(); addValue(opt); }} className={menuItemClass()}>{formatOption(opt)}</button>
             ))}
             {allowCustom && search.trim() !== '' && !options.includes(search.trim()) && !selected.includes(search.trim() === 'core' ? '' : search.trim()) && (
-              <button type="button" onMouseDown={(e) => { e.preventDefault(); addValue(search.trim()); }} className="w-full min-h-[40px] text-left px-3 py-2 text-sm text-primary-700 hover:bg-primary-50 border-t border-stone-100 focus:outline-none">Use custom value &ldquo;{search.trim()}&rdquo;</button>
+              <button type="button" onMouseDown={(e) => { e.preventDefault(); addValue(search.trim()); }} className={`border-t border-stone-100 ${menuItemClass()}`}>Use custom value &ldquo;{search.trim()}&rdquo;</button>
             )}
+            </div>
           </div>
         )}
       </div>
@@ -496,12 +499,9 @@ export function RulesEditor({
           </div>
           <fieldset className="space-y-2">
             <legend className={labelClass}>Verbs</legend>
-            <div className="flex flex-wrap gap-2">
+            <div className="flex flex-wrap gap-x-5 gap-y-2">
               {availableVerbs.map((verb) => (
-                <label key={verb} className={`inline-flex items-center gap-2 min-h-[40px] px-3 py-1.5 rounded-lg border text-sm cursor-pointer select-none transition-colors ${verbs.includes(verb) ? 'border-primary-500 bg-primary-50 text-primary-700' : 'border-stone-300 bg-white text-stone-700 hover:bg-stone-50'}`}>
-                  <input type="checkbox" checked={verbs.includes(verb)} onChange={() => toggleVerb(verb)} />
-                  <span>{verb}</span>
-                </label>
+                <Checkbox key={verb} checked={verbs.includes(verb)} onChange={() => toggleVerb(verb)} label={verb} />
               ))}
             </div>
           </fieldset>

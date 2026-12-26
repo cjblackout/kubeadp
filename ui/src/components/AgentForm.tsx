@@ -849,22 +849,8 @@ export default function AgentForm({
           <fieldset>
             <legend className={labelClass}>Hosts</legend>
             <div className="mt-1 flex items-center gap-6">
-              <label className="inline-flex items-center gap-2 text-sm text-stone-700 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={hostsJobs}
-                  onChange={() => toggleHost('jobs')}
-                />
-                Jobs
-              </label>
-              <label className="inline-flex items-center gap-2 text-sm text-stone-700 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={hostsSessions}
-                  onChange={() => toggleHost('sessions')}
-                />
-                Sessions
-              </label>
+              <Checkbox checked={hostsJobs} onChange={() => toggleHost('jobs')} label="Jobs" />
+              <Checkbox checked={hostsSessions} onChange={() => toggleHost('sessions')} label="Sessions" />
             </div>
             {effectiveHosts.length === 0 && (
               <p role="alert" className="mt-1 text-xs text-red-600">
@@ -918,17 +904,10 @@ export default function AgentForm({
               </p>
               <div className="flex flex-wrap gap-x-5 gap-y-2">
                 {[...new Set([...omittable, ...omit])].map((entry) => (
-                  <label key={entry} className="inline-flex items-center gap-2 text-sm text-stone-700 break-all">
-                    <input
-                      type="checkbox"
-                      checked={!omit.includes(entry)}
-                      onChange={(e) => {
-                        setOmit(e.target.checked ? omit.filter((o) => o !== entry) : [...omit, entry]);
+                  <Checkbox key={entry} checked={!omit.includes(entry)} onChange={(on) => {
+                        setOmit(on ? omit.filter((o) => o !== entry) : [...omit, entry]);
                         markDirty();
-                      }}
-                    />
-                    {entry}
-                  </label>
+                      }} label={entry} />
                 ))}
               </div>
             </fieldset>

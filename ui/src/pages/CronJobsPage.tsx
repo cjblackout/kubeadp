@@ -5,7 +5,6 @@ import api, { CronJob } from '../api/client';
 import StatusBadge from '../components/StatusBadge';
 import TimeAgo from '../components/TimeAgo';
 import ResourceFilter from '../components/ResourceFilter';
-import MultiSelect from '../components/MultiSelect';
 import EmptyState, { CronIcon } from '../components/EmptyState';
 import ConfirmDialog from '../components/ConfirmDialog';
 import ResourceTable, {
@@ -35,8 +34,8 @@ function CronJobsPage() {
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const [sort, toggleSort] = useSortState('age', 'desc');
-  const [statusFilter, setStatusFilter] = useListParam('status');
-  const [filters, setFilters] = useFilterState();
+  const [statusFilter] = useListParam('status');
+  const [filters] = useFilterState();
   const [deleteTarget, setDeleteTarget] = useState<CronJob | null>(null);
 
   useEffect(() => {
@@ -246,22 +245,9 @@ function CronJobsPage() {
 
       <div className="mb-4">
         <ResourceFilter
-          filters={filters}
-          onFilterChange={setFilters}
-          childrenActive={statusFilter.length > 0}
-          onClear={() => {
-            setStatusFilter([]);
-          }}
           placeholder="Filter cron jobs by name"
-        >
-          <MultiSelect
-            label="State"
-            options={STATUS_OPTIONS}
-            selected={statusFilter}
-            onChange={setStatusFilter}
-            allLabel="All"
-          />
-        </ResourceFilter>
+          selects={[{ param: 'status', label: 'State', options: STATUS_OPTIONS }]}
+        />
       </div>
 
       <ResourceTable

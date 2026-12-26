@@ -29,6 +29,8 @@ describe('RolesPage', () => {
     renderWithProviders(<RolesPage />, { initialEntries: ['/roles'] });
     await screen.findByText('configmap-reader');
     await user.click(screen.getByLabelText('System Roles'));
+    expect(screen.queryByText('system:controller')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Apply' }));
     expect(await screen.findByText('system:controller')).toBeTruthy();
   });
 
@@ -36,7 +38,9 @@ describe('RolesPage', () => {
     const user = userEvent.setup();
     renderWithProviders(<RolesPage />, { initialEntries: ['/roles'] });
     await screen.findByText('configmap-reader');
-    await user.selectOptions(screen.getByLabelText('Filter by scope'), 'Namespace Roles');
+    await user.click(screen.getByRole('button', { name: /^Scope:/ }));
+    await user.click(screen.getAllByRole('button', { name: 'Namespace' }).slice(-1)[0]);
+    await user.click(screen.getByRole('button', { name: 'Apply' }));
     expect(screen.queryByText('view')).toBeNull();
     expect(screen.getByText('configmap-reader')).toBeTruthy();
   });
@@ -63,11 +67,9 @@ describe('RolesPage', () => {
     expect(await screen.findByText('configmap-reader')).toBeTruthy();
   });
 
-  it('uses title-case scope options and does not blame agents', async () => {
+  it('does not blame agents', async () => {
     renderWithProviders(<RolesPage />, { initialEntries: ['/roles'] });
     await screen.findByText('configmap-reader');
-    expect(screen.getByRole('option', { name: 'Cluster Roles' })).toBeTruthy();
-    expect(screen.getByRole('option', { name: 'Namespace Roles' })).toBeTruthy();
     expect(screen.queryByText(/agents? and jobs/i)).toBeNull();
   });
 });

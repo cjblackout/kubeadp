@@ -62,6 +62,9 @@ import { useNamespace } from '../contexts/NamespaceContext';
 import { useToast } from '../contexts/ToastContext';
 import { formatFullTime } from '../utils/time';
 import CreateButton from '../components/CreateButton';
+import Checkbox from '../components/Checkbox';
+import { FilterButtons } from '../components/ResourceFilter';
+import { useFilterDraft } from '../hooks/useFilterState';
 
 const TABS = [
   { id: 'rules', label: 'Rules' },
@@ -140,6 +143,8 @@ function runRefCell(run?: { kind: string; name: string; namespace?: string }, ag
   );
 }
 
+const FILTER_PARAMS = ['search', 'effect', 'action', 'team', 'origin', 'ns', 'rule', 'result', 'principal', 'type', 'state', 'jobrules'];
+
 export default function AgentMessagingPage() {
   const { namespace, isAllNamespaces } = useNamespace();
   const queryClient = useQueryClient();
@@ -154,6 +159,7 @@ export default function AgentMessagingPage() {
     setParams(next, { replace: true });
   };
   const showTab = (id: TabId) => setParam('tab', id === 'rules' ? null : id);
+  const draft = useFilterDraft(FILTER_PARAMS);
 
   // The rule form (create or edit) and the delete confirmation.
   const [form, setForm] = useState<{
@@ -572,13 +578,6 @@ export default function AgentMessagingPage() {
   const principalsLoading = directory.isLoading;
   const auditLoading = audit.isLoading;
 
-  const hasAnyFilters = Boolean(search || fEffect || fAction || fTeam || fOrigin || fNs || fRule || fResult || fPrincipal || fType || fState);
-  const clearFilters = () => {
-    const next = new URLSearchParams(params);
-    for (const k of ['search', 'effect', 'action', 'team', 'origin', 'ns', 'rule', 'result', 'principal', 'type', 'state', 'page']) next.delete(k);
-    setParams(next, { replace: true });
-  };
-
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
@@ -616,26 +615,19 @@ export default function AgentMessagingPage() {
 
       {tab === 'rules' && (
         <div className="space-y-3">
-          <Toolbar>
-            <SearchInput value={search} onChange={(v) => setParam('search', v || null)} placeholder="Search name or selector" />
-            <Select size="sm" aria-label="Effect" placeholder="Effect" options={EFFECT_FILTERS.map((e) => ({ value: e, label: e }))} value={fEffect} onChange={(v) => setParam('effect', v || null)} className="w-28" />
-            <Select size="sm" aria-label="Action" placeholder="Action" options={ACTIONS.map((a) => ({ value: a.id, label: a.id }))} value={fAction} onChange={(v) => setParam('action', v || null)} className="w-32" />
-            <Select size="sm" aria-label="Team" placeholder="Team" options={teamOptions(ruleTeams(policies))} value={fTeam} onChange={(v) => setParam('team', v || null)} className="w-32" />
-            <Select size="sm" aria-label="Origin" placeholder="Origin" options={ORIGIN_FILTERS.map((o) => ({ value: o, label: o }))} value={fOrigin} onChange={(v) => setParam('origin', v || null)} className="w-28" />
+          <Toolbar onEnter={draft.apply}>
+            <SearchInput value={draft.value('search')} onChange={(v) => draft.set('search', v)} placeholder="Search name or selector" />
+            <Select size="sm" aria-label="Effect" placeholder="Effect" options={EFFECT_FILTERS.map((e) => ({ value: e, label: e }))} value={draft.value('effect')} onChange={(v) => draft.set('effect', v)} className="w-28" />
+            <Select size="sm" aria-label="Action" placeholder="Action" options={ACTIONS.map((a) => ({ value: a.id, label: a.id }))} value={draft.value('action')} onChange={(v) => draft.set('action', v)} className="w-32" />
+            <Select size="sm" aria-label="Team" placeholder="Team" options={teamOptions(ruleTeams(policies))} value={draft.value('team')} onChange={(v) => draft.set('team', v)} className="w-32" />
+            <Select size="sm" aria-label="Origin" placeholder="Origin" options={ORIGIN_FILTERS.map((o) => ({ value: o, label: o }))} value={draft.value('origin')} onChange={(v) => draft.set('origin', v)} className="w-28" />
             {isAllNamespaces && (
-              <Select size="sm" aria-label="Namespace" placeholder="Namespace" options={namespaces.map((n) => ({ value: n, label: n }))} value={fNs} onChange={(v) => setParam('ns', v || null)} className="w-32" />
-            )}
-            {hasAnyFilters && (
-              <button type="button" onClick={clearFilters} className="text-xs font-medium text-primary-600 hover:underline">
-                Clear
-              </button>
+              <Select size="sm" aria-label="Namespace" placeholder="Namespace" options={namespaces.map((n) => ({ value: n, label: n }))} value={draft.value('ns')} onChange={(v) => draft.set('ns', v)} className="w-32" />
             )}
             {lineageCount > 0 && (
-              <label className="flex items-center gap-1.5 text-sm text-stone-700">
-                <input type="checkbox" checked={showJobRules} onChange={() => setParam('jobrules', showJobRules ? null : '1')} />
-                <span>Show Job Rules ({lineageCount})</span>
-              </label>
+              <Checkbox checked={draft.value('jobrules') === '1'} onChange={(on) => draft.set('jobrules', on ? '1' : '')} label={<>Show Job Rules ({lineageCount})</>} />
             )}
+            <FilterButtons size="sm" onApply={draft.apply} onClear={draft.clear} canApply={draft.canApply} canClear={draft.canClear} />
           </Toolbar>
           <p className="text-sm text-stone-500">Deny rules take precedence over allow rules. Traffic without a matching allow rule is denied.</p>
           {rulesError ? (
@@ -683,16 +675,12 @@ export default function AgentMessagingPage() {
 
       {tab === 'principals' && (
         <div className="space-y-3">
-          <Toolbar>
-            <SearchInput value={search} onChange={(v) => setParam('search', v || null)} placeholder="Search principals" />
-            <Select size="sm" aria-label="Type" placeholder="Type" options={['agent', 'session', 'job'].map((t) => ({ value: t, label: t }))} value={fType} onChange={(v) => setParam('type', v || null)} className="w-32" />
-            <Select size="sm" aria-label="Team" placeholder="Team" options={teamOptions(principals.map((e) => e.team).filter(Boolean) as string[])} value={fTeam} onChange={(v) => setParam('team', v || null)} className="w-32" />
-            <Select size="sm" aria-label="State" placeholder="State" options={STATE_FILTERS.map((s) => ({ value: s, label: s }))} value={fState} onChange={(v) => setParam('state', v || null)} className="w-32" />
-            {hasAnyFilters && (
-              <button type="button" onClick={clearFilters} className="text-xs font-medium text-primary-600 hover:underline">
-                Clear
-              </button>
-            )}
+          <Toolbar onEnter={draft.apply}>
+            <SearchInput value={draft.value('search')} onChange={(v) => draft.set('search', v)} placeholder="Search principals" />
+            <Select size="sm" aria-label="Type" placeholder="Type" options={['agent', 'session', 'job'].map((t) => ({ value: t, label: t }))} value={draft.value('type')} onChange={(v) => draft.set('type', v)} className="w-32" />
+            <Select size="sm" aria-label="Team" placeholder="Team" options={teamOptions(principals.map((e) => e.team).filter(Boolean) as string[])} value={draft.value('team')} onChange={(v) => draft.set('team', v)} className="w-32" />
+            <Select size="sm" aria-label="State" placeholder="State" options={STATE_FILTERS.map((s) => ({ value: s, label: s }))} value={draft.value('state')} onChange={(v) => draft.set('state', v)} className="w-32" />
+            <FilterButtons size="sm" onApply={draft.apply} onClear={draft.clear} canApply={draft.canApply} canClear={draft.canClear} />
           </Toolbar>
           {directory.error ? (
             <ErrorState error={directory.error as Error} resource="principals" onRetry={() => void directory.refetch()} />
@@ -720,16 +708,12 @@ export default function AgentMessagingPage() {
 
       {tab === 'audit' && (
         <div className="space-y-3">
-          <Toolbar>
-            <SearchInput value={search} onChange={(v) => setParam('search', v || null)} placeholder="Search entries" />
-            <Select size="sm" aria-label="Result" placeholder="Result" options={AUDIT_RESULTS.map((r) => ({ value: r, label: r }))} value={fResult} onChange={(v) => setParam('result', v || null)} className="w-32" />
-            <SearchInput value={fPrincipal} onChange={(v) => setParam('principal', v || null)} placeholder="Source or Destination" className="w-52" />
-            <SearchInput value={fRule} onChange={(v) => setParam('rule', v || null)} placeholder="Rule" className="w-48" />
-            {hasAnyFilters && (
-              <button type="button" onClick={clearFilters} className="text-xs font-medium text-primary-600 hover:underline">
-                Clear
-              </button>
-            )}
+          <Toolbar onEnter={draft.apply}>
+            <SearchInput value={draft.value('search')} onChange={(v) => draft.set('search', v)} placeholder="Search entries" />
+            <Select size="sm" aria-label="Result" placeholder="Result" options={AUDIT_RESULTS.map((r) => ({ value: r, label: r }))} value={draft.value('result')} onChange={(v) => draft.set('result', v)} className="w-32" />
+            <SearchInput value={draft.value('principal')} onChange={(v) => draft.set('principal', v)} placeholder="Source or Destination" className="w-52" />
+            <SearchInput value={draft.value('rule')} onChange={(v) => draft.set('rule', v)} placeholder="Rule" className="w-48" />
+            <FilterButtons size="sm" onApply={draft.apply} onClear={draft.clear} canApply={draft.canApply} canClear={draft.canClear} />
           </Toolbar>
           {auditData && !auditData.enabled ? (
             <EmptyState
@@ -854,9 +838,14 @@ function ruleTeams(policies: A2APolicyItem[]): string[] {
   return Array.from(set);
 }
 
-function Toolbar({ children }: { children: React.ReactNode }) {
+function Toolbar({ children, onEnter }: { children: React.ReactNode; onEnter: () => void }) {
   return (
-    <div className="flex flex-wrap items-center gap-2">
+    <div
+      className="flex flex-wrap items-center gap-2"
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' && e.target instanceof HTMLInputElement) onEnter();
+      }}
+    >
       {children}
     </div>
   );

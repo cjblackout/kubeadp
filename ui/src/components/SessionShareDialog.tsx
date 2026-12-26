@@ -5,6 +5,7 @@ import { useToast } from '../contexts/ToastContext';
 import { formatDateTime } from '../utils/time';
 import ConfirmDialog from './ConfirmDialog';
 import ListEditor from './ListEditor';
+import Checkbox from './Checkbox';
 
 interface SessionShareDialogProps {
   namespace: string;
@@ -239,14 +240,7 @@ export default function SessionShareDialog({
               />
             </div>
 
-            <label className="flex items-center gap-2 text-xs text-stone-700 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={readOnly}
-                onChange={(e) => handleReadOnlyToggle(e.target.checked)}
-              />
-              <span className="font-medium">Read-Only</span>
-            </label>
+            <Checkbox checked={readOnly} onChange={(on) => handleReadOnlyToggle(on)} label="Read-Only" />
           </div>
 
           <div className="flex items-center justify-between pt-2 border-t border-stone-100">

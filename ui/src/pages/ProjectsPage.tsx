@@ -42,7 +42,7 @@ export const ProjectsPage: React.FC = () => {
   const { namespace, isAllNamespaces } = useNamespace();
   const queryClient = useQueryClient();
   const { addToast } = useToast();
-  const [filters, setFilters] = useFilterState();
+  const [filters] = useFilterState();
   const [sort, toggleSort] = useSortState('name', 'asc');
   const [deleteTarget, setDeleteTarget] = useState<ProjectRow | null>(null);
 
@@ -212,8 +212,6 @@ export const ProjectsPage: React.FC = () => {
 
       <div className="mb-4">
         <ResourceFilter
-          filters={filters}
-          onFilterChange={setFilters}
           placeholder="Filter projects by name or description"
         />
       </div>

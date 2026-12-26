@@ -1,8 +1,9 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { useDropdownPosition } from '../hooks/useDropdownPosition';
+import { menuClass, menuGroupClass, menuItemClass, menuSearchClass, menuTextClass } from '../lib/menuStyles';
 
-interface MultiSelectOption {
+export interface MultiSelectOption {
   value: string;
   label: string;
   icon?: React.ReactNode;
@@ -162,7 +163,7 @@ function MultiSelect({
             ref={menuRef}
             style={dropdownStyle}
             data-portal="true"
-            className="bg-white border border-stone-200 rounded-lg shadow-lg animate-fade-in overflow-hidden"
+            className={`${menuClass} ${menuTextClass(isField ? 'md' : 'sm')}`}
           >
             {options.length > 8 && (
               <div className="px-2 pt-2 pb-1">
@@ -172,14 +173,14 @@ function MultiSelect({
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   placeholder="Search"
-                  className="w-full px-2 py-1 text-xs border border-stone-200 rounded-md bg-stone-50 focus:bg-white focus:border-primary-300 focus:ring-1 focus:ring-primary-100 focus:outline-none text-stone-600 placeholder:text-stone-400 transition-colors"
+                  className={menuSearchClass}
                 />
               </div>
             )}
 
             <div className="overflow-y-auto py-1" style={{ maxHeight: maxListHeight }}>
               {filteredOptions.length === 0 ? (
-                <div className="px-3 py-2 text-xs text-stone-400">No matches</div>
+                <div className="px-3 py-2 text-stone-400">No matches</div>
               ) : (
                 (() => {
                   let lastGroup: string | undefined;
@@ -190,18 +191,14 @@ function MultiSelect({
                     return (
                       <React.Fragment key={option.value}>
                         {showGroup && (
-                          <div className="px-3 pt-2 pb-1 text-xs font-semibold text-stone-400">
+                          <div className={menuGroupClass}>
                             {option.group}
                           </div>
                         )}
                         <button
                           type="button"
                           onClick={() => toggle(option.value)}
-                          className={`w-full text-left px-3 py-1.5 text-xs flex items-center gap-2 transition-colors ${
-                            checked
-                              ? 'bg-primary-50/50 dark:bg-primary-900/30 text-primary-700 dark:text-primary-300'
-                              : 'text-stone-600 hover:bg-stone-50'
-                          }`}
+                          className={`flex items-center gap-2 ${menuItemClass({ selected: checked })}`}
                         >
                           <span
                             className={`
@@ -235,7 +232,7 @@ function MultiSelect({
                   <button
                     type="button"
                     onClick={clearAll}
-                    className="w-full text-left px-3 py-1.5 text-xs text-stone-400 hover:text-stone-600 transition-colors"
+                    className="w-full text-left px-3 py-1.5 text-stone-400 hover:text-stone-600 transition-colors"
                   >
                     Clear all
                   </button>
