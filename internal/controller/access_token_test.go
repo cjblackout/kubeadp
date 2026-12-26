@@ -394,6 +394,9 @@ func TestReconcileSessionAccessTokenDelivers(t *testing.T) {
 	// A condition lost in a refused status write comes back without a new token.
 	issued := time.Now().Add(-time.Minute).UTC().Format(time.RFC3339)
 	session.Annotations[accessTokenIssuedAtAnnotation] = issued
+	if err := c.Update(context.Background(), session); err != nil {
+		t.Fatalf("store the time of the token: %v", err)
+	}
 	session.Status.Conditions = nil
 	if err := r.reconcileSessionAccessToken(context.Background(), session, agent, worker); err != nil {
 		t.Fatalf("reconcile after the lost condition: %v", err)
