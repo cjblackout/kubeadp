@@ -109,7 +109,7 @@ async function runSection(page, h, ctx) {
     // One thing to create: its own button. Several: a Create menu.
     const newSession = page.getByRole('button', { name: 'New Session' });
     const createJob = page.getByRole('link', { name: 'New Job' });
-    const createMenu = page.locator('button[aria-haspopup="menu"]', { hasText: 'Create' });
+    const createMenu = page.locator('main button[aria-haspopup="menu"]', { hasText: 'Create' });
 
     await open('worker-claude');
     h.assert((await createJob.count()) > 0, 'Expected a New Job action on an agent that hosts jobs');

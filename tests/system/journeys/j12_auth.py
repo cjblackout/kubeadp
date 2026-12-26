@@ -146,7 +146,9 @@ def run_per_role_rbac(ctx, engine):
         ctx.assert_eq("rbac.operator.list_agents", code_o_list, 200)
         code_o_create, _ = rest.post_json(
             agents_path,
-            {"name": "j12-op-deny", "engine": "opencode", "workspaceDir": "/ws", "teamRef": {"name": "journeys"}},
+            {"metadata": {"name": "j12-op-deny"},
+             "spec": {"engine": "opencode", "workspaceDir": "/ws", "teamRef": {"name": "journeys"},
+                      "projects": [{"name": "journeys"}]}},
         )
         ctx.assert_eq("rbac.operator.create_agent_denied", code_o_create, 403)
 

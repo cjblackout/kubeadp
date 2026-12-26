@@ -1352,15 +1352,18 @@ class FakeREST(RESTMixin):
             denied = self._r_authz("agents", "create")
             if denied:
                 return denied
-            if not body.get("name"):
-                return self._err("Name is required", 400)
-            if not body.get("templateRef") and not body.get("workspaceDir"):
-                return self._err("WorkspaceDir is required when no template is specified", 400)
-            if self.cluster.get("agent", body["name"], self.namespace) is not None:
+            # The API takes the Agent manifest.
+            new = (body.get("metadata") or {}).get("name")
+            spec = body.get("spec") or {}
+            if not new:
+                return self._err("metadata.name is required", 400)
+            if not spec.get("projects"):
+                return self._err("project is required: every Agent belongs to at least one Project", 400)
+            if self.cluster.get("agent", new, self.namespace) is not None:
                 return self._err("Agent already exists", 409)
-            agent = self.cluster.create_agent(body["name"], self.namespace, {
-                "engine": body.get("engine") or "antigravity",
-                "workspaceDir": body.get("workspaceDir", ""),
+            agent = self.cluster.create_agent(new, self.namespace, {
+                "engine": spec.get("engine") or "antigravity",
+                "workspaceDir": spec.get("workspaceDir", ""),
             })
             return self._ok(self._agent_resp(agent), 201)
         agent = self.cluster.get("agent", name, self.namespace)

@@ -153,12 +153,14 @@ def _job_phase(ctx, name: str) -> str:
 
 
 def _job_spec(agent: str) -> dict:
-    return {"agentRef": {"name": agent}, "project": DEFAULT_PROJECT, "description": "j10 job"}
+    return {"agentRef": {"name": agent}, "project": DEFAULT_PROJECT, "model": DEFAULT_MODEL,
+            "description": "j10 job"}
 
 
 def _agent_spec(name: str, engine: str) -> dict:
-    return {"name": name, "engine": engine, "workspaceDir": "/ws",
-            "teamRef": {"name": "journeys"}, "projects": [{"name": DEFAULT_PROJECT}]}
+    return {"metadata": {"name": name},
+            "spec": {"engine": engine, "workspaceDir": "/ws", "teamRef": {"name": "journeys"},
+                     "projects": [{"name": DEFAULT_PROJECT}]}}
 
 
 # ---------------------------------------------------------------------------

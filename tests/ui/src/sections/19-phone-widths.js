@@ -176,7 +176,7 @@ async function sweepPhone(page, h, ctx, theme, orchName) {
 
   // Session drawer row touch targets: on phone, action buttons are >=40px.
   await h.step('ui_phone_session_row_touch_targets', async () => {
-    await gotoAndWaitReady(page, `${ctx.baseUrl}/agents/${ctx.ns}/orch-antigravity?session=session-orch-01`);
+    await gotoAndWaitReady(page, `${ctx.baseUrl}/agents/${ctx.ns}/${orchName || 'orch-antigravity'}?session=session-orch-01`);
     await page.locator('button[aria-label^="Stop session"]').first().waitFor({ state: 'visible', timeout: 10000 });
     const stopBtn = page.locator('button[aria-label^="Stop session"]').first();
     const restartBtn = page.locator('button[aria-label^="Restart session"]').first();
