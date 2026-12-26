@@ -148,14 +148,15 @@ async function runSection(page, h, ctx) {
     await page.locator('[data-portal="true"] button').filter({ hasText: /^(web-app|Web App.*)$/ }).first().click();
     await page.keyboard.press('Escape');
     await openCollapsible(page, 'section-messaging');
+    await openCollapsible(page, 'section-messaging-advanced');
     await page.locator('#sessions-a2a-port').fill('4097');
     await openCollapsible(page, 'section-image');
-    await page.locator('#updatePolicy-maxWait').fill('90');
+    await page.locator('#updatePolicy-maxWait').fill('2');
     await page.locator('form button[type="submit"]').first().click();
     await page.waitForTimeout(1500);
     await page.unroute(pattern);
     h.assert(created?.spec?.sessions?.a2a?.port === 4097, `Expected the port in ${JSON.stringify(created?.spec?.sessions)}`);
-    h.assert(created?.spec?.updatePolicy?.maxWait === '90m', `Expected the delay in ${JSON.stringify(created?.spec?.updatePolicy)}`);
+    h.assert(created?.spec?.updatePolicy?.maxWait === '2h', `Expected the delay in ${JSON.stringify(created?.spec?.updatePolicy)}`);
   });
 }
 

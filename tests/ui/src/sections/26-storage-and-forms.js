@@ -1,4 +1,4 @@
-// Agent and AgentTemplate Storage section, Projects field, and Maximum Update Delay label.
+// Agent and AgentTemplate Storage section, Projects field, and the wait before an update.
 const { gotoAndWaitReady, expandAllSections } = require('../lib');
 
 async function runSection(page, h, ctx) {
@@ -26,11 +26,10 @@ async function runSection(page, h, ctx) {
     await page.locator('#storage-workspace-deletion-policy').waitFor({ state: 'visible', timeout: 10000 });
     await page.locator('#storage-workspace-class').waitFor({ state: 'visible', timeout: 10000 });
 
-    // Maximum Update Delay label replaces Longest Wait Before an Update.
     const updateLabel = await page.locator('label[for="updatePolicy-maxWait"]').innerText();
     h.assert(
-      updateLabel.includes('Maximum Update Delay'),
-      `Expected Maximum Update Delay label, got "${updateLabel}"`,
+      updateLabel.includes('Update Waits For Jobs'),
+      `Expected Update Waits For Jobs label, got "${updateLabel}"`,
     );
   });
 
@@ -45,8 +44,8 @@ async function runSection(page, h, ctx) {
 
     const updateLabel = await page.locator('label[for="updatePolicy-maxWait"]').innerText();
     h.assert(
-      updateLabel.includes('Maximum Update Delay'),
-      `Expected Maximum Update Delay label on template form, got "${updateLabel}"`,
+      updateLabel.includes('Update Waits For Jobs'),
+      `Expected Update Waits For Jobs label on template form, got "${updateLabel}"`,
     );
   });
 }

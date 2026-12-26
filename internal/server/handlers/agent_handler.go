@@ -535,7 +535,8 @@ func (h *AgentHandler) setSuspendState(w http.ResponseWriter, r *http.Request, s
 		return
 	}
 
-	// Reject suspend if there are active jobs (Running, Queued, Pending)
+	// Reject suspend while jobs run or start. Queued jobs are no reason: they
+	// stay queued and start when the agent is resumed.
 	if suspend {
 		var jobList kubeadpv1alpha1.JobList
 		if err := k8sClient.List(ctx, &jobList,

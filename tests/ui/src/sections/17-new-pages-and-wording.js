@@ -120,9 +120,7 @@ async function runSection(page, h, ctx) {
     await page.goto(`${ctx.baseUrl}/jobs/create`, { waitUntil: 'domcontentloaded' });
     await page.getByRole('heading', { name: /^New Job$/ }).first().waitFor({ state: 'visible', timeout: 10000 });
     await expandAllSections(page);
-    await page.getByText('Hindsight Memory').first().waitFor({ state: 'visible', timeout: 10000 });
-    const body = await page.locator('body').innerText();
-    h.assert(/Hindsight Memory/i.test(body), 'Expected the hindsight memory control');
+    await page.locator('#job-hindsight').waitFor({ state: 'visible', timeout: 10000 });
     h.assert((await page.locator('#job-hindsightBank').count()) === 0, 'Expected no memory bank field: the bank is the one of the Project');
   });
 
