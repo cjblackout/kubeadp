@@ -458,10 +458,14 @@ impl SandboxPolicy {
         // Hard deny check: operator tokens, root keys, git credentials, and operator secret files.
         // Exception: supervised session processes (`PolicyRole::Session`) may receive
         // `OPENCODE_PASSWORD` / `OPENCODE_SERVER_PASSWORD` when explicitly granted so
-        // `opencode serve` starts with the supervisor's per-session password, and so does the
-        // server the worker starts to compact a job; jobs still hard-deny both.
-        let session_opencode_pw = (self.role == PolicyRole::Session || self.serve_password)
-            && (var_name == "OPENCODE_PASSWORD" || var_name == "OPENCODE_SERVER_PASSWORD");
+        // `opencode serve` starts with the supervisor's per-session password; jobs
+        // (`PolicyRole::Worker`) hard-deny both. The server the worker starts to
+        // compact a job always gets its password.
+        let opencode_pw = var_name == "OPENCODE_PASSWORD" || var_name == "OPENCODE_SERVER_PASSWORD";
+        if opencode_pw && self.serve_password {
+            return true;
+        }
+        let session_opencode_pw = self.role == PolicyRole::Session && opencode_pw;
         if !session_opencode_pw && is_env_denied(var_name) {
             return false;
         }
@@ -784,7 +788,10 @@ impl SandboxPolicy {
     pub fn filter_missing_ro_paths(&mut self) {
         self.ro.retain(|p| {
             if !p.exists() {
-                eprintln!("sandbox: ro path {} does not exist, skipped", p.display());
+                super::note(&format!(
+                    "sandbox: ro path {} does not exist, skipped",
+                    p.display()
+                ));
                 false
             } else {
                 true

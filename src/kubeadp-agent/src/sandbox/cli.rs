@@ -149,6 +149,9 @@ pub fn run_sandbox_exec(args: &[String]) {
             exit(125);
         }
     };
+    if helper {
+        super::QUIET.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
     let policy = finish_policy(policy);
     let policy = if helper {
         remove_dirs_of_dead_helpers(std::path::Path::new("/tmp"));

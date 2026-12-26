@@ -730,7 +730,9 @@ pub fn execute_kata(
     // no tmpfs mount), the launch goes on without it and /dev/shm stays
     // read-only under the Landlock policy (no rw rule for the shared /dev/shm).
     if let Err(e) = kata_prepare_private_shm(relay) {
-        eprintln!("kubeadp-agent sandbox warning: private /dev/shm not available: {e}");
+        super::note(&format!(
+            "kubeadp-agent sandbox warning: private /dev/shm not available: {e}"
+        ));
     }
     if !policy.ro_binds.is_empty() {
         let applied = if PRIVATE_SHM_MOUNTED.load(std::sync::atomic::Ordering::SeqCst) {

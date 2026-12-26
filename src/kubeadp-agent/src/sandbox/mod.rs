@@ -24,6 +24,17 @@ pub mod policy;
 pub mod relay;
 pub mod seccomp;
 
+/// Set for a command that is not the run itself (`--helper`): what it prints on
+/// stderr is shown to the user as the answer of git or of an engine program.
+static QUIET: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Prints a note on the setup of the sandbox; it does not stop the command.
+fn note(text: &str) {
+    if !QUIET.load(std::sync::atomic::Ordering::Relaxed) {
+        eprintln!("{text}");
+    }
+}
+
 /// Test-only launch seam. Compiled only under the `test-hooks` feature so the
 /// production build never carries the passthrough switch.
 #[cfg(feature = "test-hooks")]
