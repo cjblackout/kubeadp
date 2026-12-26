@@ -57,6 +57,27 @@ describe('FormShell', () => {
     expect(screen.getByLabelText('Section has errors')).toBeInTheDocument();
   });
 
+  it('asks before a changed form is left', () => {
+    const onCancel = vi.fn();
+    const sections: FormSectionConfig[] = [
+      { id: 'sec-one', title: 'Section One', render: () => <input aria-label="Field" defaultValue="" /> },
+    ];
+    render(
+      <FormShell kind="test-discard" mode="create" title="New Item" sections={sections} onSubmit={vi.fn()} onCancel={onCancel} />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(onCancel).toHaveBeenCalledTimes(1);
+
+    fireEvent.change(screen.getByLabelText('Field'), { target: { value: 'x' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Keep Editing' }));
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    expect(onCancel).toHaveBeenCalledTimes(2);
+  });
+
   it('counts only values that are set', () => {
     expect(countSet('', '  ', undefined, null, [], {}, { a: '' }, false)).toBe(0);
     expect(countSet('a', 0, ['x'], { a: { b: 1 } }, true, 'false')).toBe(6);

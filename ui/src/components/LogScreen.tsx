@@ -153,6 +153,8 @@ class JobSessionLinkProvider implements ILinkProvider {
 }
 
 export interface LogScreenProps {
+  /** Shown instead of a blank screen while there are no lines. */
+  emptyMessage?: string;
   /** Every live stream has ended and is not reopened. */
   stopped?: boolean;
   /** The filtered lines to show, oldest first. */
@@ -171,6 +173,7 @@ export const LogScreen: React.FC<LogScreenProps> = ({
   lines,
   follow,
   stopped = false,
+  emptyMessage,
   onUserScrollUp,
   onJumpToEnd,
   onJobLink,
@@ -475,7 +478,14 @@ export const LogScreen: React.FC<LogScreenProps> = ({
           </button>
         </div>
       </div>
-      <div ref={containerRef} className="min-h-0 flex-1 overflow-hidden p-2" data-testid="log-screen" />
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        <div ref={containerRef} className="min-h-0 flex-1 overflow-hidden p-2" data-testid="log-screen" />
+        {lines.length === 0 && emptyMessage && (
+          <p role="status" className="pointer-events-none absolute inset-x-0 top-6 text-center text-sm text-stone-400">
+            {emptyMessage}
+          </p>
+        )}
+      </div>
     </div>
   );
 };

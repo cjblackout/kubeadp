@@ -320,7 +320,7 @@ export function RulesEditor({
     if (!canEdit || note || scopeBlocker) return;
     setError(null);
     if (scoped && scopeMode === 'other' && !otherNs.trim()) {
-      setError('Enter a namespace for the selected scope.');
+      setError('Namespace is required.');
       return;
     }
     if (resources.length === 0 || verbs.length === 0) return;

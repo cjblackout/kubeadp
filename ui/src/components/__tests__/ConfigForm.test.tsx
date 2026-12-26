@@ -61,7 +61,6 @@ const STORED_SPEC: Record<string, unknown> = {
     stallMinutes: 5,
     launchTimeoutSecs: 120,
     shutdownGraceSecs: 60,
-    defaultModel: 'default-model',
     defaultEffort: 'high',
     maxRuntime: '2h',
     stallPolicy: { enabled: true, threshold: '20m', maxRetries: 3, backoff: '1m', backoffMax: '10m' },
@@ -94,7 +93,6 @@ const STORED_SPEC: Record<string, unknown> = {
     },
   },
   jobDefaults: {
-    model: 'job-model',
     effort: 'low',
     sandbox: true,
     hindsight: { enabled: true, query: 'recall', turnSync: false },

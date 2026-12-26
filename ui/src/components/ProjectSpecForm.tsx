@@ -88,17 +88,17 @@ export function validateContextDraft(
     errors.push('Mount path must not contain ".."');
   }
   if (ctx.type === 'Text' && !ctx.text?.trim()) {
-    errors.push('Text content is required for Text context');
+    errors.push('Text content is required for Text context.');
   }
   if (ctx.type === 'ConfigMap' && !ctx.configMap?.name?.trim()) {
-    errors.push('ConfigMap name is required');
+    errors.push('ConfigMap name is required.');
   }
   if (ctx.type === 'Git') {
     if (!ctx.git?.repository?.trim()) {
-      errors.push('Git repository URL is required');
+      errors.push('Git repository URL is required.');
     }
     if (!ctx.mountPath?.trim()) {
-      errors.push('Mount path is required for Git context');
+      errors.push('Mount path is required for Git context.');
     }
     if (ctx.git?.depth !== undefined && ctx.git.depth < 0) {
       errors.push('Depth must be 0 or greater');
@@ -120,7 +120,7 @@ export function validateContextDraft(
       errors.push('Skill name must be a valid DNS label (max 63 chars)');
     }
     if (!ctx.skill?.repository?.trim()) {
-      errors.push('Git repository URL is required for Skill context');
+      errors.push('Git repository URL is required for Skill context.');
     }
     (ctx.skill?.names || []).forEach((n) => {
       if (!n || n.length > 253 || !SKILL_NAME_RE.test(n)) {
@@ -143,7 +143,7 @@ export function validateCredentialDraft(
       : entry.credential?.name?.trim() || '';
 
   if (!name) {
-    errors.push('Name is required');
+    errors.push('Name is required.');
   } else {
     const dup = existing.some((other, idx) => {
       if (idx === editingIndex) return false;
@@ -164,7 +164,7 @@ export function validateCredentialDraft(
       errors.push('External Secret name must be a valid DNS label (max 40 chars)');
     }
     if (!es?.storeRef?.name?.trim()) {
-      errors.push('Store name is required');
+      errors.push('Store name is required.');
     }
     if (es?.refreshInterval && !DURATION_RE.test(es.refreshInterval)) {
       errors.push('Refresh interval must be a valid duration (e.g. 1h)');
@@ -172,29 +172,29 @@ export function validateCredentialDraft(
     const hasData = (es?.data || []).length > 0;
     const hasDataFrom = (es?.dataFrom || []).length > 0;
     if (!hasData && !hasDataFrom) {
-      errors.push('At least one data mapping or dataFrom entry is required');
+      errors.push('At least one data mapping or dataFrom entry is required.');
     }
     (es?.data || []).forEach((d, di) => {
       if (!d.secretKey.trim() || !d.key.trim()) {
-        errors.push(`Mapping #${di + 1}: secret key and remote key path are required`);
+        errors.push(`Mapping #${di + 1}: secret key and remote key path are required.`);
       }
     });
     (es?.dataFrom || []).forEach((df, dfi) => {
       if (!df.key.trim()) {
-        errors.push(`dataFrom #${dfi + 1}: store key is required`);
+        errors.push(`dataFrom #${dfi + 1}: store key is required.`);
       }
     });
   } else {
     const cred = entry.credential;
     if (!cred?.secretRef?.name?.trim()) {
-      errors.push('Secret name is required');
+      errors.push('Secret name is required.');
     }
     if (entry.kind === 'env') {
       if (!cred?.secretRef?.key?.trim()) {
-        errors.push('Secret key is required for Environment Secret');
+        errors.push('Secret key is required for Environment Secret.');
       }
       if (!cred?.env?.trim()) {
-        errors.push('Environment variable name is required');
+        errors.push('Environment variable name is required.');
       }
     } else if (cred?.mountPath?.includes('..')) {
       errors.push('Mount path must not contain ".."');
@@ -211,17 +211,17 @@ export function validateProjectSpec(spec: ProjectSpec): string[] {
   contexts.forEach((ctx, i) => {
     const prefix = `Context #${i + 1}`;
     if (ctx.type === 'Text' && !ctx.text?.trim()) {
-      errors.push(`${prefix}: text content is required for Text context`);
+      errors.push(`${prefix}: text content is required for Text context.`);
     }
     if (ctx.type === 'ConfigMap' && !ctx.configMap?.name?.trim()) {
-      errors.push(`${prefix}: ConfigMap name is required`);
+      errors.push(`${prefix}: ConfigMap name is required.`);
     }
     if (ctx.type === 'Git') {
       if (!ctx.git?.repository?.trim()) {
-        errors.push(`${prefix}: git repository URL is required`);
+        errors.push(`${prefix}: git repository URL is required.`);
       }
       if (!ctx.mountPath?.trim()) {
-        errors.push(`${prefix}: mount path is required for Git context`);
+        errors.push(`${prefix}: mount path is required for Git context.`);
       }
       if (ctx.git?.depth !== undefined && ctx.git.depth < 0) {
         errors.push(`${prefix}: depth must be 0 or greater`);
@@ -243,7 +243,7 @@ export function validateProjectSpec(spec: ProjectSpec): string[] {
         errors.push(`${prefix}: skill name must be a valid DNS label (max 63 chars)`);
       }
       if (!ctx.skill?.repository?.trim()) {
-        errors.push(`${prefix}: git repository URL is required for Skill context`);
+        errors.push(`${prefix}: git repository URL is required for Skill context.`);
       }
       (ctx.skill?.names || []).forEach((n) => {
         if (!n || n.length > 253 || !SKILL_NAME_RE.test(n)) {
@@ -256,17 +256,17 @@ export function validateProjectSpec(spec: ProjectSpec): string[] {
   (spec.plugins || []).forEach((plugin, i) => {
     const prefix = `Plugin #${i + 1}`;
     if (!plugin.name.trim()) {
-      errors.push(`${prefix}: package name is required`);
+      errors.push(`${prefix}: package name is required.`);
     }
   });
 
   (spec.credentials || []).forEach((cred, i) => {
     const prefix = `Credential #${i + 1}`;
     if (!cred.name.trim()) {
-      errors.push(`${prefix}: name is required`);
+      errors.push(`${prefix}: name is required.`);
     }
     if (!cred.secretRef?.name?.trim()) {
-      errors.push(`${prefix}: secret name is required`);
+      errors.push(`${prefix}: secret name is required.`);
     }
     if (cred.env?.trim() && !cred.secretRef?.key?.trim()) {
       errors.push(`${prefix}: env can only be set when secret key is specified`);
@@ -276,12 +276,12 @@ export function validateProjectSpec(spec: ProjectSpec): string[] {
   (spec.externalSecrets || []).forEach((es, i) => {
     const prefix = `External Secret #${i + 1}`;
     if (!es.name.trim()) {
-      errors.push(`${prefix}: name is required`);
+      errors.push(`${prefix}: name is required.`);
     } else if (es.name.length > 40 || !DNS_LABEL_RE.test(es.name)) {
       errors.push(`${prefix}: name must be a valid DNS label (max 40 chars)`);
     }
     if (!es.storeRef?.name?.trim()) {
-      errors.push(`${prefix}: store name is required`);
+      errors.push(`${prefix}: store name is required.`);
     }
     if (es.refreshInterval && !DURATION_RE.test(es.refreshInterval)) {
       errors.push(`${prefix}: refresh interval must be a valid duration (e.g. 1h)`);
@@ -289,16 +289,16 @@ export function validateProjectSpec(spec: ProjectSpec): string[] {
     const hasData = (es.data || []).length > 0;
     const hasDataFrom = (es.dataFrom || []).length > 0;
     if (!hasData && !hasDataFrom) {
-      errors.push(`${prefix}: at least one data mapping or dataFrom entry is required`);
+      errors.push(`${prefix}: at least one data mapping or dataFrom entry is required.`);
     }
     (es.data || []).forEach((d, di) => {
       if (!d.secretKey.trim() || !d.key.trim()) {
-        errors.push(`${prefix} data #${di + 1}: secretKey and store key are required`);
+        errors.push(`${prefix} data #${di + 1}: secretKey and store key are required.`);
       }
     });
     (es.dataFrom || []).forEach((df, dfi) => {
       if (!df.key.trim()) {
-        errors.push(`${prefix} dataFrom #${dfi + 1}: store key is required`);
+        errors.push(`${prefix} dataFrom #${dfi + 1}: store key is required.`);
       }
     });
   });

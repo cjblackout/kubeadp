@@ -11,7 +11,7 @@ This document provides a sequential walkthrough of executing an agent task from 
 ### 1. Job Launch
 Submit a task targeting a repository project under the workspace root:
 ```bash
-kubeadp-cli job start project-a "Update documentation links"
+kubeadp-cli job start --model <model> project-a "Update documentation links"
 ```
 Output:
 ```text

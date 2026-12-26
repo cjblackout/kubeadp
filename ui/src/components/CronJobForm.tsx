@@ -70,12 +70,12 @@ export default function CronJobForm({
 }: CronJobFormProps) {
   const queryClient = useQueryClient();
   const { addToast } = useToast();
-  const { namespace: globalNamespace, isAllNamespaces } = useNamespace();
+  const { formNamespace } = useNamespace();
 
   const isEdit = mode === 'edit';
 
   const [namespace, setNamespace] = useState(
-    initial?.namespace || propNamespace || (isAllNamespaces ? 'default' : globalNamespace || 'default'),
+    initial?.namespace || propNamespace || formNamespace,
   );
   const [name, setName] = useState(initial?.name || '');
   const [schedule, setSchedule] = useState(initial?.schedule || '0 9 * * 1-5');
@@ -107,7 +107,7 @@ export default function CronJobForm({
   const handleAgentChange = (next: string) => {
     if (next === selectedAgent) return;
     setSelectedAgent(next);
-    setJobOptions((o) => ({ ...o, project: '', repository: '', gitRef: '' }));
+    setJobOptions((o) => ({ ...o, project: '', repository: '', gitRef: '', model: '' }));
   };
   const [jobTimeout, setJobTimeout] = useState(String(storedJobSpec.timeout ?? ''));
   const [displayName, setDisplayName] = useState((storedJobSpec.displayName as string | undefined) ?? '');
@@ -258,12 +258,13 @@ export default function CronJobForm({
 
   const errors = useMemo(() => {
     const e: Record<string, string> = {};
-    if (!isEdit && !namespace) e.namespace = 'Namespace is required';
+    if (!isEdit && !namespace) e.namespace = 'Namespace is required.';
     const cronError = validateCronExpression(schedule);
     if (cronError) e.schedule = cronError;
-    if (!selectedAgent) e.target = 'Select an Agent';
-    if (!jobOptions.project) e.project = 'Select a Project';
-    if (!description.trim()) e.description = 'Job description is required';
+    if (!selectedAgent) e.target = 'Agent is required.';
+    if (!jobOptions.project) e.project = 'Project is required.';
+    if (!jobOptions.model.trim()) e.model = 'Model is required.';
+    if (!description.trim()) e.description = 'Description is required.';
     if (maxRetainedJobs.trim() && !isWholeNumber(maxRetainedJobs, 1)) {
       e.maxRetainedJobs = 'Must be a whole number of at least 1.';
     }
@@ -277,6 +278,7 @@ export default function CronJobForm({
     schedule,
     selectedAgent,
     jobOptions.project,
+    jobOptions.model,
     description,
     maxRetainedJobs,
     startingDeadlineSeconds,
@@ -611,7 +613,7 @@ export default function CronJobForm({
       id: 'section-template',
       title: 'Job',
       description: 'Agent, project and prompt of every run.',
-      hasError: showValidation && Boolean(errors.target || errors.project || errors.description),
+      hasError: showValidation && Boolean(errors.target || errors.project || errors.model || errors.description),
       render: () => (
         <div className="space-y-4">
           <div>
@@ -648,6 +650,7 @@ export default function CronJobForm({
           <JobOptionsForm
             part="source"
             projectError={showValidation ? errors.project : undefined}
+            modelError={showValidation ? errors.model : undefined}
             value={jobOptions}
             onChange={setJobOptions}
             namespace={namespace}
@@ -700,11 +703,11 @@ export default function CronJobForm({
     },
     {
       id: 'section-options',
-      title: 'Model and Execution',
-      description: 'Model of the job and how it runs.',
+      title: 'Execution',
+      description: 'Effort, limits and how the job runs.',
       render: () => (
         <JobOptionsForm
-          part="model"
+          part="effort"
           value={jobOptions}
           onChange={setJobOptions}
           namespace={namespace}

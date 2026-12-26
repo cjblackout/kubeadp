@@ -154,7 +154,7 @@ type apiError struct {
 
 func TestCreate_BySession_RecordsStarter(t *testing.T) {
 	h, cr := newRunStartFixture(t, true, true)
-	rr := doRunCreate(t, h, sessionRunPrincipal(), `{"description":"d","project":"default","agentRef":{"name":"worker"}}`)
+	rr := doRunCreate(t, h, sessionRunPrincipal(), `{"description":"d","project":"default","model":"m","agentRef":{"name":"worker"}}`)
 	if rr.Code != http.StatusCreated {
 		t.Fatalf("status = %d, want 201; body = %s", rr.Code, rr.Body.String())
 	}
@@ -176,7 +176,7 @@ func TestCreate_BySession_RecordsStarter(t *testing.T) {
 
 func TestCreate_BySession_MissingPolicyDenied(t *testing.T) {
 	h, cr := newRunStartFixture(t, false, true)
-	rr := doRunCreate(t, h, sessionRunPrincipal(), `{"description":"d","project":"default","agentRef":{"name":"worker"}}`)
+	rr := doRunCreate(t, h, sessionRunPrincipal(), `{"description":"d","project":"default","model":"m","agentRef":{"name":"worker"}}`)
 	if rr.Code != http.StatusForbidden {
 		t.Fatalf("status = %d, want 403; body = %s", rr.Code, rr.Body.String())
 	}
@@ -191,7 +191,7 @@ func TestCreate_BySession_MissingPolicyDenied(t *testing.T) {
 
 func TestCreate_BySession_MissingSARDenied(t *testing.T) {
 	h, cr := newRunStartFixture(t, true, false)
-	rr := doRunCreate(t, h, sessionRunPrincipal(), `{"description":"d","project":"default","agentRef":{"name":"worker"}}`)
+	rr := doRunCreate(t, h, sessionRunPrincipal(), `{"description":"d","project":"default","model":"m","agentRef":{"name":"worker"}}`)
 	if rr.Code != http.StatusForbidden {
 		t.Fatalf("status = %d, want 403; body = %s", rr.Code, rr.Body.String())
 	}
@@ -208,7 +208,7 @@ func TestCreate_BySession_ForgedStarterIgnored(t *testing.T) {
 	h, cr := newRunStartFixture(t, true, true)
 	// The request tries to claim a different origin; the labels must still name
 	// the authenticated run.
-	rr := doRunCreate(t, h, sessionRunPrincipal(), `{"description":"d","project":"default","agentRef":{"name":"worker"},"annotations":{"kubeadp.io/origin":"forged","kubeadp.io/origin-session":"forged"}}`)
+	rr := doRunCreate(t, h, sessionRunPrincipal(), `{"description":"d","project":"default","model":"m","agentRef":{"name":"worker"},"annotations":{"kubeadp.io/origin":"forged","kubeadp.io/origin-session":"forged"}}`)
 	if rr.Code != http.StatusCreated {
 		t.Fatalf("status = %d, want 201; body = %s", rr.Code, rr.Body.String())
 	}
@@ -353,7 +353,7 @@ func TestResolveMeshRun_AccessTokenOfARun(t *testing.T) {
 
 func TestCreate_BySession_OtherNamespaceDenied(t *testing.T) {
 	h, cr := newRunStartFixture(t, true, true)
-	rr := doRunCreateInNamespace(t, h, "other-ns", sessionRunPrincipal(), `{"description":"d","project":"default","agentRef":{"name":"worker"}}`)
+	rr := doRunCreateInNamespace(t, h, "other-ns", sessionRunPrincipal(), `{"description":"d","project":"default","model":"m","agentRef":{"name":"worker"}}`)
 	if rr.Code != http.StatusForbidden {
 		t.Fatalf("status = %d, want 403; body = %s", rr.Code, rr.Body.String())
 	}
@@ -367,11 +367,11 @@ func TestCreate_BySession_RestrictedOptionsDenied(t *testing.T) {
 		name string
 		body string
 	}{
-		{"sandbox off", `{"description":"d","project":"default","agentRef":{"name":"worker"},"sandbox":false}`},
-		{"addDirs", `{"description":"d","project":"default","agentRef":{"name":"worker"},"addDirs":["/etc"]}`},
-		{"fromWorktree", `{"description":"d","project":"default","agentRef":{"name":"worker"},"fromWorktree":"other-wt"}`},
-		{"proxy", `{"description":"d","project":"default","agentRef":{"name":"worker"},"proxy":"http://proxy.example.org:8080"}`},
-		{"fromPatch configMapKeyRef", `{"description":"d","project":"default","agentRef":{"name":"worker"},"fromPatch":{"configMapKeyRef":{"name":"secret-cm","key":"p"}}}`},
+		{"sandbox off", `{"description":"d","project":"default","model":"m","agentRef":{"name":"worker"},"sandbox":false}`},
+		{"addDirs", `{"description":"d","project":"default","model":"m","agentRef":{"name":"worker"},"addDirs":["/etc"]}`},
+		{"fromWorktree", `{"description":"d","project":"default","model":"m","agentRef":{"name":"worker"},"fromWorktree":"other-wt"}`},
+		{"proxy", `{"description":"d","project":"default","model":"m","agentRef":{"name":"worker"},"proxy":"http://proxy.example.org:8080"}`},
+		{"fromPatch configMapKeyRef", `{"description":"d","project":"default","model":"m","agentRef":{"name":"worker"},"fromPatch":{"configMapKeyRef":{"name":"secret-cm","key":"p"}}}`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -390,7 +390,7 @@ func TestCreate_BySession_RestrictedOptionsDenied(t *testing.T) {
 func TestCreate_BySession_Contexts(t *testing.T) {
 	t.Run("text context allowed", func(t *testing.T) {
 		h, cr := newRunStartFixture(t, true, true)
-		body := `{"description":"d","project":"default","agentRef":{"name":"worker"},"contexts":[{"name":"note","type":"Text","text":"hello"}]}`
+		body := `{"description":"d","project":"default","model":"m","agentRef":{"name":"worker"},"contexts":[{"name":"note","type":"Text","text":"hello"}]}`
 		rr := doRunCreate(t, h, sessionRunPrincipal(), body)
 		if rr.Code != http.StatusCreated {
 			t.Fatalf("status = %d, want 201; body = %s", rr.Code, rr.Body.String())
@@ -408,17 +408,17 @@ func TestCreate_BySession_Contexts(t *testing.T) {
 		{
 			name:      "configmap context denied without SAR",
 			wantInErr: "secret-cm-ctx",
-			body:      `{"description":"d","project":"default","agentRef":{"name":"worker"},"contexts":[{"name":"secret-cm-ctx","type":"ConfigMap","configMap":{"name":"other-cm"}}]}`,
+			body:      `{"description":"d","project":"default","model":"m","agentRef":{"name":"worker"},"contexts":[{"name":"secret-cm-ctx","type":"ConfigMap","configMap":{"name":"other-cm"}}]}`,
 		},
 		{
 			name:      "git context with secretRef denied",
 			wantInErr: "priv-git-ctx",
-			body:      `{"description":"d","project":"default","agentRef":{"name":"worker"},"contexts":[{"name":"priv-git-ctx","type":"Git","git":{"repository":"https://example.org/repo.git","secretRef":{"name":"git-cred"}}}]}`,
+			body:      `{"description":"d","project":"default","model":"m","agentRef":{"name":"worker"},"contexts":[{"name":"priv-git-ctx","type":"Git","git":{"repository":"https://example.org/repo.git","secretRef":{"name":"git-cred"}}}]}`,
 		},
 		{
 			name:      "url context denied",
 			wantInErr: "ext-url-ctx",
-			body:      `{"description":"d","project":"default","agentRef":{"name":"worker"},"contexts":[{"name":"ext-url-ctx","type":"URL","url":{"source":"https://example.org/data"}}]}`,
+			body:      `{"description":"d","project":"default","model":"m","agentRef":{"name":"worker"},"contexts":[{"name":"ext-url-ctx","type":"URL","url":{"source":"https://example.org/data"}}]}`,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -453,7 +453,7 @@ func TestCreate_BySession_Contexts(t *testing.T) {
 
 	t.Run("configmap context allowed when SAR grants get", func(t *testing.T) {
 		h, cr := newRunStartFixture(t, true, true)
-		body := `{"description":"d","project":"default","agentRef":{"name":"worker"},"contexts":[{"name":"allowed-cm","type":"ConfigMap","configMap":{"name":"shared-cm"}}]}`
+		body := `{"description":"d","project":"default","model":"m","agentRef":{"name":"worker"},"contexts":[{"name":"allowed-cm","type":"ConfigMap","configMap":{"name":"shared-cm"}}]}`
 		rr := doRunCreate(t, h, sessionRunPrincipal(), body)
 		if rr.Code != http.StatusCreated {
 			t.Fatalf("status = %d, want 201; body = %s", rr.Code, rr.Body.String())
@@ -498,7 +498,7 @@ func TestCreate_BySession_Contexts(t *testing.T) {
 			Team:           "team-o",
 			ServiceAccount: a2a.JobSAName("parent-job"),
 		}
-		body := `{"description":"d","project":"default","agentRef":{"name":"worker"},"contexts":[{"name":"starter-git","type":"Git","git":{"repository":"https://example.org/repo.git","secretRef":{"name":"git-cred"}}}]}`
+		body := `{"description":"d","project":"default","model":"m","agentRef":{"name":"worker"},"contexts":[{"name":"starter-git","type":"Git","git":{"repository":"https://example.org/repo.git","secretRef":{"name":"git-cred"}}}]}`
 		rr := doRunCreate(t, h, principal, body)
 		if rr.Code != http.StatusCreated {
 			t.Fatalf("status = %d, want 201; body = %s", rr.Code, rr.Body.String())
@@ -517,22 +517,22 @@ func TestCreate_BySession_RunSettingsOutsideStarterDenied(t *testing.T) {
 	}{
 		{
 			name: "grants",
-			body: `{"description":"d","project":"default","agentRef":{"name":"worker"},"grants":{"roPaths":["/etc"]}}`,
+			body: `{"description":"d","project":"default","model":"m","agentRef":{"name":"worker"},"grants":{"roPaths":["/etc"]}}`,
 			want: "cannot grant paths or environment variables",
 		},
 		{
 			name: "skills",
-			body: `{"description":"d","project":"default","agentRef":{"name":"worker"},"skills":[{"name":"sk","git":{"repository":"https://example.com/skills.git"}}]}`,
+			body: `{"description":"d","project":"default","model":"m","agentRef":{"name":"worker"},"skills":[{"name":"sk","git":{"repository":"https://example.com/skills.git"}}]}`,
 			want: "cannot add a skill its starter did not have",
 		},
 		{
 			name: "mcpServers",
-			body: `{"description":"d","project":"default","agentRef":{"name":"worker"},"mcpServers":[{"name":"fs","package":"server-filesystem"}]}`,
+			body: `{"description":"d","project":"default","model":"m","agentRef":{"name":"worker"},"mcpServers":[{"name":"fs","package":"server-filesystem"}]}`,
 			want: "cannot add an MCP server its starter did not have",
 		},
 		{
 			name: "instructions",
-			body: `{"description":"d","project":"default","agentRef":{"name":"worker"},"instructions":{"name":"cm","key":"instructions.md"}}`,
+			body: `{"description":"d","project":"default","model":"m","agentRef":{"name":"worker"},"instructions":{"name":"cm","key":"instructions.md"}}`,
 			want: "instruction ConfigMaps its starter did not have",
 		},
 	}
@@ -573,7 +573,7 @@ func TestCreate_BySession_RunSettingsWithinStarterAllowed(t *testing.T) {
 		t.Fatalf("update starter session: %v", err)
 	}
 
-	body := `{"description":"d","project":"default","agentRef":{"name":"worker"},` +
+	body := `{"description":"d","project":"default","model":"m","agentRef":{"name":"worker"},` +
 		`"grants":{"roPaths":["/opt/tools"]},` +
 		`"skills":[{"name":"sk","git":{"repository":"https://example.com/skills.git"}}],` +
 		`"mcpServers":[{"name":"fs","package":"server-filesystem"}],` +

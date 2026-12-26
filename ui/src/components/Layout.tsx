@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Outlet, NavLink, useLocation } from 'react-router-dom';
 import CreateMenu from './CreateMenu';
+import SearchDialog from './SearchDialog';
 import PageErrorBoundary from './PageErrorBoundary';
 import { useQuery } from '@tanstack/react-query';
 import api, { type Agent } from '../api/client';
@@ -589,6 +590,7 @@ function Layout() {
             />
           </div>
           <div className="flex-1" />
+          <SearchDialog />
           {runningCount > 0 && (
             <div className={`flex items-center gap-2 px-3 py-1.5 rounded-full border ${runningPillClasses.surface}`}>
               <span className="relative flex h-2 w-2">

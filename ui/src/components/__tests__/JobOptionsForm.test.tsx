@@ -63,7 +63,8 @@ describe('JobOptionsForm', () => {
     renderWithProviders(<Wrapper />);
     const projectBtn = screen.getByRole('button', { name: 'Project' });
     expect(projectBtn).toBeDisabled();
-    expect(screen.getByText('Select an agent first')).toBeInTheDocument();
+    expect(projectBtn).toHaveTextContent('Select an agent first');
+    expect(document.getElementById('job-model')).toBeDisabled();
   });
 
   it('cascades project -> repository -> branch and preselects default branch', async () => {

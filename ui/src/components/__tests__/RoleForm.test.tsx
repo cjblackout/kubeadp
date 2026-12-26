@@ -39,7 +39,7 @@ describe('RoleForm', () => {
     const user = userEvent.setup();
     renderForm(<RoleForm mode="create" onSuccess={vi.fn()} onCancel={vi.fn()} />);
     await user.click(screen.getByRole('button', { name: 'Create' }));
-    await waitFor(() => expect(screen.getByText('Enter a role name')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('Role name is required.')).toBeInTheDocument());
   });
 
   it('saves an existing privileged role without re-asking when only the availability changed', async () => {

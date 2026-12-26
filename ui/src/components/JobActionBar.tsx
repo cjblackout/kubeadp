@@ -4,6 +4,8 @@ import { downloadFile } from '../auth';
 import api, { capabilitiesFor } from '../api/client';
 import ConfirmDialog from './ConfirmDialog';
 import { useToast } from '../contexts/ToastContext';
+import DropdownMenu, { type DropdownMenuItem } from './DropdownMenu';
+import { detailIconButtonClasses } from './EditIconButton';
 
 interface JobActionBarProps {
   namespace: string;
@@ -185,181 +187,83 @@ export default function JobActionBar({ namespace, name, agentName, jobId, engine
 
   const isEmulated = (endpoint: string) => caps && endpoints[capabilityKey[endpoint] ?? endpoint] === 'emulated';
 
-  if (workerStatus === 'lost') {
-    // The lost explanation is shown once, by the Worker Job panel; keep this bar neutral.
-    return (
-      <div className="p-3 bg-stone-50 border border-stone-200 rounded-xl my-4 text-xs text-stone-500">
-        Run actions are unavailable for this job.
-      </div>
-    );
-  }
+  const unavailable =
+    workerStatus === 'lost'
+      ? 'Run actions are unavailable for this job.'
+      : !jobId && !workerStatus
+        ? 'Actions become available once the job has started on its agent.'
+        : undefined;
 
-  if (!jobId && !workerStatus) {
-    return (
-      <div className="p-3 bg-stone-50 border border-stone-200 rounded-xl my-4 text-xs text-stone-500">
-        Actions become available once the job has started on its agent.
-      </div>
+  const exportJob = () => {
+    if (hasUncommitted) {
+      setPromptText(`Export ${name}`);
+      setShowPromptModal('export');
+      return;
+    }
+    downloadFile(api.getJobExportUrl(namespace, name), `${name}.tar.gz`).catch((e: Error) =>
+      addToast(`Export failed: ${e.message}`, 'error'),
     );
-  }
+  };
+
+  const action = (
+    key: string,
+    label: string,
+    onSelect: () => void,
+    options: { show?: boolean; pending?: boolean; danger?: boolean } = {},
+  ): DropdownMenuItem[] =>
+    isSupported(key) && options.show !== false
+      ? [
+          {
+            label,
+            onSelect,
+            disabled: options.pending,
+            danger: options.danger,
+            note: isEmulated(key) ? 'emulated' : undefined,
+          },
+        ]
+      : [];
+
+  const items: DropdownMenuItem[] = [
+    ...action('message', 'Message', () => setShowPromptModal('message')),
+    ...action('retry', 'Retry', () => setShowPromptModal('retry')),
+    ...action('interrupt', 'Interrupt', () => interruptMut.mutate(), {
+      show: !isCompleted,
+      pending: interruptMut.isPending,
+    }),
+    ...action('pause', 'Pause', () => pauseMut.mutate(), {
+      show: !isCompleted && workerStatus !== 'paused',
+      pending: pauseMut.isPending,
+    }),
+    ...action('resume', 'Resume', () => resumeMut.mutate(), {
+      show: workerStatus === 'paused',
+      pending: resumeMut.isPending,
+    }),
+    ...action('compact', 'Compact', () => compactMut.mutate(), { pending: compactMut.isPending }),
+    ...action('fork', 'Fork', () => forkMut.mutate(), { pending: forkMut.isPending }),
+    ...action('review', 'Review', () => reviewMut.mutate(), { pending: reviewMut.isPending }),
+    ...action('commit', 'Commit', () => setShowPromptModal('commit')),
+    ...action('unrevert', 'Unrevert', () => unrevertMut.mutate(), { pending: unrevertMut.isPending }),
+    { label: 'Export', onSelect: exportJob },
+    ...action('discard', 'Discard', () => setShowPromptModal('discard'), { danger: true }),
+    ...action('clean', 'Clean', () => setConfirmAction('clean'), { pending: cleanMut.isPending, danger: true }),
+    ...action('kill', 'Kill', () => setConfirmAction('kill'), { show: !isCompleted, danger: true }),
+  ];
 
   return (
-    <div className="flex flex-wrap items-center gap-2 p-3 bg-stone-50 border border-stone-200 rounded-xl my-4">
-      {/* Retry */}
-      {isSupported('retry') && (
-        <button
-          onClick={() => setShowPromptModal('retry')}
-          className="px-2.5 py-1 text-xs font-medium text-stone-700 bg-white border border-stone-200 rounded-lg hover:bg-stone-50 transition-colors shadow-sm"
-        >
-          Retry {isEmulated('retry') && <span className="text-[10px] text-amber-600">(emulated)</span>}
-        </button>
-      )}
-
-      {/* Message */}
-      {isSupported('message') && (
-        <button
-          onClick={() => setShowPromptModal('message')}
-          className="px-2.5 py-1 text-xs font-medium text-stone-700 bg-white border border-stone-200 rounded-lg hover:bg-stone-50 transition-colors shadow-sm"
-        >
-          Message {isEmulated('message') && <span className="text-[10px] text-amber-600">(emulated)</span>}
-        </button>
-      )}
-
-      {/* Interrupt */}
-      {isSupported('interrupt') && !isCompleted && (
-        <button
-          onClick={() => interruptMut.mutate()}
-          disabled={interruptMut.isPending}
-          className="px-2.5 py-1 text-xs font-medium text-amber-700 bg-amber-50 border border-amber-200 rounded-lg hover:bg-amber-100 transition-colors"
-        >
-          Interrupt {isEmulated('interrupt') && <span className="text-[10px] text-amber-600">(emulated)</span>}
-        </button>
-      )}
-
-      {/* Kill */}
-      {isSupported('kill') && !isCompleted && (
-        <button
-          onClick={() => setConfirmAction('kill')}
-          className="px-2.5 py-1 text-xs font-medium text-red-600 bg-red-50 border border-red-200 rounded-lg hover:bg-red-100 transition-colors"
-        >
-          Kill
-        </button>
-      )}
-
-      {/* Commit */}
-      {isSupported('commit') && (
-        <button
-          onClick={() => setShowPromptModal('commit')}
-          className="px-2.5 py-1 text-xs font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg hover:bg-emerald-100 transition-colors"
-        >
-          Commit {isEmulated('commit') && <span className="text-[10px] text-amber-600">(emulated)</span>}
-        </button>
-      )}
-
-      {/* Discard */}
-      {isSupported('discard') && (
-        <button
-          onClick={() => setShowPromptModal('discard')}
-          className="px-2.5 py-1 text-xs font-medium text-rose-700 bg-rose-50 border border-rose-200 rounded-lg hover:bg-rose-100 transition-colors"
-        >
-          Discard
-        </button>
-      )}
-
-      {/* Review */}
-      {isSupported('review') && (
-        <button
-          onClick={() => reviewMut.mutate()}
-          disabled={reviewMut.isPending}
-          className="px-2.5 py-1 text-xs font-medium text-stone-700 bg-white border border-stone-200 rounded-lg hover:bg-stone-50 transition-colors shadow-sm"
-        >
-          Review {isEmulated('review') && <span className="text-[10px] text-amber-600">(emulated)</span>}
-        </button>
-      )}
-
-      {/* Compact */}
-      {isSupported('compact') && (
-        <button
-          onClick={() => compactMut.mutate()}
-          disabled={compactMut.isPending}
-          className="px-2.5 py-1 text-xs font-medium text-stone-700 bg-white border border-stone-200 rounded-lg hover:bg-stone-50 transition-colors shadow-sm"
-        >
-          Compact {isEmulated('compact') && <span className="text-[10px] text-amber-600">(emulated)</span>}
-        </button>
-      )}
-
-      {/* Fork */}
-      {isSupported('fork') && (
-        <button
-          onClick={() => forkMut.mutate()}
-          disabled={forkMut.isPending}
-          className="px-2.5 py-1 text-xs font-medium text-stone-700 bg-white border border-stone-200 rounded-lg hover:bg-stone-50 transition-colors shadow-sm"
-        >
-          Fork {isEmulated('fork') && <span className="text-[10px] text-amber-600">(emulated)</span>}
-        </button>
-      )}
-
-      {/* Pause */}
-      {isSupported('pause') && !isCompleted && workerStatus !== 'paused' && (
-        <button
-          onClick={() => pauseMut.mutate()}
-          disabled={pauseMut.isPending}
-          className="px-2.5 py-1 text-xs font-medium text-amber-700 bg-amber-50 border border-amber-200 rounded-lg hover:bg-amber-100 transition-colors"
-        >
-          Pause {isEmulated('pause') && <span className="text-[10px] text-amber-600">(emulated)</span>}
-        </button>
-      )}
-
-      {/* Resume */}
-      {isSupported('resume') && workerStatus === 'paused' && (
-        <button
-          onClick={() => resumeMut.mutate()}
-          disabled={resumeMut.isPending}
-          className="px-2.5 py-1 text-xs font-medium text-stone-700 bg-white border border-stone-200 rounded-lg hover:bg-stone-50 transition-colors shadow-sm"
-        >
-          Resume {isEmulated('resume') && <span className="text-[10px] text-amber-600">(emulated)</span>}
-        </button>
-      )}
-
-      {/* Unrevert */}
-      {isSupported('unrevert') && (
-        <button
-          onClick={() => unrevertMut.mutate()}
-          disabled={unrevertMut.isPending}
-          className="px-2.5 py-1 text-xs font-medium text-stone-700 bg-white border border-stone-200 rounded-lg hover:bg-stone-50 transition-colors shadow-sm"
-        >
-          Unrevert {isEmulated('unrevert') && <span className="text-[10px] text-amber-600">(emulated)</span>}
-        </button>
-      )}
-
-      {/* Clean */}
-      {isSupported('clean') && (
-        <button
-          onClick={() => setConfirmAction('clean')}
-          disabled={cleanMut.isPending}
-          className="px-2.5 py-1 text-xs font-medium text-stone-700 bg-white border border-stone-200 rounded-lg hover:bg-stone-50 transition-colors shadow-sm"
-        >
-          Clean {isEmulated('clean') && <span className="text-[10px] text-amber-600">(emulated)</span>}
-        </button>
-      )}
-
-      {/* Export download */}
-      <button
-        onClick={() => {
-          if (hasUncommitted) {
-            setPromptText(`Export ${name}`);
-            setShowPromptModal('export');
-          } else {
-            downloadFile(api.getJobExportUrl(namespace, name), `${name}.tar.gz`).catch((e: Error) =>
-              addToast(`Export failed: ${e.message}`, 'error'),
-            );
-          }
-        }}
-        title="Export the job worktree as an archive"
-        aria-label="Export the job worktree as an archive"
-        className="px-2.5 py-1 text-xs font-medium text-stone-700 bg-white border border-stone-200 rounded-lg hover:bg-stone-50 transition-colors shadow-sm"
+    <>
+      <DropdownMenu
+        items={items}
+        label="Actions"
+        menuLabel="Job actions"
+        title={unavailable}
+        disabled={Boolean(unavailable)}
+        triggerClassName={`${detailIconButtonClasses.replace('w-10', 'px-3')} gap-1.5 text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed`}
       >
-        Export
-      </button>
+        Actions
+        <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+          <path d="M6 9l6 6 6-6" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      </DropdownMenu>
 
       {/* Prompt / text input modal */}
       {showPromptModal && (
@@ -490,7 +394,7 @@ export default function JobActionBar({ namespace, name, agentName, jobId, engine
         }}
         onCancel={() => setConfirmAction(null)}
       />
-    </div>
+    </>
   );
 }
 

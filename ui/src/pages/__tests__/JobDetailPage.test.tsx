@@ -1,7 +1,8 @@
 import { describe, it, expect, vi } from 'vitest';
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
+import api from '../../api/client';
 import { server } from '../../mocks/server';
 import { columnTexts } from '../../test/forms';
 import { renderWithProviders } from '../../test/utils';
@@ -179,16 +180,19 @@ describe('JobDetailPage', () => {
     });
   });
 
-  it('shows Rerun link', async () => {
+  it('offers to run the job again', async () => {
     renderJobDetailPage('default', 'fix-auth-bug');
+    expect(await screen.findByRole('button', { name: 'Rerun' })).toBeInTheDocument();
+  });
 
-    await waitFor(() => {
-      const rerunLink = screen.getByText('Rerun');
-      expect(rerunLink.closest('a')).toHaveAttribute(
-        'href',
-        '/jobs/create?rerun=fix-auth-bug&namespace=default'
-      );
-    });
+  it('asks before it stops a job', async () => {
+    const user = userEvent.setup();
+    const stop = vi.spyOn(api, 'stopJob').mockResolvedValue({} as never);
+    renderJobDetailPage('default', 'fix-auth-bug');
+    await user.click(await screen.findByRole('button', { name: 'Stop' }));
+    expect(stop).not.toHaveBeenCalled();
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Stop' }));
+    expect(stop).toHaveBeenCalledWith('default', 'fix-auth-bug');
   });
 
   it('opens confirm dialog when Delete is clicked', async () => {
@@ -374,7 +378,7 @@ describe('JobDetailPage', () => {
     expect(screen.queryByText(/Worker job record was lost/)).not.toBeInTheDocument();
     expect(screen.queryByText(/worker unreachable beyond grace period/i)).not.toBeInTheDocument();
     // Worker actions are disabled without an error banner.
-    expect(screen.getByText(/Run actions are unavailable/i)).toBeInTheDocument();
+    expect(screen.getByTitle(/Run actions are unavailable/i)).toBeInTheDocument();
     // No worker endpoints are called for a lost job.
     await new Promise((r) => setTimeout(r, 100));
     expect(capsRequests).toEqual([]);

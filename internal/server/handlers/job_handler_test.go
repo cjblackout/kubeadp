@@ -231,6 +231,7 @@ func TestJobHandler_Create(t *testing.T) {
 				AgentRef:    &types.AgentReference{Name: "my-agent"},
 				JobStartOptions: types.JobStartOptions{
 					Project: "web",
+					Model:   "m",
 				},
 			},
 			wantStatus: http.StatusCreated,
@@ -243,6 +244,7 @@ func TestJobHandler_Create(t *testing.T) {
 				AgentRef:    &types.AgentReference{Name: "my-agent"},
 				JobStartOptions: types.JobStartOptions{
 					Project:    "web",
+					Model:      "m",
 					Repository: "api",
 				},
 			},
@@ -281,6 +283,7 @@ func TestJobHandler_Create(t *testing.T) {
 				AgentRef:    &types.AgentReference{Name: "my-agent"},
 				JobStartOptions: types.JobStartOptions{
 					Project: "other",
+					Model:   "m",
 				},
 			},
 			wantStatus: http.StatusBadRequest,
@@ -293,6 +296,7 @@ func TestJobHandler_Create(t *testing.T) {
 				AgentRef:    &types.AgentReference{Name: "my-agent"},
 				JobStartOptions: types.JobStartOptions{
 					Project:    "web",
+					Model:      "m",
 					Repository: "warehouse",
 				},
 			},
@@ -306,6 +310,7 @@ func TestJobHandler_Create(t *testing.T) {
 				AgentRef:    &types.AgentReference{Name: "my-agent"},
 				JobStartOptions: types.JobStartOptions{
 					Project:    "web",
+					Model:      "m",
 					Repository: "web",
 				},
 			},
@@ -322,6 +327,7 @@ func TestJobHandler_Create(t *testing.T) {
 				AgentRef:    &types.AgentReference{Name: "my-agent"},
 				JobStartOptions: types.JobStartOptions{
 					Project:    "nope",
+					Model:      "m",
 					Repository: "api",
 				},
 			},
@@ -408,6 +414,7 @@ func TestJobHandler_CreateStoresRunSettings(t *testing.T) {
 		AgentRef:    &types.AgentReference{Name: "my-agent"},
 		JobStartOptions: types.JobStartOptions{
 			Project: "web",
+			Model:   "m",
 		},
 		Grants: &kubeadpv1alpha1.SessionGrants{
 			ROPaths: []string{"/opt/tools"},
@@ -485,6 +492,7 @@ func TestJobHandler_CreateRepositoryRequired(t *testing.T) {
 		AgentRef:    &types.AgentReference{Name: "multi-agent"},
 		JobStartOptions: types.JobStartOptions{
 			Project: "multi",
+			Model:   "m",
 		},
 	}
 	bodyBytes, _ := json.Marshal(body)

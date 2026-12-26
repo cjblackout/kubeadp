@@ -22,6 +22,7 @@ data:
       - user: {{ required "tracker.config.agents[].user is required" .user | quote }}
         namespace: {{ required "tracker.config.agents[].namespace is required" .namespace | quote }}
         agent: {{ required "tracker.config.agents[].agent is required" .agent | quote }}
+        model: {{ required "tracker.config.agents[].model is required" .model | quote }}
         {{- if .project }}
         project: {{ .project | quote }}
         {{- end }}

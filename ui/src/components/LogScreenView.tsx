@@ -245,6 +245,13 @@ export const LogScreenView: React.FC<LogScreenViewProps> = ({
       <div className="min-h-0 flex-1">
         <LogScreen
           lines={filtered}
+          emptyMessage={
+            lines.length > 0
+              ? 'No lines match the filter.'
+              : stopped || previous
+                ? 'No log lines.'
+                : 'Waiting for log lines...'
+          }
           follow={follow}
           stopped={stopped}
           onUserScrollUp={() => setFollow(false)}

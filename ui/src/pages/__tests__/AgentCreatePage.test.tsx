@@ -65,7 +65,7 @@ describe('AgentCreatePage', () => {
 
     fireEvent.change(screen.getByPlaceholderText('e.g. my-agent'), { target: { value: 'worker-1' } });
     fireEvent.click(screen.getByRole('button', { name: 'Expand All' }));
-    fireEvent.change(screen.getByLabelText(/Default Model/i), { target: { value: 'claude-3-5-sonnet' } });
+    fireEvent.change(document.getElementById('worker-max-runtime')!, { target: { value: '45m' } });
     await waitFor(() => {
       expect(screen.getByRole('button', { name: /Select team/i })).toHaveTextContent('default');
     });
@@ -83,7 +83,7 @@ describe('AgentCreatePage', () => {
         expect.objectContaining({
           hosts: ['jobs'],
           worker: expect.objectContaining({
-            defaultModel: 'claude-3-5-sonnet',
+            maxRuntime: '45m',
           }),
         }),
       );

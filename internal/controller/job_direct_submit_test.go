@@ -21,6 +21,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	kubeadpv1alpha1 "github.com/cjblackout/kubeadp/api/v1alpha1"
+	"github.com/cjblackout/kubeadp/internal/kubeadp"
 )
 
 func newDirectSubmitTestEnv(t *testing.T, handler http.HandlerFunc) (*JobReconciler, *kubeadpv1alpha1.Job, *kubeadpv1alpha1.Agent, *httptest.Server) {

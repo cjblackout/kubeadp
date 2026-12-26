@@ -5,10 +5,12 @@ interface ResourceFilterProps {
   onFilterChange: (filters: FilterState) => void;
   filters: FilterState;
   placeholder?: string;
+  /** For kinds that carry no labels. */
+  hideLabels?: boolean;
   children?: React.ReactNode;
 }
 
-function ResourceFilter({ onFilterChange, filters, placeholder, children }: ResourceFilterProps) {
+function ResourceFilter({ onFilterChange, filters, placeholder, hideLabels = false, children }: ResourceFilterProps) {
   const [name, setName] = useState(filters.name);
   const [labelSelector, setLabelSelector] = useState(filters.labelSelector);
 
@@ -55,20 +57,22 @@ function ResourceFilter({ onFilterChange, filters, placeholder, children }: Reso
           />
         </div>
 
-        <div className="relative flex-1 min-w-[180px]">
-          <svg className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-stone-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M20.59 13.41l-7.17 7.17a2 2 0 01-2.83 0L2 12V2h10l8.59 8.59a2 2 0 010 2.82z" />
-            <line x1="7" y1="7" x2="7.01" y2="7" />
-          </svg>
-          <input
-            type="text"
-            value={labelSelector}
-            onChange={(e) => setLabelSelector(e.target.value)}
-            onKeyDown={handleKeyDown}
-            placeholder="Label selector (e.g. app=myapp)"
-            className="block w-full pl-9 pr-3 py-2 rounded-lg border border-stone-200 bg-stone-50 focus:bg-white focus:border-primary-400 focus:ring-1 focus:ring-primary-200 text-sm text-stone-700 placeholder:text-stone-400 transition-colors"
-          />
-        </div>
+        {!hideLabels && (
+          <div className="relative flex-1 min-w-[180px]">
+            <svg className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-stone-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M20.59 13.41l-7.17 7.17a2 2 0 01-2.83 0L2 12V2h10l8.59 8.59a2 2 0 010 2.82z" />
+              <line x1="7" y1="7" x2="7.01" y2="7" />
+            </svg>
+            <input
+              type="text"
+              value={labelSelector}
+              onChange={(e) => setLabelSelector(e.target.value)}
+              onKeyDown={handleKeyDown}
+              placeholder="Label selector (e.g. app=myapp)"
+              className="block w-full pl-9 pr-3 py-2 rounded-lg border border-stone-200 bg-stone-50 focus:bg-white focus:border-primary-400 focus:ring-1 focus:ring-primary-200 text-sm text-stone-700 placeholder:text-stone-400 transition-colors"
+            />
+          </div>
+        )}
 
         <button
           onClick={handleApply}

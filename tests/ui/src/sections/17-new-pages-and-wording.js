@@ -91,7 +91,10 @@ async function runSection(page, h, ctx) {
     await nameInput.fill('ui-demo-session');
     await page.getByTestId('session-drawer').getByRole('button', { name: 'Create' }).click();
     await page.getByText('Display name is required.').first().waitFor({ state: 'visible', timeout: 10000 });
+    await page.getByText('Model is required.').first().waitFor({ state: 'visible', timeout: 10000 });
     await page.locator('#session-display-name').fill('UI Demo');
+    await page.locator('#session-model').click();
+    await page.getByRole('option', { name: /Claude Opus/ }).click();
     await page.getByTestId('session-drawer').getByRole('button', { name: 'Create' }).click();
     await page.getByText(/ui-demo-session/).first().waitFor({ state: 'visible', timeout: 10000 });
     const after = await page.locator('body').innerText();
@@ -103,8 +106,10 @@ async function runSection(page, h, ctx) {
       await page.goto(`${ctx.baseUrl}/agents/${ns}/${agent}`, { waitUntil: 'domcontentloaded' });
       await page.getByRole('heading', { name: agent, exact: true }).first().waitFor({ state: 'visible', timeout: 10000 });
     };
+    // One thing to create: its own button. Several: a Create menu.
     const newSession = page.getByRole('button', { name: 'New Session' });
     const createJob = page.getByRole('link', { name: 'New Job' });
+    const createMenu = page.getByRole('button', { name: 'Create', exact: true });
 
     await open('worker-claude');
     h.assert((await createJob.count()) > 0, 'Expected a New Job action on an agent that hosts jobs');
@@ -112,8 +117,10 @@ async function runSection(page, h, ctx) {
     h.assert((await page.locator('[data-testid="session-drawer"]').count()) === 0, 'Expected no session drawer on an agent that hosts only jobs');
 
     await open('worker-opencode');
-    h.assert((await createJob.count()) > 0, 'Expected a New Job action on an agent that hosts both');
-    h.assert((await newSession.count()) > 0, 'Expected a session action on an agent that hosts both');
+    await createMenu.click();
+    h.assert((await page.getByRole('menuitem', { name: 'Job', exact: true }).count()) === 1, 'Expected Job in the Create menu of an agent that hosts both');
+    h.assert((await page.getByRole('menuitem', { name: 'Session', exact: true }).count()) === 1, 'Expected Session in the Create menu of an agent that hosts both');
+    await page.keyboard.press('Escape');
 
     await open('orch-antigravity');
     h.assert((await newSession.count()) > 0, 'Expected a session action on an agent that hosts sessions');

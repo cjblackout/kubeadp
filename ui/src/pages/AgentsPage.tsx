@@ -21,6 +21,7 @@ import { useListAll, LIST_PAGE_SIZE } from '../hooks/useListAll';
 import { useNamespace } from '../contexts/NamespaceContext';
 import { useToast } from '../contexts/ToastContext';
 import { LABEL_AGENT_TEMPLATE, appendLabelSelector } from '../utils/labels';
+import CreateButton from '../components/CreateButton';
 
 const PAGE_SIZE = 20;
 
@@ -254,15 +255,7 @@ function AgentsPage() {
             Agents and the jobs and sessions they host.
           </p>
         </div>
-        <Link
-          to="/agents/create"
-          className="mt-4 sm:mt-0 inline-flex items-center gap-1.5 px-4 py-2.5 text-sm font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 transition-colors shadow-sm"
-        >
-          <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-            <path d="M12 5v14M5 12h14" strokeLinecap="round" />
-          </svg>
-          New Agent
-        </Link>
+        <CreateButton items={[{ label: 'Agent', to: '/agents/create' }]} className="mt-4 sm:mt-0" />
       </div>
 
       <div className="mb-4">

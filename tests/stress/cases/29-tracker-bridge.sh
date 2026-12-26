@@ -87,6 +87,7 @@ data:
         namespace: ${ns}
         agent: stress-worker
         project: stress-worker
+        model: mock/mock-model
         tokenFile: /etc/kubeadp-tracker/secrets/bot-token
     labels:
       inProgress: in-progress

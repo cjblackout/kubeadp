@@ -47,7 +47,7 @@ func TestAgentSessionPerAgentNaming(t *testing.T) {
 	r.Post("/api/v1/namespaces/{namespace}/agentsessions", h.Create)
 
 	create := func(agentName, displayName string) *httptest.ResponseRecorder {
-		body, _ := json.Marshal(types.CreateAgentSessionRequest{DisplayName: displayName, AgentName: agentName, Project: "web"})
+		body, _ := json.Marshal(types.CreateAgentSessionRequest{Model: "m", DisplayName: displayName, AgentName: agentName, Project: "web"})
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/namespaces/default/agentsessions", bytes.NewReader(body))
 		rec := httptest.NewRecorder()
 		r.ServeHTTP(rec, req)
@@ -103,7 +103,7 @@ func TestAgentSessionExplicitNameAndLongName(t *testing.T) {
 	r.Post("/api/v1/namespaces/{namespace}/agentsessions", h.Create)
 
 	// An explicit name is kept as-is.
-	body, _ := json.Marshal(types.CreateAgentSessionRequest{Name: "my-session", DisplayName: "Trello", AgentName: "orch-1", Project: "web"})
+	body, _ := json.Marshal(types.CreateAgentSessionRequest{Model: "m", Name: "my-session", DisplayName: "Trello", AgentName: "orch-1", Project: "web"})
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/namespaces/default/agentsessions", bytes.NewReader(body))
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
@@ -117,7 +117,7 @@ func TestAgentSessionExplicitNameAndLongName(t *testing.T) {
 	}
 
 	// A display name without a usable character is refused.
-	body2, _ := json.Marshal(types.CreateAgentSessionRequest{DisplayName: "!!!", AgentName: "orch-1", Project: "web"})
+	body2, _ := json.Marshal(types.CreateAgentSessionRequest{Model: "m", DisplayName: "!!!", AgentName: "orch-1", Project: "web"})
 	rec2 := httptest.NewRecorder()
 	r.ServeHTTP(rec2, httptest.NewRequest(http.MethodPost, "/api/v1/namespaces/default/agentsessions", bytes.NewReader(body2)))
 	if rec2.Code != http.StatusBadRequest {
@@ -126,7 +126,7 @@ func TestAgentSessionExplicitNameAndLongName(t *testing.T) {
 
 	// A long display name produces a derived name within the 63-char limit.
 	long := "this-is-a-very-long-display-name-that-would-easily-exceed-the-kubernetes-dns-label-limit-of-63-characters"
-	body3, _ := json.Marshal(types.CreateAgentSessionRequest{DisplayName: long, AgentName: "orch-1", Project: "web"})
+	body3, _ := json.Marshal(types.CreateAgentSessionRequest{Model: "m", DisplayName: long, AgentName: "orch-1", Project: "web"})
 	rec3 := httptest.NewRecorder()
 	r.ServeHTTP(rec3, httptest.NewRequest(http.MethodPost, "/api/v1/namespaces/default/agentsessions", bytes.NewReader(body3)))
 	if rec3.Code != http.StatusCreated {

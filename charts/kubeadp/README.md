@@ -450,7 +450,7 @@ The bridge runs as a single replica (`strategy: Recreate`) using the controller 
 | `tracker.config.tracker.type` | Tracker backend (`vikunja`) | `vikunja` |
 | `tracker.config.tracker.url` | Base URL of the tracker (required when enabled) | `""` |
 | `tracker.config.allowedAuthors` | Usernames allowed to trigger Jobs and comments | `[]` |
-| `tracker.config.agents` | List of `{user, namespace, agent, project, tokenKey}` mappings | `[]` |
+| `tracker.config.agents` | List of `{user, namespace, agent, project, model, tokenKey}` mappings | `[]` |
 | `tracker.config.labels.inProgress` | Label applied when a Job is `Running` | `in-progress` |
 | `tracker.config.labels.review` | Label applied when a Job is `Completed` | `review` |
 | `tracker.config.labels.failed` | Label applied when a Job is `Failed` or `Stalled` | `failed` |

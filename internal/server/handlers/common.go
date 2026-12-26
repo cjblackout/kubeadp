@@ -103,7 +103,13 @@ func requireModel(w http.ResponseWriter, model string) bool {
 	if model != "" {
 		return true
 	}
-	writeProjectError(w, "model_required", "model is required: a job or session names its model")
+	const message = "a job or session names its model"
+	logging.LogRequestFailure(w, http.StatusBadRequest, "model is required", message)
+	writeJSON(w, http.StatusBadRequest, types.ErrorResponse{
+		Error:   "Model is required",
+		Message: message,
+		Code:    "model_required",
+	})
 	return false
 }
 

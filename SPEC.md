@@ -48,8 +48,11 @@ kubeadp runs AI coding agents as Kubernetes workloads. The Kubernetes API is the
 
 ### 1.6 Lists and navigation
 
-- **Lists instead of cards.** Every resource list page (Jobs, Cron Jobs, Agents, Templates, Projects, Teams) uses one shared table component (`ResourceTable`): one row per object, the name links to the detail page, sortable columns, filter, state, age, and icon row actions on the right (deletions use the shared `ConfirmDialog`). A Namespace column is shown only when all namespaces are selected. Filters and sort state persist in URL search parameters. On phones each row becomes a compact two-line entry (name and state, then key values) without horizontal scrolling. Sessions remain grouped by the agent that hosts them, using the same compact flat row style.
+- **Lists instead of cards.** Every resource list page (Jobs, Cron Jobs, Sessions, Agents, Templates, Projects, Teams) uses one shared table component (`ResourceTable`): one row per object, the name links to the detail page, sortable columns, filter, state, age, and icon row actions on the right (deletions use the shared `ConfirmDialog`). A Namespace column is shown only when all namespaces are selected. Filters and sort state persist in URL search parameters. On phones each row becomes a compact two-line entry (name and state, then key values) without horizontal scrolling.
 - **Form sections with an Advanced part.** An opened section of a create or edit form shows the required fields and the few that nearly everybody sets. Everything else of that section stands below them in a closed part named Advanced (`advanced` of a `FormShell` section, `AdvancedPart` for an entry of a list). Its title shows how many of its values are set; it opens by itself when one of its fields has an error, and it remembers whether it was open. There is no separate section for leftovers.
+- **Buttons.** Primary buttons have one colour. A page creates objects with one red button with a plus: `New <Object>`, or `Create` with a menu when it can create several kinds. Delete, Suspend, Resume, Stop and Refresh are icon buttons with a tooltip. The run actions of a job are one `Actions` menu. Stop, Kill, Clean and every deletion ask first.
+- **Forms.** A form starts in the namespace of the filter; under All Namespaces in the last one that was selected. A missing value reads `<Field> is required.` in every form. Cancel in a changed form asks before the input is lost.
+- **Search.** `Ctrl+K` or the button in the header searches agents, jobs, cron jobs, sessions, templates, projects and teams of all namespaces the caller may list.
 - **Sidebar with collapsible sections.** Navigation is generated from one configuration list (`NAV_SECTIONS` in `Layout.tsx`): Dashboard alone at the top, then **Work** (Jobs, Cron Jobs, Sessions), **Agents** (Agents, Templates, Messaging), **Organisation** (Projects, Teams), and **System** at the bottom (Logs, Configuration). Sections can be collapsed with the choice remembered in `localStorage`; the section containing the open page is always expanded. The collapsed icon rail displays the same groups with dividers and tooltips. Page addresses stay unchanged, and page titles and breadcrumbs match the sidebar labels.
 
 ## 2. Objects and how they relate
@@ -96,6 +99,8 @@ A Job may carry `spec.displayName` (optional human-readable name, at most 128 ch
 
 A Job has no engine of its own — it uses the engine of its Agent.
 
+A Job and a CronJob template name their model (`spec.model`, mandatory). Neither the Agent nor the cluster configuration has a default model. A review or fork of a job keeps the model of that job unless the request names another.
+
 Phases: `Pending`, `Queued`, `Running`, `Completed`, `Failed`. Conditions: `Queued`, `ConfigValid`, `Succeeded`, `Stopped`, `JobLost`, `JobStalled`, `ActionQueued`, `AgentAvailable`, `QuotaDenied`, `WorkerReachable`, `WorkerSyncStale`, `ReconcileError`.
 
 Start options in the spec map one-to-one to worker start options: `project`, `gitRef`, `model`, `effort` (`low`/`medium`/`high`/`max`), `sandbox`, `addDirs` (max 32), `plan`, `printTimeout`, `hindsight`, `proxy`, `fromWorktree`, `fromPatch`, `maxRuntime`, `timeout`, `contexts` (inline files, Git repositories and URLs that become part of the job's worktree or prompt; see `Job.Spec` in `api/v1alpha1/job_types.go`).
@@ -116,6 +121,7 @@ An AgentSession is a supervised interactive session on an **orchestrator** Agent
 - Sandbox grants require `sandbox: true`; grant paths are absolute and never `/`, `/proc`, `/dev` and never contain `...`.
 - `start`, `stop`, `restart`, log, message and the terminal subresource follow the daemon's session API (see [src/kubeadp-agent/SPEC.md](src/kubeadp-agent/SPEC.md) §4, §5.4).
 - A session always runs the engine of its Agent.
+- A session names its model (`spec.model`, mandatory).
 - The memory bank of a job or session is always the bank of its Project (`Project.spec.hindsight.bank`, or the Project name when empty). There are no default banks and no overrides. A running job or session keeps its bank until it ends or is retried. Status reports `hindsightBank` and the session's own observed `hindsightMemory` (bank, last successful save, waiting items, last error) mirrored from the sessions API.
 - Sessions never recall Hindsight memory for themselves: a turn's start only records the real user text, and the end of the turn saves that text with the final assistant answer. Saving is on by default once the Project has memory enabled (`turnSync` can switch it off). Jobs, by contrast, still recall at the start (and on retry) and save at the end; see [src/kubeadp-agent/SPEC.md](src/kubeadp-agent/SPEC.md) §13.
 
@@ -142,7 +148,7 @@ A Team is a namespaced record of a group of Agents: `displayName`, `description`
 
 ### 2.9 KubeadpConfig
 
-A cluster-scoped singleton named `cluster`: `systemImage` (image for internal containers), `workerDefaults` (cluster-wide worker settings, lowest stall-policy precedence), `a2a.audit.enabled` (A2A audit recording, default off), `ttlSecondsAfterFinished` and `maxRetainedJobs` (per-namespace Job cleanup).
+A cluster-scoped singleton named `cluster`: `systemImage` (image for internal containers), `workerDefaults` (cluster-wide worker settings, lowest stall-policy precedence), `jobDefaults` (effort, sandbox, proxy and memory of Jobs whose own spec and Agent set none), `a2a.audit.enabled` (A2A audit recording, default off), `ttlSecondsAfterFinished` and `maxRetainedJobs` (per-namespace Job cleanup).
 
 ## 3. Lifecycle
 
@@ -280,9 +286,9 @@ The console covers every object (§1.1). Pages:
 | Dashboard | Namespace overview: agents, jobs, sessions at a glance. |
 | Agents (list/create/detail/edit) | Agent table; create/edit forms that offer only the templates that fit; detail with tabs for worker status, conditions, quota history, jobs, share link, terminal. |
 | Agent Templates | List/create/detail/edit, with who can use the template. |
-| Jobs (list/create/detail) | Job table with phase, worker job id, age; create with project, engine-agnostic options, contexts; detail with log (data/control planes), diff, files, results, actions (retry, stop, message…), events. |
+| Jobs (list/create/detail) | Job table with phase, worker job id, age; create with project, engine-agnostic options, contexts; detail with log (data/control planes), diff, files, results, the Actions menu (message, retry, fork…), events. |
 | CronJobs | Table with schedule, suspend, last/next run; create/edit; trigger, suspend/resume, history. |
-| Sessions | Session list and create (orchestrator agents only); redirect page; detail with terminal (read-only/read-write), log, messages. |
+| Sessions | Session table with state, project, engine, model, agent, uptime and start, stop, restart, delete per row; create; detail with terminal (read-only/read-write), log, messages. |
 | Projects | Project list/create/detail/edit: display name, repos, contexts, skills, MCP servers, plugins, credentials, instructions, sandbox grants, external secrets. |
 | Teams | Team list/create/detail/edit: members with readiness and A2A settings; member move. |
 | Messaging | Access policies for traffic between agents, sessions and jobs: the rule table (with the fixed default deny row), the principal directory, the audit log, Test Access and the rule form. |
@@ -294,7 +300,7 @@ The console covers every object (§1.1). Pages:
 
 Form coverage is machine-checked (§12): every CRD field must have a control, be on the list of fields that are not user-configurable, or be on the list of known gaps. A new field that is on none of them fails the coverage test. The known gaps are still most of the fields (`ui/src/forms/COVERAGE.md`); until they are closed, these fields are edited in the raw view.
 
-Wherever the console displays an engine name (`Claude Code`, `Antigravity`, `OpenCode`), it uses `EngineLabel` (or `EngineLogo` inside select/multi-select options) with single-color `1em` `currentColor` marks from `ui/src/assets/engines/paths.ts`.
+Wherever the console displays an engine name (`Claude Code`, `Antigravity`, `OpenCode`), it uses `EngineLabel` (or `EngineLogo` inside select/multi-select options) with single-color `1em` `currentColor` marks from `ui/src/assets/engines/paths.ts`. A model is chosen from a dropdown of the models its Agent knows (`ModelPicker`, with `Other...` for a name).
 
 ## 11. Installation, upgrade, release
 

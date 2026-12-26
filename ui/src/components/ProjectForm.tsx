@@ -33,13 +33,13 @@ export default function ProjectForm({
 }: ProjectFormProps) {
   const queryClient = useQueryClient();
   const { addToast } = useToast();
-  const { namespace: globalNamespace, isAllNamespaces } = useNamespace();
+  const { formNamespace, isAllNamespaces } = useNamespace();
 
   const isEdit = mode === 'edit';
 
   const initialNs = initial?.namespace || propNamespace || '';
   const [selectedNamespace, setSelectedNamespace] = useState(
-    initialNs || (isAllNamespaces ? 'default' : globalNamespace || 'default'),
+    initialNs || formNamespace,
   );
   const [name, setName] = useState(initial?.name || '');
   const [spec, setSpec] = useState<ProjectSpec>(() =>
@@ -107,8 +107,8 @@ export default function ProjectForm({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const errs: string[] = [];
-    if (!isEdit && !selectedNamespace) errs.push('Select a namespace');
-    if (!isEdit && !name.trim()) errs.push('Enter a project name');
+    if (!isEdit && !selectedNamespace) errs.push('Namespace is required.');
+    if (!isEdit && !name.trim()) errs.push('Project name is required.');
     if (openDrafts.length > 0) {
       errs.push(
         ...openDrafts.map(

@@ -117,7 +117,6 @@ spec:
   workspaceDir: /workspace
   maxConcurrentJobs: 4
   worker:
-    defaultModel: claude-3-5-sonnet-20241022
     defaultEffort: medium
   persistence:
     workspace:

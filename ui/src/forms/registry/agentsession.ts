@@ -3,6 +3,7 @@ import { defineFormRegistry } from '../fieldRegistry';
 const paths = [
   'spec.agentRef.name',
   'spec.acceptTerms',
+  'spec.model',
   'spec.access.roles[]',
   'spec.access.roles[].kind',
   'spec.access.roles[].name',
@@ -96,6 +97,7 @@ const paths = [
 // stored object and edited via PATCH, so they are covered in edit mode).
 const createPaths = [
   'spec.acceptTerms',
+  'spec.model',
   'spec.agentRef.name',
   'spec.project',
   'spec.remoteControl',

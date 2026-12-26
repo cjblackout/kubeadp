@@ -641,7 +641,12 @@ async function installMockRoutes(page, state) {
     }
 
     if (/\/agents\/[^/]+\/worker\/jobs$/.test(p) && req.method() === 'GET') return json([]);
-    if (/\/agents\/[^/]+\/worker\/models$/.test(p)) return json([{ id: 'mock/mock-model', name: 'Mock Model', provider: 'mock' }]);
+    if (/\/agents\/[^/]+\/worker\/models$/.test(p)) return json([
+      { id: 'mock/mock-model', name: 'Mock Model', provider: 'mock' },
+      { id: 'claude-opus-5-5-low', name: 'Claude Opus 5.5 (Low)' },
+      { id: 'gemini-helium-low', name: 'Gemini Helium (Low)' },
+      { id: 'gpt-5', name: 'GPT-5' },
+    ]);
 
     // Jobs. The fixture mirrors the server: a state filter (comma separated,
     // case-insensitive) narrows the total, and limit/offset page the result

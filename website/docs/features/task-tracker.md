@@ -41,6 +41,7 @@ agents:
     namespace: team-a
     agent: worker-1
     project: workspace
+    model: opencode/big-pickle
     tokenFile: /etc/kubeadp-tracker/secrets/bot-worker-token
 labels:
   inProgress: in-progress
@@ -79,6 +80,7 @@ tracker:
         namespace: team-a
         agent: worker-1
         project: workspace
+        model: opencode/big-pickle
         tokenKey: bot-worker-token
     labels:
       inProgress: in-progress

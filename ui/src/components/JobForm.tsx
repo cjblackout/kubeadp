@@ -35,7 +35,7 @@ const DNS_NAME_RE = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/;
 export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
   const { addToast } = useToast();
   const [searchParams] = useSearchParams();
-  const { namespace: globalNamespace, isAllNamespaces } = useNamespace();
+  const { formNamespace } = useNamespace();
 
   const [namespace, setNamespace] = useState(() => {
     const nsParam = searchParams.get('namespace');
@@ -45,12 +45,11 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
       const agentNs = agentParam.split('/')[0];
       if (agentNs) return agentNs;
     }
-    return isAllNamespaces ? 'default' : (globalNamespace || 'default');
+    return formNamespace;
   });
   const [name, setName] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [description, setDescription] = useState('');
-  const [attachJobId, setAttachJobId] = useState('');
   const [showValidation, setShowValidation] = useState(false);
   const [timeout, setTimeout] = useState('');
   const [selectedAgent, setSelectedAgent] = useState('');
@@ -89,34 +88,6 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
   });
   const previewName = name.trim() ? name.trim() : (previewData?.name ?? '');
 
-  const { data: workerJobsData, isLoading: workerJobsLoading } = useQuery({
-    queryKey: ['agent-worker-jobs', selectedAgentNs, selectedAgentName],
-    queryFn: () => api.getAgentWorkerJobs(selectedAgentNs, selectedAgentName),
-    enabled: !!selectedAgentName,
-  });
-
-  const workerJobOptions = useMemo(() => {
-    const jobs = (workerJobsData || [])
-      .filter((j) => j.status?.toLowerCase() !== 'deleted')
-      .slice()
-      .sort((a, b) => {
-        const ta = a.created_at ? Date.parse(a.created_at) : 0;
-        const tb = b.created_at ? Date.parse(b.created_at) : 0;
-        return tb - ta;
-      });
-    return [
-      { value: '', label: 'None (start a new job)' },
-      ...jobs.map((j) => {
-        const statusLabel = j.status ? toTitleCase(j.status) : 'Unknown';
-        const firstLine = j.prompt?.split('\n')[0]?.trim();
-        const label = firstLine
-          ? `${j.job_id} — ${statusLabel} — ${firstLine}`
-          : `${j.job_id} — ${statusLabel}`;
-        return { value: j.job_id, label };
-      }),
-    ];
-  }, [workerJobsData]);
-
   const rerunJobName = searchParams.get('rerun');
   const rerunNamespace = searchParams.get('namespace') || namespace;
   const { data: rerunJob } = useQuery({
@@ -141,6 +112,12 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
         setSelectedAgent(`${rerunJob.namespace}/${rerunJob.agentRef.name}`);
         setNamespace(rerunJob.namespace);
       }
+      setJobOptions((o) => ({
+        ...o,
+        project: rerunJob.project ?? '',
+        repository: rerunJob.repository ?? '',
+        model: rerunJob.model || rerunJob.worker?.model || '',
+      }));
     }
   }, [rerunJob]);
 
@@ -160,7 +137,7 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
   const handleAgentChange = (next: string) => {
     if (next === selectedAgent) return;
     setSelectedAgent(next);
-    setJobOptions((o) => ({ ...o, project: '', repository: '', gitRef: '' }));
+    setJobOptions((o) => ({ ...o, project: '', repository: '', gitRef: '', model: '' }));
   };
 
   const handleNamespaceChange = (newNamespace: string) => {
@@ -184,17 +161,16 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
 
   const errors = useMemo(() => {
     const e: Record<string, string> = {};
-    if (!namespace) e.namespace = 'Namespace is required';
-    if (!selectedAgent) e.target = 'Select an Agent';
-    if (!jobOptions.project) e.project = 'Select a Project';
+    if (!namespace) e.namespace = 'Namespace is required.';
+    if (!selectedAgent) e.target = 'Agent is required.';
+    if (!jobOptions.project) e.project = 'Project is required.';
+    if (!jobOptions.model.trim()) e.model = 'Model is required.';
     if (name.trim() && !DNS_NAME_RE.test(name.trim())) {
       e.name = 'Name must be lowercase alphanumeric and hyphens (DNS label).';
     }
-    if (!description.trim() && !attachJobId.trim()) {
-      e.description = 'Description is required unless attaching an existing job.';
-    }
+    if (!description.trim()) e.description = 'Description is required.';
     return e;
-  }, [namespace, selectedAgent, jobOptions.project, name, description, attachJobId]);
+  }, [namespace, selectedAgent, jobOptions.project, jobOptions.model, name, description]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -205,7 +181,6 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
     if (name.trim()) job.name = name.trim();
     if (displayName.trim()) job.displayName = displayName.trim();
     if (description) job.description = description;
-    if (attachJobId) job.attach = { jobId: attachJobId.trim() };
     if (timeout.trim()) job.timeout = timeout.trim();
     if ((access.roles?.length ?? 0) > 0 || (access.rules?.length ?? 0) > 0) {
       job.access = access;
@@ -239,7 +214,7 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
 
   const validationSummary = showValidation ? Object.values(errors) : [];
   const isDirty = Boolean(
-    name || displayName || description || selectedAgent || timeout || attachJobId ||
+    name || displayName || description || selectedAgent || jobOptions.model || timeout ||
     contexts.length > 0 || skills.length > 0 || mcpServers.length > 0 ||
     (grants.roPaths?.length ?? 0) > 0 || (grants.rwPaths?.length ?? 0) > 0 || (grants.env?.length ?? 0) > 0 ||
     instructions.name?.trim() || instructions.key?.trim(),
@@ -250,7 +225,7 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
       id: 'section-basics',
       title: 'Job',
       description: 'Agent, project and prompt.',
-      hasError: showValidation && Boolean(errors.namespace || errors.target || errors.project || errors.description),
+      hasError: showValidation && Boolean(errors.namespace || errors.target || errors.project || errors.model || errors.description),
       render: () => (
         <div className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -340,6 +315,7 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
           <JobOptionsForm
             part="source"
             projectError={showValidation ? errors.project : undefined}
+            modelError={showValidation ? errors.model : undefined}
             value={jobOptions}
             onChange={setJobOptions}
             namespace={namespace}
@@ -354,7 +330,7 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               rows={8}
-              required={!attachJobId}
+              required
               placeholder="Describe what you want the AI agent to do..."
               className={`${monoInputClass} ${
                 showValidation && errors.description ? 'border-red-500' : ''
@@ -371,7 +347,7 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
       ),
       advanced: {
         setCount: countSet(
-          name, timeout, attachJobId,
+          name, timeout,
         ),
         hasError: showValidation && Boolean(errors.name),
         render: () => (
@@ -410,37 +386,17 @@ export default function JobForm({ onSuccess, onCancel }: JobFormProps) {
                 </p>
               </div>
             </div>
-            <div>
-              <label htmlFor="attach-job-id" className={labelClass}>
-                Attach Existing Job{' '}
-                <span className="normal-case tracking-normal text-stone-400">(optional)</span>
-              </label>
-              <Select
-                id="attach-job-id"
-                value={attachJobId}
-                onChange={setAttachJobId}
-                disabled={!selectedAgent || workerJobsLoading}
-                placeholder={
-                  !selectedAgent
-                    ? 'Select an agent first...'
-                    : workerJobsLoading
-                      ? 'Loading jobs...'
-                      : 'Select a job (optional)...'
-                }
-                options={workerJobOptions}
-              />
-            </div>
           </div>
         ),
       },
     },
     {
       id: 'section-options',
-      title: 'Model and Execution',
-      description: 'Model of the job and how it runs.',
+      title: 'Execution',
+      description: 'Effort, limits and how the job runs.',
       render: () => (
         <JobOptionsForm
-          part="model"
+          part="effort"
           value={jobOptions}
           onChange={setJobOptions}
           namespace={namespace}

@@ -477,7 +477,7 @@ export function AccessEditor({
     setRoleError(null);
 
     if (selectedRole.kind === 'ClusterRole' && roleScopeMode === 'other' && !roleOtherNs.trim()) {
-      setRoleError('Enter a namespace for the selected scope.');
+      setRoleError('Namespace is required.');
       return;
     }
 
@@ -560,7 +560,7 @@ export function AccessEditor({
     if (ownRuleBlocker || ruleScopeBlocker) return;
     setRuleError(null);
     if (ruleScopeMode === 'other' && !ruleOtherNs.trim()) {
-      setRuleError('Enter a namespace for the selected scope.');
+      setRuleError('Namespace is required.');
       return;
     }
     if (ruleResources.length === 0 || ruleVerbs.length === 0) return;

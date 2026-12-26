@@ -49,23 +49,23 @@ func TestJobCreateAgentRole(t *testing.T) {
 	}{
 		{
 			name:     "worker ok",
-			body:     `{"name":"j1","description":"hi","agentRef":{"name":"worker"},"project":"web"}`,
+			body:     `{"name":"j1","description":"hi","agentRef":{"name":"worker"},"project":"web","model":"m"}`,
 			wantCode: http.StatusCreated,
 		},
 		{
 			name:     "empty role treated as worker ok",
-			body:     `{"name":"j2","description":"hi","agentRef":{"name":"default-role"},"project":"web"}`,
+			body:     `{"name":"j2","description":"hi","agentRef":{"name":"default-role"},"project":"web","model":"m"}`,
 			wantCode: http.StatusCreated,
 		},
 		{
 			name:     "orchestrator rejected with 422",
-			body:     `{"name":"j3","description":"hi","agentRef":{"name":"orch"},"project":"web"}`,
+			body:     `{"name":"j3","description":"hi","agentRef":{"name":"orch"},"project":"web","model":"m"}`,
 			wantCode: http.StatusUnprocessableEntity,
 			wantBody: "Agent orch does not host jobs",
 		},
 		{
 			name:     "missing agent allowed with 201",
-			body:     `{"name":"j4","description":"hi","agentRef":{"name":"missing"},"project":"web"}`,
+			body:     `{"name":"j4","description":"hi","agentRef":{"name":"missing"},"project":"web","model":"m"}`,
 			wantCode: http.StatusCreated,
 		},
 		{

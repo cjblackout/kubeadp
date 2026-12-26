@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Breadcrumbs, { BreadcrumbItem } from './Breadcrumbs';
+import ConfirmDialog from './ConfirmDialog';
 import CollapsibleSection, { SectionBadge } from './CollapsibleSection';
 
 export interface FormSectionConfig {
@@ -186,6 +187,9 @@ export default function FormShell({
     () => visibleSections[0]?.id ?? '',
   );
   const [showChanges, setShowChanges] = useState(false);
+  // Any input of a create form counts, also in fields its isDirty does not know.
+  const [touched, setTouched] = useState(false);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
   const summaryRef = useRef<HTMLDivElement | null>(null);
   const hasSummary = validationSummary.length > 0;
 
@@ -475,7 +479,7 @@ export default function FormShell({
         </div>
       </div>
 
-      <form onSubmit={onSubmit} noValidate={noValidate}>
+      <form onSubmit={onSubmit} noValidate={noValidate} onChange={() => setTouched(true)}>
         <div className={showNav ? 'lg:grid lg:grid-cols-[220px_1fr] lg:gap-6 items-start' : ''}>
           {showNav && (
             <nav
@@ -604,7 +608,7 @@ export default function FormShell({
                 <div className="flex items-center gap-2 ml-auto">
                   <button
                     type="button"
-                    onClick={onCancel}
+                    onClick={() => (isDirty || (mode === 'create' && touched) ? setConfirmDiscard(true) : onCancel())}
                     disabled={isSubmitting}
                     className="px-4 py-2 text-sm font-medium rounded-lg border border-stone-200 bg-white text-stone-700 hover:bg-stone-50 disabled:opacity-50 transition-colors"
                   >
@@ -613,7 +617,7 @@ export default function FormShell({
                   <button
                     type="submit"
                     disabled={isSubmitting || submitDisabled}
-                    className="px-4 py-2 text-sm font-medium rounded-lg bg-primary-500 text-white hover:bg-primary-600 disabled:opacity-50 transition-colors shadow-sm"
+                    className="px-4 py-2 text-sm font-medium rounded-lg bg-primary-600 text-white hover:bg-primary-700 disabled:opacity-50 transition-colors shadow-sm"
                   >
                     {isSubmitting ? 'Saving...' : effectiveSubmitLabel}
                   </button>
@@ -623,6 +627,19 @@ export default function FormShell({
           </div>
         </div>
       </form>
+      <ConfirmDialog
+        open={confirmDiscard}
+        title="Discard Changes"
+        message="The changes in this form are lost."
+        confirmLabel="Discard"
+        cancelLabel="Keep Editing"
+        variant="danger"
+        onConfirm={() => {
+          setConfirmDiscard(false);
+          onCancel();
+        }}
+        onCancel={() => setConfirmDiscard(false)}
+      />
     </div>
   );
 }

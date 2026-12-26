@@ -136,11 +136,13 @@ describe('AgentDetailPage', () => {
     });
   });
 
-  it('shows server status for all agents', async () => {
+  it('shows one Runtime section with the server status', async () => {
     renderAgentDetailPage('default', 'opencode-agent');
 
     await waitFor(() => {
-      expect(screen.getByText('Server Status')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Runtime' })).toBeInTheDocument();
+      expect(screen.queryByText('Server Status')).not.toBeInTheDocument();
+      expect(screen.queryByText('Runtime State')).not.toBeInTheDocument();
       expect(screen.getByText('opencode-agent-server')).toBeInTheDocument();
       expect(screen.getByText('http://opencode-agent.default.svc.cluster.local:4096')).toBeInTheDocument();
     });
@@ -443,6 +445,9 @@ describe('AgentDetailPage — session sections (orchestrator)', () => {
     openAdvanced();
     const nameInput = screen.getByRole('textbox', { name: /^Name/ });
     await userEvent.type(nameInput, 'sess-3');
+    await waitFor(() => expect(document.getElementById('session-model')).toBeEnabled());
+    await userEvent.click(document.getElementById('session-model')!);
+    await userEvent.click(await screen.findByRole('option', { name: /claude-sonnet/ }));
     await userEvent.click(screen.getByRole('button', { name: 'Create' }));
 
     await screen.findByText(/Session "sess-3" created/);

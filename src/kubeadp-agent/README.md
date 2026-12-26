@@ -190,12 +190,12 @@ kubeadp-agent
 
 Start a background job via the remote CLI:
 ```bash
-kubeadp-cli --agent <agent> job start project-a "Update documentation"
+kubeadp-cli --agent <agent> job start --model <model> project-a "Update documentation"
 ```
 
 Select an explicit execution engine:
 ```bash
-kubeadp-cli --agent <agent> job start project-a "Run test suite"
+kubeadp-cli --agent <agent> job start --model <model> project-a "Run test suite"
 ```
 
 Monitor job status:

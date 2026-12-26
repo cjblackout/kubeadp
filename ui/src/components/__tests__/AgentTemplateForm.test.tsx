@@ -91,7 +91,8 @@ describe('AgentTemplateForm (edit mode)', () => {
     fireEvent.change(screen.getByLabelText('Window Seconds'), { target: { value: '3600' } });
     // Storage
     fireEvent.change(document.getElementById('storage-sessions-size')!, { target: { value: '1Gi' } });
-    // Web terminal
+    // Worker
+    fireEvent.change(document.getElementById('worker-max-runtime')!, { target: { value: '45m' } });
     // CA bundle
     fireEvent.change(screen.getByPlaceholderText('Name of the ConfigMap or Secret'), {
       target: { value: 'ca-bundle' },
@@ -111,8 +112,6 @@ describe('AgentTemplateForm (edit mode)', () => {
     );
     fireEvent.change(secretInput, { target: { value: 'regcred' } });
     fireEvent.keyDown(secretInput, { key: 'Enter' });
-    // Worker default model
-    fireEvent.change(screen.getByLabelText('Default Model'), { target: { value: 'model-x' } });
 
     fireEvent.click(await screen.findByRole('button', { name: /Changes \(/ }));
     const summary = await screen.findByTestId('agenttemplate-edit-changes-summary');

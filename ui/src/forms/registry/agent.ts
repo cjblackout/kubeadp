@@ -100,7 +100,6 @@ const PATHS = [
   'spec.worker.a2a.liveStdin',
   'spec.worker.a2a.mcpEnabled',
   'spec.worker.defaultEffort',
-  'spec.worker.defaultModel',
   'spec.worker.gcMaxAgeDays',
   'spec.worker.hindsight.apiKeySecretRef.key',
   'spec.worker.hindsight.apiKeySecretRef.name',

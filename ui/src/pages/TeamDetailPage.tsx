@@ -19,6 +19,7 @@ import AgentJobsTable from '../components/AgentJobsTable';
 import { LIST_PAGE_SIZE, useListAll } from '../hooks/useListAll';
 import { resourceToYaml } from '../lib/yaml';
 import ConfirmDialog from '../components/ConfirmDialog';
+import { ActionIconButton, DeleteIconButton, RestartIcon } from '../components/ActionIconButtons';
 
 function TeamDetailPage() {
   const { namespace = '', group = '' } = useParams<{ namespace: string; group: string }>();
@@ -194,21 +195,10 @@ function TeamDetailPage() {
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto sm:shrink-0">
-              <button
-                type="button"
-                onClick={() => refetch()}
-                className="px-3 py-1.5 text-xs font-medium text-stone-700 bg-white border border-stone-200 hover:bg-stone-50 rounded-lg transition-colors"
-              >
-                Refresh
-              </button>
-              <button
-                type="button"
-                onClick={() => setDeleteOpen(true)}
-                disabled={deleteMutation.isPending}
-                className="px-3 py-1.5 text-xs font-medium text-rose-700 bg-rose-50 hover:bg-rose-100 rounded-lg transition-colors disabled:opacity-50"
-              >
-                {deleteMutation.isPending ? 'Deleting...' : 'Delete'}
-              </button>
+              <ActionIconButton label="Refresh" onClick={() => refetch()}>
+                <RestartIcon />
+              </ActionIconButton>
+              <DeleteIconButton onClick={() => setDeleteOpen(true)} disabled={deleteMutation.isPending} />
               <RawButton
                 queryKey={['team', namespace, group]}
                 loadYaml={() =>

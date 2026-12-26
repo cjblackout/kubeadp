@@ -135,8 +135,10 @@ describe('deletion confirmations', () => {
     renderWithProviders(
       <JobActionBar namespace={NS} name="fix-auth-bug" agentName="opencode-agent" jobId="wrk-1" workerStatus="running" />,
     );
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Clean' })).toBeInTheDocument());
-    await guard('Clean Job', 'Clean', async (u) => u.click(screen.getByRole('button', { name: 'Clean' })), spy);
+    await guard('Clean Job', 'Clean', async (u) => {
+      await u.click(screen.getByRole('button', { name: 'Actions' }));
+      await u.click(screen.getByRole('menuitem', { name: 'Clean' }));
+    }, spy);
   });
 
   it('Kill Job is confirmed first', async () => {
@@ -144,8 +146,10 @@ describe('deletion confirmations', () => {
     renderWithProviders(
       <JobActionBar namespace={NS} name="fix-auth-bug" agentName="opencode-agent" jobId="wrk-1" workerStatus="running" />,
     );
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Kill' })).toBeInTheDocument());
-    await guard('Kill Job', 'Kill', async (u) => u.click(screen.getByRole('button', { name: 'Kill' })), spy);
+    await guard('Kill Job', 'Kill', async (u) => {
+      await u.click(screen.getByRole('button', { name: 'Actions' }));
+      await u.click(screen.getByRole('menuitem', { name: 'Kill' }));
+    }, spy);
   });
 
   it('Disable Share Link is confirmed first', async () => {

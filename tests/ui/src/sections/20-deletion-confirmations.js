@@ -78,13 +78,16 @@ async function runSection(page, h, ctx) {
 
   await h.step('ui_confirm_job_clean', async () => {
     await gotoAndWaitReady(page, `${ctx.baseUrl}/jobs/${ns}/job-running-01`);
-    await page.getByRole('button', { name: 'Clean' }).first().waitFor({ state: 'visible', timeout: 10000 });
-    await page.getByRole('button', { name: 'Clean' }).first().click();
+    const clean = async () => {
+      await page.getByRole('button', { name: 'Actions', exact: true }).click();
+      await page.getByRole('menuitem', { name: 'Clean' }).click();
+    };
+    await clean();
     const dlg = await dialogVisible('Clean Job', 'job-running-01');
     await cancel(dlg);
     await dlg.waitFor({ state: 'hidden', timeout: 10000 });
 
-    await page.getByRole('button', { name: 'Clean' }).first().click();
+    await clean();
     await page.getByRole('alertdialog').getByRole('button', { name: 'Clean' }).first().click();
     await page.getByRole('heading', { name: 'Clean Job' }).waitFor({ state: 'hidden', timeout: 10000 });
     h.assert((await page.getByRole('heading', { name: 'Clean Job' }).count()) === 0,

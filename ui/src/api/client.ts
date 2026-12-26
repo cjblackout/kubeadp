@@ -136,6 +136,7 @@ export interface Job {
   agentRef?: AgentReference;
   project?: string;
   repository?: string;
+  model?: string;
   timeout?: string;
   session?: SessionInfo;
   jobId?: string;
@@ -197,7 +198,6 @@ export interface JobFromPatchInput {
 }
 
 export interface CreateJobRequest {
-  attach?: { jobId: string };
   annotations?: Record<string, string>;
   name?: string;
   /** Human readable name; when name is empty the server derives the object name from it. */
@@ -349,7 +349,6 @@ export interface WorkerConfigInput {
   stallMinutes?: number;
   launchTimeoutSecs?: number;
   shutdownGraceSecs?: number;
-  defaultModel?: string;
   defaultEffort?: string;
   maxRuntime?: string;
   stallPolicy?: WorkerStallPolicyInput;
@@ -1154,6 +1153,7 @@ export interface AgentTemplate {
 export interface AgentSessionSpec {
   agentRef?: string;
   project?: string;
+  model?: string;
   displayName?: string;
   repoURL?: string;
   repoRef?: string;
@@ -1189,6 +1189,7 @@ export interface AgentSessionRemoteControlStatus {
 export interface AgentSessionRawSpec {
   agentRef?: { name: string };
   project?: string;
+  model?: string;
   acceptTerms?: boolean;
   displayName?: string;
   repo?: { url?: string; ref?: string; secretRef?: { name?: string } };
@@ -1384,7 +1385,6 @@ export interface ConfigResponse {
   proxy?: ProxyConfigInfo;
   workerDefaults?: WorkerConfigInput;
   jobDefaults?: {
-    model?: string;
     effort?: string;
     sandbox?: boolean;
     proxy?: string;

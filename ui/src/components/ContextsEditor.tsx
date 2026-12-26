@@ -43,11 +43,11 @@ export function validateContextDraft(
     errors.push('Mount path must not contain ".."');
   }
   if (ctx.type === 'Text' && !ctx.text?.trim()) {
-    errors.push('Text content is required for a Text context');
+    errors.push('Text content is required for a Text context.');
   }
   if (ctx.type === 'ConfigMap') {
     if (!ctx.configMap?.name?.trim()) {
-      errors.push('ConfigMap name is required');
+      errors.push('ConfigMap name is required.');
     }
     if (ctx.configMap?.key?.trim() && !DNS_LABEL_RE.test(ctx.configMap.key.trim())) {
       errors.push('ConfigMap key must be a valid DNS label');
@@ -55,10 +55,10 @@ export function validateContextDraft(
   }
   if (ctx.type === 'Git') {
     if (!ctx.git?.repository?.trim()) {
-      errors.push('Git repository URL is required');
+      errors.push('Git repository URL is required.');
     }
     if (!ctx.mountPath?.trim()) {
-      errors.push('Mount path is required for a Git context');
+      errors.push('Mount path is required for a Git context.');
     }
     if (ctx.git?.depth !== undefined && ctx.git.depth < 0) {
       errors.push('Depth must be 0 or greater');
@@ -77,7 +77,7 @@ export function validateContextDraft(
   }
   if (ctx.type === 'Skill') {
     if (!ctx.skill?.repository?.trim()) {
-      errors.push('Git repository URL is required for a Skill context');
+      errors.push('Git repository URL is required for a Skill context.');
     }
     (ctx.skill?.names || []).forEach((n) => {
       if (!n || n.length > 253 || !SKILL_NAME_RE.test(n)) {

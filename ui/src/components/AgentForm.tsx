@@ -93,14 +93,14 @@ export default function AgentForm({
 }: AgentFormProps) {
   const { addToast } = useToast();
   const queryClient = useQueryClient();
-  const { namespace: globalNamespace, isAllNamespaces } = useNamespace();
+  const { formNamespace } = useNamespace();
 
   const isEdit = mode === 'edit';
   const stored: AgentSpecInput = initial?.spec ?? {};
 
   // Namespace & Identity
   const [selectedNamespace, setSelectedNamespace] = useState(
-    initial?.namespace ?? initialNamespace ?? (isAllNamespaces ? 'default' : globalNamespace || 'default'),
+    initial?.namespace ?? initialNamespace ?? formNamespace,
   );
   const [name, setName] = useState(initial?.name ?? '');
   const [hostsTouched, setHostsTouched] = useState<boolean>(
@@ -136,7 +136,6 @@ export default function AgentForm({
   const [stallMinutes, setStallMinutes] = useState(
     stored.worker?.stallMinutes ? String(stored.worker.stallMinutes) : '',
   );
-  const [defaultModel, setDefaultModel] = useState(stored.worker?.defaultModel ?? '');
   const [defaultEffort, setDefaultEffort] = useState(stored.worker?.defaultEffort ?? '');
   const [maxRuntime, setMaxRuntime] = useState(stored.worker?.maxRuntime ?? '');
 
@@ -694,7 +693,6 @@ export default function AgentForm({
             ...advancedWorkerToSpec(stored.worker, advWorker),
             gcMaxAgeDays: number(gcMaxAgeDays),
             stallMinutes: number(stallMinutes),
-            defaultModel: text(defaultModel),
             defaultEffort: text(defaultEffort),
             maxRuntime: text(maxRuntime),
           })
@@ -989,24 +987,6 @@ export default function AgentForm({
                 ]}
               />
             </div>
-            {hostsJobs && (
-              <div>
-                <label htmlFor="worker-default-model" className={labelClass}>
-                  Default Model
-                </label>
-                <input
-                  id="worker-default-model"
-                  type="text"
-                  value={defaultModel}
-                  onChange={(e) => {
-                    setDefaultModel(e.target.value);
-                    markDirty();
-                  }}
-                  placeholder="e.g. gpt-5"
-                  className={monoInputClass}
-                />
-              </div>
-            )}
           </div>
           <DataSharingField
             id="agent-data-sharing"

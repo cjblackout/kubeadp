@@ -164,7 +164,7 @@ async function runSection(page, h, ctx) {
     }
   });
 
-  await h.step('ui_job_form_requires_project', async () => {
+  await h.step('ui_job_form_requires_project_and_model', async () => {
     const posts = [];
     page.on('request', (req) => {
       if (req.method() === 'POST' && /\/jobs$/.test(req.url())) posts.push(req.url());
@@ -172,8 +172,9 @@ async function runSection(page, h, ctx) {
     await gotoAndWaitReady(page, `${ctx.baseUrl}/jobs/create`);
     await page.locator('#description').fill('No project chosen');
     await page.getByRole('button', { name: 'Create', exact: true }).last().click();
-    await page.getByText('Select a Project', { exact: true }).first().waitFor({ state: 'visible', timeout: 10000 });
-    h.assert(posts.length === 0, 'Expected no job to be sent without a project');
+    await page.getByText('Project is required.', { exact: true }).first().waitFor({ state: 'visible', timeout: 10000 });
+    await page.getByText('Model is required.', { exact: true }).first().waitFor({ state: 'visible', timeout: 10000 });
+    h.assert(posts.length === 0, 'Expected no job to be sent without a project and a model');
   });
 }
 

@@ -30,6 +30,7 @@ vi.mock('../../api/client', async () => {
       projects: [{ name: 'web-app' }],
     }),
     listProjects: vi.fn().mockResolvedValue({ projects: [{ name: 'web-app', namespace: 'default', repos: [] }] }),
+    getAgentWorkerModels: vi.fn().mockResolvedValue([{ id: 'sonnet' }]),
     listAgentSessions: vi.fn().mockResolvedValue({ sessions: [], total: 0 }),
     getAccessRoles: vi.fn().mockResolvedValue({ roles: [], operatorGrantAny: false }),
     createAgentSession: vi.fn(),
@@ -42,6 +43,7 @@ vi.mock('../../api/client', async () => {
 const STORED_RAW_SPEC: AgentSessionRawSpec = {
   agentRef: { name: 'orch-1' },
   project: 'web-app',
+  model: 'sonnet',
   sandbox: true,
   remoteName: 'remote-a',
   sessionId: 'sess-1',
@@ -234,6 +236,9 @@ describe('SessionForm', () => {
     fireEvent.click(screen.getByLabelText('Remote Control'));
     fireEvent.click(screen.getByRole('option', { name: 'Off' }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Project' })).toHaveTextContent('web-app'));
+    await waitFor(() => expect(document.getElementById('session-model')).toBeEnabled());
+    fireEvent.click(document.getElementById('session-model')!);
+    fireEvent.click(await screen.findByRole('option', { name: 'sonnet' }));
     fireEvent.click(screen.getByRole('button', { name: 'Create' }));
 
     await waitFor(() => {
@@ -257,6 +262,9 @@ describe('SessionForm', () => {
     expect(accept).toBeChecked();
     fireEvent.change(screen.getByLabelText(/Display Name/), { target: { value: 'New session' } });
     await waitFor(() => expect(screen.getByRole('button', { name: 'Project' })).toHaveTextContent('web-app'));
+    await waitFor(() => expect(document.getElementById('session-model')).toBeEnabled());
+    fireEvent.click(document.getElementById('session-model')!);
+    fireEvent.click(await screen.findByRole('option', { name: 'sonnet' }));
 
     fireEvent.click(accept);
     fireEvent.click(screen.getByRole('button', { name: 'Create' }));
@@ -389,6 +397,9 @@ describe('SessionForm', () => {
     fireEvent.click(screen.getByRole('option', { name: 'Off' }));
 
     await waitFor(() => expect(screen.getByRole('button', { name: 'Project' })).toHaveTextContent('web-app'));
+    await waitFor(() => expect(document.getElementById('session-model')).toBeEnabled());
+    fireEvent.click(document.getElementById('session-model')!);
+    fireEvent.click(await screen.findByRole('option', { name: 'sonnet' }));
 
     fireEvent.click(screen.getByRole('button', { name: 'Create' }));
 

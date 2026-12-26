@@ -61,6 +61,7 @@ import {
 import { useNamespace } from '../contexts/NamespaceContext';
 import { useToast } from '../contexts/ToastContext';
 import { formatFullTime } from '../utils/time';
+import CreateButton from '../components/CreateButton';
 
 const TABS = [
   { id: 'rules', label: 'Rules' },
@@ -593,13 +594,7 @@ export default function AgentMessagingPage() {
           >
             Test Access
           </button>
-          <button
-            type="button"
-            onClick={() => openCreate()}
-            className="rounded-lg bg-primary-600 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-primary-700"
-          >
-            New Rule
-          </button>
+          <CreateButton items={[{ label: 'Rule', onClick: () => openCreate() }]} />
         </div>
       </div>
 

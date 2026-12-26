@@ -31,6 +31,7 @@ import CopyButton from '../components/CopyButton';
 import { DetailSkeleton } from '../components/Skeleton';
 import { useToast } from '../contexts/ToastContext';
 import AccessTab from '../components/AccessTab';
+import { ActionIconButton, DeleteIconButton, RestartIcon, StopIcon } from '../components/ActionIconButtons';
 
 type JobTabId = 'overview' | 'transcript' | 'logs' | 'diff' | 'files' | 'todo' | 'access';
 
@@ -113,6 +114,7 @@ function JobDetailPage() {
   const location = useLocation();
   const queryClient = useQueryClient();
   const { addToast } = useToast();
+  const [showStopDialog, setShowStopDialog] = useState(false);
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
   const [showEditNameDialog, setShowEditNameDialog] = useState(false);
   const [editName, setEditName] = useState('');
@@ -287,28 +289,33 @@ function JobDetailPage() {
               <p className="text-sm text-stone-400 mt-0.5 font-mono text-xs">{job.namespace}</p>
             </div>
             <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto sm:shrink-0">
+            <JobActionBar
+              namespace={namespace!}
+              name={name!}
+              agentName={job.agentRef?.name}
+              jobId={job.jobId}
+              engine={job.worker?.engine}
+              workerStatus={job.worker?.status}
+              isCompleted={job.phase === 'Completed' || job.phase === 'Failed'}
+              hasUncommitted={(job.worker?.diff?.files ?? 0) > 0}
+              compactBeforeRetry={job.spec?.compaction?.beforeRetry ?? true}
+            />
               {['Running', 'Queued', 'Pending'].includes(job.phase) && (
-                <button
-                  onClick={() => stopMutation.mutate()}
+                <ActionIconButton
+                  label="Stop"
+                  onClick={() => setShowStopDialog(true)}
                   disabled={stopMutation.isPending}
-                  className="px-3 py-1.5 text-xs font-medium text-amber-700 bg-amber-50 border border-amber-200 rounded-lg hover:bg-amber-100 transition-colors"
                 >
-                  {stopMutation.isPending ? 'Stopping...' : 'Stop'}
-                </button>
+                  <StopIcon />
+                </ActionIconButton>
               )}
-              <Link
-                to={`/jobs/create?rerun=${name}&namespace=${namespace}`}
-                className="px-3 py-1.5 text-xs font-medium text-stone-600 bg-white shadow-ring rounded-lg hover:shadow-card transition-all"
+              <ActionIconButton
+                label="Rerun"
+                onClick={() => navigate(`/jobs/create?rerun=${name}&namespace=${namespace}`)}
               >
-                Rerun
-              </Link>
-              <button
-                onClick={() => setShowDeleteDialog(true)}
-                disabled={deleteMutation.isPending}
-                className="px-3 py-1.5 text-xs font-medium text-red-600 bg-red-50 shadow-[0px_0px_0px_1px_rgba(239,68,68,0.2)] rounded-lg hover:bg-red-100 transition-colors"
-              >
-                Delete
-              </button>
+                <RestartIcon />
+              </ActionIconButton>
+              <DeleteIconButton onClick={() => setShowDeleteDialog(true)} disabled={deleteMutation.isPending} />
               <RawButton
                 queryKey={['job', namespace!, name!]}
                 loadYaml={() => api.getJobYaml(namespace!, name!)}
@@ -388,18 +395,6 @@ function JobDetailPage() {
                 </div>
               </div>
             )}
-            {/* Job Action Bar */}
-            <JobActionBar
-              namespace={namespace!}
-              name={name!}
-              agentName={job.agentRef?.name}
-              jobId={job.jobId}
-              engine={job.worker?.engine}
-              workerStatus={job.worker?.status}
-              isCompleted={job.phase === 'Completed' || job.phase === 'Failed'}
-              hasUncommitted={(job.worker?.diff?.files ?? 0) > 0}
-              compactBeforeRetry={job.spec?.compaction?.beforeRetry ?? true}
-            />
             {/* Labels */}
             {job.labels && Object.keys(job.labels).length > 0 && (
               <div>
@@ -596,6 +591,23 @@ function JobDetailPage() {
           </div>
         )}
       </div>
+
+      <ConfirmDialog
+        open={showStopDialog}
+        title="Stop Job"
+        message={
+          <>
+            Stop job <DisplayName name={name!} displayName={job?.displayName} />? Its agent ends the run. The files stay.
+          </>
+        }
+        confirmLabel="Stop"
+        variant="warning"
+        onConfirm={() => {
+          setShowStopDialog(false);
+          stopMutation.mutate();
+        }}
+        onCancel={() => setShowStopDialog(false)}
+      />
 
       <ConfirmDialog
         open={showDeleteDialog}

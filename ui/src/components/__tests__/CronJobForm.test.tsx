@@ -22,6 +22,7 @@ vi.mock('../../api/client', async () => {
     }),
     listProjects: vi.fn().mockResolvedValue({ projects: [{ name: 'web-app', namespace: 'default', repos: [] }], total: 1 }),
     listProjectRepoBranches: vi.fn().mockResolvedValue({ branches: [], default: '' }),
+    getAgentWorkerModels: vi.fn().mockResolvedValue([{ id: 'mock/mock-model' }]),
     getAccessRoles: vi.fn().mockResolvedValue({ roles: [], operatorGrantAny: false }),
     createCronJob: vi.fn(),
     patchCronJob: vi.fn(),
@@ -174,13 +175,16 @@ describe('CronJob round-trip (stored spec -> form -> patch)', () => {
     fireEvent.click(screen.getByLabelText('Agent'));
     fireEvent.click(await screen.findByRole('option', { name: 'worker-1' }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Project' })).toHaveTextContent('web-app'));
+    await waitFor(() => expect(document.getElementById('job-model')).toBeEnabled());
+    fireEvent.click(document.getElementById('job-model')!);
+    fireEvent.click(await screen.findByRole('option', { name: 'mock/mock-model' }));
 
     fireEvent.click(screen.getByRole('button', { name: 'Create' }));
 
     await waitFor(() => {
       expect(api.createCronJob).toHaveBeenCalledWith(
         'default',
-        expect.objectContaining({ schedule: '0 9 * * 1-5', agentRef: { name: 'worker-1' }, project: 'web-app' }),
+        expect.objectContaining({ schedule: '0 9 * * 1-5', agentRef: { name: 'worker-1' }, project: 'web-app', model: 'mock/mock-model' }),
       );
     });
     const payload = vi.mocked(api.createCronJob).mock.calls[0][1] as unknown as Record<string, unknown>;
@@ -235,6 +239,9 @@ describe('CronJob round-trip (stored spec -> form -> patch)', () => {
     fireEvent.click(screen.getByLabelText('Agent'));
     fireEvent.click(await screen.findByRole('option', { name: 'worker-1' }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Project' })).toHaveTextContent('web-app'));
+    await waitFor(() => expect(document.getElementById('job-model')).toBeEnabled());
+    fireEvent.click(document.getElementById('job-model')!);
+    fireEvent.click(await screen.findByRole('option', { name: 'mock/mock-model' }));
 
     fireEvent.click(screen.getByRole('button', { name: 'Create' }));
 

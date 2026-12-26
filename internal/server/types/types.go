@@ -398,6 +398,7 @@ type JobResponse struct {
 	Timeout        string                           `json:"timeout,omitempty"`
 	Project        string                           `json:"project,omitempty"`
 	Repository     string                           `json:"repository,omitempty"`
+	Model          string                           `json:"model,omitempty"`
 	Session        *SessionInfoResponse             `json:"session,omitempty"`
 	StartTime      *time.Time                       `json:"startTime,omitempty"`
 	CompletionTime *time.Time                       `json:"completionTime,omitempty"`

@@ -22,6 +22,7 @@ import {
   getUnifiedContexts,
   getUnifiedCredentials,
 } from '../components/ProjectSpecForm';
+import { DeleteIconButton } from '../components/ActionIconButtons';
 
 function specFromProject(project: Project): ProjectSpec {
   if (project.spec) {
@@ -212,14 +213,7 @@ export const ProjectDetailPage: React.FC = () => {
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto sm:shrink-0">
-              <button
-                type="button"
-                onClick={() => setDeleteOpen(true)}
-                disabled={deleteMutation.isPending}
-                className="px-3 py-1.5 text-xs font-medium text-rose-700 bg-rose-50 hover:bg-rose-100 rounded-lg transition-colors disabled:opacity-50"
-              >
-                {deleteMutation.isPending ? 'Deleting...' : 'Delete'}
-              </button>
+              <DeleteIconButton onClick={() => setDeleteOpen(true)} disabled={deleteMutation.isPending} />
               <RawButton
                 queryKey={['project', namespace, name]}
                 loadYaml={() =>

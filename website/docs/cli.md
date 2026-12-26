@@ -61,7 +61,7 @@ Inside a pod managed by kubeadp, `kubeadp-cli` works without `auth login`. It pi
 
 ```bash
 # Start a job through the operator server
-kubeadp-cli --agent worker-a -n agents job start my-project "fix the failing test"
+kubeadp-cli --agent worker-a -n agents job start --model opencode/big-pickle my-project "fix the failing test"
 
 # List and inspect jobs
 kubeadp-cli get jobs -n agents

@@ -1153,6 +1153,15 @@ export const handlers = [
   }),
 
   // Worker Auth routes
+  http.get(`${API_BASE}/namespaces/:namespace/agents/:name/worker/models`, () =>
+    HttpResponse.json([
+      { id: 'opencode/big-pickle', name: 'Big Pickle' },
+      { id: 'anthropic/claude-sonnet-5-5', name: 'Claude Sonnet 5.5' },
+      { id: 'openai/gpt-5', name: 'GPT-5' },
+      { id: 'google/gemini-2.5-pro', name: 'Gemini 2.5 Pro' },
+    ]),
+  ),
+
   http.get(`${API_BASE}/namespaces/:namespace/agents/:name/worker/auth/status`, () => {
     return HttpResponse.json({
       authenticated: true,

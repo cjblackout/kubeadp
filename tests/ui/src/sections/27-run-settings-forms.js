@@ -20,7 +20,7 @@ async function runSection(page, h, ctx) {
     }
     h.assert(titles.includes('Sandbox Grants'), 'Job form must always show the Sandbox Grants section');
 
-    // The sandbox select stands in the Execution part of Model and Execution.
+    // The sandbox select stands in the Execution section.
     await page.getByLabel('Engine Sandbox', { exact: true }).click();
     await page.getByRole('option', { name: 'On', exact: true }).click();
     const titles2 = await sectionTitles(page);

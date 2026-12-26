@@ -235,7 +235,7 @@ func TestRunAwareJobCreate_ImpersonatesRunServiceAccount(t *testing.T) {
 	r := chi.NewRouter()
 	r.Post("/api/v1/namespaces/{namespace}/jobs", s.runAwareJobCreate(jh, authmiddleware.AuthConfig{Enabled: true}))
 
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/namespaces/ns/jobs", strings.NewReader(`{"description":"d","project":"default","agentRef":{"name":"worker"}}`))
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/namespaces/ns/jobs", strings.NewReader(`{"description":"d","project":"default","model":"m","agentRef":{"name":"worker"}}`))
 	req.Header.Set("Authorization", "Bearer mesh-token")
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
@@ -323,7 +323,7 @@ func TestRunAwareJobCreate_UserChainKeepsAuth(t *testing.T) {
 	}
 	router := s.setupRoutes()
 
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/namespaces/ns/jobs", strings.NewReader(`{"description":"d","project":"default","agentRef":{"name":"worker"}}`))
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/namespaces/ns/jobs", strings.NewReader(`{"description":"d","project":"default","model":"m","agentRef":{"name":"worker"}}`))
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
 	if rec.Code != http.StatusUnauthorized {

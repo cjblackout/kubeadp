@@ -397,6 +397,7 @@ tracker:
       #   namespace: default
       #   agent: worker
       #   project: platform
+      #   model: opencode/big-pickle
       #   tokenKey: bot-worker-token
     labels:
       inProgress: in-progress

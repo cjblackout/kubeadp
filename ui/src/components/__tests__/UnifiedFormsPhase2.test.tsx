@@ -123,7 +123,8 @@ describe('Phase 2 Unified Forms', () => {
     renderWithProviders(<JobForm onSuccess={vi.fn()} onCancel={vi.fn()} />);
     fireEvent.change(screen.getByLabelText(/^Description/), { target: { value: 'Run checks' } });
     fireEvent.click(screen.getByRole('button', { name: 'Create' }));
-    expect(screen.getAllByText('Select a Project').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Project is required.').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Model is required.').length).toBeGreaterThan(0);
     expect(api.createJob).not.toHaveBeenCalled();
   });
 
@@ -173,13 +174,13 @@ describe('Phase 2 Unified Forms', () => {
           jobTemplate: {
             description: 'Run checks',
             agentRef: { name: 'worker-1' },
-            spec: { description: 'Run checks', agentRef: { name: 'worker-1' }, project: 'web-app' },
+            spec: { description: 'Run checks', agentRef: { name: 'worker-1' }, project: 'web-app', model: 'mock/mock-model' },
           },
           spec: {
             schedule: '0 2 * * *',
             concurrencyPolicy: 'Forbid',
             jobTemplate: {
-              spec: { description: 'Run checks', agentRef: { name: 'worker-1' }, project: 'web-app' },
+              spec: { description: 'Run checks', agentRef: { name: 'worker-1' }, project: 'web-app', model: 'mock/mock-model' },
             },
           },
           createdAt: '2026-01-01T00:00:00Z',

@@ -15,6 +15,17 @@ function renderBar(workerStatus: string) {
   );
 }
 
+/** Opens the menu and returns the names of its items. */
+function openActions(): string[] {
+  fireEvent.click(screen.getByRole('button', { name: 'Actions' }));
+  return screen.getAllByRole('menuitem').map((i) => i.textContent ?? '');
+}
+
+function choose(name: string) {
+  openActions();
+  fireEvent.click(screen.getByRole('menuitem', { name }));
+}
+
 function lastRequest(): string {
   const fetchMock = window.fetch as unknown as ReturnType<typeof vi.fn>;
   const calls = fetchMock.mock.calls;
@@ -24,7 +35,7 @@ function lastRequest(): string {
 describe('JobActionBar retry', () => {
   it('requires a follow-up prompt for a job that finished successfully', () => {
     renderBar('done');
-    fireEvent.click(screen.getByText('Retry'));
+    choose('Retry');
     const submit = screen.getByText('Submit') as HTMLButtonElement;
     expect(submit.disabled).toBe(true);
     expect(screen.getByText(/needs a follow-up prompt/i)).toBeTruthy();
@@ -34,7 +45,7 @@ describe('JobActionBar retry', () => {
 
   it('allows an empty retry for a failed job', () => {
     renderBar('failed');
-    fireEvent.click(screen.getByText('Retry'));
+    choose('Retry');
     expect((screen.getByText('Submit') as HTMLButtonElement).disabled).toBe(false);
   });
 
@@ -47,7 +58,7 @@ describe('JobActionBar retry', () => {
         </ToastProvider>
       </QueryClientProvider>,
     );
-    expect(screen.queryByText('Retry')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Actions' })).toBeDisabled();
 
     rerender(
       <QueryClientProvider client={new QueryClient()}>
@@ -59,8 +70,8 @@ describe('JobActionBar retry', () => {
     // A lost job shows no error banner here (the lost explanation lives in the
     // Worker Job panel) and must not call any worker endpoint.
     expect(screen.queryByRole('alert')).toBeNull();
-    expect(screen.getByText(/Run actions are unavailable/i)).toBeInTheDocument();
-    expect(screen.queryByText('Retry')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Actions' })).toBeDisabled();
+    expect(screen.getByTitle(/Run actions are unavailable/i)).toBeInTheDocument();
   });
 
   it('gates Pause and Resume by worker status', () => {
@@ -72,8 +83,10 @@ describe('JobActionBar retry', () => {
         </ToastProvider>
       </QueryClientProvider>,
     );
-    expect(screen.getByText('Pause')).toBeInTheDocument();
-    expect(screen.queryByText('Resume')).toBeNull();
+    let items = openActions();
+    expect(items).toContain('Pause');
+    expect(items).not.toContain('Resume');
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
 
     rerender(
       <QueryClientProvider client={new QueryClient()}>
@@ -82,8 +95,9 @@ describe('JobActionBar retry', () => {
         </ToastProvider>
       </QueryClientProvider>,
     );
-    expect(screen.getByText('Resume')).toBeInTheDocument();
-    expect(screen.queryByText('Pause')).toBeNull();
+    items = openActions();
+    expect(items).toContain('Resume');
+    expect(items).not.toContain('Pause');
   });
 
   it('exports directly (no commit message) when the job has no uncommitted changes', async () => {
@@ -99,7 +113,7 @@ describe('JobActionBar retry', () => {
         </ToastProvider>
       </QueryClientProvider>,
     );
-    fireEvent.click(screen.getByText('Export'));
+    choose('Export');
     await waitFor(() => expect(calls.length).toBe(1));
     expect(calls[0]).toContain('/export');
     expect(calls[0]).not.toContain('message=');
@@ -118,7 +132,7 @@ describe('JobActionBar retry', () => {
         </ToastProvider>
       </QueryClientProvider>,
     );
-    fireEvent.click(screen.getByText('Export'));
+    choose('Export');
     expect(screen.getByText(/uncommitted changes/i)).toBeTruthy();
     const textarea = screen.getByPlaceholderText('Commit message') as HTMLTextAreaElement;
     expect(textarea.value).toBe('Export j');
@@ -145,7 +159,7 @@ describe('JobActionBar retry compact', () => {
 
   it('presets the checkbox to the effective value', async () => {
     renderBarCompact(false);
-    fireEvent.click(screen.getByText('Retry'));
+    choose('Retry');
     fireEvent.change(screen.getByPlaceholderText('Enter text...'), { target: { value: 'continue' } });
     fireEvent.click(screen.getByText('Submit'));
     await waitFor(() => expect((window.fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.length).toBe(1));
@@ -157,7 +171,7 @@ describe('JobActionBar retry compact', () => {
 
   it('sends compact when the user changes it away from the effective value', async () => {
     renderBarCompact(true);
-    fireEvent.click(screen.getByText('Retry'));
+    choose('Retry');
     fireEvent.change(screen.getByPlaceholderText('Enter text...'), { target: { value: 'continue' } });
     fireEvent.click(screen.getByText('Compact First'));
     fireEvent.click(screen.getByText('Submit'));

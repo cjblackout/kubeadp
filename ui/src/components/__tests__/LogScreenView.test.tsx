@@ -77,6 +77,17 @@ describe('LogScreenView', () => {
     expect(allWritten()).not.toContain('ok');
   });
 
+  it('says when no line matches the filter', async () => {
+    const openStreams = makeOpenStreams((onLine) => {
+      onLine(sources[0], JSON.stringify({ time: '2026-01-01T00:00:00Z', level: 'info', component: 'server', message: 'ok' }));
+    });
+    renderWithProviders(<LogScreenView namespace="default" sources={sources} openStreams={openStreams} />, {
+      initialEntries: ['/logs?level=error'],
+    });
+    await flush();
+    expect(screen.getByText('No lines match the filter.')).toBeInTheDocument();
+  });
+
   it('opens a stream for the default control-plane source', () => {
     const openStreams = makeOpenStreams(() => {});
     renderWithProviders(<LogScreenView namespace="default" sources={sources} openStreams={openStreams} />, {

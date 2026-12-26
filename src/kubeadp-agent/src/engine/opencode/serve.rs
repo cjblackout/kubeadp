@@ -387,7 +387,7 @@ pub fn wait_ready(
 }
 
 /// How long a server may take until it knows the provider of a login.
-const LOGIN_READY_LIMIT: Duration = Duration::from_secs(45);
+const LOGIN_READY_LIMIT: Duration = Duration::from_secs(90);
 /// How long a provider may be known without the wanted method. The methods come
 /// one after the other; a method that is still missing then does not exist.
 const LOGIN_METHOD_SETTLE: Duration = Duration::from_secs(15);

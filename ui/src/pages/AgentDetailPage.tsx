@@ -25,6 +25,8 @@ import MessagingCard from '../components/messaging/MessagingCard';
 import AgentPodLogsViewer from '../components/AgentPodLogsViewer';
 import MultiSelect from '../components/MultiSelect';
 import ListEditor from '../components/ListEditor';
+import { DeleteIconButton, SuspendIconButton } from '../components/ActionIconButtons';
+import CreateButton from '../components/CreateButton';
 
 type TabId = 'overview' | 'logs' | 'sessions' | 'models' | 'quota' | 'projects' | 'jobs' | 'auth' | 'maintenance' | 'terminal';
 
@@ -114,17 +116,7 @@ function SuspendResumeButton({ namespace, name, suspended, onSuccess }: { namesp
   };
   return (
     <div className="flex items-center gap-2">
-      <button
-        onClick={handleClick}
-        disabled={loading}
-        className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
-          displaySuspended
-            ? 'bg-emerald-700 text-white hover:bg-emerald-800'
-            : 'bg-amber-700 text-white hover:bg-amber-800'
-        } disabled:opacity-50`}
-      >
-        {loading ? '...' : displaySuspended ? 'Resume' : 'Suspend'}
-      </button>
+      <SuspendIconButton suspended={displaySuspended} onClick={handleClick} disabled={loading} />
       {error && <span className="text-xs text-red-500">{error}</span>}
     </div>
   );
@@ -511,35 +503,26 @@ function AgentDetailPage() {
                   onSuccess={() => refetch()}
                 />
               )}
-              {agentHostsSessions(agent) && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setActiveTab('sessions');
-                    setCreateSignal((n) => n + 1);
-                  }}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 transition-colors"
-                >
-                  New Session
-                </button>
-              )}
-              {agentHostsJobs(agent) && (
-                <Link
-                  to={`/jobs/create?agent=${agent.namespace}/${agent.name}`}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 transition-colors"
-                >
-                  <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                    <path d="M12 5v14M5 12h14" strokeLinecap="round" />
-                  </svg>
-                  New Job
-                </Link>
-              )}
-              <button
-                onClick={() => setShowDeleteDialog(true)}
-                className="px-3 py-1.5 rounded-lg text-xs font-medium text-red-600 bg-red-50 border border-red-200 hover:bg-red-100 transition-colors"
-              >
-                Delete
-              </button>
+              <CreateButton
+                size="sm"
+                items={[
+                  ...(agentHostsJobs(agent)
+                    ? [{ label: 'Job', to: `/jobs/create?agent=${agent.namespace}/${agent.name}` }]
+                    : []),
+                  ...(agentHostsSessions(agent)
+                    ? [
+                        {
+                          label: 'Session',
+                          onClick: () => {
+                            setActiveTab('sessions');
+                            setCreateSignal((n) => n + 1);
+                          },
+                        },
+                      ]
+                    : []),
+                ]}
+              />
+              <DeleteIconButton onClick={() => setShowDeleteDialog(true)} />
               <RawButton
                 queryKey={['agent', namespace!, name!]}
                 loadYaml={() => api.getAgentYaml(namespace!, name!)}
@@ -654,7 +637,6 @@ function AgentDetailPage() {
                   ) : (
                     <div className="bg-stone-50 rounded-lg p-3 border border-stone-100 text-xs text-stone-600">
                       Default storage volumes are provisioned automatically for this Agent.
-                      files are lost when the server Pod restarts.
                     </div>
                   )}
                 </div>
@@ -685,10 +667,78 @@ function AgentDetailPage() {
             })()}
 
             {/* Runtime */}
-            {agent.workspaceDir && (
-              <div>
-                <h3 className="text-xs font-display font-semibold text-stone-500 mb-4">Runtime</h3>
+            <div data-testid="agent-runtime">
+              <h3 className="text-xs font-display font-semibold text-stone-500 mb-4">Runtime</h3>
+              {!agent.serverStatus && (
+                <div className="mb-4 bg-amber-50 rounded-lg p-4 border border-amber-200">
+                  <div className="flex items-center gap-2">
+                    <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" />
+                    <p className="text-sm text-amber-700 font-medium">Agent server not created yet</p>
+                  </div>
+                </div>
+              )}
                 <div className="grid grid-cols-2 gap-x-6 gap-y-4">
+                  {agent.serverStatus && (
+                    <div>
+                      <dt className="text-xs text-stone-400">Status</dt>
+                      <dd className="mt-1 text-sm font-mono">
+                        {agent.serverStatus.suspended ? (
+                          <span className="text-amber-600">Suspended</span>
+                        ) : agent.serverStatus.ready ? (
+                          <span className="text-emerald-600">Ready</span>
+                        ) : (
+                          <span className="text-stone-500">Not Ready</span>
+                        )}
+                      </dd>
+                    </div>
+                  )}
+                  {agent.workerStatus && (
+                  <div>
+                    <dt className="text-xs text-stone-400">Version</dt>
+                    <dd className="mt-1 text-sm text-stone-700 font-mono break-all">{agent.workerStatus?.version || '—'}</dd>
+                  </div>
+                  )}
+                  {agent.workerStatus && agentHostsJobs(agent) && (
+                  <div>
+                    <dt className="text-xs text-stone-400">Job Capacity</dt>
+                    <dd className="mt-1 text-sm text-stone-700 font-mono break-all">
+                      {agent.workerStatus?.capacity
+                        ? `${agent.workerStatus.capacity.running ?? 0} running / ${agent.workerStatus.capacity.maxParallel ?? 4} max`
+                        : '—'}
+                    </dd>
+                  </div>
+                  )}
+                  {agent.workerStatus && (
+                  <div>
+                    <dt className="text-xs text-stone-400">Storage Free</dt>
+                    <dd className="mt-1 text-sm text-stone-700 font-mono break-all">
+                      {agent.workerStatus?.disk?.totalBytes !== undefined
+                        ? formatBytes(agent.workerStatus.disk.freeBytes ?? 0)
+                        : '—'}
+                    </dd>
+                  </div>
+                  )}
+                  {agent.serverStatus && (
+                  <div>
+                    <dt className="text-xs text-stone-400">Deployment</dt>
+                    <dd className="mt-1 text-sm text-stone-700 font-mono break-all">{agent.serverStatus?.deploymentName || '—'}</dd>
+                  </div>
+                  )}
+                  {agent.serverStatus && (
+                  <div>
+                    <dt className="text-xs text-stone-400">Service</dt>
+                    <dd className="mt-1 text-sm text-stone-700 font-mono break-all">{agent.serverStatus?.serviceName || '—'}</dd>
+                  </div>
+                  )}
+                  {agent.serverStatus && (
+                    <div>
+                      <dt className="text-xs text-stone-400">URL</dt>
+                      <dd className="mt-1 flex items-center gap-1.5">
+                        <span className="text-sm text-stone-700 font-mono break-all">{agent.serverStatus.url}</span>
+                        <CopyButton text={agent.serverStatus.url || ''} />
+                      </dd>
+                    </div>
+                  )}
                   {agent.workspaceDir && (
                     <div>
                       <dt className="text-xs text-stone-400">Workspace Directory</dt>
@@ -753,7 +803,6 @@ function AgentDetailPage() {
                   )}
                 </div>
               </div>
-            )}
 
             {/* Job Management */}
             {((agentHostsJobs(agent) && (agent.maxConcurrentJobs || agent.quota)) || agent.quotaStatus || agent.standby) && (
@@ -797,95 +846,6 @@ function AgentDetailPage() {
                 </div>
               </div>
             )}
-
-            {/* Agent Runtime Status */}
-            {agent.workerStatus && (
-              <div>
-                <h3 className="text-xs font-display font-semibold text-stone-500 mb-4">
-                  Runtime State
-                </h3>
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                  <div className="bg-stone-50 p-3 rounded-lg border border-stone-100">
-                    <dt className="text-[11px] text-stone-400">Version</dt>
-                    <dd className="mt-1 text-xs font-mono font-semibold text-stone-800">
-                      {agent.workerStatus.version || '-'}
-                    </dd>
-                  </div>
-                  <div className="bg-stone-50 p-3 rounded-lg border border-stone-100">
-                    <dt className="text-[11px] text-stone-400">Readiness</dt>
-                    <dd className="mt-1 text-xs font-semibold">
-                      {agent.workerStatus.ready ? (
-                        <span className="text-emerald-600">Ready</span>
-                      ) : (
-                        <span className="text-rose-600">Not Ready</span>
-                      )}
-                    </dd>
-                  </div>
-                  {agentHostsJobs(agent) && (
-                    <div className="bg-stone-50 p-3 rounded-lg border border-stone-100">
-                      <dt className="text-[11px] text-stone-400">Job Capacity</dt>
-                      <dd className="mt-1 text-xs font-mono text-stone-800">
-                        {agent.workerStatus.capacity ? `${agent.workerStatus.capacity.running ?? 0} running / ${agent.workerStatus.capacity.maxParallel ?? 4} max` : '-'}
-                      </dd>
-                    </div>
-                  )}
-                  <div className="bg-stone-50 p-3 rounded-lg border border-stone-100">
-                    <dt className="text-[11px] text-stone-400">Storage Free</dt>
-                    <dd className="mt-1 text-xs font-mono text-stone-800">
-                      {agent.workerStatus.disk?.totalBytes !== undefined
-                        ? `${((agent.workerStatus.disk.freeBytes ?? 0) / 1024 / 1024 / 1024).toFixed(1)} GB`
-                        : '-'}
-                    </dd>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* Server Status */}
-            <div>
-              <h3 className="text-xs font-display font-semibold text-stone-500 mb-3">Server Status</h3>
-              {agent.serverStatus ? (
-                <div className="grid grid-cols-2 gap-x-6 gap-y-4">
-                  <div>
-                    <dt className="text-xs text-stone-400">Deployment</dt>
-                    <dd className="mt-1 text-sm text-stone-700 font-mono">{agent.serverStatus.deploymentName || '—'}</dd>
-                  </div>
-                  <div>
-                    <dt className="text-xs text-stone-400">Service</dt>
-                    <dd className="mt-1 text-sm text-stone-700 font-mono">{agent.serverStatus.serviceName || '—'}</dd>
-                  </div>
-                  <div>
-                    <dt className="text-xs text-stone-400">URL</dt>
-                    <dd className="mt-1 flex items-center gap-1.5">
-                      <span className="text-sm text-stone-700 font-mono break-all">{agent.serverStatus.url}</span>
-                      <CopyButton text={agent.serverStatus.url || ''} />
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-xs text-stone-400">Status</dt>
-                    <dd className="mt-1 text-sm font-mono">
-                      {agent.serverStatus.suspended ? (
-                        <span className="text-amber-600">Suspended</span>
-                      ) : agent.serverStatus.ready ? (
-                        <span className="text-emerald-600">Ready</span>
-                      ) : (
-                        <span className="text-stone-500">Not Ready</span>
-                      )}
-                    </dd>
-                  </div>
-                </div>
-              ) : (
-                <div className="bg-amber-50 rounded-lg p-4 border border-amber-200">
-                  <div className="flex items-center gap-2">
-                    <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" />
-                    <p className="text-sm text-amber-700 font-medium">Server not ready</p>
-                  </div>
-                  <p className="text-xs text-amber-600 mt-1">
-                    The server deployment has not been created yet or is still starting up. Check controller logs for errors.
-                  </p>
-                </div>
-              )}
-            </div>
 
             {/* Git Sync Status */}
             {agent.serverStatus?.gitSyncStatuses && agent.serverStatus.gitSyncStatuses.length > 0 && (

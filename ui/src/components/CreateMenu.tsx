@@ -1,7 +1,7 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
-import { useDropdownPosition } from '../hooks/useDropdownPosition';
+import { primaryButtonClass } from '../lib/formStyles';
+import { PlusIcon } from './CreateButton';
+import DropdownMenu from './DropdownMenu';
 
 export interface CreateMenuItem {
   label: string;
@@ -27,146 +27,19 @@ export interface CreateMenuProps {
   className?: string;
 }
 
-export default function CreateMenu({
-  collapsed = false,
-  fullWidth = false,
-  className = '',
-}: CreateMenuProps = {}) {
-  const [open, setOpen] = useState(false);
-  const [activeIndex, setActiveIndex] = useState(0);
-  const containerRef = useRef<HTMLDivElement>(null);
-  const buttonRef = useRef<HTMLButtonElement>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
-  const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
+export default function CreateMenu({ collapsed = false, fullWidth = false, className = '' }: CreateMenuProps = {}) {
   const navigate = useNavigate();
-
-  const { style: dropdownStyle } = useDropdownPosition(buttonRef, open, {
-    minWidth: 192,
-    matchWidth: false,
-    maxHeight: 320,
-    gap: 8,
-  });
-
-  useEffect(() => {
-    if (!open) return;
-    const onMouseDown = (e: MouseEvent) => {
-      const target = e.target as Node;
-      if (
-        containerRef.current &&
-        !containerRef.current.contains(target) &&
-        (!menuRef.current || !menuRef.current.contains(target))
-      ) {
-        setOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', onMouseDown);
-    return () => document.removeEventListener('mousedown', onMouseDown);
-  }, [open]);
-
-  useEffect(() => {
-    if (open) {
-      itemRefs.current[activeIndex]?.focus();
-    }
-  }, [open, activeIndex]);
-
-  const closeAndReturnFocus = () => {
-    setOpen(false);
-    buttonRef.current?.focus();
-  };
-
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (!open) {
-      if (e.key === 'ArrowDown' || e.key === 'Enter' || e.key === ' ') {
-        e.preventDefault();
-        setActiveIndex(0);
-        setOpen(true);
-      }
-      return;
-    }
-
-    switch (e.key) {
-      case 'ArrowDown':
-        e.preventDefault();
-        setActiveIndex((prev) => (prev + 1) % CREATE_MENU_ITEMS.length);
-        break;
-      case 'ArrowUp':
-        e.preventDefault();
-        setActiveIndex((prev) => (prev - 1 + CREATE_MENU_ITEMS.length) % CREATE_MENU_ITEMS.length);
-        break;
-      case 'Home':
-        e.preventDefault();
-        setActiveIndex(0);
-        break;
-      case 'End':
-        e.preventDefault();
-        setActiveIndex(CREATE_MENU_ITEMS.length - 1);
-        break;
-      case 'Escape':
-        e.preventDefault();
-        closeAndReturnFocus();
-        break;
-    }
-  };
-
   return (
-    <div
-      ref={containerRef}
+    <DropdownMenu
+      label="Create"
+      menuLabel="Create resource"
+      title={collapsed ? 'Create' : undefined}
       className={`relative ${fullWidth ? 'block w-full' : 'inline-block'} ${className}`}
-      onKeyDown={handleKeyDown}
+      triggerClassName={`${collapsed ? primaryButtonClass.replace('px-4', 'px-0') : primaryButtonClass} ${fullWidth ? 'w-full' : ''}`}
+      items={CREATE_MENU_ITEMS.map((item) => ({ label: item.label, onSelect: () => navigate(item.to) }))}
     >
-      <button
-        ref={buttonRef}
-        type="button"
-        aria-label="Create"
-        aria-haspopup="menu"
-        aria-expanded={open}
-        title={collapsed ? 'Create' : undefined}
-        onClick={() => {
-          setActiveIndex(0);
-          setOpen((v) => !v);
-        }}
-        className={`inline-flex items-center justify-center gap-2 ${
-          collapsed ? 'px-0' : 'px-4'
-        } py-2 text-sm font-medium rounded-lg bg-primary-500 text-white hover:bg-primary-600 transition-all shadow-sm ${
-          fullWidth ? 'w-full' : ''
-        }`}
-      >
-        <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-          <path d="M12 5v14M5 12h14" strokeLinecap="round" />
-        </svg>
-        {!collapsed && <span>Create</span>}
-      </button>
-
-      {open &&
-        createPortal(
-          <div
-            ref={menuRef}
-            role="menu"
-            aria-label="Create resource"
-            style={dropdownStyle}
-            data-portal="true"
-            className="w-48 rounded-lg bg-white border border-stone-200 shadow-lg py-1"
-          >
-            {CREATE_MENU_ITEMS.map((item, idx) => (
-              <button
-                key={item.to}
-                ref={(el) => {
-                  itemRefs.current[idx] = el;
-                }}
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  setOpen(false);
-                  navigate(item.to);
-                }}
-                className="w-full text-left px-3 py-2 text-sm text-stone-700 hover:bg-stone-100 focus:bg-stone-100 focus:outline-none"
-              >
-                {item.label}
-              </button>
-            ))}
-          </div>,
-          document.body,
-        )}
-    </div>
+      <PlusIcon />
+      {!collapsed && <span>Create</span>}
+    </DropdownMenu>
   );
 }

@@ -49,7 +49,7 @@ func TestAgentSessionCreate(t *testing.T) {
 	}{
 		{
 			name:     "orchestrator ok",
-			body:     `{"name":"s1","agentName":"orch","project":"web"}`,
+			body:     `{"name":"s1","agentName":"orch","project":"web","model":"m"}`,
 			wantCode: http.StatusCreated,
 		},
 		{
@@ -60,25 +60,25 @@ func TestAgentSessionCreate(t *testing.T) {
 		},
 		{
 			name:     "project not attached to the agent",
-			body:     `{"name":"s1","agentName":"orch","project":"other"}`,
+			body:     `{"name":"s1","agentName":"orch","project":"other","model":"m"}`,
 			wantCode: http.StatusBadRequest,
 			wantBody: "project other is not attached to agent orch; attached projects: web",
 		},
 		{
 			name:     "worker rejected with 422",
-			body:     `{"name":"s2","agentName":"worker","project":"web"}`,
+			body:     `{"name":"s2","agentName":"worker","project":"web","model":"m"}`,
 			wantCode: http.StatusUnprocessableEntity,
 			wantBody: "Agent worker does not host sessions",
 		},
 		{
 			name:     "empty hosts treated as both (reaches project check)",
-			body:     `{"name":"s3","agentName":"default-role","project":"web"}`,
+			body:     `{"name":"s3","agentName":"default-role","project":"web","model":"m"}`,
 			wantCode: http.StatusBadRequest,
 			wantBody: "project web is not attached to agent default-role",
 		},
 		{
 			name:     "missing agent returns 404",
-			body:     `{"name":"s4","agentName":"missing","project":"web"}`,
+			body:     `{"name":"s4","agentName":"missing","project":"web","model":"m"}`,
 			wantCode: http.StatusNotFound,
 		},
 	}
@@ -135,6 +135,7 @@ func TestAgentSessionCreateFullSpec(t *testing.T) {
 	  "agentName": "orch",
 	  "spec": {
 	    "project": "web",
+	    "model": "m",
 	    "remoteName": "remote-x",
 	    "sessionId": "11111111-2222-3333-4444-555555555555",
 	    "claudeArgs": ["--flag", "value"],
@@ -191,6 +192,7 @@ func TestAgentSessionCreateShortFieldsMapToSpec(t *testing.T) {
 	  "name": "short",
 	  "agentName": "orch",
 	  "project": "web",
+	  "model": "m",
 	  "sandbox": false,
 	  "repoURL": "https://github.com/example/repo.git",
 	  "repoRef": "main",

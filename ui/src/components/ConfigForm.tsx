@@ -148,7 +148,6 @@ export default function ConfigForm({ initial, onSuccess, onCancel }: ConfigFormP
   const [wdStallMinutes, setWdStallMinutes] = useState(w.stallMinutes != null ? String(w.stallMinutes) : '');
   const [wdLaunch, setWdLaunch] = useState(w.launchTimeoutSecs != null ? String(w.launchTimeoutSecs) : '');
   const [wdShutdown, setWdShutdown] = useState(w.shutdownGraceSecs != null ? String(w.shutdownGraceSecs) : '');
-  const [wdDefaultModel, setWdDefaultModel] = useState(w.defaultModel ?? '');
   const [wdDefaultEffort, setWdDefaultEffort] = useState(w.defaultEffort ?? '');
   const [wdMaxRuntime, setWdMaxRuntime] = useState(w.maxRuntime ?? '');
 
@@ -199,7 +198,6 @@ export default function ConfigForm({ initial, onSuccess, onCancel }: ConfigFormP
 
   // Job defaults
   const jd = stored.jobDefaults ?? {};
-  const [jdModel, setJdModel] = useState(jd.model ?? '');
   const [jdEffort, setJdEffort] = useState(jd.effort ?? '');
   const [jdSandbox, setJdSandbox] = useState<Tri>(boolToTri(jd.sandbox));
   const [jdProxy, setJdProxy] = useState(jd.proxy ?? '');
@@ -271,7 +269,6 @@ export default function ConfigForm({ initial, onSuccess, onCancel }: ConfigFormP
     setOrDel(wd, 'stallMinutes', number(wdStallMinutes));
     setOrDel(wd, 'launchTimeoutSecs', number(wdLaunch));
     setOrDel(wd, 'shutdownGraceSecs', number(wdShutdown));
-    setOrDel(wd, 'defaultModel', text(wdDefaultModel));
     setOrDel(wd, 'defaultEffort', text(wdDefaultEffort));
     setOrDel(wd, 'maxRuntime', text(wdMaxRuntime));
     setObj(wd, 'stallPolicy', filled({ ...sp, enabled: triToBool(wdStallEnabled), threshold: text(wdStallThreshold), maxRetries: number(wdStallMaxRetries), backoff: text(wdStallBackoff), backoffMax: text(wdStallBackoffMax) }));
@@ -281,7 +278,6 @@ export default function ConfigForm({ initial, onSuccess, onCancel }: ConfigFormP
     setObj(spec, 'workerDefaults', filled(wd));
 
     const jdObj = filled({
-      model: text(jdModel),
       effort: text(jdEffort),
       sandbox: triToBool(jdSandbox),
       hindsight: filled({ ...jh, enabled: triToBool(jdHindEnabled), query: text(jdHindQuery), turnSync: triToBool(jdHindTurnSync) }),
@@ -556,9 +552,6 @@ export default function ConfigForm({ initial, onSuccess, onCancel }: ConfigFormP
       render: () => (
         <div className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            <Field label="Default Model" help="Model passed to jobs by default." htmlFor="cfg-wd-model">
-              <input id="cfg-wd-model" type="text" value={wdDefaultModel} onChange={(e) => setWdDefaultModel(e.target.value)} placeholder="model-name" className={monoInputClass} />
-            </Field>
             <Field label="Default Effort" help="Reasoning effort used by default." htmlFor="cfg-wd-effort">
               <Select id="cfg-wd-effort" value={wdDefaultEffort} onChange={setWdDefaultEffort} options={[{ value: '', label: 'Default' }, { value: 'low', label: 'low' }, { value: 'medium', label: 'medium' }, { value: 'high', label: 'high' }, { value: 'max', label: 'max' }]} />
             </Field>
@@ -690,9 +683,6 @@ export default function ConfigForm({ initial, onSuccess, onCancel }: ConfigFormP
       render: () => (
         <div className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <Field label="Model" help="Default model for jobs." htmlFor="cfg-jd-model">
-              <input id="cfg-jd-model" type="text" value={jdModel} onChange={(e) => setJdModel(e.target.value)} placeholder="model-name" className={monoInputClass} />
-            </Field>
             <Field label="Effort" help="Default reasoning effort for jobs." htmlFor="cfg-jd-effort">
               <Select id="cfg-jd-effort" value={jdEffort} onChange={setJdEffort} options={[{ value: '', label: 'Default' }, { value: 'low', label: 'low' }, { value: 'medium', label: 'medium' }, { value: 'high', label: 'high' }, { value: 'max', label: 'max' }]} />
             </Field>

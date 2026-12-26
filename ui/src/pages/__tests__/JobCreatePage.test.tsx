@@ -153,6 +153,9 @@ describe('JobCreatePage', () => {
     await user.click(agentOptions[0]);
     // The only project of the agent is chosen for the user.
     await waitFor(() => expect(document.getElementById('project')).toHaveTextContent('Web App'));
+    await waitFor(() => expect(document.getElementById('job-model')).toBeEnabled());
+    await user.click(document.getElementById('job-model')!);
+    await user.click(await screen.findByRole('option', { name: /big-pickle/ }));
 
     // Submit
     await user.click(screen.getByRole('button', { name: 'Create' }));
@@ -163,6 +166,7 @@ describe('JobCreatePage', () => {
       expect(capturedBody!.description).toBe('Fix the bug');
       expect(capturedBody!.agentRef).toBeDefined();
       expect(capturedBody!.project).toBe('web');
+      expect(capturedBody!.model).toBe('opencode/big-pickle');
     });
   });
 
@@ -198,6 +202,9 @@ describe('JobCreatePage', () => {
     await user.click(agentOptions[0]);
     // The only project of the agent is chosen for the user.
     await waitFor(() => expect(document.getElementById('project')).toHaveTextContent('Web App'));
+    await waitFor(() => expect(document.getElementById('job-model')).toBeEnabled());
+    await user.click(document.getElementById('job-model')!);
+    await user.click(await screen.findByRole('option', { name: /big-pickle/ }));
 
     await user.click(screen.getByRole('button', { name: 'Create' }));
 
@@ -210,32 +217,5 @@ describe('JobCreatePage', () => {
     renderWithProviders(<JobCreatePage />, { initialEntries: ['/jobs/create?namespace=default'] });
     const cancelButton = screen.getByRole('button', { name: 'Cancel' });
     expect(cancelButton).toBeInTheDocument();
-  });
-
-  it('disables attach worker job dropdown until an agent is chosen, then populates it', async () => {
-    const user = userEvent.setup();
-    const apiMod = await import('../../api/client');
-    const workerJobsSpy = vi.spyOn(apiMod.default, 'getAgentWorkerJobs').mockResolvedValue([
-      { job_id: 'wj-1', status: 'running', prompt: 'Fix auth\nMore details', created_at: '2026-12-10T08:00:00Z' },
-      { job_id: 'wj-2', status: 'completed', prompt: 'Add tests', created_at: '2026-12-10T07:00:00Z' },
-    ]);
-
-    renderWithProviders(<JobCreatePage />, { initialEntries: ['/jobs/create?namespace=default'] });
-
-    openAdvanced();
-    const attachBtn = screen.getByRole('button', { name: /Attach existing job/i });
-    expect(attachBtn).toBeDisabled();
-
-    await waitFor(() => expect(screen.getByText(/\d+ agents? available/)).toBeInTheDocument());
-    await user.click(document.getElementById('agent')!);
-    const agentOptions = screen.getAllByRole('option').filter((btn) => btn.textContent?.includes('/'));
-    await user.click(agentOptions[0]);
-
-    await waitFor(() => expect(attachBtn).not.toBeDisabled());
-    await user.click(attachBtn);
-
-    expect(screen.getByRole('option', { name: /wj-1 — Running — Fix auth/ })).toBeInTheDocument();
-    expect(screen.getByRole('option', { name: /wj-2 — Completed — Add tests/ })).toBeInTheDocument();
-    expect(workerJobsSpy).toHaveBeenCalledWith('default', expect.not.stringContaining('/'));
   });
 });

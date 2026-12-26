@@ -10,6 +10,7 @@ import TimeAgo from '../components/TimeAgo';
 import { formatCost, formatTokens } from '../components/SessionPanel';
 import { useNamespace } from '../contexts/NamespaceContext';
 import { jobStateLabel, runningNumberClass, runningStatCardClasses, successRateColors } from '../utils/jobStatus';
+import CreateButton from '../components/CreateButton';
 
 function DashboardPage() {
   const { namespace, isAllNamespaces } = useNamespace();
@@ -186,15 +187,13 @@ function DashboardPage() {
           <h1 className="font-display text-2xl font-bold text-stone-900 tracking-tight">Dashboard</h1>
           <p className="text-sm text-stone-500 mt-1">Overview of your AI agent jobs</p>
         </div>
-        <Link
-          to="/jobs/create"
-          className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 transition-colors shadow-sm"
-        >
-          <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-            <path d="M12 5v14M5 12h14" strokeLinecap="round" />
-          </svg>
-          New Job
-        </Link>
+        <CreateButton
+          items={[
+            { label: 'Job', to: '/jobs/create' },
+            { label: 'Session', to: '/sessions/create' },
+            { label: 'Agent', to: '/agents/create' },
+          ]}
+        />
       </div>
 
       {/* Stats */}
@@ -414,12 +413,7 @@ function DashboardPage() {
               </div>
               <p className="text-sm font-medium text-stone-700">No jobs yet</p>
               <p className="text-xs text-stone-400 mt-1 max-w-xs mx-auto">Create a job to start running AI agent workflows in your cluster.</p>
-              <Link to="/jobs/create" className="inline-flex items-center gap-1.5 mt-3 text-sm text-primary-600 hover:text-primary-700 font-medium">
-                <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <path d="M12 5v14M5 12h14" strokeLinecap="round" />
-                </svg>
-                Create your first job
-              </Link>
+              <CreateButton items={[{ label: 'Job', to: '/jobs/create' }]} className="mt-3" />
             </div>
           ) : (
             <ul className="divide-y divide-stone-100">
@@ -472,12 +466,7 @@ function DashboardPage() {
               </div>
               <p className="text-sm font-medium text-stone-700">No agents configured</p>
               <p className="text-xs text-stone-400 mt-1">Agents execute your AI jobs. Set up an agent to get started.</p>
-              <Link to="/agents/create" className="inline-flex items-center gap-1.5 mt-3 text-sm text-primary-600 hover:text-primary-700 font-medium">
-                <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <path d="M12 5v14M5 12h14" strokeLinecap="round" />
-                </svg>
-                New Agent
-              </Link>
+              <CreateButton items={[{ label: 'Agent', to: '/agents/create' }]} className="mt-3" />
             </div>
           ) : (
             <ul className="divide-y divide-stone-100">

@@ -25,7 +25,7 @@ describe('CronJobCreatePage', () => {
 
     expect(screen.getAllByText('Schedule').length).toBeGreaterThan(0);
     expect(document.getElementById('section-template')).toHaveTextContent('Job');
-    expect(screen.getAllByText('Model and Execution').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Execution').length).toBeGreaterThan(0);
   });
 
   it('shows inline validation when submitting with missing required fields', () => {
@@ -34,8 +34,8 @@ describe('CronJobCreatePage', () => {
     const submitButton = screen.getByRole('button', { name: 'Create' });
     fireEvent.click(submitButton);
 
-    expect(screen.getAllByText(/Select an Agent/i).length).toBeGreaterThan(0);
-    expect(screen.getAllByText(/Job description is required/i).length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Agent is required.').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Description is required.').length).toBeGreaterThan(0);
     expect(screen.getByText(/Please fix the following before submitting/i)).toBeInTheDocument();
   });
 

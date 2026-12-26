@@ -4,6 +4,7 @@ import { api } from '../api/client';
 import Checkbox from './Checkbox';
 import CollapsibleSection from './CollapsibleSection';
 import ListEditor from './ListEditor';
+import ModelPicker from './ModelPicker';
 import ProjectPicker from './ProjectPicker';
 import Select from './Select';
 import TriSelect from './TriSelect';
@@ -183,13 +184,14 @@ interface Props {
   namespace?: string;
   /** The agent the job runs on; its attached projects populate the picker. */
   agent?: { name: string; projects?: Array<{ name: string }> } | null;
-  /** Where the code comes from, model and effort, or all other options. */
-  part: 'source' | 'model' | 'advanced';
-  /** Validation error of the project field. */
+  /** Project, code and model, the effort, or all other options. */
+  part: 'source' | 'effort' | 'advanced';
+  /** Validation errors of the project and model fields. */
   projectError?: string;
+  modelError?: string;
 }
 
-export default function JobOptionsForm({ value, onChange, namespace = 'default', agent, part, projectError }: Props) {
+export default function JobOptionsForm({ value, onChange, namespace = 'default', agent, part, projectError, modelError }: Props) {
   const [selectedRepo, setSelectedRepo] = useState('');
   // The default branch is only filled in after the user picks a project or a
   // repository; opening a stored object must not add fields to the patch.
@@ -290,35 +292,44 @@ export default function JobOptionsForm({ value, onChange, namespace = 'default',
           onRepositoryChange={handleRepoChange}
           projectError={projectError}
         />
-        <div>
-          <label className={labelClass} htmlFor="job-gitRef">Branch</label>
-          <Select
-            id="job-gitRef"
-            value={value.gitRef}
-            onChange={(v) => set('gitRef', v)}
-            disabled={!effectiveRepo || branchesLoading}
-            placeholder={
-              !value.project
-                ? 'Select a project first...'
-                : !effectiveRepo
-                  ? 'Select a repository first...'
-                  : branchesLoading
-                    ? 'Loading branches...'
-                    : 'Select branch...'
-            }
-            options={(branchesData?.branches || []).map((b) => ({ value: b, label: b }))}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label className={labelClass} htmlFor="job-gitRef">Branch</label>
+            <Select
+              id="job-gitRef"
+              value={value.gitRef}
+              onChange={(v) => set('gitRef', v)}
+              disabled={!effectiveRepo || branchesLoading}
+              placeholder={
+                !value.project
+                  ? 'Select a project first...'
+                  : !effectiveRepo
+                    ? 'Select a repository first...'
+                    : branchesLoading
+                      ? 'Loading branches...'
+                      : 'Select branch...'
+              }
+              options={(branchesData?.branches || []).map((b) => ({ value: b, label: b }))}
+            />
+            {branchesError && (
+              <p className="mt-1 text-xs text-red-600">Failed to load branches.</p>
+            )}
+          </div>
+          <ModelPicker
+            id="job-model"
+            namespace={namespace}
+            agent={agent?.name}
+            value={value.model}
+            onChange={(model) => set('model', model)}
+            error={modelError}
           />
-          {branchesError && (
-            <p className="mt-1 text-xs text-red-600">Failed to load branches.</p>
-          )}
         </div>
       </div>
     );
   }
-  if (part === 'model') {
+  if (part === 'effort') {
     return (
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        {text('model', 'Model Override', 'Default of the agent')}
         {text('effort', 'Effort Level', 'e.g. low, medium, high')}
       </div>
     );

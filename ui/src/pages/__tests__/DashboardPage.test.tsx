@@ -10,10 +10,10 @@ vi.mock('../../components/TimeAgo', () => ({
 }));
 
 describe('DashboardPage', () => {
-  it('renders the dashboard heading and new job link', () => {
+  it('renders the dashboard heading and the Create menu', () => {
     renderWithProviders(<DashboardPage />, { initialEntries: ['/'] });
     expect(screen.getByText('Dashboard')).toBeInTheDocument();
-    expect(screen.getByText('New Job')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Create' })).toBeInTheDocument();
   });
 
   it('renders stat cards with data from API', async () => {
@@ -201,7 +201,7 @@ describe('DashboardPage', () => {
       expect(screen.getByText(/No jobs yet/)).toBeInTheDocument();
     });
 
-    expect(screen.getByText('Create your first job')).toBeInTheDocument();
+    expect(screen.getAllByText('New Job')[0]).toBeInTheDocument();
   });
 
   it('shows empty state when no agents exist', async () => {

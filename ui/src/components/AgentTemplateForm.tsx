@@ -84,13 +84,13 @@ export default function AgentTemplateForm({
 }: AgentTemplateFormProps) {
   const queryClient = useQueryClient();
   const { addToast } = useToast();
-  const { namespace: globalNamespace, isAllNamespaces } = useNamespace();
+  const { formNamespace, isAllNamespaces } = useNamespace();
 
   const isEdit = mode === 'edit';
   const stored: AgentTemplateSpecInput = initial?.spec ?? {};
 
   const [selectedNamespace, setSelectedNamespace] = useState(
-    initial?.namespace || propNamespace || (isAllNamespaces ? 'default' : globalNamespace || 'default'),
+    initial?.namespace || propNamespace || formNamespace,
   );
   const [name, setName] = useState(initial?.name || '');
   const [selectedTeam, setSelectedTeam] = useState(stored.teamRef?.name || '');
@@ -112,7 +112,6 @@ export default function AgentTemplateForm({
   const [dataSharing, setDataSharing] = useState(stored.engineTerms?.dataSharing ?? false);
   const [workspaceDir, setWorkspaceDir] = useState(stored.workspaceDir || '');
   const [kubeadpImage, setKubeadpImage] = useState(stored.kubeadpImage || '');
-  const [defaultModel, setDefaultModel] = useState(stored.worker?.defaultModel || '');
   const [maxConcurrentJobs, setMaxConcurrentJobs] = useState(
     stored.maxConcurrentJobs != null ? String(stored.maxConcurrentJobs) : '',
   );
@@ -375,7 +374,6 @@ export default function AgentTemplateForm({
       worker: hostsJobs
         ? filled({
             ...advancedWorkerToSpec(stored.worker, advWorker),
-            defaultModel: text(defaultModel),
             gcMaxAgeDays: number(gcMaxAgeDays),
             stallMinutes: number(stallMinutes),
             defaultEffort: text(defaultEffort),
@@ -434,8 +432,8 @@ export default function AgentTemplateForm({
 
   const errors = useMemo(() => {
     const e: Record<string, string> = {};
-    if (!isEdit && !selectedNamespace) e.namespace = 'Namespace is required';
-    if (!isEdit && !name.trim()) e.name = 'Template name is required';
+    if (!isEdit && !selectedNamespace) e.namespace = 'Namespace is required.';
+    if (!isEdit && !name.trim()) e.name = 'Template name is required.';
     if (!isEdit && name.trim() && !DNS_NAME_RE.test(name.trim())) {
       e.name = 'Letters, numbers and hyphens only; must start and end with a letter or number.';
     }
@@ -558,7 +556,7 @@ export default function AgentTemplateForm({
     return list;
   }, [
     isEdit, initial, stored, original, scope, selectedTeam, selectedProject, hosts, engine, dataSharing,
-    workspaceDir, kubeadpImage, defaultModel, maxConcurrentJobs,
+    workspaceDir, kubeadpImage, maxConcurrentJobs,
     maxJobStarts, windowSeconds, quotaProvider, credentials,
     plugins, advWorker, advOrchestrator, gcMaxAgeDays, stallMinutes, defaultEffort,
     maxRuntime,
@@ -571,7 +569,7 @@ export default function AgentTemplateForm({
 
   const isDirty = isEdit
     ? changes.length > 0
-    : Boolean(name || defaultModel || kubeadpImage || podSpec);
+    : Boolean(name || kubeadpImage || podSpec);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -782,21 +780,6 @@ export default function AgentTemplateForm({
                 }))}
               />
             </div>
-            {hostsJobs && (
-              <div>
-                <label htmlFor="defaultModel" className={labelClass}>
-                  Default Model
-                </label>
-                <input
-                  type="text"
-                  id="defaultModel"
-                  value={defaultModel}
-                  onChange={(e) => setDefaultModel(e.target.value)}
-                  placeholder="e.g. gpt-5"
-                  className={monoInputClass}
-                />
-              </div>
-            )}
           </div>
           <DataSharingField
             id="template-data-sharing"

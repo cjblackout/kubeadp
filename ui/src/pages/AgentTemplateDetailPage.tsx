@@ -14,6 +14,8 @@ import { formatConditionType, formatReason, formatStatus, formatConditionMessage
 import RawButton from '../components/RawButton';
 import { EditIconButton } from '../components/EditIconButton';
 import { DetailSkeleton } from '../components/Skeleton';
+import CreateButton from '../components/CreateButton';
+import { DeleteIconButton } from '../components/ActionIconButtons';
 
 type TemplateTabId = 'overview' | 'agents';
 
@@ -115,21 +117,8 @@ function AgentTemplateDetailPage() {
               <p className="text-xs text-stone-400 mt-0.5 font-mono break-words">{tmpl.namespace}</p>
             </div>
             <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto sm:shrink-0">
-              <Link
-                to={`/agents/create?template=${tmpl.namespace}/${tmpl.name}`}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 transition-colors"
-              >
-                <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <path d="M12 5v14M5 12h14" strokeLinecap="round" />
-                </svg>
-                New Agent
-              </Link>
-              <button
-                onClick={() => setShowDeleteDialog(true)}
-                className="px-3 py-1.5 rounded-lg text-xs font-medium text-red-600 bg-red-50 border border-red-200 hover:bg-red-100 transition-colors"
-              >
-                Delete
-              </button>
+              <CreateButton size="sm" items={[{ label: 'Agent', to: `/agents/create?template=${tmpl.namespace}/${tmpl.name}` }]} />
+              <DeleteIconButton onClick={() => setShowDeleteDialog(true)} />
               <RawButton
                 queryKey={['agent-template', namespace!, name!]}
                 loadYaml={() => api.getAgentTemplateYaml(namespace!, name!)}

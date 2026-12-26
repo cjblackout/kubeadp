@@ -22,6 +22,7 @@ import Checkbox from './Checkbox';
 import { EngineTermsLink } from './EngineTermsFields';
 import TriSelect, { boolToTri, triToBool, TriValue } from './TriSelect';
 import ReferencePicker from './ReferencePicker';
+import ModelPicker from './ModelPicker';
 import Select from './Select';
 import SandboxGrantsEditor from './SandboxGrantsEditor';
 import InstructionsEditor from './InstructionsEditor';
@@ -67,13 +68,13 @@ export default function SessionForm({
 }: SessionFormProps) {
   const { addToast } = useToast();
   const queryClient = useQueryClient();
-  const { namespace: globalNamespace, isAllNamespaces } = useNamespace();
+  const { formNamespace, isAllNamespaces } = useNamespace();
 
   const isEdit = mode === 'edit';
   const [effectiveNamespace, setEffectiveNamespace] = useState(
     initial?.namespace ??
       propNamespace ??
-      (isAllNamespaces ? 'default' : globalNamespace || 'default'),
+      formNamespace,
   );
   const pickNamespace = !isEdit && !propNamespace && !fixedAgent && isAllNamespaces;
   const { data: namespacesData } = useQuery({
@@ -99,6 +100,7 @@ export default function SessionForm({
   const [name, setName] = useState(initial?.name ?? '');
   const [sandbox, setSandbox] = useState(stored.sandbox ?? true);
   const [project, setProject] = useState(stored.project ?? '');
+  const [model, setModel] = useState(stored.model ?? '');
   const [acceptTerms, setAcceptTerms] = useState(stored.acceptTerms ?? true);
 
   // Remote control: tri-state, so a session that never set it stays unset
@@ -242,7 +244,7 @@ export default function SessionForm({
   const fieldErrors = useMemo(() => {
     const errs: Record<string, string> = {};
     if (!fixedAgent && !targetAgent.trim()) {
-      errs.agent = 'An agent that hosts sessions is required.';
+      errs.agent = 'Agent is required.';
     }
     if (!isOrchestrator) {
       errs.agent = 'Sessions can only be created on agents that host sessions.';
@@ -260,11 +262,14 @@ export default function SessionForm({
     if (!project.trim()) {
       errs.project = 'Project is required.';
     }
+    if (!model.trim()) {
+      errs.model = 'Model is required.';
+    }
     if (!acceptTerms) {
       errs.acceptTerms = 'A session starts only with accepted terms.';
     }
     return errs;
-  }, [fixedAgent, targetAgent, isOrchestrator, isEdit, displayName, name, previewName, existingNames, project, acceptTerms]);
+  }, [fixedAgent, targetAgent, isOrchestrator, isEdit, displayName, name, previewName, existingNames, project, model, acceptTerms]);
 
   const validationSummary = useMemo(
     () => (showValidation ? Object.values(fieldErrors) : []),
@@ -297,6 +302,7 @@ export default function SessionForm({
       ...stored,
       agentRef: { name: targetAgent.trim() },
       project: project.trim(),
+      model: model.trim(),
       acceptTerms,
       displayName: displayName.trim(),
       sandbox,
@@ -426,7 +432,7 @@ export default function SessionForm({
       description: 'Agent, project and repository.',
       hasError:
         showValidation &&
-        (!!fieldErrors.agent || !!fieldErrors.displayName || !!fieldErrors.project || !!fieldErrors.acceptTerms || (!!fieldErrors.name && !name.trim())),
+        (!!fieldErrors.agent || !!fieldErrors.displayName || !!fieldErrors.project || !!fieldErrors.model || !!fieldErrors.acceptTerms || (!!fieldErrors.name && !name.trim())),
       render: () => (
         <div className="space-y-4">
           {!isOrchestrator && targetAgent && (
@@ -489,6 +495,7 @@ export default function SessionForm({
                     setEffectiveNamespace(v);
                     setSelectedAgent('');
                     setProject('');
+                    setModel('');
                     markDirty();
                   }}
                   options={(namespacesData?.namespaces || []).map((ns) => ({ value: ns, label: ns }))}
@@ -524,6 +531,8 @@ export default function SessionForm({
                     value={selectedAgent}
                     onChange={(v) => {
                       setSelectedAgent(v);
+                      setProject('');
+                      setModel('');
                       markDirty();
                     }}
                     options={orchestratorOptions}
@@ -551,6 +560,17 @@ export default function SessionForm({
                 <p className="mt-1 text-xs text-red-600 dark:text-red-400">{fieldErrors.project}</p>
               )}
             </div>
+            <ModelPicker
+              id="session-model"
+              namespace={effectiveNamespace}
+              agent={targetAgent}
+              value={model}
+              onChange={(m) => {
+                setModel(m);
+                markDirty();
+              }}
+              error={showValidation ? fieldErrors.model : undefined}
+            />
           </div>
           <div>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1">

@@ -16,6 +16,7 @@ import { EditIconButton } from '../components/EditIconButton';
 import { DetailSkeleton } from '../components/Skeleton';
 import { useToast } from '../contexts/ToastContext';
 import { describeCronExpression } from '../utils/cron';
+import { DeleteIconButton, SuspendIconButton } from '../components/ActionIconButtons';
 
 type CronJobTabId = 'overview' | 'history';
 
@@ -212,30 +213,12 @@ function CronJobDetailPage() {
               >
                 {triggerMutation.isPending ? 'Triggering...' : 'Run Now'}
               </button>
-              {cronJob.suspend ? (
-                <button
-                  onClick={() => resumeMutation.mutate()}
-                  disabled={resumeMutation.isPending}
-                  className="px-3 py-1.5 text-xs font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg hover:bg-emerald-100 transition-colors"
-                >
-                  {resumeMutation.isPending ? 'Resuming...' : 'Resume'}
-                </button>
-              ) : (
-                <button
-                  onClick={() => suspendMutation.mutate()}
-                  disabled={suspendMutation.isPending}
-                  className="px-3 py-1.5 text-xs font-medium text-amber-700 bg-amber-50 border border-amber-200 rounded-lg hover:bg-amber-100 transition-colors"
-                >
-                  {suspendMutation.isPending ? 'Suspending...' : 'Suspend'}
-                </button>
-              )}
-              <button
-                onClick={() => setShowDeleteDialog(true)}
-                disabled={deleteMutation.isPending}
-                className="px-3 py-1.5 text-xs font-medium text-red-600 bg-red-50 border border-red-200 rounded-lg hover:bg-red-100 transition-colors"
-              >
-                Delete
-              </button>
+              <SuspendIconButton
+                suspended={!!cronJob.suspend}
+                onClick={() => (cronJob.suspend ? resumeMutation : suspendMutation).mutate()}
+                disabled={resumeMutation.isPending || suspendMutation.isPending}
+              />
+              <DeleteIconButton onClick={() => setShowDeleteDialog(true)} disabled={deleteMutation.isPending} />
               <RawButton
                 queryKey={['cronjob', namespace!, name!]}
                 loadYaml={() => api.getCronJobYaml(namespace!, name!)}

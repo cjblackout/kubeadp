@@ -28,6 +28,7 @@ import {
 import { useNamespace } from '../contexts/NamespaceContext';
 import { useToast } from '../contexts/ToastContext';
 import { LABEL_AGENT, LABEL_CRONJOB, appendLabelSelector } from '../utils/labels';
+import CreateButton from '../components/CreateButton';
 
 const PAGE_SIZE_OPTIONS = [10, 20, 50];
 const STATE_OPTIONS = [
@@ -280,7 +281,7 @@ function JobsPage() {
               <EngineLabel engine={job.worker.engine} className="text-xs font-mono text-stone-600" />
             )}
             {job.worker?.model && (
-              <span className="text-[11px] text-stone-500 font-mono truncate max-w-[120px]" title={job.worker.model}>
+              <span className="text-[11px] text-stone-500 font-mono max-w-[140px] truncate" title={job.worker.model}>
                 {job.worker.model}
               </span>
             )}
@@ -363,15 +364,7 @@ function JobsPage() {
           </p>
         </div>
         <div className="mt-4 sm:mt-0">
-          <Link
-            to="/jobs/create"
-            className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-primary-600 rounded-lg hover:bg-primary-700 transition-colors shadow-sm"
-          >
-            <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <path d="M12 5v14M5 12h14" strokeLinecap="round" />
-            </svg>
-            New Job
-          </Link>
+          <CreateButton items={[{ label: 'Job', to: '/jobs/create' }]} />
         </div>
       </div>
 

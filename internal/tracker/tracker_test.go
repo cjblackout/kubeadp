@@ -196,7 +196,7 @@ func newTestConfig(baseURL string) *Config {
 	cfg := &Config{
 		Tracker:           TrackerConfig{Type: "vikunja", URL: baseURL},
 		AllowedAuthors:    []string{"alice"},
-		Agents:            []AgentConfig{{User: "bot-worker", Namespace: "team-a", Agent: "worker-1", Project: "demo", TokenFile: "/unused", token: "tok-worker"}},
+		Agents:            []AgentConfig{{User: "bot-worker", Namespace: "team-a", Agent: "worker-1", Project: "demo", Model: "m", TokenFile: "/unused", token: "tok-worker"}},
 		Labels:            LabelsConfig{InProgress: "in-progress", Review: "review", Failed: "failed"},
 		WebhookSecretFile: "/unused",
 		webhookSecret:     "test-secret",
@@ -228,6 +228,7 @@ agents:
   - user: bot-1
     namespace: default
     agent: worker
+    model: m
     tokenFile: /etc/secrets/tok
 webhookSecretFile: /etc/secrets/wh
 `)

@@ -19,6 +19,7 @@ import { useFilterState, useSortState } from '../hooks/useFilterState';
 import { useToast } from '../contexts/ToastContext';
 import { roleDetailPath, roleEditPath, roleUserPath } from '../utils/roleRoutes';
 import { describeRoleDeletion } from '../components/RoleRuleRows';
+import CreateButton from '../components/CreateButton';
 
 type ScopeFilter = 'all' | 'namespace' | 'cluster';
 
@@ -255,15 +256,7 @@ export default function RolesPage() {
           <h2 className="font-display text-2xl font-bold text-stone-900">Roles</h2>
           <p className="mt-1 text-sm text-stone-500">Kubernetes roles that sessions and jobs can use.</p>
         </div>
-        <Link
-          to="/roles/create"
-          className="flex items-center gap-2 bg-primary-600 text-sm text-white font-medium rounded-lg px-4 py-2 hover:bg-primary-700 transition-colors"
-        >
-          <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-            <path strokeLinecap="round" strokeLinejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
-          </svg>
-          New Role
-        </Link>
+        <CreateButton items={[{ label: 'Role', to: '/roles/create' }]} />
       </header>
 
       <div className="flex flex-wrap items-center gap-3">

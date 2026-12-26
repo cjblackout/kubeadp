@@ -48,6 +48,7 @@ async function runSection(page, h, ctx) {
         jobTemplate: {
           spec: {
             agentRef: { name: 'stress-worker' },
+            model: 'mock/mock-model',
             description: 'UI route coverage fixture',
           },
         },

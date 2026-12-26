@@ -34,7 +34,7 @@ export default function TeamForm({
 }: TeamFormProps) {
   const queryClient = useQueryClient();
   const { addToast } = useToast();
-  const { namespace: globalNamespace, isAllNamespaces } = useNamespace();
+  const { formNamespace, isAllNamespaces } = useNamespace();
 
   const isEdit = mode === 'edit';
 
@@ -43,7 +43,7 @@ export default function TeamForm({
   const initialSpec = initial?.spec;
 
   const [selectedNamespace, setSelectedNamespace] = useState(
-    initialNs || propNamespace || (isAllNamespaces ? 'default' : globalNamespace || 'default'),
+    initialNs || propNamespace || formNamespace,
   );
   const [name, setName] = useState(initialName);
   const [spec, setSpec] = useState<TeamSpec>(() => (initialSpec ? { ...initialSpec } : {}));
@@ -98,8 +98,8 @@ export default function TeamForm({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const errs: string[] = [];
-    if (!isEdit && !selectedNamespace) errs.push('Select a namespace');
-    if (!isEdit && !name.trim()) errs.push('Enter a team name');
+    if (!isEdit && !selectedNamespace) errs.push('Namespace is required.');
+    if (!isEdit && !name.trim()) errs.push('Team name is required.');
     errs.push(...validateTeamSpec(spec));
 
     if (errs.length > 0) {

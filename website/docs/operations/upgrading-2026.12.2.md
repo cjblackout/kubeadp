@@ -6,6 +6,26 @@ This guide covers upgrading kubeadp from `2026.12.1` to `2026.12.2`.
 - Contexts, skills and MCP servers of Agents and templates, and `worker.sandbox` allow-lists, are dropped by the API server when the object is next written. Copy them to the Project first. See [Settings Moved to Projects, Sessions and Jobs](#breaking-change-settings-moved-to-projects-sessions-and-jobs).
 :::
 
+## Breaking Change: The Model Is Mandatory
+
+Every new Job, CronJob template and AgentSession names its model in `spec.model`; a create without one is refused (REST: HTTP 400, code `model_required`). Stored objects keep working until their spec is changed.
+
+| Removed | Use |
+| --- | --- |
+| `spec.worker.defaultModel` of Agents and templates | `spec.model` of the Job, CronJob template or AgentSession |
+| `workerDefaults.defaultModel`, `jobDefaults.model` of `KubeadpConfig` | the same |
+| annotation `kubeadp.io/model` | the same |
+
+The tracker bridge needs `model` for every entry of `tracker.config.agents`. `kubeadp-cli job start` and `session apply` need `--model`. `kubeadp-cli worker models` lists the models of an Agent.
+
+The other `jobDefaults` of `KubeadpConfig` (`effort`, `sandbox`, `proxy`, `hindsight`), which had no effect before, now apply to every Job that sets none of its own.
+
+CronJobs without a model:
+
+```bash
+kubectl get cronjobs.kubeadp.io -A -o json | jq -r '.items[] | select(.spec.jobTemplate.spec.model | not) | [.metadata.namespace, .metadata.name] | @tsv'
+```
+
 ## Terms of Service of the Engine
 
 Jobs accept the terms of their engine. A session accepts them with `AgentSession.spec.acceptTerms`, which is mandatory and `true` by default; with `false` an Antigravity session does not start. Sharing usage data with the provider is separate and off by default (`Agent.spec.engineTerms.dataSharing`). See [Engine setup](../features/engine-setup.md).

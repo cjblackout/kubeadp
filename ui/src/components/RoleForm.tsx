@@ -51,7 +51,7 @@ function computePrivilegeWarnings(rules: RolePolicyRule[], isCluster: boolean): 
 export default function RoleForm({ mode, initial, namespace: propNamespace, onSuccess, onCancel, onConflict }: RoleFormProps) {
   const queryClient = useQueryClient();
   const { addToast } = useToast();
-  const { namespace: globalNamespace, isAllNamespaces } = useNamespace();
+  const { formNamespace, isAllNamespaces } = useNamespace();
 
   const isEdit = mode === 'edit';
   const isSystem = isEdit && initial?.system === true;
@@ -59,7 +59,7 @@ export default function RoleForm({ mode, initial, namespace: propNamespace, onSu
   const [name, setName] = useState(initial?.name ?? '');
   const [scope, setScope] = useState<'namespace' | 'cluster'>(initial?.scope ?? 'namespace');
   const [selectedNamespace, setSelectedNamespace] = useState(
-    initial?.namespace || propNamespace || (isAllNamespaces ? 'default' : globalNamespace || 'default'),
+    initial?.namespace || propNamespace || formNamespace,
   );
   const [availableForAccess, setAvailableForAccess] = useState(initial?.availableForAccess === true);
   // The full ordered rule list. Every rule stays at its original position:
@@ -86,7 +86,7 @@ export default function RoleForm({ mode, initial, namespace: propNamespace, onSu
   });
   const namespaces = useMemo(() => namespacesData?.namespaces || [], [namespacesData]);
 
-  const discoveryNs = scope === 'namespace' ? selectedNamespace || 'default' : globalNamespace || 'default';
+  const discoveryNs = scope === 'namespace' ? selectedNamespace || 'default' : formNamespace;
   const { data: discovery } = useQuery({
     queryKey: ['access-discovery', discoveryNs],
     queryFn: () => api.getAccessDiscovery(discoveryNs),
@@ -149,8 +149,8 @@ export default function RoleForm({ mode, initial, namespace: propNamespace, onSu
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const errs: string[] = [];
-    if (!isEdit && !name.trim()) errs.push('Enter a role name');
-    if (scope === 'namespace' && !selectedNamespace) errs.push('Select a namespace');
+    if (!isEdit && !name.trim()) errs.push('Role name is required.');
+    if (scope === 'namespace' && !selectedNamespace) errs.push('Namespace is required.');
     if (errs.length > 0) {
       setValidationErrors(errs);
       return;
@@ -328,7 +328,7 @@ export default function RoleForm({ mode, initial, namespace: propNamespace, onSu
   const breadcrumbs = isEdit && initial
     ? [
         { label: 'Roles', to: '/roles' },
-        ...(initial.scope === 'cluster' ? [] : [{ label: initial.namespace || globalNamespace, isNamespace: true }]),
+        ...(initial.scope === 'cluster' ? [] : [{ label: initial.namespace || formNamespace, isNamespace: true }]),
         { label: initial.name, to: initial.scope === 'cluster' ? `/roles/cluster/${initial.name}` : `/roles/${initial.namespace}/${initial.name}` },
         { label: 'Edit' },
       ]
